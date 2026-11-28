@@ -31,7 +31,7 @@ A group that alone is expected past the budget fails the plan, naming it: a
 configuration is the smallest piece a document is observed in. Past
 ``PARALLEL_SHARDS`` shards the count is rounded up to a multiple of it (never
 past the number of blocks, so no shard starts with nothing to run): that
-many run at once (proof-lane.yml's ``max-parallel``), so the lane takes as
+many run at once (proof-shard-batch.yml's ``max-parallel``), so the lane takes as
 many rounds either way, and the same work over a full last round ends
 sooner. Each scheduled lane partitions the global shard numbers into matrices
 that run one at a time; a matrix ends on a full round before the next starts.

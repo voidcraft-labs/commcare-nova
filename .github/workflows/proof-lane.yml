@@ -320,6 +320,7 @@ jobs:
             deadline=(--deadline "$(jq -r .deadline <<< "$plan")")
           fi
           batches="$(python3 -m proof.lane.plan batches "$count")"
+          count="$(jq -r '.include[-1].last' <<< "$batches")"
           execution="$(node proof/run.mjs --execution "${deadline[@]}")"
           echo "batches=$batches" >> "$GITHUB_OUTPUT"
           echo "execution=$execution" >> "$GITHUB_OUTPUT"
