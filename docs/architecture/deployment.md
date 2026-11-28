@@ -276,8 +276,13 @@ The operator's release order is:
    without automatic `--min` or `--max` flags. It proves the new Ready image and
    100% desired/observed traffic while still disabled, then restores automatic
    scaling and the configured minimum/maximum together with an etag-fenced
-   service PATCH. It verifies the same revision and both bounds again after
-   resuming. Any failure before that PATCH leaves the service disabled. Verify its exact
+   service PATCH. It allows two minutes for minimum-instance provisioning
+   plus the verified revision's startup probe budget, including its initial
+   delay. For the production probe this allows six minutes after resuming.
+   A terminal Cloud Run reconciliation failure ends the wait immediately.
+   Success requires the same Ready revision, immutable image, untagged
+   traffic, and automatic scaling bounds. Any failure before the PATCH
+   leaves the service disabled. Verify its exact
    revision and traffic, public probes and authorized cold conversation resume.
    Do not restart the old image against the converted database. A failed release
    stays in maintenance until a compatible image is ready.

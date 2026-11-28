@@ -32,6 +32,8 @@ IMAGE_REPOSITORY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 RESOURCE_PART_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 APP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 SERVICE_READY_STATE = "CONDITION_SUCCEEDED"
+MIN_INSTANCE_PROVISIONING_SECONDS = 120
+DEFAULT_STARTUP_PROBE_SECONDS = 240
 RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 @dataclass(frozen=True)
 class JobTemplateContract:
@@ -153,6 +155,8 @@ def assert_ready_service(service: dict[str, Any]) -> str:
     if service.get("reconciling") is True:
         fail("Cloud Run service is still reconciling.")
     condition = service.get("terminalCondition") or {}
+    if condition.get("state") == "CONDITION_FAILED":
+        raise TerminalDeploymentPolicyError(f"Cloud Run service reconciliation failed: {condition!r}.")
     if condition.get("state") != SERVICE_READY_STATE:
         fail(f"Cloud Run service terminal condition is not successful: {condition!r}.")
     ready = service.get("latestReadyRevision")
@@ -378,11 +382,15 @@ def _wait_for(
             raise
         except DeploymentPolicyError as error:
             last_error = error
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(2, remaining))
         if time.monotonic() >= deadline:
-            raise DeploymentPolicyError(
-                f"Timed out waiting for {description}: {last_error}"
-            ) from last_error
-        time.sleep(2)
+            break
+    raise DeploymentPolicyError(
+        f"Timed out waiting for {description}: {last_error}"
+    ) from last_error
 
 
 def _tagged_repository(image: str) -> str:
@@ -934,7 +942,7 @@ def _candidate_revision_fact(
     project: str,
     expected_image: str,
     expected_digest: str,
-) -> None:
+) -> dict[str, Any]:
     short_name = candidate.rsplit("/", 1)[-1]
     raw = _run(
         [
@@ -981,6 +989,22 @@ def _candidate_revision_fact(
             "The candidate revision does not report the complete immutable "
             f"image reference {expected_image}."
         )
+    return value
+
+
+def _resume_wait_seconds(revision: dict[str, Any]) -> int:
+    startup_seconds = 0
+    for container in revision["spec"]["containers"]:
+        probe = container.get("startupProbe")
+        if not probe:
+            startup_seconds += DEFAULT_STARTUP_PROBE_SECONDS
+        else:
+            # Container startup can be ordered, so reserve each probe's budget.
+            startup_seconds += (
+                probe.get("initialDelaySeconds", 0)
+                + probe.get("periodSeconds", 10) * probe.get("failureThreshold", 3)
+            )
+    return MIN_INSTANCE_PROVISIONING_SECONDS + startup_seconds
 
 
 def _forbid_deploy_policy_overrides(deploy_args: Sequence[str]) -> None:
@@ -1147,11 +1171,13 @@ def _deploy_mode(args: argparse.Namespace) -> None:
         ]), *args.deploy_args,
     ])
 
-    def deployed_candidate(expected_scaling: str) -> tuple[str, dict[str, Any]]:
+    def deployed_candidate(
+        expected_scaling: str,
+    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
         service = api.service()
+        candidate = assert_ready_service(service)
         assert_scaling(service, expected_scaling, expected_min=args.expected_min,
                        expected_max=args.expected_max)
-        candidate = assert_ready_service(service)
         if candidate in before_revisions:
             fail("Cloud Run deploy did not create a new candidate revision.")
         assert_revision_transition(
@@ -1160,17 +1186,23 @@ def _deploy_mode(args: argparse.Namespace) -> None:
             expected_additions=frozenset({candidate}),
         )
         assert_candidate_traffic(service, candidate)
-        _candidate_revision_fact(candidate, args.region, args.project, args.image, expected_digest)
-        return candidate, service
+        revision = _candidate_revision_fact(
+            candidate, args.region, args.project, args.image, expected_digest,
+        )
+        return candidate, service, revision
 
-    candidate, verified_service = _wait_for(
+    candidate, verified_service, revision = _wait_for(
         "the exact candidate deployment", lambda: deployed_candidate(args.expected_scaling),
     )
     if args.expected_scaling == "disabled":
         # Traffic and immutable image are proved BEFORE enabling any instances.
         # The etag refuses a concurrent service mutation after that proof.
+        resume_wait_seconds = _resume_wait_seconds(revision)
         api.resume(verified_service, minimum=args.expected_min, maximum=args.expected_max)
-        resumed, _ = _wait_for("the resumed candidate", lambda: deployed_candidate("automatic"))
+        resumed, _, _ = _wait_for(
+            "the resumed candidate", lambda: deployed_candidate("automatic"),
+            timeout_seconds=resume_wait_seconds,
+        )
         if resumed != candidate:
             fail("Resuming the service changed the candidate revision.")
     print("NOVA_DEPLOY_RESULT=" + json.dumps({
