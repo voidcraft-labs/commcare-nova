@@ -6442,7 +6442,11 @@ written from where a pull request's own run read documents from the store
   one's packed store over main's snapshot as its lane ends (`python3 -m
   proof.store.pack merge`: every key names its profile, so the two never
   share one; each save is kept under a key of its own, since a cache entry
-  is never written over), so a pull request that changes no proof input
+  is never written over). GitHub versions a cache by its path, so all proof
+  caches save and restore `store/next`. The shared restore action places each
+  restored snapshot in its own `store/main` or `store/scope` slot. Queue
+  construction, shards and the verdict use the same immutable snapshot keys
+  while later runs may publish new ones. A pull request that changes no proof input
   finds every group cached, and its lane is setup, the audit sample and the
   gate. Reports and store saves download each artifact into its own named
   directory, including a single match; only a digest-verified download becomes
@@ -6836,6 +6840,12 @@ follows pieces counts with its longest piece. For the lanes with the
 readers, `plan size` refuses a group that alone is expected past a shard's
 budget, naming it (a piece, by its name), so the planning step fails loudly
 instead of starting a shard that would run out its six hours.
+When a lane needs more shards than fit in one GitHub matrix, its reusable
+workflow runs batches serially, with up to fourteen shards running at once.
+Each full batch has 252 shards, a whole number of runner rounds below
+GitHub's 256-job matrix limit. All batches use the same global shard
+numbers and total. The verdict and store use that total to account for
+all shard outputs, even when a batch fails.
 
 More shards end the work sooner and start later, so some count ends soonest.
 `plan fit` takes the fewest shards (up to `execution.shards`) whose expected

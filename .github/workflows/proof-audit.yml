@@ -54,9 +54,8 @@ name: Proof audit
 # Every lane that runs the readers sizes its shards from its queue's measured
 # cost (python3 -m proof.lane.plan size: no shard expected past the profile's
 # budget, proof/timings.json's execution.budget) and runs at most fourteen at
-# once. That bound is each lane's own (a matrix's max-parallel), so the
-# lanes of a run go one after another, each waiting for the one before it
-# and running whatever that one found: the lane without the readers, its
+# once across its serial batches. The lanes of a run go one after another,
+# each waiting for the one before it and running whatever that one found: the lane without the readers, its
 # save, the lane with them, its save; and in the weekly the two whole lanes,
 # their save, then the three sampled ones. So a run never holds more than
 # fourteen of the account's twenty runners, and six stay free for pull

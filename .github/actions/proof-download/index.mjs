@@ -8,10 +8,12 @@ try {
 	const labels = words(process.env.INPUT_LABELS);
 	const names = labels.map((label) => `${process.env.INPUT_PREFIX}${label}${process.env.INPUT_SUFFIX}`);
 	for (const pair of counts) {
-		const match = /^([a-z0-9-]+):([1-9][0-9]*)=([1-9][0-9]{0,2})$/.exec(pair);
-		if (!match) throw new Error(`Invalid proof shard count: ${pair}.`);
-		const [, label, attempt, count] = match;
-		for (let shard = 1; shard <= Number(count); shard++) {
+		const match = /^([a-z0-9-]+):([1-9][0-9]*)=([1-9][0-9]*)$/.exec(pair);
+		const count = Number(match?.[3]);
+		// The emitting workflow validates how many shards it can dispatch.
+		if (!match || !Number.isSafeInteger(count)) throw new Error(`Invalid proof shard count: ${pair}.`);
+		const [, label, attempt] = match;
+		for (let shard = 1; shard <= count; shard++) {
 			names.push(`proof-out-${label}-${attempt}-${shard}`);
 		}
 	}

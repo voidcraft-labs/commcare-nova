@@ -116,6 +116,23 @@ def test_a_lane_with_the_readers_is_sized_to_its_budget_and_refuses_a_group_past
         plan.size(_lane(_queue([("proof/editors", 1000.0)]), _queue()), workers=4, budget=3600.0)
 
 
+def test_a_scheduled_lane_larger_than_one_matrix_preserves_its_budget_and_global_shard_numbers():
+    lane = _lane(_queue(), _documents(630, 1.0))
+    sized = plan.size(lane, workers=2, budget=2)
+    assert sized == {"shards": 322, "fewest": 315, "deadline": 60, "expected": 2.0}
+    matrices = plan.batches(sized["shards"])["include"]
+    assert [(batch["first"], batch["last"]) for batch in matrices] == [(1, 252), (253, 322)]
+    numbers = [number for batch in matrices for number in json.loads(batch["shards"])]
+    assert numbers == list(range(1, 323))
+    assert len({f"proof-out-audit-1-{number}" for number in numbers}) == sized["shards"]
+
+
+def test_a_block_that_exceeds_the_budget_is_named_even_when_its_groups_each_fit():
+    lane = _lane(_queue(), _queue([("proof/core", 8.0), ("corpus:one", 4.0)]))
+    with pytest.raises(plan.PlanError, match=r"block containing proof/core, corpus:one .* 12 box-seconds"):
+        plan.size(lane, workers=1, budget=10)
+
+
 def _pieces(name: str, heavier: float, lighter: float, judging: float) -> dict:
     """The queue of one document in pieces, in box-seconds: its two configurations' and its own group after them."""
     value = _queue([(f"{name}@maximum", heavier), (f"{name}@minimum", lighter), (name, judging)])
@@ -275,7 +292,9 @@ def test_the_command_prints_the_plan_leaves_the_queues_as_they_are_and_writes_th
     assert plan.main([*arguments, "--shards", "default"]) == 0
     assert json.loads(capsys.readouterr().out)["shards"] == 8
     assert plan.main([*arguments, "--shards", "none"]) == 1
-    assert "--shards takes fit, default or a whole number" in capsys.readouterr().err
+    assert "uses one GitHub matrix" in capsys.readouterr().err
+    assert plan.main(["fit", "--early", str(early), "--timings", str(timings), "--shards", "257"]) == 1
+    assert "1 to 256" in capsys.readouterr().err
     # Without a main queue (a failed emission) the early queue alone is planned.
     main.unlink()
     assert plan.main(["fit", "--early", str(early), "--timings", str(timings)]) == 0

@@ -124,9 +124,13 @@ it("downloads independent evidence after one artifact fails", async () => {
 	).toBe("1");
 });
 
-it.each([false, true])(
-	"runs the actual action against a served zip artifact (corrupt: %s)",
-	async (corrupt) => {
+it.each([
+	{ corrupt: false, shard: 1 },
+	{ corrupt: true, shard: 1 },
+	{ corrupt: false, shard: 1_000 },
+])(
+	"downloads shard $shard by name through the actual action (corrupt: $corrupt)",
+	async ({ corrupt, shard }) => {
 		const service = new ArtifactService();
 		const scripts = new Scripts(service, directory);
 		await service.start();
@@ -138,8 +142,9 @@ it.each([false, true])(
 			await promisify(execFile)("zip", [archive, "verdict.json"], {
 				cwd: directory,
 			});
+			const name = `proof-out-mechanics-1-${shard}`;
 			service.put(
-				"proof-out-mechanics-1-1",
+				name,
 				await readFile(archive),
 				corrupt ? `sha256:${"0".repeat(64)}` : undefined,
 				"application/zip",
@@ -151,7 +156,8 @@ it.each([false, true])(
 				{
 					env: {
 						...service.env("report"),
-						"INPUT_SHARD-COUNTS": "mechanics:1=1",
+						"INPUT_SHARD-COUNTS": `mechanics:1=${shard}`,
+						"INPUT_ALLOW-MISSING": String(shard > 1),
 						GITHUB_RUN_ATTEMPT: "2",
 						INPUT_PATH: destination,
 					},
@@ -161,9 +167,7 @@ it.each([false, true])(
 				expect(result.code).toBe(1);
 				expect(result.stderr).toContain("digest validation");
 				await expect(
-					readFile(
-						join(destination, "proof-out-mechanics-1-1", "verdict.json"),
-					),
+					readFile(join(destination, name, "verdict.json")),
 				).rejects.toMatchObject({ code: "ENOENT" });
 				return;
 			}
@@ -172,10 +176,7 @@ it.each([false, true])(
 			);
 			expect(result.code, result.stderr).toBe(0);
 			expect(
-				await readFile(
-					join(destination, "proof-out-mechanics-1-1", "verdict.json"),
-					"utf8",
-				),
+				await readFile(join(destination, name, "verdict.json"), "utf8"),
 			).toBe('{"passed":true}');
 		} finally {
 			await scripts.join();

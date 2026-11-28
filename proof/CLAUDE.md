@@ -573,8 +573,10 @@ harness keeps, each with its reason.
   lane with the readers sizes its shards from its queue
   (`python3 -m proof.lane.plan size`: within the profile's budget a shard,
   `proof/timings.json`'s `execution.budget`, fourteen at once). Fourteen is
-  one lane's bound, so no two lanes' shards may run at once: a workflow's
-  lanes wait for one another (`needs`), and full reader workflows share the
+  one lane's bound across its serial batches. Every batch uses the lane's
+  global shard numbers, count and deadline, so splitting a GitHub matrix
+  never changes which blocks a shard runs or which outputs the gate expects.
+  No two lanes' shards may run at once: a workflow's lanes wait for one another (`needs`), and full reader workflows share the
   `proof-scheduled-readers` FIFO concurrency group (`queue: max`, no cancellation;
   `proof/README.md`, "When the scheduled lanes run"); keep
   both true when a lane or a schedule is added, or pull requests lose the

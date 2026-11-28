@@ -1,0 +1,198 @@
+name: Proof shard batch
+
+# One matrix of a scheduled proof lane. The caller starts these batches
+# serially. The numbers are global so the lane bins both queues identically
+# and the gate continues to expect one artifact per shard across all batches.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      label:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      main-store:
+        type: string
+        required: true
+      readers:
+        type: boolean
+        required: true
+      fresh:
+        type: boolean
+        required: true
+      pin-candidate:
+        type: string
+        required: true
+      surface:
+        type: string
+        required: true
+      retained:
+        type: string
+        required: true
+      lane-env:
+        type: string
+        required: true
+      claims:
+        type: string
+        required: true
+      shard-indices:
+        type: string
+        required: true
+      total:
+        type: number
+        required: true
+      workers:
+        type: number
+        required: true
+      deadline:
+        type: number
+        required: true
+      job-deadline:
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  LABEL: ${{ inputs.label }}
+  CANDIDATE: ${{ inputs.image }}
+  PROOF_READERS: ${{ inputs.readers && 'all' || '0' }}
+
+jobs:
+  shard:
+    name: Shard ${{ matrix.shard }}/${{ inputs.total }} (${{ inputs.label }})
+    runs-on: ${{ inputs.runner }}
+    # A sized lane budgets each shard from its expected work. The job leaves
+    # extra time for finalization after that work deadline.
+    timeout-minutes: ${{ inputs.job-deadline }}
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        shard: ${{ fromJSON(inputs.shard-indices) }}
+    env:
+      ATTEMPT: ${{ github.run_attempt }}
+      SHARD: ${{ matrix.shard }}/${{ inputs.total }}
+      PROOF_SHARD_MINUTES: ${{ inputs.deadline }}
+      PROOF_HOSTED_CHECKPOINTS: "1"
+    steps:
+      - name: Start the shard's work clock
+        run: echo "PROOF_SHARD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: |
+            proof
+            .github/actions/proof-store-restore
+            lib/commcare/surface
+            lib/domain
+            .github/actions/proof-runtime
+            .github/actions/proof-android-runtime
+      - name: Apply the planned pins
+        if: ${{ inputs.pin-candidate != '' }}
+        env:
+          PIN_COMMIT: ${{ inputs.pin-candidate }}
+        run: node proof/upstream/pins.mjs apply "$PIN_COMMIT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Record the candidate image in the lock
+        if: ${{ inputs.image != '' }}
+        run: node proof/ci/candidate.mjs --image "$CANDIDATE"
+      - name: Download the candidate's surface
+        if: ${{ inputs.surface != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.surface }}
+          path: ${{ runner.temp }}/surface
+      - name: Put the candidate's surface in place
+        if: ${{ inputs.surface != '' }}
+        run: node proof/ci/untrusted.mjs surface "$RUNNER_TEMP/surface" lib/commcare/surface/surface.json
+      - name: Download the candidate's retained trees
+        if: ${{ inputs.retained != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.retained }}
+          path: ${{ runner.temp }}/retained
+      - name: Put the candidate's retained trees in place
+        if: ${{ inputs.retained != '' }}
+        run: python3 -m proof.matrix.place unpack "$RUNNER_TEMP/retained" proof
+      # Postgres comes through mirror.gcr.io, whose per-minute quota is shared
+      # by everyone pulling through it, and fourteen shards start at once, so
+      # a pull is sometimes refused with nothing wrong with it. The script
+      # tries a throttled or lost pull again past the minute, and fails any
+      # other answer at once in the registry's own words (proof/ci/pull.mjs).
+      - name: Pull the image and Postgres
+        run: node proof/ci/pull.mjs
+      - uses: ./.github/actions/proof-runtime
+      # The Android reader's runtime and its JDK, mounted into the harness at the paths they have here.
+      - id: android
+        if: ${{ inputs.readers }}
+        uses: ./.github/actions/proof-android-runtime
+      - name: Download the early queue
+        uses: actions/download-artifact@v8
+        with:
+          name: proof-early-queue-${{ inputs.label }}-${{ github.run_attempt }}.json
+          path: ${{ runner.temp }}/lane
+      # Read exactly the snapshot the queue was built against (PROOF_STORE, read-only).
+      - name: Restore main's evidence store
+        if: ${{ inputs.main-store != '' }}
+        uses: ./.github/actions/proof-store-restore
+        with:
+          key: ${{ inputs.main-store }}
+          destination: main
+      - name: Prepare the shard's evidence store
+        if: ${{ !inputs.fresh }}
+        run: |
+          # A cache miss is an empty store, including the first night for an image.
+          # Keep a restored snapshot intact; run.mjs deliberately refuses a missing named directory.
+          mkdir -p "$RUNNER_TEMP/store/main"
+      - name: Proof lane
+        env:
+          PROOF_CORPUS: ${{ runner.temp }}/corpus
+          PROOF_STORE: ${{ !inputs.fresh && format('{0}/store/main', runner.temp) || '' }}
+          PROOF_OUT_DIR: ${{ runner.temp }}/proof-out
+          WORKERS: ${{ inputs.workers }}
+          LANE_ENV: ${{ inputs.lane-env }}
+          CLAIMS: ${{ inputs.claims }}
+          PROOF_ANDROID_RUNTIME: ${{ steps.android.outputs.runtime }}
+        run: |
+          if [ -n "$PROOF_ANDROID_RUNTIME" ]; then export PROOF_ANDROID_JDK="$JAVA_HOME"; fi
+          while IFS= read -r assignment; do
+            [ -n "$assignment" ] && export "${assignment?}"
+          done <<< "$LANE_ENV"
+          case "$CLAIMS" in
+            static) claim=(--claim static --bin "$SHARD") ;;
+            steal) claim=(--claim "node proof/ci/claim.mjs --mode steal --shard $SHARD --by $LABEL-shard-$SHARD --listing-cache /tmp/proof-claims.json proof-claim-$LABEL-$ATTEMPT-{block}" --bin "$SHARD") ;;
+            *) claim=(--claim "node proof/ci/claim.mjs --by $LABEL-shard-$SHARD --listing-cache /tmp/proof-claims.json proof-claim-$LABEL-$ATTEMPT-{block}" --bin "$SHARD") ;;
+          esac
+          set +e
+          node proof/run.mjs --hosted-lane --label "$LABEL-shard-${SHARD%/*}" --workers "$WORKERS" \
+            --early-queue "$RUNNER_TEMP/lane/proof-early-queue-$LABEL-$ATTEMPT.json" \
+            --queue "$RUNNER_TEMP/lane/queue/queue.json" \
+            "${claim[@]}" \
+            --wait-for "node proof/ci/wait.mjs --queue proof-queue-$LABEL-$ATTEMPT.json --corpus proof-corpus-$LABEL-$ATTEMPT.tar.zst --failed proof-emission-failed-$LABEL-$ATTEMPT --deadline 1800"
+          code=$?
+          case $code in 0|1) exit 0 ;; *) exit $code ;; esac
+      # run.mjs seals the output as the run ends; sealed again here in case it ended before it could, so the upload
+      # (which follows a link to its target) meets plain files and directories only.
+      - name: Seal the shard's output
+        id: seal
+        if: ${{ !cancelled() }}
+        run: node proof/run.mjs --seal-hosted "$RUNNER_TEMP/proof-out"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: proof-out-${{ inputs.label }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/proof-out/
+          if-no-files-found: error
+          retention-days: 14

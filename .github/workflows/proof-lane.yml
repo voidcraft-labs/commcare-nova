@@ -13,7 +13,7 @@ name: Proof lane
 # work within the profile's budget inside GitHub's six-hour job limit
 # (proof/timings.json, execution.budget), each with a deadline from it,
 # python3 -m proof.lane.plan size; at most fourteen of this call's at once,
-# and past fourteen the count fills its last round) of `image`
+# even when a lane spans multiple GitHub matrices) of `image`
 # on `runner`, each handing every state it serves to a device beside HQ's live
 # unit, holds the outputs to the lane's gate, and, as `store`
 # asks, compares them with main's evidence store (a difference fails the run
@@ -38,7 +38,7 @@ name: Proof lane
 # times (proof-image.yml compares five) without two calls' claims or outputs
 # meeting.
 #
-# Fourteen at once is this call's bound, a matrix's, and the account runs
+# Fourteen at once is this call's bound. Its matrices run serially. The account runs
 # twenty jobs at once. Six stay free for pull requests only where no two
 # calls' shards run at once, which is the callers': each makes its calls
 # wait for one another (`needs`), and the schedules keep the workflows apart
@@ -167,8 +167,10 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
+      batches: ${{ steps.matrix.outputs.batches }}
+      execution: ${{ steps.matrix.outputs.execution }}
       shards: ${{ steps.matrix.outputs.shards }}
+      main-store: ${{ steps.main-snapshot.outputs.key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -244,11 +246,11 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH"
       - name: Restore main's evidence store
         if: ${{ !inputs.fresh }}
-        uses: actions/cache/restore@v6
+        id: main-snapshot
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Build the queues
         env:
           DOCUMENTS: ${{ inputs.documents }}
@@ -307,7 +309,6 @@ jobs:
       - id: matrix
         env:
           SHARDS: ${{ inputs.shards }}
-          RUNNER: ${{ inputs.runner }}
         run: |
           count="$SHARDS"
           deadline=()
@@ -319,157 +320,43 @@ jobs:
             count="$(jq -r .shards <<< "$plan")"
             deadline=(--deadline "$(jq -r .deadline <<< "$plan")")
           fi
-          matrix="$(node proof/run.mjs --matrix "$count" "${deadline[@]}" |
-            jq -c --arg runner "$RUNNER" '.include[].runner = $runner')"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          batches="$(python3 -m proof.lane.plan batches "$count")"
+          count="$(jq -r '.include[-1].last' <<< "$batches")"
+          execution="$(node proof/run.mjs --execution "${deadline[@]}")"
+          echo "batches=$batches" >> "$GITHUB_OUTPUT"
+          echo "execution=$execution" >> "$GITHUB_OUTPUT"
           echo "shards=$count" >> "$GITHUB_OUTPUT"
 
   shard:
-    name: Shard ${{ matrix.shard }}/${{ matrix.total }} (${{ inputs.label }})
+    name: Shards ${{ matrix.first }}–${{ matrix.last }} (${{ inputs.label }})
     needs: [emit, android-runtime]
     # Without the readers the Android runtime job is skipped, and the shards run all the same.
     if: ${{ !cancelled() && needs.emit.result == 'success' && (needs.android-runtime.outputs.ready == 'true' || (!inputs.readers && needs.android-runtime.result == 'skipped')) }}
-    runs-on: ${{ matrix.runner }}
-    # With the readers, each state a group serves goes to Formplayer and a
-    # device, and every run is walked whole in the Web Apps client on a
-    # desktop, on a phone and in App Preview, for every case of each list and
-    # in every language the app holds. A sized matrix gives each shard twice
-    # the work it is expected to run (python3 -m proof.lane.plan size); a
-    # counted one, five and a half hours, which only ends a stuck shard.
-    # The job adds time for finalization after that work deadline.
-    timeout-minutes: ${{ matrix.jobDeadline }}
     strategy:
       fail-fast: false
-      # Fourteen of this call's shards at once; the rest wait, and waiting is
-      # no job's time. The bound is this matrix's alone: the callers keep two
-      # calls' shards from running at once, which is what leaves six of the
-      # account's twenty runners to pull requests.
-      max-parallel: 14
-      matrix: ${{ fromJSON(needs.emit.outputs.matrix) }}
-    env:
-      ATTEMPT: ${{ github.run_attempt }}
-      SHARD: ${{ matrix.shard }}/${{ matrix.total }}
-      PROOF_SHARD_MINUTES: ${{ matrix.deadline }}
-      PROOF_HOSTED_CHECKPOINTS: "1"
-    steps:
-      - name: Start the shard's work clock
-        run: echo "PROOF_SHARD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          sparse-checkout: |
-            proof
-            lib/commcare/surface
-            lib/domain
-            .github/actions/proof-runtime
-            .github/actions/proof-android-runtime
-      - name: Apply the planned pins
-        if: ${{ inputs.pin-candidate != '' }}
-        env:
-          PIN_COMMIT: ${{ inputs.pin-candidate }}
-        run: node proof/upstream/pins.mjs apply "$PIN_COMMIT"
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Record the candidate image in the lock
-        if: ${{ inputs.image != '' }}
-        run: node proof/ci/candidate.mjs --image "$CANDIDATE"
-      - name: Download the candidate's surface
-        if: ${{ inputs.surface != '' }}
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.surface }}
-          path: ${{ runner.temp }}/surface
-      - name: Put the candidate's surface in place
-        if: ${{ inputs.surface != '' }}
-        run: node proof/ci/untrusted.mjs surface "$RUNNER_TEMP/surface" lib/commcare/surface/surface.json
-      - name: Download the candidate's retained trees
-        if: ${{ inputs.retained != '' }}
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.retained }}
-          path: ${{ runner.temp }}/retained
-      - name: Put the candidate's retained trees in place
-        if: ${{ inputs.retained != '' }}
-        run: python3 -m proof.matrix.place unpack "$RUNNER_TEMP/retained" proof
-      # Postgres comes through mirror.gcr.io, whose per-minute quota is shared
-      # by everyone pulling through it, and fourteen shards start at once, so
-      # a pull is sometimes refused with nothing wrong with it. The script
-      # tries a throttled or lost pull again past the minute, and fails any
-      # other answer at once in the registry's own words (proof/ci/pull.mjs).
-      - name: Pull the image and Postgres
-        run: node proof/ci/pull.mjs
-      - uses: ./.github/actions/proof-runtime
-      # The Android reader's runtime and its JDK, mounted into the harness at the paths they have here.
-      - id: android
-        if: ${{ inputs.readers }}
-        uses: ./.github/actions/proof-android-runtime
-      - name: Download the early queue
-        uses: actions/download-artifact@v8
-        with:
-          name: proof-early-queue-${{ inputs.label }}-${{ github.run_attempt }}.json
-          path: ${{ runner.temp }}/lane
-      # A lane queued against main's store reads it, as a pull request's does (PROOF_STORE, read-only).
-      - name: Name the store's snapshots
-        if: ${{ !inputs.fresh }}
-        id: store
-        env:
-          ARCH: ${{ inputs.arch }}
-        run: node proof/ci/store-keys.mjs --arch "$ARCH"
-      - name: Restore main's evidence store
-        if: ${{ !inputs.fresh }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
-      - name: Prepare the shard's evidence store
-        if: ${{ !inputs.fresh }}
-        run: |
-          # A cache miss is an empty store, including the first night for an image.
-          # Keep a restored snapshot intact; run.mjs deliberately refuses a missing named directory.
-          mkdir -p "$RUNNER_TEMP/store/main"
-      - name: Proof lane
-        env:
-          PROOF_CORPUS: ${{ runner.temp }}/corpus
-          PROOF_STORE: ${{ !inputs.fresh && format('{0}/store/main', runner.temp) || '' }}
-          PROOF_OUT_DIR: ${{ runner.temp }}/proof-out
-          WORKERS: ${{ matrix.workers }}
-          LANE_ENV: ${{ inputs.lane-env }}
-          CLAIMS: ${{ inputs.claims }}
-          PROOF_ANDROID_RUNTIME: ${{ steps.android.outputs.runtime }}
-        run: |
-          if [ -n "$PROOF_ANDROID_RUNTIME" ]; then export PROOF_ANDROID_JDK="$JAVA_HOME"; fi
-          while IFS= read -r assignment; do
-            [ -n "$assignment" ] && export "${assignment?}"
-          done <<< "$LANE_ENV"
-          case "$CLAIMS" in
-            static) claim=(--claim static --bin "$SHARD") ;;
-            steal) claim=(--claim "node proof/ci/claim.mjs --mode steal --shard $SHARD --by $LABEL-shard-$SHARD --listing-cache /tmp/proof-claims.json proof-claim-$LABEL-$ATTEMPT-{block}" --bin "$SHARD") ;;
-            *) claim=(--claim "node proof/ci/claim.mjs --by $LABEL-shard-$SHARD --listing-cache /tmp/proof-claims.json proof-claim-$LABEL-$ATTEMPT-{block}" --bin "$SHARD") ;;
-          esac
-          set +e
-          node proof/run.mjs --hosted-lane --label "$LABEL-shard-${SHARD%/*}" --workers "$WORKERS" \
-            --early-queue "$RUNNER_TEMP/lane/proof-early-queue-$LABEL-$ATTEMPT.json" \
-            --queue "$RUNNER_TEMP/lane/queue/queue.json" \
-            "${claim[@]}" \
-            --wait-for "node proof/ci/wait.mjs --queue proof-queue-$LABEL-$ATTEMPT.json --corpus proof-corpus-$LABEL-$ATTEMPT.tar.zst --failed proof-emission-failed-$LABEL-$ATTEMPT --deadline 1800"
-          code=$?
-          case $code in 0|1) exit 0 ;; *) exit $code ;; esac
-      # run.mjs seals the output as the run ends; sealed again here in case it ended before it could, so the upload
-      # (which follows a link to its target) meets plain files and directories only.
-      - name: Seal the shard's output
-        id: seal
-        if: ${{ !cancelled() }}
-        run: node proof/run.mjs --seal-hosted "$RUNNER_TEMP/proof-out"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
-        with:
-          name: proof-out-${{ inputs.label }}-${{ github.run_attempt }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/proof-out/
-          if-no-files-found: error
-          retention-days: 14
+      # A batch owns all fourteen runner slots. Its successor starts when it
+      # finishes, even when some of its shards failed.
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.emit.outputs.batches) }}
+    uses: ./.github/workflows/proof-shard-batch.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+      label: ${{ inputs.label }}
+      image: ${{ inputs.image }}
+      runner: ${{ inputs.runner }}
+      main-store: ${{ needs.emit.outputs.main-store }}
+      readers: ${{ inputs.readers }}
+      fresh: ${{ inputs.fresh }}
+      pin-candidate: ${{ inputs.pin-candidate }}
+      surface: ${{ inputs.surface }}
+      retained: ${{ inputs.retained }}
+      lane-env: ${{ inputs.lane-env }}
+      claims: ${{ inputs.claims }}
+      shard-indices: ${{ matrix.shards }}
+      total: ${{ fromJSON(needs.emit.outputs.shards) }}
+      workers: ${{ fromJSON(needs.emit.outputs.execution).workers }}
+      deadline: ${{ fromJSON(needs.emit.outputs.execution).deadline }}
+      job-deadline: ${{ fromJSON(needs.emit.outputs.execution).jobDeadline }}
 
   # The Android reader's runtime (proof/android/README.md), kept under the
   # digest of everything a build of it reads: built where no cache entry
@@ -518,6 +405,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             lib/commcare/surface
             .github/actions/proof-download
       - name: Apply the planned pins
@@ -577,11 +465,14 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH" --save "$LABEL"
       - name: Restore main's evidence store
         if: ${{ inputs.store != 'none' || !inputs.fresh }}
-        uses: actions/cache/restore@v6
+        id: main-snapshot
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          key: ${{ needs.emit.outputs.main-store }}
+          # A fresh run never classifies cached groups. Load the newest snapshot
+          # only to compare fresh results or merge its save.
+          prefix: ${{ inputs.fresh && steps.store.outputs.main || '' }}
+          destination: main
       - name: The shards ran every block once and held every difference to the register
         id: verdict
         continue-on-error: ${{ !inputs.verdict }}
@@ -631,9 +522,10 @@ jobs:
       # the lane observes, so they replace the store even where a stored one
       # was wrong), but only when every shard ran: a shard that could not run
       # leaves its blocks' records out, and main's previous snapshot is kept
-      # rather than replaced by one that lacks them.
+      # rather than replaced by one that lacks them. An incremental save
+      # also needs the complete base it is merging with.
       - name: Pack the fresh store
-        if: ${{ !cancelled() && (inputs.store == 'save' || inputs.store == 'pack') && needs.shard.result == 'success' && steps.shard-download.outcome == 'success' && steps.store.outputs.key != '' }}
+        if: ${{ !cancelled() && (inputs.store == 'pack' || (inputs.store == 'save' && (inputs.fresh || steps.main-snapshot.outcome == 'success'))) && needs.shard.result == 'success' && steps.shard-download.outcome == 'success' && steps.store.outputs.key != '' }}
         id: pack
         env:
           FRESH: ${{ inputs.fresh }}

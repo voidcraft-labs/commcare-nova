@@ -67,6 +67,8 @@
 // `node proof/run.mjs --seal DIRECTORY` seals another job's container output
 // the same way. Hosted CI uses `--seal-hosted` to stop any remaining harness writer first.
 //
+// `node proof/run.mjs --execution [--deadline minutes]` prints the shared worker
+// profile and deadlines for scheduled shard batches.
 // `node proof/run.mjs --matrix [shards|default] [--deadline minutes]` prints
 // CI's proof matrix (proof/timings.json's execution of the profile
 // PROOF_READERS names: shards on its runner, workers each; a count from
@@ -1448,26 +1450,30 @@ async function hostedShard(args) {
  * fork server of the execution's workers, with `deadline` minutes where the
  * plan gives one.
  */
-export function proofMatrix(shards, timings, readers = true, deadline) {
+function proofExecution(timings, readers, deadline) {
 	const execution = timingsProfile(timings, readers).execution ?? {};
 	const workers = count(execution.workers, "The worker count");
-	const total = count(
-		shards === "default" ? execution.shards : shards,
-		"The shard count",
-	);
 	if (typeof execution.runner !== "string" || !execution.runner) {
 		throw new Error(
 			`proof/timings.json's ${profileName(readers)} execution names no runner for the shards (profiles.${profileName(readers)}.execution.runner).`,
 		);
 	}
-	const budget = hostedBudget(deadline);
+	return { workers, runner: execution.runner, ...hostedBudget(deadline) };
+}
+
+export function proofMatrix(shards, timings, readers = true, deadline) {
+	const total = count(
+		shards === "default"
+			? timingsProfile(timings, readers).execution?.shards
+			: shards,
+		"The shard count",
+	);
+	const execution = proofExecution(timings, readers, deadline);
 	return {
 		include: Array.from({ length: total }, (_, index) => ({
 			shard: index + 1,
 			total,
-			workers,
-			runner: execution.runner,
-			...budget,
+			...execution,
 		})),
 	};
 }
@@ -1685,21 +1691,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 				process.exit(2);
 			},
 		);
-	} else if (command === "--matrix") {
+	} else if (command === "--matrix" || command === "--execution") {
 		readFile(TIMINGS_FILE, "utf8")
 			.then((text) => {
 				const at = rest.indexOf("--deadline");
 				const deadline = at === -1 ? undefined : rest[at + 1];
-				console.log(
-					JSON.stringify(
-						proofMatrix(
-							rest[0] ?? "default",
-							JSON.parse(text),
-							readersServed(),
-							deadline,
-						),
-					),
-				);
+				const timings = JSON.parse(text);
+				const readers = readersServed();
+				const plan =
+					command === "--execution"
+						? proofExecution(timings, readers, deadline)
+						: proofMatrix(rest[0] ?? "default", timings, readers, deadline);
+				console.log(JSON.stringify(plan));
 				return 0;
 			})
 			.then(done, failed);
