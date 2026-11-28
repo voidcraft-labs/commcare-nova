@@ -465,6 +465,7 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH" --save "$LABEL"
       - name: Restore main's evidence store
         if: ${{ inputs.store != 'none' || !inputs.fresh }}
+        id: main-snapshot
         uses: ./.github/actions/proof-store-restore
         with:
           key: ${{ needs.emit.outputs.main-store }}
@@ -521,9 +522,10 @@ jobs:
       # the lane observes, so they replace the store even where a stored one
       # was wrong), but only when every shard ran: a shard that could not run
       # leaves its blocks' records out, and main's previous snapshot is kept
-      # rather than replaced by one that lacks them.
+      # rather than replaced by one that lacks them. An incremental save
+      # also needs the complete base it is merging with.
       - name: Pack the fresh store
-        if: ${{ !cancelled() && (inputs.store == 'save' || inputs.store == 'pack') && needs.shard.result == 'success' && steps.shard-download.outcome == 'success' && steps.store.outputs.key != '' }}
+        if: ${{ !cancelled() && (inputs.store == 'pack' || (inputs.store == 'save' && (inputs.fresh || steps.main-snapshot.outcome == 'success'))) && needs.shard.result == 'success' && steps.shard-download.outcome == 'success' && steps.store.outputs.key != '' }}
         id: pack
         env:
           FRESH: ${{ inputs.fresh }}

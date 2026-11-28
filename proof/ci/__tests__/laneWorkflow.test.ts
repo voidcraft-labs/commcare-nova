@@ -51,7 +51,9 @@ it("restores all proof snapshots under the path their save jobs used", async () 
 		expression("steps.restore.outputs.cache-matched-key"),
 	);
 	expect(place.if).toBe(
-		expression("steps.restore.outputs.cache-matched-key != ''"),
+		expression(
+			"steps.restore.outputs.cache-matched-key != '' || inputs.key != ''",
+		),
 	);
 	const workflowDirectory = join(WORKTREE, ".github/workflows");
 	type Step = { uses?: string; with?: Record<string, string> };
@@ -144,13 +146,34 @@ it("restores all proof snapshots under the path their save jobs used", async () 
 			await mkdir(join(store, "next"), { recursive: true });
 			await writeFile(join(store, "next", "evidence"), slot);
 			await run("bash", ["-e", "-c", place.run], {
-				env: { ...process.env, RUNNER_TEMP: directory, DESTINATION: slot },
+				env: {
+					...process.env,
+					RUNNER_TEMP: directory,
+					DESTINATION: slot,
+					EXPECTED_KEY: slot === "scope" ? "scope-key" : "",
+					RESTORED_KEY: `${slot}-key`,
+				},
 			});
 		}
 		expect((await readdir(store)).sort()).toEqual(["main", "scope"]);
 		for (const slot of ["main", "scope"]) {
 			expect(await readFile(join(store, slot, "evidence"), "utf8")).toBe(slot);
 		}
+		await expect(
+			run("bash", ["-e", "-c", place.run], {
+				env: {
+					...process.env,
+					RUNNER_TEMP: directory,
+					DESTINATION: "main",
+					EXPECTED_KEY: "main-key",
+					RESTORED_KEY: "main-key-replacement",
+				},
+			}),
+		).rejects.toMatchObject({
+			stdout: expect.stringContaining(
+				"Could not restore the proof snapshot selected by the queue (main-key)",
+			),
+		});
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
@@ -237,6 +260,9 @@ it("cannot pack a fresh store when a successful shard's output was unavailable",
 	);
 	const pack = steps.find((step: { id?: string }) => step.id === "pack");
 	expect(pack.if).toContain("steps.shard-download.outcome == 'success'");
+	expect(pack.if).toContain(
+		"inputs.fresh || steps.main-snapshot.outcome == 'success'",
+	);
 });
 
 it("runs batches serially with the planner's global shard numbers and parallelism", async () => {
