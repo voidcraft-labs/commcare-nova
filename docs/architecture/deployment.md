@@ -58,9 +58,12 @@ mount only after the complete build succeeds, so publication cannot invoke a
 second compilation. Private
 cache artifacts expire after fourteen days and are never deployable images.
 
-The build runs Next, the native production type check, and Sentry upload in
-sequence. Parallel type checking and source-map processing caused CPU
-contention on the default worker. The compiler processes use one Rayon, Tokio,
+The build runs Next compilation, Next page generation, the native production
+type check, and Sentry upload in sequence. Compilation uses Next's compile mode
+and exits before generate mode loads routes and prerenders pages. Releasing the
+compiler's memory first keeps the two phases from peaking together on the
+default worker. Parallel type checking and source-map processing also caused CPU
+contention on that worker. The compiler processes use one Rayon, Tokio,
 and Go worker to reduce measured contention without changing the Cloud Build
 machine. These settings belong only to the builder stage. CI continues to
 type-check the whole repo; the production configuration covers runtime code and Next's generated route
@@ -327,6 +330,13 @@ verification should include an older document, an image, and an explicit current
 Library selection. No reverse conversion is supplied.
 
 ## Benchmarking
+
+Linux image builds emit `NOVA_BUILD_PROGRESS` at the start of each Next phase
+and every 30 seconds, with a final sample after it exits. Samples report elapsed time, cumulative
+build-container CPU time, cgroup memory usage and limits, the worker's available
+memory, and OOM counters when the kernel exposes them. Compare samples around
+the last Next milestone when a build stalls. `NOVA_BUILD_PHASE` records elapsed
+time and the exit outcome when each subprocess finishes.
 
 `cloudbuild.benchmark.yaml` builds and inspects the full final image with a fresh
 build ID, real public configuration, pinned Action key, and real Sentry map
