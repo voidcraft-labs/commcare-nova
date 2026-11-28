@@ -1418,7 +1418,7 @@ it.each([
 	async ({ readers, warm, server, missingQueue, expected }) => {
 		const workflow = parse(
 			await readFile(
-				join(WORKTREE, ".github/workflows/proof-lane.yml"),
+				join(WORKTREE, ".github/workflows/proof-shard-batch.yml"),
 				"utf8",
 			),
 		);

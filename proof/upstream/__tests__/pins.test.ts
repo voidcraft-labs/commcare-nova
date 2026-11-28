@@ -885,23 +885,29 @@ describe("the workflow", () => {
 				"utf8",
 			),
 		);
+		const batch = parse(
+			await readFile(
+				join(WORKTREE, ".github/workflows/proof-shard-batch.yml"),
+				"utf8",
+			),
+		);
+		const ref = `\${{ inputs.ref || github.sha }}`;
+		const pinCandidate = `\${{ inputs.pin-candidate }}`;
+		expect(lane.jobs.shard.with.ref).toBe(ref);
+		expect(lane.jobs.shard.with["pin-candidate"]).toBe(pinCandidate);
 		for (const job of [
 			image.jobs.build,
 			image.jobs.publish,
 			lane.jobs.emit,
-			lane.jobs.shard,
+			batch.jobs.shard,
 			lane.jobs.gate,
 			lane.jobs["android-runtime"],
 		]) {
 			// The hosted shard starts its work clock before checking out any repository code.
-			const checkout = job === lane.jobs.shard ? 1 : 0;
+			const checkout = job === batch.jobs.shard ? 1 : 0;
 			expect(job.steps[checkout].uses).toMatch(/^actions\/checkout@/);
-			expect(job.steps[checkout].with.ref).toBe(
-				`\${{ inputs.ref || github.sha }}`,
-			);
-			expect(job.steps[checkout + 1].env.PIN_COMMIT).toBe(
-				`\${{ inputs.pin-candidate }}`,
-			);
+			expect(job.steps[checkout].with.ref).toBe(ref);
+			expect(job.steps[checkout + 1].env.PIN_COMMIT).toBe(pinCandidate);
 			expect(job.steps[checkout + 1].run).toBe(apply);
 		}
 		for (const job of [workflow.jobs.surface, workflow.jobs.retained]) {
