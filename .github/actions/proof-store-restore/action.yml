@@ -1,0 +1,31 @@
+name: Restore a proof evidence snapshot
+description: Restore a proof cache under its saved path and place it in the caller's store slot.
+
+inputs:
+  prefix:
+    description: Prefix of the immutable snapshot keys.
+    required: true
+  destination:
+    description: Store slot to populate (main or scope).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        # GitHub includes this path in the cache version. Both proof writers
+        # and readers use store/next so existing snapshots remain restorable.
+        path: ${{ runner.temp }}/store/next
+        key: ${{ inputs.prefix }}none
+        restore-keys: ${{ inputs.prefix }}
+    - name: Place the restored snapshot
+      if: ${{ steps.restore.outputs.cache-matched-key != '' }}
+      shell: bash
+      env:
+        DESTINATION: ${{ inputs.destination }}
+      run: |
+        case "$DESTINATION" in main|scope) ;; *) exit 2 ;; esac
+        test ! -e "$RUNNER_TEMP/store/$DESTINATION"
+        mv "$RUNNER_TEMP/store/next" "$RUNNER_TEMP/store/$DESTINATION"

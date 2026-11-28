@@ -54,6 +54,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             .github/actions/proof-download
       - uses: actions/setup-node@v7
         with:
@@ -74,11 +75,10 @@ jobs:
           node proof/ci/store-keys.mjs --arch amd64 --save "$save"
       - name: Restore main's evidence store
         if: ${{ inputs.base }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       # A run whose calls packed nothing has no such artifact; the next step then saves nothing.
       - uses: ./.github/actions/proof-download
         continue-on-error: true

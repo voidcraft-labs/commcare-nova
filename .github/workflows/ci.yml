@@ -244,18 +244,16 @@ jobs:
           PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Restore this pull request's evidence store
         if: ${{ steps.store.outputs.scope != '' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/scope
-          key: ${{ steps.store.outputs.scope }}none
-          restore-keys: ${{ steps.store.outputs.scope }}
+          prefix: ${{ steps.store.outputs.scope }}
+          destination: scope
       # The main queue: every document's and control's groups and the
       # packages whose tests read the corpus or its products
       # (proof.lane.blocks.CORPUS_PACKAGES), packed into blocks, each group either
@@ -666,6 +664,7 @@ jobs:
         with:
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             lib/commcare/surface
       - name: Name the proof lane's store snapshots
         id: store
@@ -673,18 +672,16 @@ jobs:
           PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Restore this pull request's evidence store
         if: ${{ steps.store.outputs.scope != '' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/scope
-          key: ${{ steps.store.outputs.scope }}none
-          restore-keys: ${{ steps.store.outputs.scope }}
+          prefix: ${{ steps.store.outputs.scope }}
+          destination: scope
       - name: Build the early queue
         env:
           PROOF_FRESH: ${{ inputs.proof_fresh }}
@@ -772,6 +769,7 @@ jobs:
         with:
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             lib/commcare/surface
             lib/domain
             .github/actions/proof-runtime
@@ -826,18 +824,16 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
         if: ${{ steps.left.outputs.left == 'true' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Restore this pull request's evidence store
         if: ${{ steps.left.outputs.left == 'true' && steps.store.outputs.scope != '' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/scope
-          key: ${{ steps.store.outputs.scope }}none
-          restore-keys: ${{ steps.store.outputs.scope }}
+          prefix: ${{ steps.store.outputs.scope }}
+          destination: scope
       # The plan waited for the corpus job, so the main queue and the corpus
       # are there (or the failure marker is): they are fetched here, while
       # the pulls run. The lane's server is still given the command that
@@ -954,6 +950,7 @@ jobs:
         with:
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             lib/commcare/surface
       - name: Download every shard's output
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
@@ -983,18 +980,16 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Restore this pull request's evidence store
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' && steps.store.outputs.scope != '' }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/scope
-          key: ${{ steps.store.outputs.scope }}none
-          restore-keys: ${{ steps.store.outputs.scope }}
+          prefix: ${{ steps.store.outputs.scope }}
+          destination: scope
       - name: The shards ran every block once and held every difference to the register
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
         env:
@@ -1036,7 +1031,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: proof
+          sparse-checkout: |
+            proof
+            .github/actions/proof-store-restore
       - name: Name the proof lane's store snapshots
         id: store
         env:
@@ -1061,17 +1058,15 @@ jobs:
           path: ${{ runner.temp }}/queues
           merge-multiple: true
       - name: Restore main's evidence store
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Restore this pull request's evidence store
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/scope
-          key: ${{ steps.store.outputs.scope }}none
-          restore-keys: ${{ steps.store.outputs.scope }}
+          prefix: ${{ steps.store.outputs.scope }}
+          destination: scope
       - name: Gather this pull request's evidence store
         run: |
           shopt -s nullglob

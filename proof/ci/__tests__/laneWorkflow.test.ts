@@ -33,6 +33,75 @@ import { parse } from "yaml";
 const run = promisify(execFile);
 const WORKTREE = resolve(import.meta.dirname, "..", "..", "..");
 
+it("restores all proof snapshots under the path their save jobs used", async () => {
+	const action = ".github/actions/proof-store-restore";
+	const { runs } = parse(
+		await readFile(join(WORKTREE, action, "action.yml"), "utf8"),
+	);
+	const [restore, place] = runs.steps;
+	expect(restore.uses).toMatch(/^actions\/cache\/restore@/);
+	expect(place.if).toBe(
+		expression("steps.restore.outputs.cache-matched-key != ''"),
+	);
+	const workflowDirectory = join(WORKTREE, ".github/workflows");
+	type Step = { uses?: string; with?: Record<string, string> };
+	const workflows = await Promise.all(
+		(await readdir(workflowDirectory))
+			.filter((name) => name.endsWith(".yml"))
+			.map(async (name) =>
+				parse(await readFile(join(workflowDirectory, name), "utf8")),
+			),
+	);
+	const proofSaves: Step[] = [];
+	for (const workflow of workflows) {
+		for (const { steps = [] } of Object.values(
+			workflow.jobs as Record<string, { steps?: Step[] }>,
+		)) {
+			for (const step of steps) {
+				const storePath = step.with?.path?.includes("/store/");
+				expect(
+					step.uses?.startsWith("actions/cache/restore@") && storePath,
+				).not.toBe(true);
+				if (step.uses?.startsWith("actions/cache/save@") && storePath)
+					proofSaves.push(step);
+				if (step.uses === `./${action}`) {
+					const slot = step.with?.destination;
+					expect(["main", "scope"]).toContain(slot);
+					expect(step.with?.prefix).toBe(
+						expression(`steps.store.outputs.${slot}`),
+					);
+					const checkout = steps.find((step) =>
+						step.uses?.startsWith("actions/checkout@"),
+					);
+					const sparsePaths = checkout?.with?.["sparse-checkout"];
+					if (sparsePaths) expect(sparsePaths.split(/\s+/)).toContain(action);
+				}
+			}
+		}
+	}
+	expect(proofSaves).toHaveLength(3);
+	for (const step of proofSaves)
+		expect(step.with?.path).toBe(restore.with.path);
+
+	const directory = await mkdtemp(join(tmpdir(), "proof-store-restore-"));
+	const store = join(directory, "store");
+	try {
+		for (const slot of ["main", "scope"]) {
+			await mkdir(join(store, "next"), { recursive: true });
+			await writeFile(join(store, "next", "evidence"), slot);
+			await run("bash", ["-e", "-c", place.run], {
+				env: { ...process.env, RUNNER_TEMP: directory, DESTINATION: slot },
+			});
+		}
+		expect((await readdir(store)).sort()).toEqual(["main", "scope"]);
+		for (const slot of ["main", "scope"]) {
+			expect(await readFile(join(store, slot, "evidence"), "utf8")).toBe(slot);
+		}
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
 it("executes one checkout at the replay dispatch's own commit", async () => {
 	const workflow = parse(
 		await readFile(

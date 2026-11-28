@@ -245,11 +245,10 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH"
       - name: Restore main's evidence store
         if: ${{ !inputs.fresh }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: Build the queues
         env:
           DOCUMENTS: ${{ inputs.documents }}
@@ -404,6 +403,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           sparse-checkout: |
             proof
+            .github/actions/proof-store-restore
             lib/commcare/surface
             .github/actions/proof-download
       - name: Apply the planned pins
@@ -463,11 +463,10 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH" --save "$LABEL"
       - name: Restore main's evidence store
         if: ${{ inputs.store != 'none' || !inputs.fresh }}
-        uses: actions/cache/restore@v6
+        uses: ./.github/actions/proof-store-restore
         with:
-          path: ${{ runner.temp }}/store/main
-          key: ${{ steps.store.outputs.main }}none
-          restore-keys: ${{ steps.store.outputs.main }}
+          prefix: ${{ steps.store.outputs.main }}
+          destination: main
       - name: The shards ran every block once and held every difference to the register
         id: verdict
         continue-on-error: ${{ !inputs.verdict }}

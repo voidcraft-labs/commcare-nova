@@ -6442,7 +6442,10 @@ written from where a pull request's own run read documents from the store
   one's packed store over main's snapshot as its lane ends (`python3 -m
   proof.store.pack merge`: every key names its profile, so the two never
   share one; each save is kept under a key of its own, since a cache entry
-  is never written over), so a pull request that changes no proof input
+  is never written over). GitHub versions a cache by its path, so all proof
+  caches save and restore `store/next`. The shared restore action places each
+  restored snapshot in its own `store/main` or `store/scope` slot. A pull
+  request that changes no proof input
   finds every group cached, and its lane is setup, the audit sample and the
   gate. Reports and store saves download each artifact into its own named
   directory, including a single match; only a digest-verified download becomes
