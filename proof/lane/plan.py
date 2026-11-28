@@ -1,6 +1,7 @@
 """``python3 -m proof.lane.plan``: how many shards run a lane, and when it is expected to end.
 
     python3 -m proof.lane.plan size QUEUE... [--timings FILE] [--budget SECONDS] [--parallel N]
+    python3 -m proof.lane.plan batches SHARDS
     python3 -m proof.lane.plan fit --early FILE [--main FILE] [--shards fit|default|N] [--timings FILE]
 
 Standard library only: it runs on the runner's own Python before any shard
@@ -32,7 +33,8 @@ configuration is the smallest piece a document is observed in. Past
 past the number of blocks, so no shard starts with nothing to run): that
 many run at once (proof-lane.yml's ``max-parallel``), so the lane takes as
 many rounds either way, and the same work over a full last round ends
-sooner.
+sooner. Each scheduled lane partitions the global shard numbers into matrices
+that run one at a time; a matrix ends on a full round before the next starts.
 
 ``fit`` is the pull request lane. A lane of N shards is expected to end when
 its N-th runner frees (``execution.slots``, measured, sorted; every shard is
@@ -74,12 +76,15 @@ from proof.lane import readers as lane_readers
 # (``execution.budget``): GitHub ends a job at six hours, and a shard's setup, its JVMs' first starts and a
 # stretch of slow runners take the rest.
 SHARD_BUDGET_SECONDS = 9000.0
-# How many shards of a sized lane run at once (proof-lane.yml's max-parallel, which test_plan holds this to).
+# How many shards of a sized lane run at once (proof-shard-batch.yml's max-parallel).
 PARALLEL_SHARDS = 14
 # A sized shard's deadline, twice what it is expected to take, within these bounds, in minutes.
 DEADLINE_MINUTES = (60, 345)
-# The most shards a lane with the readers is sized to.
-MOST_SHARDS = 256
+# GitHub allows 256 jobs per matrix. Keep each full batch an integer number of
+# runner rounds, and fit one invocation per batch into an outer matrix.
+MATRIX_JOBS = 256
+SHARDS_PER_BATCH = MATRIX_JOBS // PARALLEL_SHARDS * PARALLEL_SHARDS
+MOST_SHARDS = SHARDS_PER_BATCH * MATRIX_JOBS
 # How much later than the soonest count's a pull request lane may be expected to end to take fewer shards.
 FIT_TOLERANCE_SECONDS = 15.0
 # A pull request shard's deadline, twice what it is expected to take, within these bounds, in minutes.
@@ -214,15 +219,26 @@ def _past_budget(lane: Lane, name: str, longest: float, budget: float) -> str:
 def size(lane: Lane, *, workers: int, budget: float = SHARD_BUDGET_SECONDS, parallel: int = PARALLEL_SHARDS) -> dict:
     """The fewest shards over which no shard is expected past ``budget`` seconds, rounded up past ``parallel`` to a
     multiple of it (the module's docstring), and each one's deadline."""
+    if not math.isfinite(budget) or budget <= 0:
+        raise PlanError(f"A shard's expected work budget must be positive and finite, got {budget}.")
     name, longest = _longest_run(lane, workers)
     if longest > budget:
         raise PlanError(_past_budget(lane, name, longest, budget))
-    for fewest in range(1, MOST_SHARDS + 1):
+    blocks = _blocks(lane.early) + _blocks(lane.main)
+    heaviest = max(blocks, key=lambda block: block.estimate, default=None)
+    if heaviest is not None and heaviest.estimate > budget:
+        raise PlanError(
+            f"The block containing {', '.join(heaviest.names)} is expected to take {heaviest.estimate:.0f} box-seconds,"
+            f" past the {budget:.0f} s shard budget. Its groups run on the same shard. Inspect their timings and"
+            " required colocation."
+        )
+    minimum = max(1, math.ceil(math.fsum(block.estimate for block in blocks) / budget))
+    maximum = min(MOST_SHARDS, max(1, len(blocks)))
+    for fewest in range(minimum, maximum + 1):
         expected = max(spans(lane, fewest, workers), default=0.0)
         if expected <= budget:
             count = fewest
-            blocks = len(lane.early) + len(lane.main)
-            filled = min(math.ceil(fewest / parallel) * parallel, max(fewest, blocks)) if parallel > 0 else fewest
+            filled = min(math.ceil(fewest / parallel) * parallel, maximum) if parallel > 0 else fewest
             if parallel < fewest < filled <= MOST_SHARDS:
                 # The greedy bins of more shards are almost always no heavier; the fewest stand where they are.
                 refilled = max(spans(lane, filled, workers), default=0.0)
@@ -232,9 +248,25 @@ def size(lane: Lane, *, workers: int, budget: float = SHARD_BUDGET_SECONDS, para
             deadline = min(high, max(low, math.ceil(2 * expected / 60)))
             return {"shards": count, "fewest": fewest, "deadline": deadline, "expected": round(expected, 3)}
     raise PlanError(
-        f"No count of shards up to {MOST_SHARDS} keeps every shard's expected work within {budget:.0f} s; the"
-        " queues' estimates say why (proof/timings.json)."
+        f"No allocation up to {maximum} shards keeps every shard within {budget:.0f} s. The lane's"
+        f" {len(blocks)} blocks need at least {minimum} shards by total estimated work alone."
+        f" The workflow supports up to {MOST_SHARDS} shards across {MATRIX_JOBS} batches."
     )
+
+
+def batches(count: int) -> dict:
+    """A caller matrix of serial batches, each with a JSON list of global shard numbers."""
+    if not 1 <= count <= MOST_SHARDS:
+        raise PlanError(f"A scheduled lane takes 1 to {MOST_SHARDS} shards, got {count}.")
+    include = []
+    for first in range(1, count + 1, SHARDS_PER_BATCH):
+        last = min(count, first + SHARDS_PER_BATCH - 1)
+        include.append({
+            "first": first,
+            "last": last,
+            "shards": json.dumps(list(range(first, last + 1)), separators=(",", ":")),
+        })
+    return {"include": include}
 
 
 @dataclass(frozen=True)
@@ -262,13 +294,22 @@ class Execution:
                 f"proof/timings.json's no-readers execution does not say how the pull request lane runs ({error}):"
                 " it names its shards, workers, slots, fixed and gate."
             ) from error
-        if execution.shards < 1 or execution.workers < 1 or not execution.slots:
-            raise PlanError("proof/timings.json's no-readers execution names no shard, worker or slot.")
+        if execution.workers < 1 or not execution.slots:
+            raise PlanError("proof/timings.json's no-readers execution names no worker or slot.")
+        _fit_count(execution.shards)
         return execution
 
     def start(self, count: int) -> float:
         """When the last of ``count`` shards is expected to start: the ``count``-th slot, or the last measured."""
         return self.slots[min(count, len(self.slots)) - 1]
+
+
+def _fit_count(named: int | str) -> int:
+    if not str(named).isdecimal() or not 1 <= int(named) <= MATRIX_JOBS:
+        raise PlanError(
+            f"The pull request lane uses one GitHub matrix. Its shard count must be 1 to {MATRIX_JOBS}, got {named!r}."
+        )
+    return int(named)
 
 
 def span(lane: Lane, count: int, execution: Execution) -> float:
@@ -345,6 +386,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sized.add_argument("--timings", type=Path, default=sharding.TIMINGS)
     sized.add_argument("--budget", type=float, help="the seconds a shard is expected to run at most (the profile's)")
     sized.add_argument("--parallel", type=int, default=PARALLEL_SHARDS, help="how many shards run at once")
+    grouped = commands.add_parser("batches", help="split the scheduled lane's shard numbers into GitHub matrices")
+    grouped.add_argument("shards", type=int)
     fit = commands.add_parser("fit", help="the pull request lane's shards and when it is expected to end")
     fit.add_argument("--early", type=Path, required=True, help="the early queue")
     fit.add_argument("--main", type=Path, help="the main queue (absent when emission failed)")
@@ -352,6 +395,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     fit.add_argument("--timings", type=Path, default=sharding.TIMINGS)
     arguments = parser.parse_args(argv)
     try:
+        if arguments.command == "batches":
+            print(json.dumps(batches(arguments.shards), separators=(",", ":")))
+            return 0
         readers = lane_readers.served()
         estimate = sharding.estimate(sharding.load_timings(arguments.timings, readers=readers))
         execution = _profile_execution(arguments.timings, readers)
@@ -377,9 +423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             count, end = fitted(lane, execution)
         else:
             named = execution.shards if arguments.shards == "default" else arguments.shards
-            if not str(named).isdecimal() or int(named) < 1:
-                raise PlanError(f"--shards takes fit, default or a whole number of at least one; got {named!r}.")
-            count = int(named)
+            count = _fit_count(named)
             end = ends(lane, count, execution)
         plan = {
             "shards": count,

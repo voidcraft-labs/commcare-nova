@@ -6836,6 +6836,12 @@ follows pieces counts with its longest piece. For the lanes with the
 readers, `plan size` refuses a group that alone is expected past a shard's
 budget, naming it (a piece, by its name), so the planning step fails loudly
 instead of starting a shard that would run out its six hours.
+When a lane needs more shards than fit in one GitHub matrix, its reusable
+workflow runs batches serially, with up to fourteen shards running at once.
+Each full batch has 252 shards, a whole number of runner rounds below
+GitHub's 256-job matrix limit. All batches use the same global shard
+numbers and total. The verdict and store use that total to account for
+all shard outputs, even when a batch fails.
 
 More shards end the work sooner and start later, so some count ends soonest.
 `plan fit` takes the fewest shards (up to `execution.shards`) whose expected

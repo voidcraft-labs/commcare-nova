@@ -3,7 +3,7 @@
 // The planner rounds a lane's shard count up to a multiple of the shards
 // that run at once (proof/lane/plan.py, PARALLEL_SHARDS), so a last round is
 // as full as the others; the workflow's matrix is what runs that many at
-// once (proof-lane.yml, max-parallel). The two are written apart, and a
+// once (proof-shard-batch.yml, max-parallel). The two are written apart, and a
 // change to one alone gives rounds the plan did not count: more shards at
 // once than the six runners left to pull requests allow, or a last round
 // planned full and run half empty.
@@ -116,28 +116,67 @@ it("cannot pack a fresh store when a successful shard's output was unavailable",
 	expect(pack.if).toContain("steps.shard-download.outcome == 'success'");
 });
 
-it("runs as many of a lane's shards at once as the planner fills its rounds with", async () => {
-	const workflow = parse(
-		await readFile(join(WORKTREE, ".github/workflows/proof-lane.yml"), "utf8"),
+it("runs batches serially with the planner's global shard numbers and parallelism", async () => {
+	const [lane, batch] = await Promise.all(
+		["proof-lane", "proof-shard-batch"].map(async (name) =>
+			parse(
+				await readFile(
+					join(WORKTREE, ".github/workflows", `${name}.yml`),
+					"utf8",
+				),
+			),
+		),
 	);
-	// The planner's own value, asked of the planner as the workflow's jobs run it: on the machine's Python,
-	// with nothing but the standard library.
+	const expression = (name: string) => `\${{ ${name} }}`;
 	const { stdout } = await run(
 		"python3",
 		["-c", "from proof.lane import plan; print(plan.PARALLEL_SHARDS)"],
 		{ cwd: WORKTREE },
 	);
 	const planned = Number(stdout.trim());
-	expect(Number.isInteger(planned) && planned > 0).toBe(true);
-	expect(workflow.jobs.shard.strategy["max-parallel"]).toBe(planned);
-	// No other job of the workflow is a matrix, so no other bound could stand in for this one.
-	const bounded = Object.entries(workflow.jobs).filter(
-		([, job]) =>
-			(job as { strategy?: Record<string, unknown> }).strategy?.[
-				"max-parallel"
-			] !== undefined,
+	expect(lane.jobs.shard.uses).toBe(
+		"./.github/workflows/proof-shard-batch.yml",
 	);
-	expect(bounded.map(([name]) => name)).toEqual(["shard"]);
+	expect(lane.jobs.shard.strategy).toEqual({
+		"max-parallel": 1,
+		"fail-fast": false,
+		matrix: expression("fromJSON(needs.emit.outputs.batches)"),
+	});
+	expect(lane.jobs.shard.with["shard-indices"]).toBe(
+		expression("matrix.shards"),
+	);
+	expect(lane.jobs.shard.with.total).toBe(
+		expression("fromJSON(needs.emit.outputs.shards)"),
+	);
+	expect(batch.jobs.shard.strategy).toEqual({
+		"max-parallel": planned,
+		"fail-fast": false,
+		matrix: { shard: expression("fromJSON(inputs.shard-indices)") },
+	});
+	expect(batch.jobs.shard.env.SHARD).toBe(
+		`${expression("matrix.shard")}/${expression("inputs.total")}`,
+	);
+	const upload = batch.jobs.shard.steps.find((step: { uses?: string }) =>
+		step.uses?.startsWith("actions/upload-artifact@"),
+	);
+	expect(upload.with.name).toBe(
+		`proof-out-${expression("inputs.label")}-${expression("github.run_attempt")}-${expression("matrix.shard")}`,
+	);
+});
+
+it("passes the same worker count and work and job deadlines to a batch as to a flat matrix", async () => {
+	const args = ["--deadline", "123"];
+	const options = {
+		cwd: WORKTREE,
+		env: { ...process.env, PROOF_READERS: "0" },
+	};
+	const [execution, matrix] = await Promise.all([
+		run(process.execPath, ["proof/run.mjs", "--execution", ...args], options),
+		run(process.execPath, ["proof/run.mjs", "--matrix", "1", ...args], options),
+	]);
+	expect(JSON.parse(matrix.stdout).include).toEqual([
+		{ shard: 1, total: 1, ...JSON.parse(execution.stdout) },
+	]);
 });
 
 // A pattern download of one artifact extracts it loose into its path, with no directory named for it
@@ -209,11 +248,22 @@ async function placingStep() {
 	const workflow = parse(
 		await readFile(join(WORKTREE, ".github/workflows/proof-lane.yml"), "utf8"),
 	);
+	const batch = parse(
+		await readFile(
+			join(WORKTREE, ".github/workflows/proof-shard-batch.yml"),
+			"utf8",
+		),
+	);
 	expect(workflow.on.workflow_call.inputs.retained.default).toBe("");
+	expect(workflow.jobs.shard.with.retained).toBe(expression("inputs.retained"));
+	expect(workflow.jobs.shard.with.surface).toBe(expression("inputs.surface"));
 	const placing: string[] = [];
 	const surfaced: string[] = [];
 	const runs = new Set<string>();
-	for (const [name, job] of Object.entries(workflow.jobs)) {
+	for (const [name, job] of Object.entries({
+		...workflow.jobs,
+		shard: batch.jobs.shard,
+	})) {
 		const steps = ((job as { steps?: unknown[] }).steps ?? []) as Record<
 			string,
 			// biome-ignore lint/suspicious/noExplicitAny: a workflow step's fields are YAML of any shape.
@@ -678,7 +728,10 @@ it("restores the Android runtime a second time before a shard concludes it is mi
 
 it("pulls a shard's image and Postgres through the retrying script, on the lane's own Node", async () => {
 	const workflow = parse(
-		await readFile(join(WORKTREE, ".github/workflows/proof-lane.yml"), "utf8"),
+		await readFile(
+			join(WORKTREE, ".github/workflows/proof-shard-batch.yml"),
+			"utf8",
+		),
 	);
 	const steps = workflow.jobs.shard.steps;
 	const pull = steps.findIndex(
@@ -772,7 +825,7 @@ it("restores the checksum-pinned JDK with the runtime and permits only its build
 // seals an output a run that ended first left unsealed.
 it("uploads shard and slice outputs only when their seal succeeds", async () => {
 	let uploads = 0;
-	for (const file of ["proof-lane.yml", "ci.yml", "proof-slice.yml"]) {
+	for (const file of ["proof-shard-batch.yml", "ci.yml", "proof-slice.yml"]) {
 		const workflow = parse(
 			await readFile(join(WORKTREE, ".github/workflows", file), "utf8"),
 		);
@@ -818,7 +871,9 @@ it("uploads shard and slice outputs only when their seal succeeds", async () => 
 							),
 					).toBe(true);
 					expect((job as Record<string, unknown>)["timeout-minutes"]).toBe(
-						`\${{ matrix.jobDeadline }}`,
+						file === "ci.yml"
+							? `\${{ matrix.jobDeadline }}`
+							: `\${{ inputs.job-deadline }}`,
 					);
 				}
 				const seal = steps
@@ -975,7 +1030,7 @@ it("keeps no credential in a workspace a job mounts into a container", async () 
 it("includes the domain data consumed by both sparse proof shard checkouts", async () => {
 	for (const [file, job] of [
 		["ci.yml", "proof"],
-		["proof-lane.yml", "shard"],
+		["proof-shard-batch.yml", "shard"],
 	] as const) {
 		const workflow = parse(
 			await readFile(join(WORKTREE, ".github", "workflows", file), "utf8"),
