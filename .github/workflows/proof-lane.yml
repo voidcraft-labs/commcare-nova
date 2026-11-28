@@ -170,6 +170,7 @@ jobs:
       batches: ${{ steps.matrix.outputs.batches }}
       execution: ${{ steps.matrix.outputs.execution }}
       shards: ${{ steps.matrix.outputs.shards }}
+      main-store: ${{ steps.main-snapshot.outputs.key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -245,6 +246,7 @@ jobs:
         run: node proof/ci/store-keys.mjs --arch "$ARCH"
       - name: Restore main's evidence store
         if: ${{ !inputs.fresh }}
+        id: main-snapshot
         uses: ./.github/actions/proof-store-restore
         with:
           prefix: ${{ steps.store.outputs.main }}
@@ -342,7 +344,7 @@ jobs:
       label: ${{ inputs.label }}
       image: ${{ inputs.image }}
       runner: ${{ inputs.runner }}
-      arch: ${{ inputs.arch }}
+      main-store: ${{ needs.emit.outputs.main-store }}
       readers: ${{ inputs.readers }}
       fresh: ${{ inputs.fresh }}
       pin-candidate: ${{ inputs.pin-candidate }}
@@ -465,7 +467,10 @@ jobs:
         if: ${{ inputs.store != 'none' || !inputs.fresh }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ needs.emit.outputs.main-store }}
+          # A fresh run never classifies cached groups. Load the newest snapshot
+          # only to compare fresh results or merge its save.
+          prefix: ${{ inputs.fresh && steps.store.outputs.main || '' }}
           destination: main
       - name: The shards ran every block once and held every difference to the register
         id: verdict

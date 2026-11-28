@@ -3,23 +3,30 @@ description: Restore a proof cache under its saved path and place it in the call
 
 inputs:
   prefix:
-    description: Prefix of the immutable snapshot keys.
-    required: true
+    description: Select the newest snapshot matching this prefix.
+  key:
+    description: Restore this exact snapshot selected by a queue builder.
   destination:
     description: Store slot to populate (main or scope).
     required: true
+outputs:
+  key:
+    description: The immutable key of the restored snapshot, empty on a miss.
+    value: ${{ steps.restore.outputs.cache-matched-key }}
 
 runs:
   using: composite
   steps:
     - id: restore
+      if: ${{ inputs.key != '' || inputs.prefix != '' }}
       uses: actions/cache/restore@v6
       with:
         # GitHub includes this path in the cache version. Both proof writers
         # and readers use store/next so existing snapshots remain restorable.
         path: ${{ runner.temp }}/store/next
-        key: ${{ inputs.prefix }}none
-        restore-keys: ${{ inputs.prefix }}
+        key: ${{ inputs.key || format('{0}none', inputs.prefix) }}
+        restore-keys: ${{ inputs.key == '' && inputs.prefix || '' }}
+        fail-on-cache-miss: ${{ inputs.key != '' }}
     - name: Place the restored snapshot
       if: ${{ steps.restore.outputs.cache-matched-key != '' }}
       shell: bash

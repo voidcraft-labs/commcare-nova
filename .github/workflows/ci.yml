@@ -186,6 +186,9 @@ jobs:
     # and "Proofs" names this job as where to look.
     name: Proof corpus
     runs-on: ubuntu-latest
+    outputs:
+      main-store: ${{ steps.main-snapshot.outputs.key }}
+      scope-store: ${{ steps.scope-snapshot.outputs.key }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -244,11 +247,13 @@ jobs:
           PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
+        id: main-snapshot
         uses: ./.github/actions/proof-store-restore
         with:
           prefix: ${{ steps.store.outputs.main }}
           destination: main
       - name: Restore this pull request's evidence store
+        id: scope-snapshot
         if: ${{ steps.store.outputs.scope != '' }}
         uses: ./.github/actions/proof-store-restore
         with:
@@ -659,6 +664,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      main-store: ${{ steps.main-snapshot.outputs.key }}
+      scope-store: ${{ steps.scope-snapshot.outputs.key }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -666,21 +673,17 @@ jobs:
             proof
             .github/actions/proof-store-restore
             lib/commcare/surface
-      - name: Name the proof lane's store snapshots
-        id: store
-        env:
-          PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
+        id: main-snapshot
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ needs.proof-corpus.outputs.main-store }}
           destination: main
       - name: Restore this pull request's evidence store
-        if: ${{ steps.store.outputs.scope != '' }}
+        id: scope-snapshot
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.scope }}
+          key: ${{ needs.proof-corpus.outputs.scope-store }}
           destination: scope
       - name: Build the early queue
         env:
@@ -816,23 +819,17 @@ jobs:
           left="$(jq -r .left "$RUNNER_TEMP/lane/left.json" 2>/dev/null)"
           if [ "$left" != false ]; then left=true; fi
           echo "left=$left" >> "$GITHUB_OUTPUT"
-      - name: Name the proof lane's store snapshots
-        id: store
-        if: ${{ steps.left.outputs.left == 'true' }}
-        env:
-          PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
         if: ${{ steps.left.outputs.left == 'true' }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ needs.proof-plan.outputs.main-store }}
           destination: main
       - name: Restore this pull request's evidence store
-        if: ${{ steps.left.outputs.left == 'true' && steps.store.outputs.scope != '' }}
+        if: ${{ steps.left.outputs.left == 'true' }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.scope }}
+          key: ${{ needs.proof-plan.outputs.scope-store }}
           destination: scope
       # The plan waited for the corpus job, so the main queue and the corpus
       # are there (or the failure marker is): they are fetched here, while
@@ -972,23 +969,17 @@ jobs:
           pattern: proof-*queue-${{ github.run_attempt }}.json
           path: ${{ runner.temp }}/queues
           merge-multiple: true
-      - name: Name the proof lane's store snapshots
-        if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
-        id: store
-        env:
-          PROOF_PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: node proof/ci/store-keys.mjs --arch amd64
       - name: Restore main's evidence store
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ needs.proof-plan.outputs.main-store }}
           destination: main
       - name: Restore this pull request's evidence store
-        if: ${{ !cancelled() && needs.proof-plan.result == 'success' && steps.store.outputs.scope != '' }}
+        if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.scope }}
+          key: ${{ needs.proof-plan.outputs.scope-store }}
           destination: scope
       - name: The shards ran every block once and held every difference to the register
         if: ${{ !cancelled() && needs.proof-plan.result == 'success' }}
@@ -1060,12 +1051,12 @@ jobs:
       - name: Restore main's evidence store
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ needs.proof-plan.outputs.main-store }}
           destination: main
       - name: Restore this pull request's evidence store
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.scope }}
+          key: ${{ needs.proof-plan.outputs.scope-store }}
           destination: scope
       - name: Gather this pull request's evidence store
         run: |

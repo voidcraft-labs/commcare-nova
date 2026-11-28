@@ -18,7 +18,7 @@ on:
       runner:
         type: string
         required: true
-      arch:
+      main-store:
         type: string
         required: true
       readers:
@@ -143,18 +143,12 @@ jobs:
         with:
           name: proof-early-queue-${{ inputs.label }}-${{ github.run_attempt }}.json
           path: ${{ runner.temp }}/lane
-      # A lane queued against main's store reads it, as a pull request's does (PROOF_STORE, read-only).
-      - name: Name the store's snapshots
-        if: ${{ !inputs.fresh }}
-        id: store
-        env:
-          ARCH: ${{ inputs.arch }}
-        run: node proof/ci/store-keys.mjs --arch "$ARCH"
+      # Read exactly the snapshot the queue was built against (PROOF_STORE, read-only).
       - name: Restore main's evidence store
-        if: ${{ !inputs.fresh }}
+        if: ${{ inputs.main-store != '' }}
         uses: ./.github/actions/proof-store-restore
         with:
-          prefix: ${{ steps.store.outputs.main }}
+          key: ${{ inputs.main-store }}
           destination: main
       - name: Prepare the shard's evidence store
         if: ${{ !inputs.fresh }}
