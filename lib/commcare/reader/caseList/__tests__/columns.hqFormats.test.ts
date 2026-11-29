@@ -1401,6 +1401,7 @@ describe("a detail's callout and tabs", () => {
 		["1.0 + 2", "lookup-enabled-lookup-action"],
 		["1+2", undefined],
 		["1+ 2", "lookup-enabled-lookup-action"],
+		["('scan')", "lookup-enabled-lookup-action"],
 		["properties/mode", "lookup-extra-relative-without-case-context"],
 		["'properties/mode'", undefined],
 		["'3'", undefined],

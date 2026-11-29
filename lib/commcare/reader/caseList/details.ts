@@ -668,7 +668,7 @@ function lookupResultTextProperty(
 		((node.name === "string" && node.args.length === 1) ||
 			(node.name === "concat" &&
 				node.args.length === 2 &&
-				literalText(node.args[1]) === ""))
+				literalText(node.args[1], true) === ""))
 	)
 		node = node.args[0];
 	while (node?.kind === "group") node = node.value;
@@ -713,7 +713,7 @@ function lookupResultKey(template: string): LookupResultKey | undefined {
 	let prefix = "";
 	let suffix = "";
 	for (const arg of node.args) {
-		const literal = literalText(arg);
+		const literal = literalText(arg, true);
 		if (literal !== undefined) {
 			if (key === undefined) prefix += literal;
 			else suffix += literal;
