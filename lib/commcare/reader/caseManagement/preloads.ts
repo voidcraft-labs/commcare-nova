@@ -45,6 +45,7 @@ import {
 import { conditionQuestionPath } from "./conditions";
 
 import {
+	hasPendingOpeningAssignment,
 	holdsAsOpeningAssignment,
 	holdsEarlierDefault,
 	recordLateAssignment,
@@ -245,6 +246,18 @@ export interface PreloadCandidate {
 }
 
 const CANDIDATES = new WeakMap<DraftForm, PreloadCandidate[]>();
+
+/** A starting load read by HQ Case Management, before its value binds. */
+export function hasCaseManagementStartingValue(
+	form: DraftForm,
+	field: DraftField,
+): boolean {
+	return (
+		hasPendingOpeningAssignment(form, field) ||
+		(CANDIDATES.get(form)?.some((candidate) => candidate.field === field) ??
+			false)
+	);
+}
 
 /** The question of the form a preload's path names. */
 export function fieldAt(form: DraftForm, path: string): DraftField | undefined {

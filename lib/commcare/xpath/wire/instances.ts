@@ -56,6 +56,10 @@ export const SELECTED_ENTITY_ROWS: InstanceRows = {
 	row: "value",
 };
 
+/** A Preview-only unavailable path. It has no device fixture declaration. */
+export const UNAVAILABLE_RESTORED_ORDER_INSTANCE =
+	"nova-preview:restored-order-unavailable";
+
 export function caseDbInstance(): InstanceDecl {
 	return { id: "casedb", src: "jr://instance/casedb" };
 }

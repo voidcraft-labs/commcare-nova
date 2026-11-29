@@ -15,14 +15,17 @@ import {
 	ancestorPath,
 	and,
 	anyRelationPath,
+	arith,
 	count as countOf,
 	eq,
 	exists,
 	gt,
 	literal,
+	neq,
 	prop,
 	relationStep,
 	subcasePath,
+	term,
 } from "@/lib/domain/expression/builders";
 import {
 	CASEDB_READING,
@@ -88,6 +91,7 @@ async function addCase(args: {
 	owner: string;
 	status?: string | null;
 	village?: string;
+	district?: string;
 	projectId?: string;
 	appId?: string;
 }): Promise<void> {
@@ -102,7 +106,7 @@ async function addCase(args: {
 			args.owner,
 			args.caseType,
 			args.status ?? "open",
-			JSON.stringify({ village: args.village }),
+			JSON.stringify({ village: args.village, district: args.district }),
 		],
 	);
 }
@@ -158,10 +162,24 @@ describe("the outer scan", () => {
 		).resolves.toBe(2);
 	});
 
-	it.each([1, 2])(
-		"counts past a threshold of %i visible cases across pages",
-		async (threshold) => {
+	it.each([
+		{ threshold: 1, divide: false },
+		{ threshold: 2, divide: false },
+		{ threshold: 1, divide: true },
+	])(
+		"counts past a threshold of $threshold visible cases across pages (division $divide)",
+		async ({ threshold, divide }) => {
 			const records = store();
+			const restored = countOf({
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq(
+						{ kind: "case-row-type" },
+						{ kind: "case-type", caseType: "patient" },
+					),
+				],
+			});
 			const args = {
 				reading: CASEDB_READING,
 				appId: APP_ID,
@@ -169,22 +187,16 @@ describe("the outer scan", () => {
 				caseTypeSchemas: schemas,
 				restoreScope: RESTORE,
 				predicate: gt(
-					countOf({
-						kind: "cases",
-						source: "casedb",
-						where: [
-							eq(
-								{ kind: "case-row-type" },
-								{ kind: "case-type", caseType: "patient" },
-							),
-						],
-					}),
-					literal(threshold),
+					restored,
+					divide
+						? arith("div", term(literal(2)), restored)
+						: literal(threshold),
 				),
 			} as const;
-			await addCase({ id: "mine-first", caseType: "patient", owner: WORKER });
 			await addCase({ id: "other-worker", caseType: "patient", owner: OTHER });
 			await addCase({ id: "other-type", caseType: "household", owner: WORKER });
+			await expect(records.count(args)).resolves.toBe(0);
+			await addCase({ id: "mine-first", caseType: "patient", owner: WORKER });
 			if (threshold === 2)
 				await addCase({ id: "mine-third", caseType: "patient", owner: WORKER });
 			await expect(records.query(args)).resolves.toEqual([]);
@@ -209,6 +221,47 @@ describe("the outer scan", () => {
 			await expect(records.count(args)).resolves.toBe(0);
 		},
 	);
+
+	it("counts differing text properties on restored cases and treats missing text as blank", async () => {
+		for (const [id, village, district, owner] of [
+			["different", "a", "b", WORKER],
+			["equal", "a", "a", WORKER],
+			["one-missing", "a", undefined, WORKER],
+			["blank-and-missing", "", undefined, WORKER],
+			["both-missing", undefined, undefined, WORKER],
+			["outside-restore", "a", "b", OTHER],
+		] as const) {
+			await addCase({ id, caseType: "patient", owner, village, district });
+		}
+		const counts = await store().query({
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: schemas,
+			restoreScope: RESTORE,
+			calculated: [
+				{
+					uuid: "different-text",
+					deviceText: true,
+					expression: countOf({
+						kind: "cases",
+						source: "casedb",
+						where: [
+							eq(
+								{ kind: "case-row-type" },
+								{ kind: "case-type", caseType: "patient" },
+							),
+							neq(prop("patient", "village"), prop("patient", "district")),
+						],
+					}),
+				},
+			],
+		});
+		expect(counts).toHaveLength(5);
+		expect(
+			counts.map((row) => Number(row.calculated?.["different-text"])),
+		).toEqual([2, 2, 2, 2, 2]);
+	});
 
 	it.each([false, true])(
 		"displays the population count from the worker’s whole restored type (filtered %s)",

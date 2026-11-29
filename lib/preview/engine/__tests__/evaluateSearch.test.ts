@@ -1,12 +1,103 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
-import { input, literal, matchesPattern, term } from "@/lib/domain/expression";
+import {
+	hiddenSearchInputDef,
+	lookupTableIdSchema,
+	type SelectSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
+import {
+	type Expression,
+	eq,
+	gt,
+	ifExpr,
+	input,
+	literal,
+	matchesPattern,
+	prop,
+	sessionContext,
+	term,
+} from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
+import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+it.each([
+	{ device: webAppsDevice(), username: "20", expected: "north" },
+	{ device: webAppsDevice(), username: "worker", expected: "south" },
+	{ device: androidDevice(), username: "20", expected: "north" },
+	{ device: androidDevice(), username: "worker", expected: "south" },
+])(
+	"evaluates the saved native numeric Search default for $username",
+	async ({ device, username, expected }) => {
+		const numeric = (value: Expression): Expression => ({
+			kind: "call",
+			fn: "number",
+			args: [value],
+		});
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("numeric-default-name"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+								{
+									default: ifExpr(
+										gt(
+											numeric(term(sessionContext("username"))),
+											numeric(term(literal("2"))),
+										),
+										term(literal("north")),
+										term(literal("south")),
+									),
+								},
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		const identity = previewAsMe({ id: "worker", name: username }, doc);
+		if (!identity) throw new Error("Missing identity");
+		const opened = await evaluateSearch(
+			doc,
+			{ moduleUuid: doc.moduleOrder[0] },
+			{
+				identity,
+				device,
+				cases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+			},
+		);
+		expect(opened.draft).toContainEqual({ name: "name", value: expected });
+	},
+);
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");
@@ -315,3 +406,190 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 		{ name: "region", value: "south" },
 	]);
 });
+
+it("lists only names of the requested status and type from the worker's restore", () => {
+	const options = {
+		kind: "restored-case-names",
+		tableId: lookupTableIdSchema.parse("0199abcd-deaf-7000-a000-000000000001"),
+		caseType: "client",
+	} as const;
+	const prompt: SelectSearchInputDef = {
+		kind: "simple",
+		type: "select",
+		uuid: testUuid("restored-client-name"),
+		name: "case_name",
+		label: "Client name",
+		property: "case_name",
+		options,
+	};
+	const closedPrompt = {
+		...prompt,
+		options: { ...options, status: "closed" as const },
+	};
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Clients",
+				caseType: "client",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [closedPrompt],
+				},
+			},
+		],
+	});
+	expect(caseDatabaseRequirements(doc).required).toBe(true);
+	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const environment = {
+		doc,
+		moduleUuid: doc.moduleOrder[0],
+		caseDatabase: {
+			rows: [
+				{ ...choiceRow("z", "client", "Zane"), status: "closed" as const },
+				choiceRow("open", "client", "Open patient"),
+				{ ...choiceRow("a", "client", "Asha"), status: "closed" as const },
+				{
+					...choiceRow("other", "other", "Other record"),
+					status: "closed" as const,
+				},
+			],
+			indices: [],
+		},
+	};
+	expect(resolveSearchInputChoices(prompt, session, environment)).toEqual([
+		{ key: "open", label: "Open patient", value: "Open patient" },
+	]);
+	expect(resolveSearchInputChoices(closedPrompt, session, environment)).toEqual(
+		[
+			{ key: "a", label: "Asha", value: "Asha" },
+			{ key: "z", label: "Zane", value: "Zane" },
+		],
+	);
+});
+
+it.each([
+	{ standing: "household-a", identifier: "household", refused: false },
+	{ standing: "somewhere-else", identifier: "household", refused: false },
+	{ standing: "household-a", identifier: "primary.2", refused: false },
+	{ standing: "household-a", identifier: "primary.home", refused: true },
+])(
+	"checks a Search requirement against the named relationship of each restored case ($standing, $identifier)",
+	async ({ standing, identifier, refused }) => {
+		const when: Expression = gt(
+			{
+				kind: "count",
+				via: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "case-row-type" }),
+							term({ kind: "case-type", caseType: "client" }),
+						),
+						eq(
+							term(prop("client", "standing")),
+							term({
+								kind: "case-index",
+								caseType: "client",
+								identifier,
+							}),
+						),
+					],
+				},
+			},
+			term(literal(0)),
+		);
+		const message = "Give a village.";
+		const uuid = testUuid("required-village");
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "client",
+					properties: [
+						{ name: "standing", label: "Standing" },
+						{ name: "village", label: "Village" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Clients",
+					caseType: "client",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								uuid,
+								"village",
+								"Village",
+								"text",
+								"village",
+								{
+									required: { when, message },
+								},
+							),
+						],
+					},
+				},
+			],
+		});
+		const requiredSlot = slotContext(
+			doc,
+			{
+				entity: "module",
+				uuid: doc.moduleOrder[0],
+				slot: "search_input_required_when",
+				member: { searchInputUuid: uuid },
+			},
+			new Map(),
+		);
+		if (!requiredSlot) throw new Error("Missing required Search slot.");
+		const { errors } = checkExpression(when, requiredSlot);
+		if (refused) {
+			expect(errors).toContainEqual(
+				expect.objectContaining({ reason: "search-required-index-period" }),
+			);
+			return;
+		}
+		expect(errors).toEqual([]);
+		const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+		if (!identity) throw new Error("Missing identity");
+		const client = choiceRow("client-a", "client", "Client");
+		const context = {
+			identity,
+			device: webAppsDevice(),
+			cases: {
+				rows: [
+					{ ...client, properties: { standing } },
+					{
+						...choiceRow("unlinked", "client", "Unlinked"),
+						properties: { standing: "household-a" },
+					},
+					choiceRow("household-a", "household", "Household"),
+				],
+				indices: [
+					{
+						case_id: client.case_id,
+						ancestor_id: "household-a",
+						identifier,
+						target_case_type: "household",
+						relationship: "child" as const,
+						depth: 1,
+					},
+				],
+			},
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		};
+		const submitted = await evaluateSearch(
+			doc,
+			{
+				moduleUuid: doc.moduleOrder[0],
+				answers: [{ name: "village", value: "" }],
+			},
+			context,
+		);
+		expect(submitted.errors).toEqual(
+			standing === "household-a" ? { village: message } : {},
+		);
+	},
+);

@@ -174,6 +174,7 @@ async function readBody(doc: BlueprintDoc, body: Record<string, unknown>) {
 it.each([
 	["/data/k", "term", "/data/k"],
 	["concat(/data/k, ' ')", "concat", "concat(/data/k, &apos; &apos;)"],
+	["concat('Mrs ', /data/k)", "concat", "concat(&apos;Mrs &apos;, /data/k)"],
 ])(
 	"keeps the bare case name %s from a standalone Survey",
 	async (calculate, kind, wire) => {

@@ -1030,6 +1030,35 @@ describe("a menu whose forms do not read the search", () => {
 		}
 	});
 
+	it("keeps the large integer and refuses near-neighbor float tokens whose value would print as an integer", async () => {
+		for (const [literal, findings] of [
+			["2147483648", []],
+			[
+				"2147483648.0",
+				["case-search/xpath-query-condition-nova-s-checker-refuses"],
+			],
+			[
+				"-2147483649.0",
+				["case-search/xpath-query-condition-nova-s-checker-refuses"],
+			],
+			[
+				"9007199254740991.1",
+				["case-search/xpath-query-condition-nova-s-checker-refuses"],
+			],
+		] as const) {
+			const reading = await readLists(typed(doc(), { born: "date" }), {
+				edit: (app) => {
+					rowsOf(app).push({
+						property: "_xpath_query",
+						doc_type: "DefaultCaseSearchProperty",
+						defaultValue: `"born = ${literal}"`,
+					});
+				},
+			});
+			expect(closedCodes(reading), literal).toEqual(findings);
+		}
+	});
+
 	it("holds a date or a number tested for equality with text HQ's search does not convert as a comparison on the stored text", async () => {
 		const converted =
 			"case-search/xpath-query-condition-outside-what-nova-types";

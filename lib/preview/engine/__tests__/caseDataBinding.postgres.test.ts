@@ -1201,7 +1201,7 @@ describe("readCases — grouped tile", () => {
 		return { blueprint, north: parents[0], south: parents[1] };
 	}
 
-	const groupedConfig = (headerRows = 1) =>
+	const groupedConfig = (headerRows = 1, key?: "case-type") =>
 		makeCaseListConfig({
 			columns: [
 				plainColumn(NAME_COLUMN_UUID, "case_name", "Visit", {
@@ -1209,8 +1209,56 @@ describe("readCases — grouped tile", () => {
 					tile: tileCell(0, 0, 6, 1),
 				}),
 			],
-			tile: { grouping: { identifier: "parent", headerRows } },
+			tile: { grouping: { identifier: "parent", headerRows, key } },
 		});
+
+	it("groups completed search results by connected type and retains the offered cases", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const { blueprint } = await seedVisits(store);
+		let offered: readonly string[] = [];
+		const result = await readCases(
+			store,
+			{
+				tileGrouping: "grouped",
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: buildCaseTypeMap(blueprint),
+				caseListConfig: groupedConfig(1, "case-type"),
+				page: { offset: 0, limit: 2 },
+				searchPopulation: {
+					heldBy: { ownerIds: [OWNER_A] },
+					request: { maximum: 500 },
+				},
+			},
+			{
+				kind: "detail",
+				keep: async (caseIds) => {
+					offered = caseIds;
+					return "search-receipt";
+				},
+			},
+		);
+		expect(result).toMatchObject({
+			kind: "rows",
+			searchMatchCount: 5,
+			resultReceipt: "search-receipt",
+			grouped: { totalGroupCount: 2 },
+		});
+		if (result.kind !== "rows") return;
+		expect(
+			result.grouped?.groups
+				.map(({ key, rows }) => ({
+					key,
+					names: rows.map((row) => row.case_name).sort(),
+				}))
+				.sort((a, b) => a.key.localeCompare(b.key)),
+		).toEqual([
+			{ key: "", names: ["Eve"] },
+			{ key: "patient", names: ["Ada", "Ben", "Cal", "Dot"] },
+		]);
+		expect(offered).toEqual(result.rows.map((row) => row.case_id));
+	});
 
 	it("clusters the page, counts the window in groups, and keeps rows flat beside it", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
@@ -2466,7 +2514,7 @@ describe("readCaseData", () => {
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 			readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
 			readSearchResultInstance: (a) => store.readSearchResultInstance(a),
-			querySearchResults: (a, g) => store.querySearchResults(a, g),
+			querySearchResults: (...args) => store.querySearchResults(...args),
 			readSubmittedCaseDatabasePatch: (a) =>
 				store.readSubmittedCaseDatabasePatch(a),
 			queryGrouped: (a) => store.queryGrouped(a),

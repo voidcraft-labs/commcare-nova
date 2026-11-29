@@ -13,6 +13,7 @@ import {
 	isRelationPath,
 	type Literal,
 	type RelationPath,
+	restoredCasePosition,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
@@ -198,6 +199,8 @@ export function queryPrinter(context: QueryPrintContext) {
 				return call("result-field", quote(value.name));
 			case "case-row-type":
 				return "record-type()";
+			case "case-index":
+				return call("linked-record-id", quote(value.identifier));
 			case "input":
 				return call("search", quote(value.searchInputUuid));
 			case "capture-link":
@@ -269,6 +272,8 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "call":
 				if (value.fn === "position")
 					return call(value.fn, ...value.args.map(expression));
+				if (value.fn === "number")
+					return call("numeric", ...value.args.map(expression));
 				throw new Error(
 					`The saved ${value.fn}() call has no record value spelling.`,
 				);
@@ -354,6 +359,9 @@ export function queryPrinter(context: QueryPrintContext) {
 						"device-records",
 						...value.where.map(printerForRows(value).predicate),
 					);
+				const position = restoredCasePosition(value);
+				if (position !== undefined)
+					return call("device-record-at", quote(caseType), String(position));
 				const rows = queryPrinter(context.forRows(caseType));
 				return call(
 					"cases",

@@ -125,7 +125,7 @@ def _basic_root_datetime_owner_shapes():
 def _root_advanced_inline_search_shapes():
     key, where = "schema:AdvancedModule", "/modules/0"
 
-    def source(*, inline=True, prompts=True, manual=True, **placement):
+    def source(*, inline=True, prompts=True, manual=True, automatic=False, **placement):
         load = _load("load_patient_0")
         if not manual:
             load["auto_select"] = {"doc_type": "AutoSelectCase", "mode": "usercase"}
@@ -135,6 +135,7 @@ def _root_advanced_inline_search_shapes():
                 "doc_type": "CaseSearchConfig",
                 "inline_search": inline,
                 "auto_launch": True,
+                "default_search": automatic,
                 "properties": [_prompt("patient_name")] if prompts else [],
             },
             **placement,
@@ -142,10 +143,11 @@ def _root_advanced_inline_search_shapes():
 
     return (
         refused("app", source(), key, where),
+        refused("app", source(automatic=True), key, where),
         accepted("app", source(inline=False), key, where),
         accepted("app", source(prompts=False), key, where),
         accepted("app", source(manual=False), key, where),
-        accepted("app", source(root_module_id="other-menu"), key, where),
+        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where),
     )
 
 
@@ -238,11 +240,27 @@ def _bounded_flat_close_shapes():
         "menus-and-case-lists/detail-max-select-value-for-flat-followup": (
             refused("app", followup(101), key, where),
             refused("app", followup(), key, where),
-            accepted("app", followup(501), key, where),
+            refused(
+                "app",
+                followup(101, body=read_only.replace(b" = 'followup'", b" = 'followup' or /data/choice = 'complete'")),
+                key,
+                where,
+            ),
+            refused("app", followup(501), key, where),
+            refused("app", followup(2_147_483_647), key, where),
+            accepted("app", app(501), key, where, standing=manifest_usage.HELD_NEW),
+            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD_NEW),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",
                 followup(body=read_only.replace(b" = 'followup'", b" != 'followup'")),
+                key,
+                where,
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app",
+                followup(101, body=read_only.replace(b" = 'followup'", b" = 'followup' or /data/note = 'complete'")),
                 key,
                 where,
                 standing=manifest_usage.HELD,
@@ -506,6 +524,33 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
         manifest_usage.read_observed(found, manifest, readings)
     return [use for use in found.uses if use.key == key]
 
+
+
+def test_keyed_repeat_requires_an_earlier_root_close(manifest):
+    case = "http://commcarehq.org/case/transaction/v2"
+    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
+             f'<case xmlns="{case}" case_id=""><close/></case></shut></actions>')
+    repeat = (f'<members><name/><actions><make vellum:role="SaveToCase" vellum:case_type="visit">'
+              f'<case xmlns="{case}" case_id=""><create><case_type/></create></case></make></actions></members>')
+    key = "current()/../../../../name"
+    prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
+    expr = f"if(string-length({key}) > 0 and string-length({key}) <= 205, concat('{prefix}', {key}), '')"
+    target = "instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = 'visit']/@case_id"
+    model = (
+        '<bind nodeset="/data/selected" type="xsd:string"/>'
+        '<bind nodeset="/data/actions/shut/case/@case_id" '
+        f'calculate={quoteattr(target)}/>'
+        f'<bind nodeset="/data/members/actions/make/case/@case_id" calculate={quoteattr(expr)}/>'
+        '<bind nodeset="/data/members/actions/make/case/create/case_type" calculate="\'visit\'"/>'
+    )
+
+    def held(data):
+        form = _form(data=f"<selected/>{data}", model=model, body='<repeat nodeset="/data/members"/>')
+        return any(classes.keyed_repeat_beside_root_close(use) for use in
+                   _uses(form, manifest, "vellum-markup:model/instance//*@vellum:role"))
+
+    assert held(close + repeat)
+    assert not held(repeat + close)
 
 def _android_callout_payload(mutation=None):
     appearance = "intent:other" if mutation == "orphan" else "intent:meter"
@@ -3894,14 +3939,33 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case"):
+    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom", complete=True):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
-        return _with_forms(
-            columns_app(
-                _column(fmt="clickable-icon", endpoint_action_id=endpoint),
+        icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
+        if grouping is None:
+            app = columns_app(icon, forms=[target])
+        else:
+            if template == "icon_text_grid":
+                icon["case_tile_field"] = "top_left_image"
+                fields = [
+                    _column(slot, case_tile_field=slot)
+                    for slot in sorted(classes.NAMED_TILE_FIELDS - {"top_left_image"})
+                ] if complete else []
+            else:
+                icon.update(grid_x=0, grid_y=0, width=12, height=1)
+                fields = [_column("notes", grid_x=0, grid_y=1, width=12, height=1)]
+            app = columns_app(
+                icon,
+                *fields,
                 forms=[target],
-            ),
+                short={
+                    "case_tile_template": template,
+                    "case_tile_group": {"index_identifier": grouping, "header_rows": 1},
+                },
+            )
+        return _with_forms(
+            app,
             f=_form(
                 data="<done />",
                 body=f'<trigger ref="/data/done"><label ref="jr:itext(&apos;{label}&apos;)" /></trigger>',
@@ -4501,7 +4565,9 @@ def _search_and_menus():
             for verdict, checked, pattern, options in [
                 (refused, "village", "^[a-z]+$", {}),
                 (refused, "client_name", "^.+$", {}),
+                (refused, "client_name", "^[a-z].*$", {}),
                 (accepted, "client_name", "^[a-z]+$", {}),
+                (accepted, "client_name", "^[a-z].*$", {"property_name": "village"}),
                 (accepted, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
                 (accepted, "client_name", "^.+$", {"property_name": "village"}),
             ]
@@ -4597,11 +4663,34 @@ def _search_and_menus():
                 f"{prompts}/receiver_expression",
             )
             for make, receiver, appearance in (
-                (refused, "home-constructor-extra", "address"),
+                (accepted, "home-constructor-extra", "address"),
                 (accepted, "home-city-extra", None),
                 (accepted, "home-wide-extra", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
+            )
+        ) + (
+            refused("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression="home-city-extra"),
+                _prompt("district", receiver_expression="home-city"),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression"),
+        ),
+        "case-search/address-receiver-uses-a-reserved-component-name": tuple(
+            make(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("village", receiver_expression=receiver),
+                    _prompt("home", appearance=appearance, exclude=True),
+                ])),
+                "schema:CaseSearchProperty.receiver_expression",
+                f"{prompts}/receiver_expression",
+            )
+            for make, receiver, appearance in (
+                (refused, "home-constructor-extra", "address"),
+                (accepted, "home-city", "address"),
+                (accepted, "home-wide-extra", "address"),
+                (accepted, "home-constructor-extra", None),
             )
         ),
         "case-search/address-receiver-matching-a-picker-without-a-component": tuple(
@@ -5083,6 +5172,17 @@ def _search_and_menus():
             ),
         ),
         "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": (
+            refused(
+                "app", icon_action(grouping="parent/@case_type"), "format:clickable-icon", f"{short}/columns/0/format",
+            ),
+            refused(
+                "app", icon_action(grouping="parent/@case_type", template="icon_text_grid"),
+                "format:clickable-icon", f"{short}/columns/0/format",
+            ),
+            unsettled(
+                "app", icon_action(grouping="parent/@case_type", template="icon_text_grid", complete=False),
+                "format:clickable-icon", f"{short}/columns/0/format",
+            ),
             refused("app", icon_action("missing"), "format:clickable-icon", f"{short}/columns/0/format"),
             refused(
                 "app", icon_action(automatic=False), "format:clickable-icon", f"{short}/columns/0/format"
@@ -8125,11 +8225,11 @@ def _held_new():
     def columns(*listed, **short_fields):
         return _app([_detail_module(listed, short=short_fields)])
 
-    def width_zero_tile(y=1, web_apps=True, grouped=True, fmt="invisible"):
+    def width_zero_tile(y=1, web_apps=True, grouped=True, fmt="invisible", identifier="parent"):
         short = {"case_tile_template": "custom"}
         if grouped:
             short["case_tile_group"] = {
-                "doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1,
+                "doc_type": "CaseTileGroupConfig", "index_identifier": identifier, "header_rows": 1,
             }
         return _app([_detail_module(
             columns=[
@@ -8269,7 +8369,7 @@ def _held_new():
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("me\u0301trique"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("აprobe"), reference, f"{loads}/1/case_index/reference_id"),
@@ -8281,7 +8381,8 @@ def _held_new():
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Équipe"), reference, f"{opens}/0/case_indices/0/reference_id"),
@@ -8310,10 +8411,10 @@ def _held_new():
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
             refused("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="parent/parent/parent/parent/parent/parent/parent/village",
+            refused("app", search(name="parent/" * 8 + "village",
                                   label={"en": "Village"}, input_="date"),
                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            accepted("app", search(name="parent/parent/parent/parent/parent/parent/village",
+            accepted("app", search(name="parent/" * 7 + "village",
                                    label={"en": "Village"}, input_="date"),
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
             refused("app", search(name="_x"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
@@ -8409,6 +8510,7 @@ def _held_new():
         ),
         "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            refused("app", width_zero_tile(identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
@@ -8416,10 +8518,27 @@ def _held_new():
         ),
         "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            refused("app", width_zero_tile(fmt="address", identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+        ),
+        "menus-and-case-lists/case-tile-group-by-connected-case-type": (
+            refused(
+                "app", tile("parent/@case_type"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent/@case_type", template=None),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
         ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
@@ -8485,6 +8604,12 @@ def _held_new():
         ),
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
+                "app",
+                tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier",
+                f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
                 "app",
                 tile("parent/@case_type"),
                 "schema:CaseTileGroupConfig.index_identifier",
@@ -9219,7 +9344,11 @@ def _case_list_lookup_shapes():
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="concat(scan_id, '')",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="concat(scan_id, '-suffix')",
+            use(accepted, "lookup_field_template", lookup_field_template="concat(scan_id, '-suffix')",
+                lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
+            use(accepted, "lookup_field_template", lookup_field_template="concat('prefix', @case_id)",
+                lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template="concat('prefix', scan_id, notes)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(refused, "lookup_field_template", lookup_field_template="external_id",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
@@ -9440,6 +9569,29 @@ def _standalone_result_detail_app(prompt, guarded=True):
     return {**_app([module]), "cloudcare_enabled": True}
 
 
+@pytest.mark.parametrize(("expression", "expected"), [
+    ("string({path})", True),
+    ("concat('Answer: ', string({path}), ' END')", True),
+    ('''concat('instance', "('hidden')", string({path}), ' END')''', True),
+    ('''concat('instance', "('hidden') &", '', string({path}))''', True),
+    ('''concat('instance', "('hidden') &", string({path}))''', False),
+    ("concat('', string({path}))", False),
+    ('''concat("instance('search-input:results')", string({spaced}))''', False),
+    ('''concat("instance('search-input:results')", string({path}))''', False),
+    ("concat('A', 'B', string({path}))", False),
+])
+def test_wrapped_search_result_list_has_the_actual_instance_and_canonical_affixes(manifest, expression, expected):
+    path = "instance('search-input:results')/input/field[@name = 'village']"
+    source = expression.format(path=path, spaced=path.replace("instance(", "instance ("))
+    module = _search_module(auto_launch=True, properties=[_prompt("village")])
+    module["case_details"] = {
+        "doc_type": "DetailPair",
+        "short": {"doc_type": "Detail", "columns": [_column(source, useXpathExpression=True)]},
+    }
+    field, = _app_uses(_app([module], cloudcare_enabled=True), manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_list_text(field, manifest) is expected
+
+
 @pytest.mark.parametrize(
     ("translation", "mapped", "form_source", "expected"),
     [
@@ -9483,7 +9635,8 @@ def _standalone_result_detail_shapes():
         "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": (
             refused("app", list_app(False, prompt), key, short),
             accepted("app", list_app(True, prompt), key, short),
-            accepted("app", list_app(False, f"string({prompt})"), key, short),
+            refused("app", list_app(False, f"string({prompt})"), key, short),
+            accepted("app", list_app(False, "string(village)"), key, short),
         ),
         "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": (
             refused("app", _standalone_result_detail_app("checked"), key, field),
@@ -9494,18 +9647,25 @@ def _standalone_result_detail_shapes():
     }
 
 
-@pytest.mark.parametrize(("prompt", "guarded", "expected"), [
-    ("village", True, True),
-    ("district", True, True),
-    ("window", True, True),
-    ("checked", True, False),
-    ("code", True, True),
-    ("region", True, True),
-    ("not_offered", True, False),
-    ("village", False, False),
+@pytest.mark.parametrize(("prompt", "guarded", "settings", "expected"), [
+    ("village", True, {}, True),
+    ("village", True, {"hidden": True}, True),
+    ("village", True, {"hidden": True, "exclude": True}, False),
+    ("village", True, {"hidden": True, "input_": "text"}, False),
+    ("district", True, {"hidden": True}, False),
+    ("district", True, {}, True),
+    ("window", True, {}, True),
+    ("checked", True, {}, False),
+    ("code", True, {}, True),
+    ("region", True, {}, True),
+    ("not_offered", True, {}, False),
+    ("village", False, {}, False),
 ])
-def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded, expected):
+def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded, settings, expected):
     body = _standalone_result_detail_app(prompt, guarded)
+    for field in body["modules"][0]["search_config"]["properties"]:
+        if field["name"] == prompt:
+            field.update(settings)
     found = manifest_usage.Uses()
     manifest_usage.app_json_uses(body, manifest, "app.json", found)
     (field,) = [use for use in found.uses if use.key == "schema:DetailColumn.field"]
@@ -9704,7 +9864,8 @@ def test_a_reader_places_each_shape_of_its_class(entry_id, manifest):
     ("parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-four-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
-    ("parent/parent/parent/parent/parent/parent/parent/village", "date", None),
+    ("parent/" * 7 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
+    ("parent/" * 8 + "village", "date", None),
     ("host/parent/village", None, None),
     ("parent/location_id", None, None),
     ("parent/village", "date", "case-search/prompt-key-matching-a-direct-parent-date"),
@@ -10110,7 +10271,8 @@ def test_the_pollsensor_hqs_build_writes_is_held_in_a_local_archive_and_refused_
     ("manual", "concat('Old ', instance('commcaresession')/session/context/userid)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/deviceid)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/appversion)", True),
-    ("manual", "concat('Old ', instance('commcaresession')/session/context/drift)", False),
+    ("manual", "concat('Old ', instance('commcaresession')/session/context/drift)", True),
+    ("manual", "concat('Old ', instance('commcaresession')/session/context/applanguage)", False),
     ("linked", "concat('Old ', 'address')", False),
     ("automatic", "concat('Old ', 'address')", False),
     ("manual", "''", False),

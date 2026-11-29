@@ -3120,7 +3120,7 @@
 		],
 		"valueClass": "predicate-filter",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `optionsSource.filter`. A finite nonnegative literal or constant sum, difference or product on a declared lookup fixture is held as an explicit position. Core truncates the fraction and caps the result at 2,147,483,647. A position of zero yields no choices.",
+		"dispositionCell": "**HELD**: `optionsSource.filter`. A finite nonnegative constant on a declared lookup fixture is held as an explicit position. This includes literals, number() of unsigned decimal text, and their sums, differences and products. Core truncates the fraction and caps the result at 2,147,483,647. A position of zero yields no choices.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3252,7 +3252,7 @@
 		],
 		"valueClass": "case-choices",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `optionsSource: cases` or `available-cases` with optional `status` and one or two alternative exact property matches across restored case types",
+		"dispositionCell": "**HELD**: `optionsSource: cases` or `available-cases` with optional `status` and one or two exact property matches across restored case types. Two matches can be alternatives or require both properties.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3361,7 +3361,7 @@
 		],
 		"valueClass": "savetocase-create",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseOperations[] {action: create}`. A literal-only concatenation stays a calculation and keeps its empty HQ type metadata. Its fixed value is the operation’s catalog type. A standalone Survey can keep a root Text answer as its submitted case name, including its original whitespace and an optional literal suffix. A repeated create can explicitly share one case by using a Text key outside the repeat. A typed conditional choosing between two distinct declared types also keeps its empty HQ type metadata, when it creates a new case, writes the same compatible properties, and supplies no later case change. A fresh standalone create keeps a final guard that restores the primary type before the worker can read the case.",
+		"dispositionCell": "**HELD**: `caseOperations[] {action: create}`. A literal-only concatenation stays a calculation and keeps its empty HQ type metadata. Its fixed value is the operation’s catalog type. A standalone Survey can keep a root Text answer as its submitted case name, including its original whitespace and fixed text before or after the answer. A repeated create can explicitly share one case by using a Text key outside the repeat. A typed conditional choosing between two distinct declared types also keeps its empty HQ type metadata, when it creates a new case, writes the same compatible properties, and supplies no later case change. A fresh standalone create keeps a final guard that restores the primary type before the worker can read the case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3463,6 +3463,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-case-type-choice-with-its-original-editor-guard-label",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A survey creates one fresh case of either of two named types, with a guard still labeled with the primary type",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "fresh-create-type-choice-with-guard-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the survey creates the selected case type. The guard reads that same result, and keeps its original primary type label for the editor. Both types enter Nova’s case catalog, even when a case list does not name them.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The root create and its text guard keep their distinct Vellum case type labels.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside",
 		"area": "questions",
 		"section": "Question types",
@@ -3492,6 +3514,50 @@
 		},
 		"emission": {
 			"cell": "`@case_id` live calculate inside a repeat: an `idFrom` create's own repeat, or at the root a one-row `nova_keyed_` repeat",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat",
+		"area": "questions",
+		"section": "Question types",
+		"item": "a Save to Case create inside a repeat keyed by one Whole number answer outside the repeat",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "shared-outer-whole-number-create-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: every row uses the same namespaced case id with the Whole number as signed decimal text. The field is outside all repeats.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the create's case id uses a guarded absolute reference to the Whole number answer",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-repeat-keyed-create-after-a-root-close",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A plain keyed create inside a repeat follows a root close of an existing case of the same type",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "keyed-repeat-beside-pure-root-close",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the close selects an existing case when the form opens. A repeated create can update the name and owner of that same case without opening it again.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The root close stays before the repeat. The repeat keeps its keyed create and guard.",
 			"markers": []
 		},
 		"gates": []
@@ -3547,6 +3613,28 @@
 		"emission": {
 			"cell": "omit",
 			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/a-root-update-with-a-case-type-label-from-before-retype",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A root Text update keeps the editor’s earlier case type after an unconditional retype",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "fresh-retyped-case-update-with-old-editor-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the update reaches the case created and retyped earlier in the same submission. Its editor label carries the original type.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The update’s case-ID expression and Vellum type label stay in the original block.",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -3632,6 +3720,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-basic-worker-text-write-after-an-authored-update",
+		"area": "questions",
+		"section": "Question types",
+		"item": "An authored fixed update before the Basic answer to the same worker property",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "basic-worker-optional-text-after-authored-fixed-update",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the authored update saves first. The later optional Basic Text answer is the value kept on the worker’s case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "One root Save to Case update before Basic Case Management’s worker record update.",
+			"markers": []
+		},
+		"gates": ["privilege/user_case"]
+	},
+	{
 		"id": "questions/a-basic-own-text-write-after-an-authored-update",
 		"area": "questions",
 		"section": "Question types",
@@ -3639,7 +3749,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "basic-own-optional-text-after-authored-update",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a basic single-case follow-up keeps one root authored update and the later Case Management update. Both read root Text answers. A blank optional answer still clears the earlier value.",
+		"dispositionCell": "**HELD**: a basic single-case follow-up keeps one root authored update from fixed text or a root Text answer, and the later Case Management update from an optional root Text answer. A blank optional answer still clears the earlier value.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3789,7 +3899,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "fresh-retype-overwrites-with-optional-date",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a form creates a case without links and writes text from a root question. The form writes the case type and the replacement from a visible root Date question together. An unanswered Date saves a present empty value. A selected day saves the date normally.",
+		"dispositionCell": "**HELD**: a form creates a case without links and writes text from a root question. The form writes the case type and the replacement from a root Date question together. An unanswered or irrelevant Date saves a present empty value. A selected day saves the date normally.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -4174,7 +4284,7 @@
 		],
 		"valueClass": "savetocase-close-only",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a close condition on the close leaf. A false condition leaves a childless transaction, which contributes HQ history without changing the case before sync. The separate close can target the selected case of a basic follow-up when its managed change only records the timestamp.",
+		"dispositionCell": "**HELD**: a close condition on the close leaf. A false condition leaves a childless transaction, which contributes HQ history without changing the case before sync. The separate close can target the selected case of a basic follow-up when its managed change only records the timestamp. The block keeps its saved editor label when that label differs from the selected case type.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

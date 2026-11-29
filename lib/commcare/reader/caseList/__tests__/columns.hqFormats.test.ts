@@ -35,6 +35,7 @@ import {
 	codes,
 	comparableList,
 	type Detail,
+	emittedApp,
 	listOf,
 	readLists as readListsOf,
 } from "./listReading";
@@ -671,13 +672,16 @@ describe("CommCare HQ's column formats", () => {
 	});
 
 	it.each([
-		["close", false],
-		["close", true],
-		["followup", false],
-		["followup", true],
+		["close", false, false, 101],
+		["close", true, false, 101],
+		["followup", false, false, 101],
+		["followup", true, false, 101],
+		["followup", true, true, 101],
+		["followup", false, false, 501],
+		["followup", true, true, 2_147_483_647],
 	] as const)(
-		"keeps the bounded %s maximum with auto-select %s",
-		async (type, autoSelect) => {
+		"keeps the bounded %s maximum with auto-select %s and compound visibility %s at %s",
+		async (type, autoSelect, compoundVisibility, maximum) => {
 			const name = plainColumn(uuid(1), "case_name", "Name");
 			const doc = buildDoc({
 				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -693,7 +697,7 @@ describe("CommCare HQ's column formats", () => {
 							searchInputs: [],
 							selection: {
 								kind: "multiple",
-								maximum: 101,
+								maximum,
 								...(autoSelect && { autoSelect: true }),
 							},
 						},
@@ -702,7 +706,18 @@ describe("CommCare HQ's column formats", () => {
 								name: "Close selected cases",
 								type,
 								postSubmit: "app_home",
-								fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
+								fields: compoundVisibility
+									? [
+											f({ kind: "text", id: "outcome", label: "Outcome" }),
+											f({
+												kind: "text",
+												id: "recommendation",
+												label: "Recommendation",
+												relevant:
+													"#form/outcome = 'followup' or #form/outcome = 'complete'",
+											}),
+										]
+									: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
 							},
 						],
 					},
@@ -718,11 +733,11 @@ describe("CommCare HQ's column formats", () => {
 			expect(reading.ctx.close().findings).toEqual([]);
 			expect(reading.ctx.assembled).toBeDefined();
 			expect(reading.app.modules[0]?.case_details.short.max_select_value).toBe(
-				101,
+				maximum,
 			);
 			expect(listOf(reading).selection).toEqual({
 				kind: "multiple",
-				maximum: 101,
+				maximum,
 				...(autoSelect && { autoSelect: true }),
 			});
 		},
@@ -1312,12 +1327,81 @@ describe("a detail's callout and tabs", () => {
 	);
 
 	it.each([
+		[
+			"concat('Key: ', scan_id, '-v1')",
+			"scan_id",
+			{ prefix: "Key: ", suffix: "-v1" },
+		],
+		["concat(@case_id, '-v1')", undefined, { suffix: "-v1" }],
+		["concat('Key: ', (@case_id))", undefined, { prefix: "Key: " }],
+		["concat(('Key: '), scan_id)", "scan_id", { prefix: "Key: " }],
+		[
+			`concat(concat("Worker's ", '"key"'), scan_id)`,
+			"scan_id",
+			{ prefix: `Worker's "key"` },
+		],
+	] as const)(
+		"holds fixed text around the key in %s",
+		async (template, resultProperty, resultKeyAffixes) => {
+			const reading = await readDetails((short) => {
+				Object.assign(short, {
+					lookup_enabled: true,
+					lookup_action: "org.example.MATCH",
+					lookup_name: "Find a match",
+					lookup_extras: [{ key: "mode", value: "'scan'" }],
+					lookup_responses: [{ key: "first" }],
+					lookup_display_results: true,
+					lookup_field_template: template,
+					lookup_field_header: { en: "Confidence" },
+				});
+			}, false);
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).deviceLookup).toMatchObject({ resultKeyAffixes });
+			expect(listOf(reading).deviceLookup?.resultProperty).toBe(resultProperty);
+			const doc = reading.ctx.doc;
+			if (!doc) throw new Error("The lookup did not settle.");
+			const module = doc.modules[doc.moduleOrder[0]];
+			const detail = buildShortDetail({ doc, module, moduleIndex: 0 });
+			const xml = serializeXml(detail.element);
+			expect(xml).toMatch(
+				/<lookup[\s\S]*?<field>[\s\S]*?<xpath function="concat\(/,
+			);
+			const emitted = (await emittedApp(doc)).modules[0].case_details.short;
+			expect(emitted.lookup_field_template).toMatch(/^concat\(/);
+			const returned = await readDetails((short) => {
+				Object.assign(short, emitted);
+			}, false);
+			expect(closedCodes(returned)).toEqual([]);
+			expect(listOf(returned).deviceLookup).toEqual(
+				listOf(reading).deviceLookup,
+			);
+		},
+	);
+
+	it("refuses a lookup key built from two record properties", async () => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.example.MATCH",
+				lookup_name: "Find a match",
+				lookup_extras: [{ key: "mode", value: "'scan'" }],
+				lookup_responses: [{ key: "first" }],
+				lookup_display_results: true,
+				lookup_field_template: "concat('Key: ', scan_id, notes)",
+				lookup_field_header: { en: "Confidence" },
+			});
+		});
+		expect(closedCodes(reading)).toEqual([`${M}lookup-enabled-lookup-action`]);
+	});
+
+	it.each([
 		["1 + 2", undefined],
 		["2147483646 + 1", undefined],
 		["2147483647 + 1", "lookup-enabled-lookup-action"],
 		["1.0 + 2", "lookup-enabled-lookup-action"],
 		["1+2", undefined],
 		["1+ 2", "lookup-enabled-lookup-action"],
+		["('scan')", "lookup-enabled-lookup-action"],
 		["properties/mode", "lookup-extra-relative-without-case-context"],
 		["'properties/mode'", undefined],
 		["'3'", undefined],

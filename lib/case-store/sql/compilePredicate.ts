@@ -1012,15 +1012,18 @@ function compileOrderedComparison(
 				leftType === "date" &&
 				right.kind === "term" &&
 				right.term.kind === "literal" &&
-				typeof right.term.value === "number" &&
-				!Number.isInteger(right.term.value)
+				typeof right.term.value === "number"
 			) {
-				// HQ sends a numeric term. Elasticsearch parses it as a double
-				// and matches its JVM string against the keyword field.
+				// Elasticsearch matches the integer's plain text or the
+				// double's JVM string against the keyword field.
 				return eb(
 					raw,
 					operator,
-					eb.val(openJdk17DoubleToString(right.term.value)),
+					eb.val(
+						Number.isInteger(right.term.value)
+							? String(right.term.value)
+							: openJdk17DoubleToString(right.term.value),
+					),
 				);
 			}
 			const bound = compileExpression(right, expressionContextFor(ctx));

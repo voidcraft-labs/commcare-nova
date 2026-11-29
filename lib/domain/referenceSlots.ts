@@ -2291,6 +2291,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"optionsSource.propertyMatch.alternateProperty": "config",
 	"optionsSource.propertyMatch.text": "data-literal",
 	"optionsSource.propertyMatch.alternateText": "data-literal",
+	"optionsSource.propertyMatch.requireBoth": "config",
 	"optionsSource.options[].uuid": "identity",
 	"optionsSource.options[].value": "data-literal",
 	"optionsSource.options[].media": "media",
@@ -2409,6 +2410,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	// Imported case-type calculations contain literal pieces only.
 	// The checked caseType above supplies the case catalog reference.
 	"caseOperations[].typeChoice.reapplyPrimaryAtEnd": "config",
+	"caseOperations[].typeChoice.keepPrimaryGuardLabel": "config",
 	"caseOperations[].typeCalculation.kind": "discriminator",
 	"caseOperations[].typeCalculation.parts[].kind": "discriminator",
 	"caseOperations[].typeCalculation.parts[].term.kind": "discriminator",
@@ -2523,6 +2525,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.label": "display-text",
 	"caseListConfig.deviceLookup.responses[]": "wire-token",
 	"caseListConfig.deviceLookup.resultHeading": "display-text",
+	"caseListConfig.deviceLookup.resultKeyAffixes.prefix": "data-literal",
+	"caseListConfig.deviceLookup.resultKeyAffixes.suffix": "data-literal",
 	"caseListConfig.columns[].loadBehavior": "config",
 	"caseListConfig.columns[].uuid": "identity",
 	"caseListConfig.columns[].kind": "discriminator",
@@ -2530,6 +2534,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].showOwner": "config",
 	"caseListConfig.columns[].header": "display-text",
 	"caseListConfig.columns[].searchResultDetail.onList": "config",
+	"caseListConfig.columns[].searchResultDetail.explicitString": "config",
 	"caseListConfig.columns[].searchResultDetail.prefix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.suffix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.text": "display-text",
@@ -2594,6 +2599,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	// would have to follow — the same reason
 	// `caseOperations[].links[].identifier` is a wire token.
 	"caseListConfig.tile.grouping.identifier": "wire-token",
+	"caseListConfig.tile.grouping.key": "config",
 	"caseListConfig.tile.grouping.headerRows": "config",
 	"caseListConfig.columns[].tile.x": "config",
 	"caseListConfig.columns[].tile.y": "config",

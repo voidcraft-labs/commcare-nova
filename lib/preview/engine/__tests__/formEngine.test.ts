@@ -5559,7 +5559,16 @@ describe("the case name and external id guard", () => {
 		return new FormEngine(input, "patient");
 	}
 
-	it("revalidates an entered answer when a case destination edit moves the guard", () => {
+	it("requires the name the form uses to create the case", () => {
+		const engine = register({ required: "#form/code = 'needs a name'" });
+		expect(engine.getState("/data/full_name").required).toBe(true);
+		expect(engine.validateAll()).toBe(false);
+		expect(engine.getState("/data/full_name").valid).toBe(false);
+		engine.setValue("/data/full_name", "New patient");
+		expect(engine.validateAll()).toBe(true);
+	});
+
+	it("revalidates an entered answer when a case destination edit moves the guard", async () => {
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -5631,6 +5640,7 @@ describe("the case name and external id guard", () => {
 							? operation
 							: {
 									...operation,
+									name: read("notes"),
 									writes: operation.writes?.map((write) =>
 										write.property === "external_id"
 											? { ...write, value: read("notes") }
@@ -5646,6 +5656,8 @@ describe("the case name and external id guard", () => {
 		const next = buildEngineInput(swapped, FORM, null);
 		if (next === undefined) throw new Error("The form has no input.");
 		engine.refreshCaseWriteDoc(next);
+		expect(engine.getState("/data/full_name").required).toBe(false);
+		expect(engine.getState("/data/notes").required).toBe(true);
 		expect(engine.getState("/data/code")).toMatchObject({
 			valid: true,
 			errorMessage: undefined,
@@ -5654,6 +5666,68 @@ describe("the case name and external id guard", () => {
 			valid: false,
 			errorMessage: "Invalid value",
 		});
+
+		const fullName = uuidOf("full_name");
+		const fields = {
+			...doc.fields,
+			[fullName]: {
+				...doc.fields[fullName],
+				required: { kind: "match-all" },
+			},
+		} as typeof doc.fields;
+		engine.refreshCaseWriteDoc(input);
+		const requiredInput = buildEngineInput({ ...doc, fields }, FORM, null);
+		if (requiredInput === undefined) throw new Error("The form has no input.");
+		engine.updateSchema(requiredInput);
+		const movedInput = buildEngineInput({ ...swapped, fields }, FORM, null);
+		if (movedInput === undefined) throw new Error("The form has no input.");
+		engine.refreshCaseWriteDoc(movedInput);
+		expect(engine.getState("/data/full_name").required).toBe(true);
+
+		const staged = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{
+				stagedAsync: true,
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(
+			staged,
+			"case-name-requiredness",
+		);
+		await staged.initializeAsync(evaluateAsync);
+		expect(await staged.validateAllAsync(evaluateAsync)).toBe(false);
+		expect(staged.getState("/data/full_name")).toMatchObject({
+			required: true,
+			valid: false,
+		});
+		staged.refreshCaseWriteDoc(next);
+		expect(staged.getState("/data/full_name")).toMatchObject({
+			required: false,
+			valid: true,
+			errorMessage: undefined,
+		});
+		const reopened = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{
+				restoredEntry: {
+					checkpoint: staged.entryCheckpoint(),
+					preserveAllValues: true,
+				},
+			},
+		);
+		expect(reopened.getState("/data/full_name").required).toBe(true);
+		expect(reopened.validateAll()).toBe(false);
+		expect(reopened.getState("/data/full_name").valid).toBe(false);
 	});
 
 	it("refuses a whitespace-only and an over-long name at the question, with the runtime's text", () => {

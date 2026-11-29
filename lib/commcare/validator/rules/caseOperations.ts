@@ -11,6 +11,7 @@ import {
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
 	basicOwnTextOverlap,
+	basicWorkerTextOverlap,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -48,6 +49,7 @@ import {
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
+	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
 	dateRetypeOverwrite,
@@ -55,6 +57,7 @@ import {
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
+	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
 	hasUpdateOnlyCaseFacets,
 	isAdvancedCaseIndexIdentifier,
@@ -678,6 +681,63 @@ export function validateCaseOperations(
 	return errors;
 }
 
+/** Whether an old Vellum label belongs to a root update of the same
+ * generated case after an earlier unconditional type change. */
+function holdsRetypedEditorLabel(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	editorCaseType: string,
+	priorCreates: ReadonlyMap<Uuid, CaseOperation>,
+): boolean {
+	if (
+		operation.action !== "update" ||
+		operation.target.kind !== "op" ||
+		operation.placement?.kind !== "save-to-case" ||
+		operation.writes?.length !== 1 ||
+		operation.writes[0].condition !== undefined
+	)
+		return false;
+	const source = caseWriteValueField(operation.writes[0].value);
+	if (source?.link !== false || ctx.doc.fields[source.field]?.kind !== "text")
+		return false;
+	const target = operation.target.opUuid;
+	const made = priorCreates.get(target);
+	if (
+		made?.action !== "create" ||
+		made.target.kind !== "new" ||
+		made.target.idFrom !== undefined ||
+		made.target.expr !== undefined ||
+		made.typeChoice !== undefined ||
+		made.caseType !== editorCaseType
+	)
+		return false;
+	const operations = ctx.form.caseOperations ?? [];
+	const earlier = operations.slice(
+		0,
+		operations.findIndex(({ uuid }) => uuid === operation.uuid),
+	);
+	const transition = earlier.findLast(
+		(one) =>
+			one.action === "update" &&
+			one.target.kind === "op" &&
+			one.target.opUuid === target &&
+			one.retype !== undefined,
+	);
+	const parent = operation.placement.path.slice(0, -1).join("/");
+	const sameRoot = (one: CaseOperation) =>
+		one.forEach === undefined &&
+		one.placement?.kind === "save-to-case" &&
+		one.placement.path.slice(0, -1).join("/") === parent;
+	return (
+		transition?.retype === operation.caseType &&
+		transition.caseType === editorCaseType &&
+		transition.condition === undefined &&
+		transition.closeAfter !== true &&
+		sameRoot(made) &&
+		sameRoot(transition)
+	);
+}
+
 function validateOperation(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -688,23 +748,35 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
+	const directEffect =
+		(operation.action === "update" &&
+			operation.closeAfter !== true &&
+			operation.writes?.length &&
+			operation.writes.every((write) => write.via === undefined)) ||
+		(operation.action === "close" && !operation.writes?.length);
+	const directlySelected =
+		editorCaseType !== undefined &&
+		ctx.form.type === "followup" &&
+		caseSelectionCardinality(ctx.module) === "single" &&
+		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
+		operation.target?.kind === "session" &&
+		operation.caseType === ctx.module.caseType;
 	if (
 		editorCaseType !== undefined &&
-		(operation.action !== "update" ||
-			ctx.form.type !== "followup" ||
-			caseSelectionCardinality(ctx.module) !== "single" ||
-			menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) ||
-			operation.target.kind !== "session" ||
-			operation.caseType !== ctx.module.caseType ||
+		(!directEffect ||
+			(!directlySelected &&
+				!holdsRetypedEditorLabel(
+					ctx,
+					operation,
+					editorCaseType,
+					priorCreates,
+				)) ||
 			operation.forEach !== undefined ||
 			operation.condition !== undefined ||
 			operation.retype !== undefined ||
 			operation.owner !== undefined ||
 			operation.rename !== undefined ||
-			operation.closeAfter === true ||
 			(operation.links?.length ?? 0) > 0 ||
-			!operation.writes?.length ||
-			operation.writes.some((write) => write.via !== undefined) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)
@@ -713,7 +785,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a direct update of the case this form opens. Keep that target when editing the change.",
+				"This saved case type label belongs to a direct change to the case this form opens or a case the form has just changed to another type. Keep the same target and order when editing this change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
@@ -742,16 +814,16 @@ function validateOperation(
 		validateCreateTypeChoice(ctx, operation, errors);
 	if (operation.action === "create" && operation.keepNameText) {
 		const calculation = operation.name;
-		const suffix =
-			calculation?.kind === "concat" ? calculation.parts[1] : undefined;
-		const answer =
-			calculation?.kind === "concat" &&
-			calculation.parts.length === 2 &&
-			suffix?.kind === "term" &&
-			suffix.term.kind === "literal" &&
-			typeof suffix.term.value === "string"
-				? calculation.parts[0]
-				: calculation;
+		const nameParts =
+			calculation?.kind === "concat" && calculation.parts.length === 2
+				? calculation.parts.filter(
+						(part) =>
+							part.kind !== "term" ||
+							part.term.kind !== "literal" ||
+							typeof part.term.value !== "string",
+					)
+				: undefined;
+		const answer = nameParts?.length === 1 ? nameParts[0] : calculation;
 		const name = answer?.kind === "term" ? answer.term : undefined;
 		if (
 			ctx.form.type !== "survey" ||
@@ -775,7 +847,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"An unchanged case name needs a root Text question in a standalone Survey. It can append literal text.",
+					"An unchanged case name needs a root Text question in a standalone Survey. It can add fixed text before or after the answer.",
 				),
 			);
 	}
@@ -866,21 +938,25 @@ function validateOperation(
 		operation.target.idFrom !== undefined
 	) {
 		const field = ctx.fields.get(operation.target.idFrom);
-		if (field === undefined || !formFieldCanKeyCreate(field)) {
+		const share = operation.target.shareKeyAcrossRows === true;
+		if (
+			field === undefined ||
+			!(share
+				? formFieldCanShareCreateKey(field.kind)
+				: formFieldCanKeyCreate(field))
+		) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"An authored create id must come from a scalar string-valued field in this form; a multi-select answer is an array in Nova and cannot be an identity key.",
+					"Choose one text-valued answer for the case key. A repeated create that shares one case can also use a whole-number answer outside the repeat.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
 		} else if (
-			operation.target.shareKeyAcrossRows
-				? repeat === undefined ||
-					field.repeat !== undefined ||
-					field.kind !== "text"
+			share
+				? repeat === undefined || field.repeat !== undefined
 				: !formFieldCorrelatesWithCreate(field.repeat, repeat)
 		) {
 			errors.push(
@@ -888,7 +964,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text or Whole number answer outside the repeat.",
 				),
 			);
 		}
@@ -2219,7 +2295,14 @@ function workerRecordFindings(
 		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
 	);
 	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const disjoint = disjointDirectWorkerUpdates(workerOperations);
+	const orderedOverlap =
+		workerOperations.length === 2
+			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
+			: undefined;
+	const canCoexist =
+		(orderedOverlap !== undefined &&
+			orderedOverlap.authored === workerOperations[0]?.uuid) ||
+		disjointDirectWorkerUpdates(workerOperations);
 	let first: CaseOperation | undefined;
 	for (const operation of workerOperations) {
 		// A repeated direct block cannot also reach the worker through an
@@ -2251,7 +2334,7 @@ function workerRecordFindings(
 			operation.target.kind === "worker-record"
 		) {
 			if (first === undefined) first = operation;
-			else if (!disjoint)
+			else if (!canCoexist)
 				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
 		for (const [facet, words] of WORKER_RECORD_FACETS) {
@@ -2317,6 +2400,16 @@ function validateCreateTypeChoice(
 ): void {
 	const choice = operation.typeChoice;
 	if (choice === undefined) return;
+	const runConditionReason = caseTypeChoiceRunConditionReason(choice);
+	if (runConditionReason !== undefined && operation.condition !== undefined)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_TYPE_CHOICE_INVALID",
+				runConditionReason,
+			),
+		);
 	if (choice.reapplyPrimaryAtEnd) {
 		if (
 			caseOperationCaseTypeNameProblem(choice.otherwise) !== undefined ||
@@ -2398,8 +2491,12 @@ function validateCreateTypeChoice(
 		(choice.reapplyPrimaryAtEnd &&
 			(ctx.form.type !== "survey" ||
 				operation.forEach !== undefined ||
-				operation.condition !== undefined ||
 				ctx.form.caseOperations?.length !== 1)) ||
+		(choice.keepPrimaryGuardLabel &&
+			(choice.reapplyPrimaryAtEnd ||
+				ctx.form.type !== "survey" ||
+				operation.forEach !== undefined ||
+				operation.placement?.kind !== "save-to-case")) ||
 		choice.otherwise === operation.caseType ||
 		operation.target.kind !== "new" ||
 		operation.target.idFrom !== undefined ||

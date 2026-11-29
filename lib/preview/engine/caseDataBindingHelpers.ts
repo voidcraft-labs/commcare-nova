@@ -46,6 +46,7 @@ import {
 	basicCaseSlots,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
+	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
@@ -102,7 +103,10 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import { basicOwnTextOverlap } from "@/lib/commcare/placement";
+import {
+	basicOwnTextOverlap,
+	basicWorkerTextOverlap,
+} from "@/lib/commcare/placement";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -676,13 +680,17 @@ export async function readCases(
 					? undefined
 					: args.automaticMaximum + 1),
 		};
+		const groupBy = grouping && {
+			indexIdentifier: grouping.identifier,
+			indexGroupKey: grouping.key,
+		};
 		const found = retainSearchResult
 			? await store.querySearchResults(
 					query,
-					grouping?.identifier,
+					groupBy,
 					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
 				)
-			: await store.querySearchResults(query, grouping?.identifier);
+			: await store.querySearchResults(query, groupBy);
 		let resultReceipt: string | undefined;
 		if (retainSearchResult?.kind === "instance") {
 			if (found.instance === undefined)
@@ -906,6 +914,7 @@ async function readGroupedCases(
 			),
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
+			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
 			groupOffset,
 			groupLimit: page.limit,
 		});
@@ -2819,6 +2828,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const ownOpenCondition = ownCase?.openCondition;
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
+	const workerOverlap =
+		entryUuid === formUuid ? basicWorkerTextOverlap(doc, formUuid) : undefined;
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -2837,7 +2848,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 		);
 	const facts =
 		externalIdCalendarDayField(own) !== undefined ||
-		own?.name?.kind === "format-date"
+		own?.name?.kind === "format-date" ||
+		own?.writes?.some(({ value }) => value.kind === "date-coerce") === true
 			? caseSlotFacts(doc, formUuid)
 			: undefined;
 	const basicOwnDaySlot =
@@ -2870,6 +2882,16 @@ export function buildCaseOperationProgramFromDoc(args: {
 		const writes = operation.writes.filter((write) => {
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
+			if (
+				basicOwnDaySlot &&
+				facts !== undefined &&
+				operation.action === "own"
+			) {
+				const propertyDay = basicOwnPropertyCalendarDay(facts, write);
+				const field =
+					propertyDay === undefined ? undefined : bareRead(propertyDay);
+				if (field !== undefined) return !absentRootFields.has(field);
+			}
 			const answer = caseWriteValueField(write.value);
 			return (
 				(overlap?.own === operation.uuid &&
@@ -2941,6 +2963,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 			operation = otherEffects;
 		}
 		const emptyTextWrites = new Set<number>();
+		if (workerOverlap?.managed === operation.uuid) {
+			const index = operation.writes?.findIndex(
+				(write) => write.property === workerOverlap.property,
+			);
+			if (index !== undefined && index >= 0) emptyTextWrites.add(index);
+		}
 		if (operation.action === "own" && form.type === "followup") {
 			for (const [index, write] of (operation.writes ?? []).entries()) {
 				const answer = caseWriteValueField(write.value);

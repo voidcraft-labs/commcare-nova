@@ -1239,7 +1239,7 @@ export function* readExpressionsSteps(
 		if (candidate === undefined) continue;
 		const context = contextOf(checked, registration.ref);
 		if (context === undefined) continue;
-		const named = nameGrammarEntry(candidate);
+		const named = nameGrammarEntry(candidate, registration.ref.slot);
 		if (named !== undefined) {
 			outcomes.set(index, {
 				kind: "refused",

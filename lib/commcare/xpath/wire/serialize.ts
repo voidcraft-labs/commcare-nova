@@ -7,7 +7,7 @@ import { caseTextWireKey } from "../../suite/case-list/calculationText";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { chargeWork } from "../../workMeter";
 import { w } from "./builders";
-import { InstanceSink } from "./instances";
+import { InstanceSink, UNAVAILABLE_RESTORED_ORDER_INSTANCE } from "./instances";
 import { needsWireGrouping, wireGrouping } from "./precedence";
 import type {
 	NonShadowWireMode,
@@ -236,6 +236,12 @@ export function serializeWire(
 	}
 
 	function printPath(node: WirePath, inPredicate: boolean): string {
+		if (
+			mode.target === "preview" &&
+			node.restoredPositionRead !== undefined &&
+			mode.restoredPositionUnavailable?.(node.restoredPositionRead)
+		)
+			return `instance(${printLiteral(UNAVAILABLE_RESTORED_ORDER_INSTANCE, mode)})/value`;
 		const dotInterpolated =
 			mode.target === "hq-json" &&
 			(mode.interpolation === "case" || mode.interpolation === "no-case");

@@ -399,7 +399,7 @@ const calculatedColumnInputArm = calculatedColumnArm
 		),
 
 		searchResultDetail: calculatedColumnArm.shape.searchResultDetail.describe(
-			"Show one submitted text prompt on a standalone Search result's Details. Available for Web Apps when Search opens before Results. Set notOnList to true and use a literal text expression for the ordinary case. Use that menu's offered text input UUID. Prefix and suffix may be empty. An unanswered prompt contributes empty text. Use text alone to show fixed wording on Search results.",
+			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a visible Text, Date, Date range, Barcode or single-choice input, or a hidden simple Text input. Its request key must match its saved name. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal and a visible Text input. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
 		),
 		expression: valueExpressionInputSchema,
 	});
@@ -558,7 +558,10 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 	grouping: z
 		.strictObject({
 			identifier: caseTileGroupingSchema.shape.identifier.describe(
-				"The name of the case connection to group by, almost always `parent`. Grouping is by a CONNECTION, never by a property value: the heading is drawn from the first case in each group, which is only honest when every case in the group shares it.",
+				"The name of the case connection to group by, often `parent`. The heading is drawn from the first case in the group, so use heading fields that the members share.",
+			),
+			key: caseTileGroupingSchema.shape.key.describe(
+				"Pass case-type to put different connected cases of the same type under one heading. Leave this out to give every connected case its own group.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
 				`How many of the tile's top rows form the group heading. Rows above the line are drawn ONCE per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut: at least one field above it, at least one below it, and no field crossing it (a crossing field is drawn wholly in the heading, so every other case's value in it disappears).`,
@@ -566,7 +569,7 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 		})
 		.optional()
 		.describe(
-			"Show the cases that share a connection together, under one heading. Leave it out for an ordinary tile list, one tile per case. Three consequences worth telling the user about: choosing a group opens its FIRST case (the rows beneath the heading cannot be chosen); every case with no such connection lands together in one group; and on Android a form left unfinished for a case with no such connection can't be opened again, because CommCare stops when the worker picks it from incomplete forms. The list also pages by group, so a page holds whole groups and however many cases they carry.",
+			"Group the cases by a connection or the connected case type. Leave grouping out for one tile per case. Three consequences worth telling the user about. Choosing a group opens its first case. Cases with no such connection form one group, and on Android an unfinished form for one of those cases can't be opened again. The list pages by group, so each page holds whole groups.",
 		),
 });
 

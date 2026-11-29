@@ -159,6 +159,31 @@ it("derives the exact fresh-case date overwrite only from the committed required
 		),
 	).toEqual([undefined, "kept"]);
 
+	const conditionalDate = {
+		...optional,
+		fields: {
+			...optional.fields,
+			[date]: {
+				...field,
+				required: undefined,
+				relevant: eq(formField(source), literal("Show date")),
+			},
+		},
+	};
+	const conditionalEngine = engineFor(conditionalDate, formUuid);
+	conditionalEngine.setValue("/data/written_text", "Show date");
+	conditionalEngine.setValue("/data/written_date", "2025-12-01");
+	const visible = build(conditionalDate, conditionalEngine, webAppsDevice());
+	expect(visible?.operations[1]?.optionalDateRetypeProperty).toBe("kept");
+	expect(visible?.scopes[0].iterations[0]?.formFields.get(date)).toBe(
+		"2025-12-01",
+	);
+	conditionalEngine.setValue("/data/written_text", "Hide date");
+	const hidden = build(conditionalDate, conditionalEngine, webAppsDevice());
+	expect(hidden?.operations[1]?.optionalDateRetypeProperty).toBe("kept");
+	expect(hidden?.scopes[0].iterations[0]?.formFields.get(date)).toBe("");
+	expect(hidden?.scopes[0].iterations[0]?.absentFields?.has(date)).toBe(true);
+
 	vi.useFakeTimers({ toFake: ["Date"] });
 	try {
 		vi.setSystemTime(new Date(2026, 10, 27, 12));

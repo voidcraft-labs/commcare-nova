@@ -592,15 +592,19 @@ function AvailableCasePropertyMatchEditor({
 	const [alternateProperty, setAlternateProperty] = useState(
 		value?.alternateProperty ?? "",
 	);
+	const [requireBoth, setRequireBoth] = useState(value?.requireBoth === true);
 	const propertyId = useId();
 	const valueId = useId();
 	const alternatePropertyId = useId();
 	const alternateValueId = useId();
+	const requirementsId = useId();
+	const both = requireBoth && alternateText !== "";
 	const match = availableCasePropertyMatchSchema.safeParse({
 		property,
 		text,
 		...(alternateText !== "" && { alternateText }),
 		...(alternateProperty !== "" && { alternateProperty }),
+		...(both && { requireBoth: true }),
 	});
 	return (
 		<div className="space-y-2">
@@ -618,20 +622,41 @@ function AvailableCasePropertyMatchEditor({
 				disabled={!canEdit}
 				onChange={(event) => setText(event.currentTarget.value)}
 			/>
-			<Label htmlFor={alternatePropertyId}>Other property (optional)</Label>
+			<Label htmlFor={alternatePropertyId}>
+				{both ? "Other property" : "Other property (optional)"}
+			</Label>
 			<Input
 				id={alternatePropertyId}
 				value={alternateProperty}
 				disabled={!canEdit}
 				onChange={(event) => setAlternateProperty(event.currentTarget.value)}
 			/>
-			<Label htmlFor={alternateValueId}>Or another stored value</Label>
+			<Label htmlFor={alternateValueId}>Other stored value (optional)</Label>
 			<Input
 				id={alternateValueId}
 				value={alternateText}
 				disabled={!canEdit}
 				onChange={(event) => setAlternateText(event.currentTarget.value)}
 			/>
+			{alternateText !== "" && (
+				<>
+					<Label htmlFor={requirementsId}>Which values need to match?</Label>
+					<Select
+						value={requireBoth ? "both" : "either"}
+						items={{ either: "Either value", both: "Both values" }}
+						onValueChange={(next) => setRequireBoth(next === "both")}
+						disabled={!canEdit}
+					>
+						<SelectTrigger id={requirementsId}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="either">Either value</SelectItem>
+							<SelectItem value="both">Both values</SelectItem>
+						</SelectContent>
+					</Select>
+				</>
+			)}
 			<div className="flex gap-2">
 				<Button
 					type="button"
@@ -642,7 +667,8 @@ function AvailableCasePropertyMatchEditor({
 						(value?.property === property &&
 							value?.text === text &&
 							(value.alternateText ?? "") === alternateText &&
-							(value.alternateProperty ?? "") === alternateProperty)
+							(value.alternateProperty ?? "") === alternateProperty &&
+							(value.requireBoth === true) === both)
 					}
 					onClick={() => {
 						if (match.success) onChange(match.data);

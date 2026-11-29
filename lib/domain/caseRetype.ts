@@ -102,7 +102,8 @@ export function planCaseRetype(
  * this form's fresh, unkeyed case created without links. The root questions
  * write that text and date directly. The native update writes the date
  * and the type together. An unanswered optional date still writes a
- * present empty string, distinct from a removed property. */
+ * present empty string, even when its question is irrelevant. A required
+ * answer needs unconditional relevance to guarantee a replacement day. */
 export function dateRetypeOverwrite(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -173,7 +174,7 @@ export function dateRetypeOverwrite(
 		(date.required !== undefined &&
 			date.required.kind !== "match-all" &&
 			date.required.kind !== "match-none") ||
-		date.relevant !== undefined ||
+		(date.relevant !== undefined && date.required?.kind === "match-all") ||
 		!doc.fieldOrder[formUuid]?.includes(dateField.field)
 	)
 		return undefined;

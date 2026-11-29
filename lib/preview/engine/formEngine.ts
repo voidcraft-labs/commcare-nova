@@ -468,6 +468,8 @@ export interface FormEngineInput {
 	 * the emitter reads too). Absent, no question is guarded.
 	 */
 	caseScalarTextGuards?: Readonly<Record<string, CaseScalarTextGuard>>;
+	/** The same visible case-name questions whose required bind HQ derives. */
+	caseCreateNames?: ReadonlySet<Uuid>;
 	/** The root case IDs whose setvalues run after authored field defaults. */
 	readonly rootCaseCreates?: readonly {
 		readonly uuid: Uuid;
@@ -747,6 +749,7 @@ export class FormEngine {
 	private caseWriteDoc: BlueprintDoc;
 	/** The input's case-scalar guards, by field uuid. */
 	private scalarTextGuards: Readonly<Record<string, CaseScalarTextGuard>>;
+	private caseCreateNames: ReadonlySet<Uuid>;
 	/** The name the form's XForm gives a count-bound repeat's count node. */
 	private repeatCountName: (repeat: Field) => string;
 	/** Rose-tree of the active form's fields. Rebuilt on schema refresh so
@@ -972,6 +975,7 @@ export class FormEngine {
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
 		this.scalarTextGuards = input.caseScalarTextGuards ?? {};
+		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 		this.asyncRuntime = runtimeOptions.stagedAsync === true;
 		this.restoredEntry = runtimeOptions.restoredEntry;
@@ -1225,6 +1229,10 @@ export class FormEngine {
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
 		const state = structuredClone(checkpoint.state);
+		for (const [path, saved] of Object.entries(state)) {
+			if (this.caseCreateNames.size > 0 || saved.authoredRequired !== undefined)
+				state[path] = this.reprojectRequired(this.findField(path), saved);
+		}
 		this.repeatInsertRefusals = new Map(
 			Object.entries(state).flatMap(([path, fieldState]) =>
 				fieldState.insertRefusal === undefined
@@ -3452,6 +3460,36 @@ export class FormEngine {
 		return expression !== undefined && isMatchAll(expression);
 	}
 
+	private projectRequired(field: Field | undefined, authoredRequired: boolean) {
+		return field !== undefined &&
+			field.kind !== "hidden" &&
+			this.caseCreateNames.has(field.uuid)
+			? { required: true, authoredRequired }
+			: { required: authoredRequired };
+	}
+
+	private reprojectRequired(
+		field: Field | undefined,
+		state: FieldState,
+	): FieldState {
+		const required = this.projectRequired(
+			field,
+			state.authoredRequired ?? state.required,
+		);
+		if (
+			state.required === required.required &&
+			state.authoredRequired === required.authoredRequired
+		)
+			return state;
+		const projected = { ...state, authoredRequired: undefined, ...required };
+		if (state.required && !projected.required && !state.value) {
+			// Blank answers skip the constraint in both runtimes.
+			const errorMessage = this.answerShapeError(state.path, projected);
+			return { ...projected, valid: errorMessage === undefined, errorMessage };
+		}
+		return projected;
+	}
+
 	/** The writes of the form's case operations that save `field`'s answer
 	 * (`lib/domain/caseWriteViews.ts`), which decide a Hidden Value's bind. */
 	private fieldWrites(field: Field) {
@@ -3947,11 +3985,11 @@ export class FormEngine {
 	 * field path, so rebuilding or settling the evaluator would be wasted work;
 	 * submission still has to observe the new destination exactly. The one
 	 * rendered state it reaches is a question that gains or loses the case
-	 * name or external id check, which is revalidated. */
-	refreshCaseWriteDoc(input: FormEngineInput): void {
+	 * name or external ID check or the required flag for a new case's name. */
+	refreshCaseWriteDoc(input: FormEngineInput): string[] {
 		this.caseWriteDoc = caseWriteDocOf(input);
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
-		this.adoptScalarTextGuards(input.caseScalarTextGuards ?? {});
+		return this.adoptCaseQuestionRules(input);
 	}
 
 	/** Adopt the count node names of the form's current plan of generated
@@ -3999,7 +4037,7 @@ export class FormEngine {
 			this.activeSectionUuid,
 			pageUuid,
 		)?.uuid;
-		this.adoptScalarTextGuards(input.caseScalarTextGuards ?? {});
+		this.adoptCaseQuestionRules(input);
 	}
 
 	/**
@@ -4074,8 +4112,12 @@ export class FormEngine {
 		const states = this.store.getState();
 		for (const path of this.materializePaths(pathTemplate)) {
 			const state = states[path];
-			if (state === undefined || state.required === required) continue;
-			updates[path] = { ...state, required };
+			if (
+				state === undefined ||
+				(state.authoredRequired ?? state.required) === required
+			)
+				continue;
+			updates[path] = { ...state, ...this.projectRequired(field, required) };
 		}
 		if (Object.keys(updates).length > 0) {
 			this.store.setState(updates);
@@ -4181,7 +4223,7 @@ export class FormEngine {
 				path: concrete,
 				value: this.instance.get(concrete) ?? "",
 				visible: true,
-				required: isRequired,
+				...this.projectRequired(field, isRequired),
 				valid: true,
 				touched: false,
 			};
@@ -4394,7 +4436,7 @@ export class FormEngine {
 					path: concrete,
 					value,
 					visible: true,
-					required: isRequired,
+					...this.projectRequired(field, isRequired),
 					valid: true,
 					touched: false,
 				};
@@ -4509,7 +4551,7 @@ export class FormEngine {
 		// it and leaves the answers as they are.
 		this.dag.build(this.tree, this.expressions, this.rootPath);
 		this.evaluatePathsInto(this.getAllPaths());
-		this.adoptScalarTextGuards(input.caseScalarTextGuards ?? {});
+		this.adoptCaseQuestionRules(input);
 	}
 
 	/**
@@ -4563,6 +4605,7 @@ export class FormEngine {
 		this.expressions = this.expressionRuntime();
 		this.caseWriteDoc = caseWriteDocOf(input);
 		this.scalarTextGuards = input.caseScalarTextGuards ?? {};
+		this.caseCreateNames = input.caseCreateNames ?? new Set();
 		this.repeatCountName = repeatCountNameOf(input.repeatCountNames);
 
 		this.instance = new DataInstance(this.formRootAttributes, this.rootName);
@@ -4844,7 +4887,7 @@ export class FormEngine {
 
 		let changed = false;
 		let visible = current.visible;
-		let required = current.required;
+		let required = current.authoredRequired ?? current.required;
 		let value = current.value;
 		let resolvedLabel = current.resolvedLabel;
 		let resolvedHint = current.resolvedHint;
@@ -5045,7 +5088,12 @@ export class FormEngine {
 				updates[path] = {
 					...current,
 					visible,
-					required,
+					...this.projectRequired(
+						current.authoredRequired === undefined
+							? undefined
+							: this.findField(path),
+						required,
+					),
 					value,
 					resolvedLabel,
 					resolvedHint,
@@ -5064,7 +5112,12 @@ export class FormEngine {
 			updates[path] = {
 				...current,
 				visible,
-				required,
+				...this.projectRequired(
+					current.authoredRequired === undefined
+						? undefined
+						: this.findField(path),
+					required,
+				),
 				value,
 				resolvedLabel,
 				resolvedHint,
@@ -5184,7 +5237,7 @@ export class FormEngine {
 		const ctx = this.createEvalContext(path, updates);
 		let changed = false;
 		let visible = current.visible;
-		let required = current.required;
+		let required = current.authoredRequired ?? current.required;
 		let value = current.value;
 		let resolvedLabel = current.resolvedLabel;
 		let resolvedHint = current.resolvedHint;
@@ -5388,7 +5441,12 @@ export class FormEngine {
 				updates[path] = {
 					...current,
 					visible,
-					required,
+					...this.projectRequired(
+						current.authoredRequired === undefined
+							? undefined
+							: this.findField(path),
+						required,
+					),
 					value,
 					resolvedLabel,
 					resolvedHint,
@@ -5407,7 +5465,12 @@ export class FormEngine {
 			updates[path] = {
 				...current,
 				visible,
-				required,
+				...this.projectRequired(
+					current.authoredRequired === undefined
+						? undefined
+						: this.findField(path),
+					required,
+				),
 				value,
 				resolvedLabel,
 				resolvedHint,
@@ -5731,7 +5794,7 @@ export class FormEngine {
 					path,
 					value: this.instance.get(path) ?? "",
 					visible: true,
-					required: this.requiredAlways(f),
+					...this.projectRequired(f, this.requiredAlways(f)),
 					valid: true,
 					touched: false,
 				};
@@ -7299,29 +7362,48 @@ export class FormEngine {
 	}
 
 	/**
-	 * Take the input's case-scalar guards, and revalidate every live answer of
-	 * a question whose guard they change, as an answer is revalidated when it
-	 * changes: a touched question's required check included.
+	 * Adopt the input's guards and required case-name questions. Retain the
+	 * authored required state so moving the case name restores the field's
+	 * own rule, including one that has changed as the worker answers.
 	 */
-	private adoptScalarTextGuards(
-		next: Readonly<Record<string, CaseScalarTextGuard>>,
-	): void {
+	private adoptCaseQuestionRules(input: FormEngineInput): string[] {
 		const previous = this.scalarTextGuards;
+		const next = input.caseScalarTextGuards ?? {};
 		this.scalarTextGuards = next;
-		const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
-		if ([...keys].every((uuid) => previous[uuid] === next[uuid])) return;
+		const previousNames = this.caseCreateNames;
+		this.caseCreateNames = input.caseCreateNames ?? new Set();
+		const sameNames =
+			previousNames.size === this.caseCreateNames.size &&
+			[...previousNames].every((uuid) => this.caseCreateNames.has(uuid));
+		const guardKeys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+		if (
+			sameNames &&
+			[...guardKeys].every((uuid) => previous[uuid] === next[uuid])
+		)
+			return [];
 		const updates: EngineStoreState = {};
 		for (const [path, state] of Object.entries(this.store.getState())) {
 			const field = this.findField(path);
+			if (field === undefined) continue;
+			const changedName =
+				field.kind !== "hidden" &&
+				previousNames.has(field.uuid) !== this.caseCreateNames.has(field.uuid);
 			if (
+				!changedName &&
 				this.scalarTextGuardOf(field, previous) ===
-				this.scalarTextGuardOf(field, next)
+					this.scalarTextGuardOf(field, next)
 			)
 				continue;
-			if (state.touched) this.validateAndCollect(path, state, updates);
-			else this.evaluateValidationAndCollect(path, state, updates);
+			const reprojected = changedName
+				? this.reprojectRequired(field, state)
+				: state;
+			if (changedName) updates[path] = reprojected;
+			if (state.touched) this.validateAndCollect(path, reprojected, updates);
+			else this.evaluateValidationAndCollect(path, reprojected, updates);
 		}
-		if (Object.keys(updates).length > 0) this.store.setState(updates);
+		const changedPaths = Object.keys(updates);
+		if (changedPaths.length > 0) this.store.setState(updates);
+		return changedPaths;
 	}
 
 	/** Locate the tree node a concrete OR generic path addresses —

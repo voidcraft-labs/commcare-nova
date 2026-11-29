@@ -502,6 +502,7 @@ it("opens a form on the same search response that supplied Results", async () =>
 
 const detailVariants = [
 	"submitted answer",
+	"submitted hidden Text value",
 	"submitted date",
 	"submitted date range",
 	"fixed text",
@@ -514,6 +515,7 @@ it.each(detailVariants)(
 
 async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const fixed = branch === "fixed text";
+	const hidden = branch === "submitted hidden Text value";
 	const range = branch === "submitted date range";
 	const date = range || branch === "submitted date";
 	const inputName = date ? "dob" : "name";
@@ -575,13 +577,20 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 					listColumnOrder: [...ordinaryList.listColumnOrder, columnUuid],
 					detailColumnOrder: [columnUuid, ...ordinaryList.detailColumnOrder],
 					searchInputs: [
-						simpleSearchInputDef(
-							inputUuid,
-							inputName,
-							date ? "Born on" : "Name",
-							range ? "date-range" : date ? "date" : "text",
-							date ? "dob" : "case_name",
-						),
+						{
+							...simpleSearchInputDef(
+								inputUuid,
+								inputName,
+								date ? "Born on" : "Name",
+								range ? "date-range" : date ? "date" : "text",
+								date ? "dob" : "case_name",
+							),
+							...(hidden && {
+								hidden: true as const,
+								matching: "project-space" as const,
+								default: term(literal("Asha")),
+							}),
+						},
 					],
 				},
 				forms: [

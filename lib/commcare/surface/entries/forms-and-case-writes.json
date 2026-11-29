@@ -5446,11 +5446,11 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "An ordinary follow-up saves a root Date and time answer as the case category",
+		"item": "An ordinary follow-up saves a root Date and time answer as the case category or state",
 		"surfaceKeys": [],
 		"noSurfaceKey": "The question type and its untyped basic case update together determine the stored calendar day.",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a date property for category when all its writers save a day. The question still offers a date and time.",
+		"dispositionCell": "**HELD**: a date property for category or state when all its writers save a day. The question still offers a date and time.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": {
@@ -5464,7 +5464,7 @@
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
-		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` outside the root follow-up above or `state`, to the worker's record, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
+		"item": "a Hidden Value bound `xsd:dateTime` saved straight outside the basic hidden clock class, and a DateTime question saved straight to a case's name, other owner writes, external id outside the direct basic follow-up above, `location_id`, `hq_user_id`, `category` or `state` outside the root follow-up above, to the worker's record, or through an index segment outside the single parent class (a property another writer gives something other than a day is `any-other-mixed-writer-pair`)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation between a writer and the case property it writes (the type a date-and-time writer gives it), which no single surface item holds; the writer and the case write are named by their own rows.",
 		"disposition": "HELD-NEW",
@@ -6766,7 +6766,7 @@
 		"surfaceKeys": ["schema:ConditionalCaseUpdate.question_path"],
 		"valueClass": "advanced-own-passive-label",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner with no starting value saves its submitted text to an ordinary property of the selected case. The last chosen load keeps the write and its tag. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a label without a starting value and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
+		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner with no starting value saves its submitted text to an ordinary property of the selected case. The last chosen load keeps the write and its tag. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a passive label and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -7044,7 +7044,7 @@
 		"id": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "a child connection from an Advanced form's top-level open action that always runs to an existing load, with a non-ASCII XML name only the Web Apps lexer can address",
+		"item": "a child connection to an existing load from an Advanced form's active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7053,12 +7053,12 @@
 		],
 		"valueClass": "root-open-action-index-writer-unavailable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII. Android cannot read the name in the generated XPath.",
+		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII, before any open condition can take effect. Android at the supported platform floor cannot read the name in the generated XPath.",
 		"subject": "advanced-forms",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps cannot open this form. Android cannot read this connection name. Use an ASCII connection name in CommCare HQ."
+				"named": "Web Apps cannot open this form. The oldest supported Android version cannot read this connection name. Use a connection name made of ASCII letters, digits or underscores and starting with a letter or underscore."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -7208,7 +7208,7 @@
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "A fresh Advanced case's parent link takes its relationship from the required root Text that names the case and allows only child or extension",
+		"item": "A fresh Advanced case's parent link takes its relationship from the root Text that names the case and allows only child or extension",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",
@@ -7216,7 +7216,7 @@
 		],
 		"valueClass": "open-relationship-from-constrained-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the required case name allows only child or extension, the link names the first selected case, and the app uses worker ownership",
+		"dispositionCell": "**HELD**: the case name allows only child or extension, the link names the first selected case, and the app uses worker ownership. HQ's Advanced build requires the name even when the stored question has no required bind.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -7238,7 +7238,7 @@
 		"id": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held required case name constrained to child or extension and the refused unrestricted root Text answer",
+		"item": "`CaseIndex.relationship: question` + `relationship_question`, the index naming a load whose datum keeps its `case_id_<tag>` id, where no index before it on that open action names an open action, the question outside any repeat, beyond the held root case name constrained to child or extension and the refused unrestricted root Text answer",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",

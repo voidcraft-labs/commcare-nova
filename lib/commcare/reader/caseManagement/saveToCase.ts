@@ -15,7 +15,10 @@
 
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
-import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder";
+import {
+	caseOperationConditionalGuardUuids,
+	rootCloseCommutesWithKeyedRepeat,
+} from "@/lib/doc/caseOperationOrder";
 import {
 	AUTHORED_CASE_ID_VERSION,
 	type BlueprintDoc,
@@ -27,6 +30,7 @@ import {
 	caseSelectionCardinality,
 	type Expression,
 	formFieldCanKeyCreate,
+	formFieldCanShareCreateKey,
 	isAuthoredCaseIdPrefix,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
@@ -189,6 +193,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	linkBindLost: refuse(`${Q}/savetocase-link-bind-lost-on-save`, ROLE),
 	caseTypeXPath: refuse(`${Q}/savetocase-case-type-given-as-an-xpath`, MUG),
+	chosenTypeWithPrimaryLabel: take(
+		`${Q}/a-case-type-choice-with-its-original-editor-guard-label`,
+		MUG,
+	),
 	authoredCreateId: refuse(
 		`${Q}/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside`,
 		"xform:setvalue@value",
@@ -279,6 +287,18 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches`,
 		MUG,
 	),
+	keyedRepeatBesideClose: take(
+		`${Q}/a-repeat-keyed-create-after-a-root-close`,
+		MUG,
+	),
+	sharedWholeNumberKey: take(
+		`${Q}/a-repeat-create-with-one-whole-number-key-outside-the-repeat`,
+		MUG,
+	),
+	retypedEditorLabel: take(
+		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
+		MUG,
+	),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -304,6 +324,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	/** A form whose Save to Case block writes a property of the form's own
 	 *  case the form's own change also writes, or closes that case beside it
 	 *  (`index.ts::settleCaseChanges`). */
+	basicWorkerTextOverlap: take(
+		`${Q}/a-basic-worker-text-write-after-an-authored-update`,
+		MUG,
+	),
 	basicOwnTextOverlap: take(
 		`${Q}/a-basic-own-text-write-after-an-authored-update`,
 		MUG,
@@ -839,6 +863,7 @@ export interface ProposedBlock {
 		readonly site: ClaimSite;
 		readonly otherwise: string;
 		readonly reapplyPrimaryAtEnd?: true;
+		readonly keepPrimaryGuardLabel?: true;
 	};
 	readonly writes: readonly ProposedRow[];
 	readonly links: readonly ProposedLink[];
@@ -1572,35 +1597,41 @@ function laterOwnerGuardIsHeld(
 	);
 }
 
-/** A following text guard may explicitly apply the primary type to the
- * newly created case. The full form boundary still compares all its binds. */
-function guardReappliesPrimaryType(
+/** A following text guard can set the primary type or preserve the selected type under the primary label. */
+function guardWithPrimaryTypeLabel(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	primary: string,
-): boolean {
-	if (block.repeat !== null) return false;
+): "restore" | "chosen" | undefined {
+	if (block.repeat !== null) return undefined;
 	const name = block.path.at(-1);
-	if (name === undefined) return false;
 	const parent = block.element.parent;
-	if (parent === null || !isTag(parent)) return false;
+	if (name === undefined || parent === null || !isTag(parent)) return undefined;
 	const siblings = children(parent);
 	const next = siblings[siblings.indexOf(block.element) + 1];
 	const guard = xform.saveToCaseBlocks.find(
 		(candidate) => candidate.element === next,
 	);
-	return (
-		guard !== undefined &&
-		isAllocatedName(
+	if (
+		guard === undefined ||
+		!isAllocatedName(
 			guard.path.at(-1) ?? "",
 			generatedBaseName("guard", name, "text"),
-		) &&
-		guard.element.attribs["vellum:case_type"] === primary &&
-		literalOf(
-			bindsUnder(xform, guard.path).get("case/update/case_type")?.attribs
-				.calculate,
-		) === primary
-	);
+		) ||
+		guard.element.attribs["vellum:case_type"] !== primary
+	)
+		return undefined;
+	const calculate = bindsUnder(xform, guard.path).get("case/update/case_type")
+		?.attribs.calculate;
+	if (literalOf(calculate) === primary) return "restore";
+	return calculate !== undefined &&
+		sameXPathText(
+			calculate,
+			`current()/../../../../${name}/case/create/case_type`,
+			{ ruleSet: "form" },
+		)
+		? "chosen"
+		: undefined;
 }
 
 /** Reads one block's content into its proposal, or the finding it is. */
@@ -1684,7 +1715,7 @@ function readBlock(
 				{ name: reserved, reason: "platform-owned-output" },
 				typeBind,
 			);
-		const reapplyPrimaryAtEnd = guardReappliesPrimaryType(
+		const primaryLabelGuard = guardWithPrimaryTypeLabel(
 			xform,
 			block,
 			primaryType.value,
@@ -1692,7 +1723,7 @@ function readBlock(
 		const undeclared = names.find(
 			(type) =>
 				caseOperationCaseTypeNameProblem(type) !== undefined ||
-				(!reapplyPrimaryAtEnd && !isDeclared(type)),
+				(primaryLabelGuard === undefined && !isDeclared(type)),
 		);
 		if (undeclared !== undefined)
 			return fail(
@@ -1703,7 +1734,12 @@ function readBlock(
 		choiceType = {
 			type: primaryType.value,
 			otherwise: alternateType.value,
-			...(reapplyPrimaryAtEnd && { reapplyPrimaryAtEnd: true as const }),
+			...(primaryLabelGuard === "restore" && {
+				reapplyPrimaryAtEnd: true as const,
+			}),
+			...(primaryLabelGuard === "chosen" && {
+				keepPrimaryGuardLabel: true as const,
+			}),
 			text: createTypeText.slice(caseCondition.from, caseCondition.to),
 			site: { element: typeBind, attribute: "calculate" },
 		};
@@ -1813,19 +1849,21 @@ function readBlock(
 			const field = path === undefined ? undefined : fieldAt(xform, path);
 			const keyRepeat =
 				field === undefined ? undefined : enclosingRepeat(xform, field);
-			// A root Text key explicitly preserved on a repeated create refers
+			// A root key explicitly preserved on a repeated create refers
 			// to the same namespaced case in every row of this submission.
 			const shareKeyAcrossRows =
 				keyRepeat === null &&
 				block.repeat !== null &&
-				field?.field.kind === "text";
+				field !== undefined &&
+				formFieldCanShareCreateKey(field.kind);
 			if (
 				field === undefined ||
 				keyedId === undefined ||
-				!formFieldCanKeyCreate({
-					kind: field.kind,
-					dataType: caseDataTypeForFieldKind(field.kind),
-				}) ||
+				(!shareKeyAcrossRows &&
+					!formFieldCanKeyCreate({
+						kind: field.kind,
+						dataType: caseDataTypeForFieldKind(field.kind),
+					})) ||
 				(keyRepeat !== block.repeat && !shareKeyAcrossRows)
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.authoredCreateId);
@@ -1930,15 +1968,15 @@ function readBlock(
 					);
 		const nameField =
 			namePath === undefined ? undefined : fieldAt(xform, namePath);
-		// The bare case name may append literal text to a root Text answer.
+		// A raw case name can join a root Text answer with fixed wording on either side.
 		// Keeping the calculation preserves HQ's submitted text byte for byte.
-		const bareNameAnswer =
+		const nameParts =
 			nameNode?.kind === "call" &&
 			nameNode.name === "concat" &&
-			nameNode.args.length === 2 &&
-			nameNode.args[1].kind === "string"
-				? nameNode.args[0]
-				: nameNode;
+			nameNode.args.length === 2
+				? nameNode.args.filter((part) => part.kind !== "string")
+				: undefined;
+		const bareNameAnswer = nameParts?.length === 1 ? nameParts[0] : nameNode;
 		const bareNamePath =
 			bareNameAnswer === undefined
 				? undefined
@@ -2847,6 +2885,74 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
+/** A plain root write to an earlier fresh case can keep the old editor label
+ * after an unconditional retype. Core and HQ address the case by its ID. */
+function afterRootRetype(
+	root: string,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+): NonNullable<BlockRead["proposal"]> {
+	const target = proposal.target;
+	const write = proposal.writes[0];
+	const sameRoot = (one: NonNullable<BlockRead["proposal"]>) =>
+		one.block.repeat === null &&
+		one.block.authoredScopeLength === undefined &&
+		one.block.path.slice(0, -1).join("/") ===
+			proposal.block.path.slice(0, -1).join("/");
+	if (
+		target.kind !== "op" ||
+		proposal.kind !== "update" ||
+		!sameRoot(proposal) ||
+		proposal.condition !== undefined ||
+		proposal.retype !== undefined ||
+		proposal.owner !== undefined ||
+		proposal.rename !== undefined ||
+		proposal.closes ||
+		proposal.links.length > 0 ||
+		proposal.writes.length !== 1 ||
+		write.condition !== undefined ||
+		write.value.kind !== "text" ||
+		write.value.readsField?.kind !== "text"
+	)
+		return proposal;
+	const made = earlier.find(
+		({ read: one }) =>
+			one.kind === "create" &&
+			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` ===
+				target.path,
+	)?.read;
+	if (
+		made === undefined ||
+		!sameRoot(made) ||
+		made.target.kind !== "new" ||
+		made.target.idFrom !== undefined ||
+		made.target.authoredId !== undefined ||
+		made.typeChoice !== undefined ||
+		made.caseType !== proposal.caseType
+	)
+		return proposal;
+	const transition = earlier.findLast(
+		({ read: one }) =>
+			one.target.kind === "op" &&
+			one.target.path === target.path &&
+			one.retype !== undefined,
+	)?.read;
+	if (
+		transition?.retype === undefined ||
+		transition.retype === proposal.caseType ||
+		!sameRoot(transition) ||
+		transition.condition !== undefined ||
+		transition.closes ||
+		transition.caseType !== proposal.caseType
+	)
+		return proposal;
+	return {
+		...proposal,
+		caseType: transition.retype,
+		editorCaseType: proposal.caseType,
+	};
+}
+
 /**
  * Pass 1: reads every Save to Case block of `form` by the four tests, the
  * last of which waits for the bound document. Each block that passes the
@@ -2942,11 +3048,16 @@ export function readSaveToCaseBlocks(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
 				true,
 			);
-		// The selected case ID decides where an update-only block lands.
-		// Vellum's type label remains in the editor. The write uses the type
-		// of the case chosen by the basic entry.
+		// The selected case ID decides where a direct update or close lands.
+		// Vellum's type label remains in the editor. The operation uses the
+		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
-		const selectedDirectUpdate =
+		const directEffect =
+			(proposal.kind === "update" &&
+				!proposal.closes &&
+				proposal.writes.length > 0) ||
+			(proposal.kind === "close" && proposal.writes.length === 0);
+		const selectedDirectEffect =
 			selectedType !== undefined &&
 			selectedType !== proposal.caseType &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
@@ -2957,7 +3068,7 @@ export function readSaveToCaseBlocks(
 				case_details: module.json.peek("case_details"),
 				search_config: module.json.peek("search_config"),
 			}) &&
-			proposal.kind === "update" &&
+			directEffect &&
 			proposal.target.kind === "session" &&
 			sameXPathText(
 				proposal.target.text,
@@ -2970,17 +3081,15 @@ export function readSaveToCaseBlocks(
 			proposal.retype === undefined &&
 			proposal.owner === undefined &&
 			proposal.rename === undefined &&
-			!proposal.closes &&
-			proposal.links.length === 0 &&
-			proposal.writes.length > 0;
+			proposal.links.length === 0;
 		proposed.push({
-			read: selectedDirectUpdate
+			read: selectedDirectEffect
 				? {
 						...proposal,
 						caseType: selectedType,
 						editorCaseType: proposal.caseType,
 					}
-				: proposal,
+				: afterRootRetype(root, proposal, proposed),
 		});
 	}
 	for (const proposal of [...proposed]) {
@@ -4353,6 +4462,9 @@ function operationOf(
 						reapplyPrimaryAtEnd: true as const,
 					}),
 					otherwise: one.typeChoice.otherwise,
+					...(one.typeChoice.keepPrimaryGuardLabel && {
+						keepPrimaryGuardLabel: true as const,
+					}),
 					condition: placeholder("condition"),
 				},
 			}),
@@ -5115,14 +5227,56 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	const settled = ctx.doc ?? doc;
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
-		for (const operation of operations) {
-			if (operation.action !== "update" || operation.retype === undefined)
+		for (const [index, operation] of operations.entries()) {
+			if (operation.action !== "update" && operation.action !== "create")
 				continue;
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
 			)?.block;
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
+			if (operation.action === "create") {
+				if (
+					operations
+						.slice(0, index)
+						.some((close) => rootCloseCommutesWithKeyedRepeat(close, operation))
+				)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.keyedRepeatBesideClose,
+						[MUG],
+					);
+				if (operation.typeChoice?.keepPrimaryGuardLabel)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.chosenTypeWithPrimaryLabel,
+						[MUG],
+					);
+				if (operation.target.kind !== "new") continue;
+				const key = operation.target.idFrom;
+				if (
+					key !== undefined &&
+					operation.target.shareKeyAcrossRows &&
+					settled.fields[key]?.kind === "int"
+				)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.sharedWholeNumberKey,
+						[MUG],
+					);
+				continue;
+			}
+			if (
+				operation.target.kind === "op" &&
+				operation.placement?.kind === "save-to-case" &&
+				operation.placement.editorCaseType !== undefined
+			)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retypedEditorLabel,
+					[MUG],
+				);
+			if (operation.retype === undefined) continue;
 			const plan = planCaseRetype(
 				settled,
 				operation.caseType,

@@ -95,7 +95,7 @@ export function searchInputScreenPredicateTypeCheck(
 				validationError(
 					"CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_SCOPE",
 					"module",
-					"Choose one open record name from this menu’s record type. The field can’t receive an address.",
+					"Choose one record name from this menu’s record type. The field can’t receive an address.",
 					{
 						moduleUuid,
 						moduleName: mod.name,

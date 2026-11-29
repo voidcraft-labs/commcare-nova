@@ -1,0 +1,221 @@
+"""Native observations of the retained Save to Case effects from HQ's question survey."""
+
+import pytest
+from lxml import etree
+
+from proof.core.artifacts import TEMPLATE_RESTORE
+from proof.core.client import load_answer_table
+from proof.core.test_session import form_step
+from proof.editors import compare
+from proof.hq import operations
+from proof.hq.check import hq_check
+from proof.hq.test_case_processing import _case, _create, _submission
+from proof.matrix import ops, registry
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases.hq_questions import BASE
+from proof.observe.build import arrange
+from proof.observe.sessions import admitted, unmarked_submission
+
+CASE = "{http://commcarehq.org/case/transaction/v2}"
+VELLUM = "{http://commcarehq.org/xforms/vellum}"
+
+
+def _survey_with_case_change(state, editor_driver, variant):
+    authoring = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+    app_id = BASE.build(authoring)
+    for position in BASE.vellum:
+        ops.builder_save(authoring, app_id, *position)
+    registry.named_change(variant)(authoring, app_id)
+    return app_id, operations.held_app(state, app_id).get_module(0).get_form(0)
+
+
+def _survey_run(core_runner, app, form, answers, *, restore=None):
+    table = load_answer_table()
+    table["repeats"]["add"] = 0
+    kinds = {path: f"retained-answer-{index}" for index, path in enumerate(answers)}
+    for path, value in answers.items():
+        table["novaKinds"][kinds[path]] = [value]
+    trace = core_runner.session(
+        app,
+        restore=TEMPLATE_RESTORE.read_bytes() if restore is None else restore,
+        answer_table=table,
+        question_kinds=kinds,
+    )
+    runs = [
+        run for run in trace["runs"]
+        if (step := form_step(run)) and step.get("xmlns") == form.xmlns
+    ]
+    assert len(runs) == 1, [(run.get("script"), run.get("end"), run.get("refusal")) for run in trace["runs"]]
+    return runs[0]
+
+
+@pytest.mark.parametrize(
+    ("variant", "answer_variants"),
+    [
+        pytest.param("save_to_case_update_under_earlier_type", (("30", "Kept earlier"),), id="old-editor-label"),
+        pytest.param("save_to_case_retype_converts_with_hidden_date", (("17", ""), ("30", "2026-01-30")), id="hidden-date"),
+    ],
+)
+def test_retyped_case_updates_keep_the_actual_type(hq, core_runner, editor_driver, tmp_path, variant, answer_variants):
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        source = etree.fromstring(form.source.encode())
+        if variant == "save_to_case_update_under_earlier_type":
+            (later,) = source.xpath("//*[local-name()='later']")
+            assert later.get(f"{VELLUM}case_type") == "patient"
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age, expected in answer_variants:
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/full_name": "Kept earlier",
+                    "/data/age": age,
+                    "/data/visit_date": "2026-01-30",
+                })
+                assert run["end"] == "submitted", run.get("refusal")
+                submission, _ = unmarked_submission(run)
+                tagged = etree.fromstring(submission)
+                create, = [block for block in tagged.iter(f"{CASE}case") if block.find(f"{CASE}create") is not None]
+                case_id = create.get("case_id")
+                assert create.findtext(f"{CASE}create/{CASE}case_type") == "patient"
+                wrapped = tagged.xpath("//*[local-name()='later' or local-name()='again']")
+                last = wrapped[-1].find(f"{CASE}case")
+                assert last.get("case_id") == case_id
+                assert last.findtext(f"{CASE}update/{CASE}kept") == expected
+                processed = operations.process_case_blocks(state, submission)
+                assert processed.refusal is None
+                kept = processed.touched[case_id].case
+                assert kept.type == "visit"
+                assert kept.case_json["kept"] == expected
+                device = etree.fromstring(form_step(run)["caseDb"].encode())
+                (case,) = device.xpath("case[@case_type='visit']")
+                assert case.findtext("kept") == expected
+
+
+def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner, editor_driver, tmp_path):
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(
+            state, editor_driver, "save_to_case_undeclared_type_without_primary_restore",
+        )
+        source_app = operations.held_app(state, app_id)
+        assert "visit" not in {menu.case_type for menu in source_app.modules}
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        source = etree.fromstring(form.source.encode())
+        (guard,) = source.xpath("//*[local-name()='nova_guard_make_household_text']")
+        assert guard.get(f"{VELLUM}case_type") == "household"
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age, case_type in (("4", "visit"), ("30", "household")):
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": age, "/data/full_name": "Named case",
+                })
+                assert run["end"] == "submitted", run.get("refusal")
+                submitted, _ = unmarked_submission(run)
+                create, text_guard = etree.fromstring(submitted).iter(f"{CASE}case")
+                assert create.get("case_id") == text_guard.get("case_id")
+                assert create.findtext(f"{CASE}create/{CASE}case_type") == case_type
+                assert text_guard.findtext(f"{CASE}update/{CASE}case_type") == case_type
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                assert applied.touched[create.get("case_id")].case.type == case_type
+
+
+def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from corehq.apps.users.cases import get_wrapped_owner
+
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_create_with_other_unchecked_owner")
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age in ("4", "30"):
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": age, "/data/full_name": "Unmapped person",
+                })
+                assert run["end"] == "submitted", run.get("refusal")
+                submitted, _ = unmarked_submission(run)
+                create, _ = etree.fromstring(submitted).iter(f"{CASE}case")
+                assigned = create.findtext(f"{CASE}update/{CASE}owner_id")
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                case = applied.touched[create.get("case_id")].case
+                if age == "4":
+                    assert assigned is None
+                    assert case.owner_id == "test_uuid"
+                else:
+                    assert assigned == case.owner_id == "Unmapped personx"
+                    assert get_wrapped_owner(case.owner_id) is None
+
+def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age in ("0", "7"):
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": age, "/data/full_name": "Outside the repeat",
+                    "/data/household_size": "2", "/data/members/member_name": "One member",
+                })
+                assert run["end"] == "submitted", run.get("refusal")
+                submitted, _ = unmarked_submission(run)
+                creates = [
+                    block for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                    if block.find(f"{CASE}create") is not None
+                ]
+                assert len(creates) == 2
+                expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{age}"
+                assert [block.get("case_id") for block in creates] == [expected_id, expected_id]
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                assert set(applied.touched) == {expected_id}
+                assert applied.touched[expected_id].case.type == "visit"
+
+
+def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    member_name = "New name"
+    keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
+    stored = _case(keyed, _create("visit", "Earlier name"))
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    restore.append(etree.fromstring(stored.encode()))
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            run = _survey_run(core_runner, application["app"], form, {
+                "/data/full_name": keyed, "/data/weight": "2.5",
+                "/data/household_size": "1", "/data/members/member_name": member_name,
+            }, restore=etree.tostring(restore))
+            assert run["end"] == "submitted", run.get("refusal")
+            submitted, _ = unmarked_submission(run)
+            effects = [
+                etree.QName(child).localname
+                for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                if block.get("case_id") == keyed
+                for child in block
+            ]
+            assert effects == ["close", "create", "update"]
+            initial = operations.process_case_blocks(state, _submission(stored))
+            assert initial.refusal is None
+            applied = operations.process_case_blocks(
+                state, submitted, cases=[initial.touched[keyed].case],
+            )
+            assert applied.refusal is None
+            result = applied.touched[keyed].case
+            assert result.closed is True and result.name == member_name
+            casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+            (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
+            assert device_case.get("status") == "closed"
+            assert device_case.findtext("case_name") == member_name

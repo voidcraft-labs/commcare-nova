@@ -515,6 +515,10 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
         "four": "4",
         "epoch-day": "1970-01-04",
         "ordinary-day": "2024-03-10",
+        "large-exact": "2147483648",
+        "large-padded": "02147483648",
+        "large-decimal": "2147483648.0",
+        "large-exponent": "2.147483648E9",
         "missing": None,
     }
     with hq_check(Configuration(case_search_enabled=True)) as (state, _):
@@ -542,6 +546,7 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             "dob = 3", "dob = '3'", "dob = '003'", "dob = '3.0'", "dob = '1970-01-04'", "dob != 3",
             "dob > 3", "dob > 3.5", "dob >= 3.5",
             "dob = 3.5", "dob = 3.50", "dob = '3.50'", "dob != 3.5",
+            "dob = 2147483648", "dob != 2147483648", "dob = 2147483648.0",
         )]
         if out := os.environ.get("PROOF_OUT"):
             directory = Path(out, "hq")
@@ -550,11 +555,14 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
         assert [case["matches"] for case in cases_seen] == [
             ["untyped"], ["untyped"], ["padded"], ["decimal"], ["epoch-day"],
             sorted(set(cases) - {"untyped"}),
-            ["at-fraction", "exact-fraction", "four", "over-fraction"],
-            ["four", "over-fraction"],
-            ["at-fraction", "exact-fraction", "four", "over-fraction"],
+            ["at-fraction", "exact-fraction", "four", "large-decimal", "large-exact", "large-exponent", "large-padded",
+             "over-fraction"],
+            ["four", "large-decimal", "large-exact", "large-exponent", "large-padded", "over-fraction"],
+            ["at-fraction", "exact-fraction", "four", "large-decimal", "large-exact", "large-exponent", "large-padded",
+             "over-fraction"],
             ["exact-fraction"], ["exact-fraction"], ["at-fraction"],
             sorted(set(cases) - {"exact-fraction"}),
+            ["large-exact"], sorted(set(cases) - {"large-exact"}), ["large-exponent"],
         ]
 
 

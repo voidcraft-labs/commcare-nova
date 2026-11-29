@@ -67,6 +67,8 @@ by default. When the list uses one record type, you can also choose the record n
 text property that holds the companion’s keys. Each available case with a matching
 value appears with the same confidence, even when several cases share that value.
 A blank returned key can match cases where the property is blank or missing.
+If the companion adds fixed text, enter **Text before the key** or **Text after the key**
+to match the complete returned value.
 
 In an Android-only form that opens directly from one case list, a calculation
 can read **Companion lookup count**. It counts distinct keys the companion
@@ -328,9 +330,12 @@ A tile can also **group** its cases. Cases that are connected to the same case
 appear together, under one heading: the visits of a household under that
 household, the deliveries on a route under that route.
 
-You choose two things. The **connection** to group by, which is the saved name
-of the link between the two case types, such as `parent`, `site-parent`, or `site.parent`. And how many of
-the tile's top rows form the **heading**. Those top rows are drawn once for the
+Choose the **connection name**, such as `parent`, `site-parent`, or
+`site.parent`. In **Group by**, choose **Connected case** to give each
+connected case its own group. **Connected case type** puts cases with the same
+destination type together, even when they link to different cases. For
+example, visits linked to two different households appear under one heading.
+**Rows in the heading** sets how many of the tile's top rows are drawn once for the
 whole group, from the first case in it; the rows below them are drawn for every
 case. Nova offers only the depths that cut the tile cleanly, with something
 above the line, something below it, and no piece of information crossing it.
@@ -394,10 +399,10 @@ Open **Case selection** in Results and choose **Several cases** when one form
 should apply the same work to more than one case. Set **Most cases a worker can
 choose** to the largest safe batch for that workflow, from 1 to 100. A single
 Web Apps list can use up to 101 if its only form closes the selected cases.
-A form that leaves the selected cases unchanged can work with up to 500.
+A form that leaves the selected cases unchanged can keep a larger limit in a published Web App. Preview opens up to 500 records at once.
 Both forms return to the app home and can have
 Hidden Values with constant calculations. A follow-up that leaves the cases
-unchanged can also collect Text answers. You can require them every time or when another Text answer matches fixed text. A question can appear when an always-visible Text answer matches the text you specify. Preview can submit the form when
+unchanged can also collect Text answers. You can require them every time or when another Text answer matches fixed text. A question can appear when an always-visible Text answer matches the text you specify. You can combine these visibility checks with **and** or **or**. Preview can submit the form when
 its selected records fit within the device payload limit. Keeping
 **One case** gives the usual Results → Details → form journey. Several cases
 runs only in Web Apps, so Nova offers it in an app that runs only in Web Apps
@@ -536,7 +541,7 @@ as a date in that range, and Preview does the same.
 A text field can use project space matching for information on the parent
 case. Fields brought in with two or three parent links search information on the
 grandparent or great-grandparent case. In Web Apps, a single-date Search field
-can also match a date saved on a related case up to six parent links away. It matches
+can also match a date saved on a related case up to seven parent links away. It matches
 the exact saved date, so a date and time on that day won't match. Changing the field’s name in Nova keeps
 the information it searches. Preview uses the settings you confirm for the project space. It shows
 when a needed record is absent or the project space matches similar words for
@@ -1035,7 +1040,7 @@ To keep particular owners' records out of the online results, add a search filte
 
 Choose additional record types for the menu when workers should be able to open them from its list. Each type needs a menu in your app. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
 
-In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text they submitted for one Text, Date, Date range, Barcode, or single-choice prompt. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the prompt under **Submitted Search answer**. You can add text before or after the answer, and set the text that appears when the worker opens an ordinary case. An unanswered prompt contributes empty text. Choose **Fixed text** to show wording on Search results without reading a prompt.
+In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, or single-choice prompt. A hidden Text field that Search matches by name can show its starting value here. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 
 A plain calculated column shown only on Results can also show the submitted answer when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place.
 

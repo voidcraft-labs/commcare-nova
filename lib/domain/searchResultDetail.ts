@@ -18,6 +18,7 @@ type ResolvedResultText = { readonly localText: string } & (
 			readonly prefix: string;
 			readonly suffix: string;
 			readonly onList?: true;
+			readonly explicitString?: true;
 	  }
 );
 
@@ -30,7 +31,7 @@ function literalText(column: CalculatedColumn): string | undefined {
 		: undefined;
 }
 
-/** Read a submitted answer only on the Web Apps route that supplied it. */
+/** Read a submitted value only on the Web Apps route that supplied it. */
 export function resolveSearchResultDetailText(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
@@ -82,6 +83,7 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
+	if (branch.explicitString && !onList) return;
 	const prompt = config.searchInputs.find(
 		(input) => input.uuid === branch.inputUuid,
 	);
@@ -90,7 +92,8 @@ export function resolveSearchResultDetailRoute(
 		(prompt.type !== "text" &&
 			(onList ||
 				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
-		prompt.hidden ||
+		(prompt.hidden &&
+			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
 		searchInputRequestKey(prompt) !== prompt.name ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
@@ -103,6 +106,7 @@ export function resolveSearchResultDetailRoute(
 		suffix: branch.suffix,
 		localText,
 		...(onList && { onList }),
+		...(branch.explicitString && { explicitString: true }),
 	};
 }
 

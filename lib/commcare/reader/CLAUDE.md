@@ -956,9 +956,11 @@ A change that holds one removes its line.
   completed prefix. A missing earlier datum, missing table or column, and an
   invalid earlier-load reference have their own recovery findings.
   The selected case’s Advanced load can save a root passive label to a custom text property, including
-  on the same load that closes the case. On a follow-up that leaves the case open, confirmations and
-  visible banners can also save their answer. A present empty answer keeps the property present and
-  empty. An irrelevant label leaves the previous value.
+  on the same load that closes the case. In a manual two-case entry, the passive label can take a
+  starting value from either selection. The selected case’s assignment runs last if both supply it.
+  On a follow-up that leaves the case open, confirmations and visible banners can also save their
+  answer. A present empty answer keeps the property present and empty. An irrelevant label leaves
+  the previous value.
 - **An after-submit link's condition or carried value that prints as the source only with a
   rewrite withheld**: `unrecognized` at the form, `schema:FormLink.xpath` or
   `schema:FormDatum.xpath` (`menus/afterSubmit.ts::compareLinks`). The links are compared with
@@ -1150,17 +1152,29 @@ Ordinary forms are identified by their namespace. A shadow's external identity u
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed
-by the signed-in worker’s username. The picker
+by the worker’s username, user ID, device ID, app version or clock drift. The picker
 uses the manual Search flow, without a group, exclusion, automatic clear,
 or an address subscription. The Reader takes the exact
 `CaseSearchProperty.default_value` leaf without registering a pending
 expression. HQ keeps the setting. Web Apps opens Mapbox blank and leaves
 the address out of the manual request, and Android leaves the picker and its
 default out before the query manager seeds answers.
+When a text receiver uses a reserved object member as an address part, the
+reader offers a repair because the picker publishes no part under that name.
 
-A Save to Case survey can retype its freshly created, unlinked case where
-the single property goes from a root text question to a visible, required
-root date question. The shared validator checks that shape and the reader
-claims it at the retype block. An optional or conditional write remains held. CommCare HQ
-stores an explicitly empty leaf, which Nova's typed date storage would
-otherwise remove.
+A Save to Case survey can retype its freshly created, unlinked case. The one
+property reads a root Text question before the retype and a root Date question
+in the unconditional replacement. The required Date stays visible. An optional
+Date that is blank or irrelevant writes a present empty value. A conditional
+replacement write cannot prove the conversion.
+
+A root survey create can also name two case types and keep the primary type
+label on the adjacent text guard. The guard preserves the chosen type during
+submission. The reader derives both types for the catalog and compares the
+original create and guard together when it checks emission.
+
+When a pure root close selects an existing case from the opening snapshot, a
+plain namespaced create inside a repeat can reach the same case of the same
+type. Both placements retain their order. The create updates its name and owner
+while keeping it closed. The order gate still rejects overlapping writes that
+change meaning when HQ sorts creates before other blocks.

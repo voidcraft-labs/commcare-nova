@@ -1273,7 +1273,8 @@ function VisibleSearchInputEditor({
 						{"options" in value &&
 						value.options.kind === "restored-case-names" ? (
 							<p className="text-sm text-muted-foreground">
-								Open {value.options.caseType} records on the worker’s device
+								{value.options.status === "closed" ? "Closed" : "Open"}{" "}
+								{value.options.caseType} records on the worker’s device
 							</p>
 						) : (
 							<SearchChoiceSourceEditor

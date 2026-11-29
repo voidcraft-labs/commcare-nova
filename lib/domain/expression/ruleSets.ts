@@ -14,6 +14,7 @@ import {
 	type Literal,
 	MATCH_MODES,
 	type MatchMode,
+	restoredCasePosition,
 	type Term,
 } from "./types";
 import { walkExpression } from "./walk";
@@ -246,14 +247,17 @@ export function isRestoredCaseTypeQuery(expression: Expression): boolean {
 	);
 }
 
-/** A Search value reads one property from the first restored case of a type. */
-export function firstRestoredSearchProperty(
-	expression: Expression,
-): { readonly caseType: string; readonly property: string } | undefined {
+/** A Search value reads one property from one position among restored cases of a type. */
+export function positionedRestoredSearchProperty(expression: Expression):
+	| {
+			readonly caseType: string;
+			readonly property: string;
+			readonly position: number;
+	  }
+	| undefined {
 	if (
 		expression.kind !== "project" ||
 		expression.of.kind !== "cases" ||
-		expression.of.first !== true ||
 		expression.of.where.length !== 1 ||
 		expression.value.kind !== "prop" ||
 		expression.value.via !== undefined ||
@@ -261,25 +265,30 @@ export function firstRestoredSearchProperty(
 	)
 		return;
 	const caseType = restoredCaseType(expression.of);
-	if (caseType === undefined || expression.value.caseType !== caseType) return;
-	return { caseType, property: expression.value.property };
+	const position = restoredCasePosition(expression.of);
+	if (
+		caseType === undefined ||
+		position === undefined ||
+		expression.value.caseType !== caseType
+	)
+		return;
+	return { caseType, property: expression.value.property, position };
 }
 
 type RestoredCaseMatchValue =
 	| { kind: "text"; value: string }
 	| { kind: "property"; value: string };
 
-export function restoredCasePropertyMatch(
+function restoredCaseTextComparison(
 	expression: Expression,
-):
-	| { caseType: string; property: string; match: RestoredCaseMatchValue }
-	| undefined {
+	allowInequality = false,
+) {
 	if (expression.kind !== "cases" || expression.where.length !== 2) return;
 	const caseType = restoredCaseType(expression);
 	const check = expression.where[1];
 	if (
 		caseType === undefined ||
-		check?.kind !== "eq" ||
+		(check?.kind !== "eq" && (!allowInequality || check?.kind !== "neq")) ||
 		check.left.kind !== "term" ||
 		check.left.term.kind !== "prop" ||
 		check.left.term.caseType !== caseType ||
@@ -289,14 +298,44 @@ export function restoredCasePropertyMatch(
 	)
 		return;
 
-	const right = check.right.term;
-	const property = check.left.term.property;
+	return {
+		caseType,
+		property: check.left.term.property,
+		comparison: check.kind,
+		right: check.right.term,
+	};
+}
+
+export function restoredSearchIndexMatch(expression: Expression) {
+	const match = restoredCaseTextComparison(expression, false);
+	return match?.right.kind === "case-index" &&
+		match.right.caseType === match.caseType
+		? {
+				caseType: match.caseType,
+				property: match.property,
+				identifier: match.right.identifier,
+			}
+		: undefined;
+}
+
+export function restoredCasePropertyMatch(
+	expression: Expression,
+	allowInequality = false,
+): (RestoredColumnCountMatch & { caseType: string }) | undefined {
+	const matched = restoredCaseTextComparison(expression, allowInequality);
+	if (matched === undefined) return;
+	const { right, caseType, property, comparison } = matched;
 	if (
 		right.kind === "literal" &&
 		right.data_type === undefined &&
 		typeof right.value === "string"
 	)
-		return { caseType, property, match: { kind: "text", value: right.value } };
+		return {
+			caseType,
+			property,
+			comparison,
+			match: { kind: "text", value: right.value },
+		};
 	if (
 		right.kind === "prop" &&
 		right.caseType === caseType &&
@@ -306,6 +345,7 @@ export function restoredCasePropertyMatch(
 		return {
 			caseType,
 			property,
+			comparison,
 			match: { kind: "property", value: right.property },
 		};
 }
@@ -313,7 +353,8 @@ export function restoredCasePropertyMatch(
 export function isSearchRequiredCaseQuery(expression: Expression): boolean {
 	return (
 		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined
+		restoredCasePropertyMatch(expression) !== undefined ||
+		restoredSearchIndexMatch(expression) !== undefined
 	);
 }
 
@@ -344,6 +385,7 @@ export function countsOwnRestoredType(
 
 export type RestoredColumnCountMatch = {
 	property: string;
+	comparison: "eq" | "neq";
 	match: RestoredCaseMatchValue;
 };
 
@@ -358,15 +400,19 @@ export function restoredColumnCountMatch(
 		isRelationPath(expression.via)
 	)
 		return;
-	const match = restoredCasePropertyMatch(expression.via);
+	const match = restoredCasePropertyMatch(expression.via, true);
 	if (match?.caseType === caseType && match !== undefined)
-		return { property: match.property, match: match.match };
+		return {
+			property: match.property,
+			comparison: match.comparison,
+			match: match.match,
+		};
 }
 
 export function isRestoredColumnCaseQuery(expression: Expression): boolean {
 	return (
 		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined
+		restoredCasePropertyMatch(expression, true) !== undefined
 	);
 }
 
@@ -392,7 +438,9 @@ export function sameTypeRestoredThreshold(
 		: undefined;
 }
 
-/** A device-list rule can compare its own restored population with a scaled copy of that count. */
+/** A device-list rule can compare its restored population with a multiple
+ * or a whole number divided by the same count. The candidate row is in the
+ * restored population, so the denominator cannot be zero. */
 export function sameTypeRestoredScaledComparison(
 	expression: Expression,
 	caseType: string | undefined,
@@ -401,7 +449,7 @@ export function sameTypeRestoredScaledComparison(
 		expression.kind !== "gt" ||
 		!countsOwnRestoredType(expression.left, caseType) ||
 		expression.right.kind !== "arith" ||
-		expression.right.op !== "*" ||
+		(expression.right.op !== "*" && expression.right.op !== "div") ||
 		!countsOwnRestoredType(expression.right.right, caseType)
 	)
 		return false;
@@ -443,6 +491,24 @@ export function searchChoiceColumnOrder(
 		right.kind === "term" &&
 		right.term.kind === "table-column" &&
 		left.term.tableId === right.term.tableId
+	);
+}
+
+/** A fixture-row text comparison can append fixed text before Core's coercion. */
+export function searchChoiceSuffixedColumn(
+	kind: ComparisonKind,
+	left: Expression,
+	right: Expression,
+): boolean {
+	if (right.kind !== "concat" || right.parts.length !== 2) return false;
+	const [column, suffix] = right.parts;
+	return (
+		searchChoiceColumnOrder(kind, left, column) &&
+		suffix.kind === "term" &&
+		suffix.term.kind === "literal" &&
+		suffix.term.data_type === undefined &&
+		typeof suffix.term.value === "string" &&
+		suffix.term.value !== ""
 	);
 }
 
@@ -493,11 +559,12 @@ export function searchSessionTextOrder(
 	);
 }
 
-/** A Search expression can compare two raw session identities numerically. */
-export function searchSessionIdentityPairOrder(
+/** Native Search compares two worker or device session strings numerically. */
+export function searchSessionContextPairOrder(
 	kind: ComparisonKind,
 	left: Expression,
 	right: Expression,
+	includeAppVersion = false,
 ): boolean {
 	return (
 		(kind === "gt" || kind === "lt" || kind === "gte" || kind === "lte") &&
@@ -507,7 +574,8 @@ export function searchSessionIdentityPairOrder(
 				value.term.kind === "session-context" &&
 				(value.term.field === "username" ||
 					value.term.field === "userid" ||
-					value.term.field === "deviceid"),
+					value.term.field === "deviceid" ||
+					(includeAppVersion && value.term.field === "appversion")),
 		)
 	);
 }

@@ -26,6 +26,8 @@ export interface FieldState {
 	androidPickerDatetime?: string;
 	visible: boolean;
 	required: boolean;
+	/** The question's rule while a case creation makes its answer required. */
+	authoredRequired?: boolean;
 	valid: boolean;
 	errorMessage?: string;
 	/** Whether the user has interacted with and left this field. */
@@ -129,6 +131,7 @@ export function fieldStatesEqual(a: FieldState, b: FieldState): boolean {
 		a.androidPickerDatetime === b.androidPickerDatetime &&
 		a.visible === b.visible &&
 		a.required === b.required &&
+		a.authoredRequired === b.authoredRequired &&
 		a.valid === b.valid &&
 		a.touched === b.touched &&
 		a.edited === b.edited &&

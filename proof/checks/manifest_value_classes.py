@@ -46,6 +46,7 @@ from proof.checks.case_property_names import (
 from proof.checks.compare.app_strings import is_locale_file_key
 from proof.checks.compare.names import nova_name
 from proof.observe.manifest import CSQL_HOLES, expression_tree, form_language_profiles, hashtag_tree
+from proof.rules._xpath import spans as xpath_spans
 from proof.rules._xpath import tokens as xpath_tokens
 
 XFORMS = "http://www.w3.org/2002/xforms"
@@ -3561,7 +3562,7 @@ def root_advanced_inline_search_without_query(use, manifest):
     settings = module.get("search_config")
     prompts = settings.get("properties") if isinstance(settings, dict) else None
     if (not isinstance(prompts, list) or settings.get("inline_search") is not True
-            or settings.get("auto_launch") is not True or settings.get("default_search") is True):
+            or settings.get("auto_launch") is not True):
         return False
     if not any(isinstance(prompt, dict) and not any(prompt.get(key) is True for key in ("is_group", "hidden", "exclude"))
                for prompt in prompts):
@@ -3881,7 +3882,7 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
         bind is not None
         and node is not None and not (node.text or "").strip()
         and not bind.get("relevant")
-        and expression_tree(bind.get("required") or "") == expression_tree("true()")
+        and (bind.get("required") is None or expression_tree(bind.get("required")) == expression_tree("true()"))
         and expression_tree(bind.get("constraint") or "") == expression_tree(". = 'child' or . = 'extension'")
         and _vellum_type(bind.get("type") or "string") == "string"
         and len(controls) == 1 and _local(controls[0]) == "input"
@@ -5774,7 +5775,7 @@ def name_check_allows_both_quote_delimiters(use, manifest):
 
     source = tree(at.value) if isinstance(at.value, str) else None
     match source:
-        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z]+$"):
+        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z].*$", "^[a-z]+$"):
             pass
         case _:
             return False
@@ -5783,7 +5784,7 @@ def name_check_allows_both_quote_delimiters(use, manifest):
         for row in prompts
         if isinstance(key := row.get("name"), str)
         and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
-        and (key != name or pattern == "^.+$")
+        and (key != name or pattern != "^[a-z]+$")
         for spelling in (answer(key), f"if(count({fields}) > 0, {answer(key)}, '')")
     }
     if tested not in allowed_reads:
@@ -5941,7 +5942,7 @@ def _canonical_address_default(raw):
         pieces = (parsed,)
     elif parsed[:2] == ("call", "concat") and len(parsed[2]) == 2:
         prefix, value = parsed[2]
-        for field in ("username", "userid", "deviceid", "appversion"):
+        for field in ("username", "userid", "deviceid", "appversion", "drift"):
             worker_value = f"instance('commcaresession')/session/context/{field}"
             if prefix[0] == "str" and value == tree(worker_value):
                 return _canonical_address_default(f"'{prefix[1]}'") and raw == f"concat('{prefix[1]}', {worker_value})"
@@ -5978,7 +5979,7 @@ def worker_name_order_in_text_default(use, manifest):
     return _orders_worker_identity(tree(raw), pair=True)
 
 
-def _orders_worker_identity(node, *, pair=False):
+def _orders_worker_identity(node, *, pair=False, include_app_version=False):
     from proof.checks.xpath_tree import tree
 
     worker_paths = (
@@ -5986,12 +5987,16 @@ def _orders_worker_identity(node, *, pair=False):
         tree("instance('commcaresession')/session/context/userid"),
         tree("instance('commcaresession')/session/context/deviceid"),
     )
+    paired_paths = (
+        (*worker_paths, tree("instance('commcaresession')/session/context/appversion"))
+        if include_app_version else worker_paths
+    )
 
     def contains_order(node):
         if not isinstance(node, tuple):
             return False
         if (pair and len(node) == 3 and node[0] in ("LT", "GT", "LTE", "GTE", "LE", "GE")
-                and node[1] in worker_paths and node[2] in worker_paths):
+                and node[1] in paired_paths and node[2] in paired_paths):
             return True
         if len(node) == 3 and (
             (node[0] == "GT" and node[1] in worker_paths)
@@ -6029,7 +6034,7 @@ def worker_name_order_in_shared_owner_exclusion(use, manifest):
     case_details = module.get("case_details")
     short = case_details.get("short") if isinstance(case_details, dict) else None
     restriction = short.get("filter") if isinstance(short, dict) else None
-    if not isinstance(restriction, str) or not _orders_worker_identity(tree(raw), pair=True):
+    if not isinstance(restriction, str) or not _orders_worker_identity(tree(raw), pair=True, include_app_version=True):
         return False
     clause = tree(f"{raw} = '' or not(selected({raw}, @owner_id))")
     filters = tree(restriction)
@@ -6061,6 +6066,69 @@ def case_search_case_itemset_without_editor_source(use, manifest):
             ("step", "child", "casedb", ()), ("step", "child", "case", _),
         )):
             return instance == tree("instance('casedb')")
+    return False
+
+
+def case_search_later_restored_position(use, manifest):
+    """A simple CSQL Text comparison reads one position among restored cases."""
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    entry = at.nearest("DefaultCaseSearchProperty") if config is not None else None
+    if entry is None or entry.get("property") != "_xpath_query" or at.key != "defaultValue":
+        return None
+    raw = entry.get("defaultValue")
+    if not isinstance(raw, str):
+        return False
+    match tree(raw):
+        case ("call", "concat", (("str", prefix), ("path", "SLASH", instance, (
+            ("step", "child", "casedb", ()),
+            ("step", "child", "case", (("EQ", type_attr, ("str", case_type)), ("num", position))),
+            ("step", "child", prop, ()),
+        )), ("str", delimiter))):
+            return (
+                instance == tree("instance('casedb')") and type_attr == tree("@case_type")
+                and bool(case_type) and position.is_integer() and 2 <= position <= 2_147_483_647
+                and delimiter in ('"', "'") and prefix == f"{prop} = {delimiter}"
+            )
+    return False
+
+
+def case_search_closed_case_names(use, manifest):
+    """The editor's lookup source is separate from this closed-case itemset."""
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if at is None or config is None:
+        return None
+    module = at.nearest("Module")
+    prompt = at.nearest("CaseSearchProperty")
+    case_type = (module or {}).get("case_type")
+    if (
+        not isinstance(case_type, str) or not case_type
+        or config.get("data_registry") or config.get("case_search_endpoint_id")
+        or prompt is None or prompt.get("input_") != "select1" or prompt.get("receiver_expression")
+    ):
+        return False
+    itemset = prompt.get("itemset")
+    if not isinstance(itemset, dict):
+        return False
+    editor_source = itemset.get("instance_id")
+    nodeset = itemset.get("nodeset")
+    if (
+        not isinstance(editor_source, str) or not editor_source.startswith("item-list:")
+        or editor_source == "item-list:" or not isinstance(nodeset, str)
+        or any(itemset.get(key) != "case_name" for key in ("label", "value", "sort"))
+    ):
+        return False
+    match tree(nodeset):
+        case ("path", "SLASH", instance, (
+            ("step", "child", "casedb", ()), ("step", "child", "case", (("EQ", type_attr, ("str", value)), closed)),
+        )):
+            return (
+                instance == tree("instance('casedb')") and type_attr == tree("@case_type")
+                and value == case_type and closed == tree("@status = 'closed'")
+            )
     return False
 
 
@@ -6100,6 +6168,14 @@ def required_condition_counts_restored_cases(use, manifest):
                                     return bool(first)
                                 case ("path", None, None, (("step", "child", second, ()),)):
                                     return bool(first and second)
+                                case ("path", None, None, (
+                                    ("step", "child", "index", ()), ("step", "child", identifier, ()),
+                                )):
+                                    return (
+                                        _authored_property_name(first) and _index_is_xml_name(identifier)
+                                        and all(_worker_name_acceptance(identifier))
+                                        and re.search(r"(?<!\d)\.(?!\d)", identifier) is None
+                                    )
                                 case ("path", None, None, (
                                     ("step", "child", parent, ()), ("step", "child", child, ()),
                                 )):
@@ -6365,28 +6441,42 @@ def address_receiver_unused_suffix(use, manifest):
     )
 
 
-def address_receiver_clears_text(use, manifest):
+ADDRESS_OBJECT_MEMBERS = frozenset({
+    "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__",
+    "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+    "toString", "valueOf",
+})
+
+
+def _subscribed_text_component(use):
     at, config = _search(use)
     if config is None:
-        return False
+        return None
     prompt = at.nearest("CaseSearchProperty")
     if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) != "text":
-        return False
+        return None
     value = prompt.get("receiver_expression")
     if not isinstance(value, str):
-        return False
+        return None
     selector = re.fullmatch(
         r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*)(?:-[A-Za-z_][A-Za-z0-9_]*)?", value,
     )
+    if selector is not None and _has_address_publisher(config, selector[1]):
+        return selector[2]
+    return None
+
+
+def address_receiver_clears_text(use, manifest):
+    component = _subscribed_text_component(use)
     return (
-        selector is not None and _has_address_publisher(config, selector[1])
-        and selector[2] not in ADDRESS_MESSAGE_PARTS
-        and selector[2] not in {
-            "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__",
-            "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
-            "toString", "valueOf",
-        }
+        component is not None
+        and component not in ADDRESS_MESSAGE_PARTS
+        and component not in ADDRESS_OBJECT_MEMBERS
     )
+
+
+def address_receiver_reserved_component(use, manifest):
+    return _subscribed_text_component(use) in ADDRESS_OBJECT_MEMBERS
 
 
 def address_receive_with_extra_hyphen(use, manifest):
@@ -6394,6 +6484,7 @@ def address_receive_with_extra_hyphen(use, manifest):
         _address_receiver_suffix(use) is not None
         and not address_receiver_unused_suffix(use, manifest)
         and not address_receiver_clears_text(use, manifest)
+        and not address_receiver_reserved_component(use, manifest)
     )
 
 
@@ -6727,12 +6818,28 @@ clickable_icon_on_detail.__doc__ = """``menus-and-case-lists/16pp-clickable-icon
 column, read on each use of its keys, its icon mapping (``enum``) among them."""
 
 
+NAMED_TILE_FIELDS = frozenset(
+    f"{position}_{content}"
+    for position in ("top_left", "top_right", "middle_left", "middle_right", "bottom_left")
+    for content in ("image", "text")
+)
+
+
 def _unusable_clickable_icon(at, column, detail, kind, module):
     if _format(column) != "clickable-icon" or kind != "short" or not column.get("endpoint_action_id"):
         return False
     endpoint = column["endpoint_action_id"]
     grouping = detail.get("case_tile_group")
     if isinstance(grouping, dict):
+        identifier = grouping.get("index_identifier")
+        template = detail.get("case_tile_template")
+        if (template in ("custom", "icon_text_grid") and isinstance(identifier, str)
+                and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None):
+            if template == "icon_text_grid":
+                assigned = {value for col in _columns(detail) if isinstance(value := col.get("case_tile_field"), str)}
+                if not NAMED_TILE_FIELDS <= assigned:
+                    return None
+            return True
         row, header = column.get("grid_y"), grouping.get("header_rows")
         if isinstance(row, int) and isinstance(header, int) and row >= header:
             return True
@@ -7198,7 +7305,10 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
     if not isinstance(group, dict):
         return False
     identifier, header_rows = group.get("index_identifier"), group.get("header_rows", 2)
-    if not isinstance(identifier, str) or CASE_OPERATION_LINK_IDENTIFIER.fullmatch(identifier) is None:
+    if not isinstance(identifier, str) or (
+        TILE_GROUP_CONNECTION.fullmatch(identifier) is None
+        and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
+    ):
         return False
     if type(header_rows) is not int or header_rows < 1:
         return False
@@ -7598,15 +7708,45 @@ def standalone_result_detail_text(use, manifest):
         return False
     name, search = source
     prompts = [prompt for prompt in search.get("properties", ())
-               if isinstance(prompt, dict) and prompt.get("name") == name and not prompt.get("hidden")]
+               if isinstance(prompt, dict) and prompt.get("name") == name]
     if len(prompts) != 1:
         return False
     prompt = prompts[0]
     widget, appearance = prompt.get("input_"), prompt.get("appearance")
+    if prompt.get("hidden"):
+        return not prompt.get("exclude") and not appearance and widget in (None, "")
     return (
         not appearance and widget in (None, "", "text", "date", "daterange", "select1")
         or appearance == "barcode_scan" and widget in (None, "", "text")
     )
+
+
+def _lexical_results_instance(text):
+    tokens = xpath_spans(text) or ()
+    for index, (token, start) in enumerate(tokens[:-3]):
+        tail = tokens[index + 1:index + 4]
+        if token.text != "instance" or tuple(item.kind for item, _ in tail) != ("LPAREN", "STR", "RPAREN"):
+            continue
+        if "search-input:results" in scanned_instance_names(text[start:tail[-1][1] + 1]):
+            return True
+    return False
+
+
+def _result_list_affix(parts):
+    """Canonical consecutive literal pieces around a wrapped Search value."""
+    if not parts:
+        return True
+    if any(not isinstance(part, list) or part[0] != "text" for part in parts):
+        return False
+    text = "".join(part[1] for part in parts)
+    if not text:
+        return False
+    head = re.compile(r"""instance\(\s*['"]""")
+    cuts = {match.start() + len("instance") for match in head.finditer(text)}
+    if head.search(html.unescape(text)):
+        cuts.update(i + 1 for i, value in enumerate(text) if value == "&")
+    edges = [0, *sorted(cuts), len(text)]
+    return [part[1] for part in parts] == [text[left:right] for left, right in zip(edges, edges[1:])]
 
 
 def _standalone_result_list_text(use, *, web_apps):
@@ -7629,6 +7769,7 @@ def _standalone_result_list_text(use, *, web_apps):
     ):
         return False
     source = expression_tree(at.value)
+    declared = _lexical_results_instance(at.value)
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
         if (
@@ -7637,7 +7778,8 @@ def _standalone_result_list_text(use, *, web_apps):
             and prompt.get("input_") in (None, "", "text")
         ):
             path = expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
-            if source == path:
+            wrapped = ["call", "string", [path]]
+            if source == path or (declared and source == wrapped):
                 return True
             for length in (2, 3):
                 args = _call_of(source, "concat", length)
@@ -7646,6 +7788,12 @@ def _standalone_result_list_text(use, *, web_apps):
                     for arg in args
                 ):
                     if length == 2 or args[1] == path:
+                        return True
+            if declared and isinstance(source, list) and source[:2] == ["call", "concat"]:
+                args = source[2]
+                if len(args) >= 2 and args.count(wrapped) == 1:
+                    index = args.index(wrapped)
+                    if _result_list_affix(args[:index]) and _result_list_affix(args[index + 1:]):
                         return True
     return False
 
@@ -7768,7 +7916,10 @@ def lookup_extra_relative_without_case_context(use, manifest):
 
 
 def _case_id_result_template(template):
-    parsed = expression_tree(template) if isinstance(template, str) else None
+    return _case_id_result_path(expression_tree(template) if isinstance(template, str) else None)
+
+
+def _case_id_result_path(parsed):
     return bool(
         parsed and parsed[:2] == ["path", "relative"] and parsed[3] == []
         and parsed[4] == [["attribute", "case_id", 0]]
@@ -7776,7 +7927,10 @@ def _case_id_result_template(template):
 
 
 def _case_text_property_result_template(template):
-    parsed = expression_tree(template) if isinstance(template, str) else None
+    return _case_text_property_result_path(expression_tree(template) if isinstance(template, str) else None)
+
+
+def _case_text_property_result_path(parsed):
     string = _call_of(parsed, "string", 1)
     concat = _call_of(parsed, "concat", 2)
     if string is not None:
@@ -7796,12 +7950,35 @@ def _case_text_property_result_template(template):
 
 
 
+def _lookup_fixed_result_text(tree):
+    if tree[:1] == ["text"]:
+        return tree[1]
+    if tree[:2] != ["call", "concat"]:
+        return None
+    parts = [_lookup_fixed_result_text(arg) for arg in tree[2]]
+    return "".join(parts) if all(part is not None for part in parts) else None
+
+
+def _affixed_result_template(template):
+    tree = expression_tree(template) if isinstance(template, str) else None
+    if not tree or tree[:2] != ["call", "concat"] or len(tree[2]) < 2:
+        return False
+    args = tree[2]
+    literal_parts = [_lookup_fixed_result_text(arg) for arg in args]
+    keys = [arg for arg, part in zip(args, literal_parts) if part is None]
+    if len(keys) != 1 or not any(literal_parts):
+        return False
+    return ("id" if _case_id_result_path(keys[0])
+            else "property" if _case_text_property_result_path(keys[0]) else False)
+
+
 def _empty_lookup_result_header(detail):
     return (
         not detail.get("case_tile_template") and detail.get("lookup_display_results") is True
         and detail.get("lookup_field_header") == {}
         and (_case_id_result_template(detail.get("lookup_field_template"))
-             or _case_text_property_result_template(detail.get("lookup_field_template")))
+             or _case_text_property_result_template(detail.get("lookup_field_template"))
+             or _affixed_result_template(detail.get("lookup_field_template")))
     )
 
 
@@ -7814,29 +7991,49 @@ def lookup_missing_case_id_result_header(use, manifest):
     )
 
 
-def lookup_with_case_property_result(use, manifest):
-    """A visible named result column keyed by one direct property on the list's own records."""
+def _named_row_lookup_result(use):
     detail = _short_lookup(use)
     if (detail is None or detail.get("lookup_display_results") is not True
             or detail.get("case_tile_template") or _missing_lookup_arguments(detail)
             or _bare_relative_lookup_extra(detail)):
-        return False
-    _, _, _, module = _detail_of(use)
-    search = module.get("search_config")
-    additional = search.get("additional_case_types") if isinstance(search, dict) else []
-    if isinstance(additional, list) and any(name != module.get("case_type") for name in additional):
-        return False
+        return None
     headings = detail.get("lookup_field_header")
     if not isinstance(headings, dict) or not any(isinstance(text, str) and text.strip() for text in headings.values()):
+        return None
+    return detail
+
+
+def _lookup_has_one_record_type(use):
+    _, _, _, module = _detail_of(use)
+    case_type = module.get("case_type")
+    search = module.get("search_config")
+    additional = search.get("additional_case_types") if isinstance(search, dict) else []
+    return bool(case_type) and (not isinstance(additional, list) or all(name == case_type for name in additional))
+
+
+def lookup_with_case_property_result(use, manifest):
+    """A visible named result column keyed by one direct property on the list's own records."""
+    detail = _named_row_lookup_result(use)
+    return (detail is not None and _lookup_has_one_record_type(use)
+            and _case_text_property_result_template(detail.get("lookup_field_template")))
+
+
+def lookup_with_affixed_result_key(use, manifest):
+    """A named row lookup appends or prepends fixed text to one record key."""
+    detail = _named_row_lookup_result(use)
+    if detail is None:
         return False
-    return _case_text_property_result_template(detail.get("lookup_field_template"))
+    kind = _affixed_result_template(detail.get("lookup_field_template"))
+    return kind == "id" or kind == "property" and _lookup_has_one_record_type(use)
+
 
 def lookup_with_result_column(use, manifest):
     """The active result columns outside the plain-list case-ID carrier."""
     detail = _short_lookup(use)
     if detail is None or detail.get("lookup_display_results") is not True:
         return False
-    if lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest):
+    if (lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest)
+            or lookup_with_affixed_result_key(use, manifest)):
         return False
     template, headings = detail.get("lookup_field_template"), detail.get("lookup_field_header")
     return bool(
@@ -12401,6 +12598,7 @@ def case_itemset_survey_readiness(use):
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes']"),
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' or survey_ready = 'pending']"),
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' or survey_phase = 'pending']"),
+                expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' and survey_phase = 'pending']"),
             ))
 
 
@@ -12522,15 +12720,26 @@ def reserved_save_to_case_type(use, manifest):
     return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "close", "index"))
 
 
-def _one_save_to_case_write(form, block, case):
+def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
-    names = [_local(node) for node in _children(update) if _local(node) != "case_type"] if update is not None else []
+    rows = _children(update) if update is not None else []
+    names = [_local(node) for node in rows if _local(node) != "case_type"]
     if len(names) != 1:
         return None
     name, = names
     writer = form.bind(f"{form.paths[block]}/case/update/{name}")
     text = writer.get("calculate") if writer is not None else None
     path = expression_tree(text) if text else None
+    if permit_fixed_text and path and path[0] == "text" and path[1]:
+        block_bind = form.bind(form.paths[block])
+        wrapper = block.getparent()
+        wrapper_bind = form.bind(form.paths[wrapper]) if wrapper is not form.data_root else None
+        if (len(rows) == 1
+                and not {"type", "constraint", "relevant"}.intersection(writer.attrib)
+                and (block_bind is None or block_bind.get("relevant") is None)
+                and (wrapper_bind is None or wrapper_bind.get("relevant") is None)):
+            return name, "string"
+        return None
     if not path or path[:2] != ["path", "absolute"] or len(path[4]) != 2:
         return None
     if not all(step[0] == "child" and step[2] == 0 for step in path[4]):
@@ -12579,10 +12788,10 @@ def worker_record_save_to_case_shape(use):
     return "condition" if guard is not None and guard.get("relevant") else None
 
 
-def save_to_case_before_optional_own_update(use):
-    """A direct update of the one case selected by a basic follow-up,
-    authored before a Case Management update of the same row from an
-    optional root answer. HQ still submits the later empty row."""
+def save_to_case_before_optional_own_update(use, *, worker=False):
+    """A root update before Case Management saves the same property from
+    an optional root answer. The worker case form keeps only fixed text in
+    the first update. HQ still submits the later empty row."""
     form, block = _form_element(use)
     if form is None or form.app_form is None or block not in form.paths:
         return False
@@ -12591,48 +12800,70 @@ def save_to_case_before_optional_own_update(use):
     if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
             or source.get("requires") != "case"
             or ((menu.get("case_details") or {}).get("short") or {}).get("multi_select")
-            or not menu.get("case_type") or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"]
+            or not menu.get("case_type")
+            or block.get(f"{{{VELLUM}}}case_type") != ("commcare-user" if worker else menu["case_type"])
             or (block.getparent() is not form.data_root
                 and block.getparent().getparent() is not form.data_root)):
         return False
     blocks = [node for node in form.data_root.iter() if node.get(f"{{{VELLUM}}}role") == "SaveToCase"]
-    if blocks != [block]:
+    if blocks != [block] or (worker and block.getparent() is form.data_root):
         return False
     actions = source.get("actions") or {}
     if any((actions.get(action, {}).get("condition") or {}).get("type") != "never"
            for action in ("open_case", "close_case")):
         return False
-    own = actions.get("update_case") or {}
-    if (own.get("condition") or {}).get("type") not in ("always", "if"):
+    following = actions.get("usercase_update" if worker else "update_case") or {}
+    condition = (following.get("condition") or {}).get("type")
+    if condition not in (("always",) if worker else ("always", "if")):
         return False
     case = block.find(f"{{{CASE}}}case")
     if case is None or [_local(node) for node in _children(case)] != ["update"]:
         return False
-    authored = _one_save_to_case_write(form, block, case)
+    authored = _one_save_to_case_write(form, block, case, permit_fixed_text=True)
     if authored is None:
         return False
     property_name, authored_type = authored
-    updates = own.get("update") or {}
+    if worker:
+        value = form.bind(f"{form.paths[block]}/case/update/{property_name}")
+        fixed = expression_tree(value.get("calculate")) if value is not None and value.get("calculate") else None
+        if not fixed or fixed[0] != "text" or not fixed[1]:
+            return False
+    updates = following.get("update") or {}
     write = updates.get(property_name) or {}
+    answer_path = write.get("question_path")
+    controls = form.question_controls(answer_path) if answer_path else []
     if (authored_type != "string" or len(updates) != 1
             or property_name in SAVE_TO_CASE_RESERVED_UPDATE_KEYS or write.get("update_mode") != "always"
-            or not form.controls.get(write.get("question_path"))):
+            or len(controls) != 1 or _local(controls[0]) != "input" or controls[0].get("readonly") is not None):
         return False
-    answer_path = expression_tree(write["question_path"])
-    if (not answer_path or answer_path[:2] != ["path", "absolute"] or len(answer_path[4]) != 2
-            or any(step[0] != "child" or step[2] != 0 for step in answer_path[4])):
+    answer_tree = expression_tree(answer_path)
+    if (not answer_tree or answer_tree[:2] != ["path", "absolute"] or len(answer_tree[4]) != 2
+            or any(step[0] != "child" or step[2] != 0 for step in answer_tree[4])):
         return False
-    answer = form.bind(write["question_path"])
+    node = form.node(answer_path)
+    if node is None or isinstance(node, tuple) or form.paths[node] != answer_path:
+        return False
+    binds = _root_question_binds(form, node)
+    if len(binds) > 1:
+        return False
+    answer = binds[0] if binds else None
+    answer_type = answer.get("type") if answer is not None else None
+    if answer_type is None and (controls[0].get("appearance") or "").lower() in ("numeric", "numbers"):
+        return False
     if answer is not None and (
         (answer.get("required") or "").strip()
         or answer.get("relevant")
-        or _data_type(answer.get("type", "string")) != "string"
+        or answer_type not in (None, "string", "xsd:string")
     ):
         return False
     target = form.bind(f"{form.paths[block]}/case/@case_id")
     if target is None:
         return False
     path = expression_tree(target.get("calculate") or "")
+    if worker:
+        target = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                  "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+        return path is not None and path == expression_tree(target)
     return (path is not None and path[:2] == ["path", "instance:commcaresession"]
             and path[4] == [["child", part, 0] for part in ("session", "data", "case_id")])
 
@@ -12642,6 +12873,10 @@ def save_to_case_retype_property_types(use, *, required_date=False, optional_dat
     direct question writes across a literal retype of its earlier sibling's
     freshly created case. Wider graphs need the typed reader's verdict."""
     form, block = _form_element(use)
+    return _retype_property_types(form, block, required_date=required_date, optional_date=optional_date)
+
+
+def _retype_property_types(form, block, *, required_date=False, optional_date=False):
     if form is None or block.get(f"{{{VELLUM}}}role") != "SaveToCase" or block not in form.paths:
         return None
     case = block.find(f"{{{CASE}}}case")
@@ -12704,14 +12939,54 @@ def save_to_case_retype_property_types(use, *, required_date=False, optional_dat
                 return None
             if action == "update":
                 question = form.bind(writer.get("calculate"))
-                if question is None or question.get("relevant"):
+                if question is None:
                     return None
                 required = question.get("required")
-                if required_date and required != "true()":
+                if required_date and (required != "true()" or question.get("relevant")):
                     return None
                 if optional_date and required not in (None, "false()"):
                     return None
     return types
+
+
+def save_to_case_write_with_old_editor_type(use):
+    """An unconditional Text update addresses a fresh case just retyped in its own root group."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.getparent().getparent() is not form.data_root
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase"):
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["update"]:
+        return False
+    written = _one_save_to_case_write(form, block, case)
+    path = form.paths[block]
+    if (written is None or written[1] != "string" or case.find(f"{{{CASE}}}update/{{{CASE}}}case_type") is not None
+            or form.in_repeat(path)):
+        return False
+    target = form.bind(f"{path}/case/@case_id")
+    writer = form.bind(f"{path}/case/update/{written[0]}")
+    if (target is None or not target.get("calculate") or writer is None or writer.get("relevant")):
+        return False
+    placed = form.bind(path)
+    if placed is not None and placed.get("relevant"):
+        return False
+    followed = expression_tree(target.get("calculate"))
+    if followed is None:
+        return False
+    for previous in block.itersiblings(preceding=True):
+        if previous not in form.paths or previous.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        previous_path = form.paths[previous]
+        destination = form.bind(f"{previous_path}/case/update/case_type")
+        selected = form.bind(f"{previous_path}/case/@case_id")
+        if destination is None or selected is None or expression_tree(selected.get("calculate") or "") != followed:
+            continue
+        previous_bind = form.bind(previous_path)
+        if previous_bind is not None and previous_bind.get("relevant"):
+            return False
+        return (block.get(f"{{{VELLUM}}}case_type") == previous.get(f"{{{VELLUM}}}case_type")
+                and _retype_property_types(form, previous) == ("string", "string"))
+    return False
 
 
 # Binds -------------------------------------------------------------------------------
@@ -12764,6 +13039,102 @@ def live_create_id(use, manifest):
     return _creates(holder) and not form.in_repeat(form.paths[holder])
 
 
+
+
+def keyed_repeat_beside_root_close(use):
+    """A plain same-type create merges on a repeat key beside a pure root close."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
+            or not form.in_repeat(form.paths[block])):
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["create"]:
+        return False
+    case_id = form.bind(f"{form.paths[block]}/case/@case_id")
+    if case_id is None:
+        return False
+    calc = expression_tree(case_id.get("calculate") or "")
+    if not calc or calc[:2] != ["call", "if"] or len(calc[2]) != 3:
+        return False
+    result = calc[2][1]
+    if result[:2] != ["call", "concat"] or len(result[2]) != 2:
+        return False
+    prefix, key = result[2]
+    if (prefix[0] != "text" or not prefix[1].startswith("nova-case-v1:")
+            or key[:2] != ["path", "call:current"]):
+        return False
+    key_path = key[2]
+    guard = f"if(string-length({key_path}) > 0 and string-length({key_path}) <= 205, concat('{prefix[1]}', {key_path}), '')"
+    if calc != expression_tree(guard):
+        return False
+    case_type = block.get(f"{{{VELLUM}}}case_type")
+    if not case_type or not MENU_PAGE_CASE_TYPE.fullmatch(case_type):
+        return False
+    created_type = form.bind(f"{form.paths[block]}/case/create/case_type")
+    if created_type is None or _quoted(created_type.get("calculate") or "") != case_type:
+        return False
+    create_branch = block
+    while create_branch.getparent() is not form.data_root:
+        create_branch = create_branch.getparent()
+    for root_group in _children(form.data_root):
+        if root_group is create_branch:
+            break
+        for close in _children(root_group):
+            if (close.get(f"{{{VELLUM}}}role") != "SaveToCase"
+                    or close.get(f"{{{VELLUM}}}case_type") != case_type
+                    or form.in_repeat(form.paths[close])):
+                continue
+            closed_case = close.find(f"{{{CASE}}}case")
+            if closed_case is None or [_local(child) for child in _children(closed_case)] != ["close"]:
+                continue
+            bind = form.bind(f"{form.paths[close]}/case/@case_id")
+            if bind is None:
+                continue
+            target = expression_tree(bind.get("calculate") or "")
+            for answer in _children(form.data_root):
+                source = form.bind(form.paths[answer])
+                if source is None or source.get("type") not in ("string", "xsd:string"):
+                    continue
+                expected = (
+                    f"instance('casedb')/casedb/case[@case_id = {form.paths[answer]} "
+                    f"and @case_type = '{case_type}']/@case_id"
+                )
+                if target == expression_tree(expected):
+                    return True
+    return False
+
+
+def save_to_case_shared_whole_number_key(use):
+    """An authored create uses the guarded absolute path of an outer xsd:int answer."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase" or not _creates(block)
+            or not form.in_repeat(form.paths[block])):
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/@case_id")
+    if bind is None:
+        return False
+    tree = expression_tree(bind.get("calculate") or "")
+    if not tree or tree[:2] != ["call", "if"] or len(tree[2]) != 3:
+        return False
+    result = tree[2][1]
+    if result[:2] != ["call", "concat"] or len(result[2]) != 2:
+        return False
+    prefix, key = result[2]
+    if (prefix[0] != "text"
+            or not re.fullmatch(r"nova-case-v1:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:", prefix[1])):
+        return False
+    for path in form.nodes:
+        if form.in_repeat(path) or expression_tree(path) != key:
+            continue
+        source = form.bind(path)
+        if source is None or source.get("type", "").rsplit(":", 1)[-1] != "int":
+            return False
+        guard = f"if(string-length({path}) > 0 and string-length({path}) <= 205, concat('{prefix[1]}', {path}), '')"
+        return tree == expression_tree(guard)
+    return False
+
+
 def conditioned_aliased_create_owner(use, manifest):
     """An authored ID can reuse an existing case when the create owner is absent."""
     form, bind, node = _bind(use)
@@ -12800,8 +13171,13 @@ def conditioned_aliased_create_owner(use, manifest):
 
 def guarded_save_to_case_type_choice(use):
     """The two-output create with a following text guard on the fresh case."""
-    form, bind, node = _bind(use)
-    if form is None or node is None or isinstance(node, tuple) or node.tag != f"{{{CASE}}}case_type":
+    form, element = _form_element(use)
+    if form is not None and element.get(f"{{{VELLUM}}}role") == "SaveToCase" and element in form.paths:
+        type_path = f"{form.paths[element]}/case/create/case_type"
+        bind, node = form.bind(type_path), form.node(type_path)
+    else:
+        form, bind, node = _bind(use)
+    if form is None or bind is None or node is None or isinstance(node, tuple) or node.tag != f"{{{CASE}}}case_type":
         return None
     create = node.getparent()
     case = create.getparent()
@@ -12853,8 +13229,9 @@ def guarded_save_to_case_type_choice(use):
     declared = {module.get("case_type") for module in app.modules}
     if primary[1] in declared and other[1] in declared and guard.get(f"{{{VELLUM}}}case_type") == "":
         return "declared"
-    if (primary[1] not in declared or other[1] not in declared) and guard.get(f"{{{VELLUM}}}case_type") == primary[1]:
-        return "undeclared"
+    if (guard.get(f"{{{VELLUM}}}case_type") == primary[1]
+            and block.getparent().getparent() is form.data_root):
+        return "chosen-primary-label"
     return None
 
 
@@ -14430,8 +14807,9 @@ def four_parent_links_date_prompt_key(use, manifest):
 
 
 def five_parent_links_date_prompt_key(use, manifest):
-    return (_parent_path_prompt_key(use, "parent/parent/parent/parent/parent/", "date")
-            or _parent_path_prompt_key(use, "parent/parent/parent/parent/parent/parent/", "date"))
+    return (_parent_path_prompt_key(use, "parent/" * 5, "date")
+            or _parent_path_prompt_key(use, "parent/" * 6, "date")
+            or _parent_path_prompt_key(use, "parent/" * 7, "date"))
 
 
 def two_parent_links_text_prompt_key(use, manifest):
@@ -14531,16 +14909,22 @@ def _bounded_answer_condition(expression, nodeset, plain_answers, *, allow_alway
         return False
     if allow_always and expression == "true()":
         return True
-    tree = expression_tree(expression)
-    if not tree or tree[:2] != ["binary", "="]:
-        return False
-    _, _, left, right = tree
-    return (
-        left[:2] == ["path", "absolute"]
-        and left[2] in plain_answers - {nodeset}
-        and left == expression_tree(left[2])
-        and right[:1] == ["text"]
-    )
+    def local_condition(node):
+        if not node:
+            return False
+        if not allow_always and node[:2] in (["binary", "and"], ["binary", "or"]):
+            return local_condition(node[2]) and local_condition(node[3])
+        if node[:2] != ["binary", "="]:
+            return False
+        _, _, left, right = node
+        return (
+            left[:2] == ["path", "absolute"]
+            and left[2] in plain_answers - {nodeset}
+            and left == expression_tree(left[2])
+            and right[:1] == ["text"]
+        )
+
+    return local_condition(expression_tree(expression))
 
 
 def _bounded_flat_form(use, *, followup):
@@ -14548,12 +14932,15 @@ def _bounded_flat_form(use, *, followup):
     value = _basic_multi_select_maximum(use)
     if value is None:
         return None
-    if not 101 <= value <= (500 if followup else 101):
+    if not 101 <= value <= (2_147_483_647 if followup else 101):
         return False
     at = _json(use)
-    app = at.app
-    modules = app.modules
-    if len(modules) != 1 or app.doc.get("cloudcare_enabled") is not True or app.doc.get("case_sharing"):
+    stored = at.nearest("Application", "LinkedApplication")
+    if stored is None:
+        return None
+    modules = stored.get("modules") or []
+    if (len(modules) != 1 or stored.get("cloudcare_enabled") is not True
+            or stored.get("case_sharing") or stored.get("auto_gps_capture") is True):
         return False
     module = modules[0]
     forms = _forms(module)
@@ -14578,7 +14965,8 @@ def _bounded_flat_form(use, *, followup):
             or any((actions.get(name) or {}).get("preload") for name in ("case_preload", "usercase_preload", "load_from_form"))
             or any(_active(child) for child in _subcases(form))):
         return False
-    xform = app.xform(form)
+    app = at.app
+    xform = app.xform(form) if app is not None else None
     if xform is None:
         return None
     plain_answers = set()
@@ -14645,11 +15033,14 @@ def large_maximum_on_android_only_app(use, manifest):
 
 
 def max_select_value_above_100(use, manifest):
-    """Above 500 is outside every supported topology. Retained parity judges smaller values by their full form."""
+    """Above 500 needs the bounded follow-up topology. Retained parity judges smaller values separately."""
     value = _basic_multi_select_maximum(use)
     if value is None:
         return None
-    return 500 < value <= 2_147_483_647 and not large_maximum_on_android_only_app(use, manifest)
+    if not 500 < value <= 2_147_483_647 or large_maximum_on_android_only_app(use, manifest):
+        return False
+    allows = bounded_flat_followup_maximum(use, manifest)
+    return None if allows is None else not allows
 
 
 def multi_select_maximum_exceeds_java_int(use, manifest):
@@ -14758,7 +15149,8 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
     elif context not in (None, ""):
         return False
     condition = action.get("open_condition")
-    if not isinstance(condition, dict) or condition.get("type") != "always":
+    accepted_conditions = ("always",) if repeat else ("always", "if")
+    if not isinstance(condition, dict) or condition.get("type") not in accepted_conditions:
         return False
     name = _index_identifier(index)
     if name.isascii() or not _index_is_xml_name(name) or _worker_name_acceptance(name) != (True, False):
@@ -14806,7 +15198,7 @@ def index_identifier_unaddressable_in_worker_xpath(use, manifest):
     )
 
 
-def _custom_short_tile_group(use):
+def _custom_short_tile_group(use, templates=("custom",)):
     at = _json(use)
     if at is None:
         return None, None
@@ -14819,13 +15211,28 @@ def _custom_short_tile_group(use):
     detail, pair, module = at.nearest("Detail"), at.nearest("DetailPair"), at.nearest(*MODULES)
     if detail is None or pair is None or pair.get("short") is not detail or module is None:
         return at, None
-    if not module.get("case_type") or detail.get("case_tile_template") != "custom" or not isinstance(group, dict):
+    if not module.get("case_type") or detail.get("case_tile_template") not in templates or not isinstance(group, dict):
         return at, None
     return at, (group, detail)
 
 
 TILE_GROUP_CONNECTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*")
+TILE_GROUP_CONNECTED_CASE_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*/@case_type")
+
+
+def tile_group_by_connected_case_type(use, manifest):
+    """The active short tile's group reads the type recorded on a case index."""
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    group, detail = tile
+    identifier = group.get("index_identifier")
+    return (isinstance(identifier, str)
+            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None
+            and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
 def _tile_group_index_starts_with_hyphen(identifier):
@@ -14882,6 +15289,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
             and TILE_GROUP_CONNECTION.fullmatch(identifier) is None
+            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
             and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is None
             and not _tile_group_index_has_two_steps(identifier)
             and not _tile_group_index_starts_with_hyphen(identifier))
@@ -14896,10 +15304,17 @@ def tile_group_header_covers_all_cells(use, manifest):
         return False
     group, detail = tile
     name = group.get("index_identifier")
+    return (isinstance(name, str)
+            and (TILE_GROUP_CONNECTION.fullmatch(name) is not None
+                 or TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(name) is not None)
+            and _tile_header_covers_all_cells(group, detail))
+
+
+def _tile_header_covers_all_cells(group, detail):
     header_rows = group.get("header_rows")
     if header_rows is None:
         header_rows = 2
-    if not isinstance(name, str) or TILE_GROUP_CONNECTION.fullmatch(name) is None or type(header_rows) is not int:
+    if type(header_rows) is not int:
         return False
     boxes = [
         box for column in _columns(detail)
@@ -15631,6 +16046,7 @@ VALUE_CLASSES = {
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
+    "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/search-button-label-any-other-value": other_search_button_label,
@@ -15847,6 +16263,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),

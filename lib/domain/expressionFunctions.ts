@@ -355,6 +355,7 @@ export type FunctionArity = Pick<
 /** Query expressions share ordinary operations with forms. Relationships and
  * record selection add functions whose arguments have a different scope. */
 export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
+	["numeric", { minArgs: 1, maxArgs: 1 }],
 	...[
 		"true",
 		"false",
@@ -397,6 +398,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"external-user": [1, 1],
 		"worker-record": [1, 1],
 		"device-records": [0, -1],
+		"device-record-at": [2, 2],
 		"table-rows": [1, -1],
 		"row-value": [2, 2],
 		location: [1, 1],
@@ -432,6 +434,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		// The record's own case type, and the case chosen in an earlier menu
 		// with one of its properties.
 		"record-type": [0, 0],
+		"linked-record-id": [1, 1],
 		"result-field": [1, 1],
 		"chosen-case": [1, 1],
 		"chosen-case-property": [2, 2],

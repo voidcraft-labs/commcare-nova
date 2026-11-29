@@ -4608,7 +4608,7 @@ export class EngineController {
 					this.presentationLanguage,
 				);
 				if (input !== undefined) {
-					engine.refreshCaseWriteDoc(input);
+					this.syncPathsToStore(engine.refreshCaseWriteDoc(input));
 					this.caseWriteProjectionDirty = false;
 				}
 			}
@@ -4712,7 +4712,7 @@ export class EngineController {
 						this.presentationLanguage,
 					);
 					if (reconciledInput !== undefined) {
-						engine.refreshCaseWriteDoc(reconciledInput);
+						this.syncPathsToStore(engine.refreshCaseWriteDoc(reconciledInput));
 						this.caseWriteProjectionDirty = false;
 					}
 				}
@@ -4750,7 +4750,7 @@ export class EngineController {
 						this.presentationLanguage,
 					);
 					if (input !== undefined) {
-						engine.refreshCaseWriteDoc(input);
+						this.syncPathsToStore(engine.refreshCaseWriteDoc(input));
 						this.caseWriteProjectionDirty = false;
 					}
 				}

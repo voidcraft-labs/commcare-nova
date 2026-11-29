@@ -245,11 +245,22 @@ function positionOfNumber(predicate: FormSyntax): boolean {
 	);
 }
 
-/** Core's numeric literals and arithmetic both return Double. Keep the
- * constant subset separate from row-dependent filters and function calls. */
+/** Core's numeric literals, constant arithmetic and number() return Double.
+ * Only fold number() of unsigned decimal text that has no row dependencies. */
 function constantLookupPosition(syntax: FormSyntax): number | undefined {
 	const node = ungroupSyntax(syntax);
 	if (node.kind === "number") return node.value;
+	if (
+		node.kind === "call" &&
+		node.name === "number" &&
+		node.args.length === 1
+	) {
+		const argument = ungroupSyntax(node.args[0]);
+		return argument.kind === "string" &&
+			/^[0-9]+(?:\.[0-9]+)?$/.test(argument.value)
+			? Number(argument.value)
+			: undefined;
+	}
 	if (node.kind !== "binary") return undefined;
 	const left = constantLookupPosition(node.left);
 	const right = constantLookupPosition(node.right);
@@ -660,15 +671,17 @@ function availableCaseFilters(
 			continue;
 		}
 		if (source.propertyMatch !== undefined) return undefined;
-		const either =
-			predicate.kind === "binary" && predicate.op === "or"
+		const pair =
+			predicate.kind === "binary" &&
+			(predicate.op === "or" || predicate.op === "and")
 				? predicate
 				: undefined;
-		const first = availableCaseTextEquality(either?.left ?? predicate);
-		const other = either && availableCaseTextEquality(either.right);
-		if (!first || (either && !other)) return undefined;
+		const first = availableCaseTextEquality(pair?.left ?? predicate);
+		const other = pair && availableCaseTextEquality(pair.right);
+		if (!first || (pair && !other)) return undefined;
 		const match = availableCasePropertyMatchSchema.safeParse({
 			...first,
+			...(pair?.op === "and" && { requireBoth: true as const }),
 			...(other && {
 				alternateText: other.text,
 				...(other.property !== first.property && {

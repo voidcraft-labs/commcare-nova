@@ -80,9 +80,12 @@ The form sets its ordinary starting answers first. It then copies the record val
 
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
-A repeated create can use a Text answer outside the repeat as a shared case key.
+A repeated create can use a Text or Whole number answer outside the repeat as a shared case key.
 Choose **Shared case keyed by** in **Identity** when every row should reach
 the same case.
+A form brought in from CommCare HQ can also close an existing case outside the
+repeat and save its new name and owner from a repeated create of the same case
+type. If both changes reach the same case, it stays closed.
 
 
 ## Forms that open an existing case
@@ -151,6 +154,11 @@ type an identifier or storing another copy of it. Names and other useful details
 remain the better way for workers to choose records.
 These calculations use a record view from before their effects, even when an
 earlier change updates the record. The changes themselves run in the order shown.
+
+A basic follow-up brought in from CommCare HQ can update a Text property in
+the form and then save an optional answer to the same property through Case
+Management. The optional answer supplies the final value. On submit, a blank
+answer clears the earlier value, including fixed text.
 
 An open CommCare form can keep the record values it initialized with while
 another form changes the same record. A condition on an old value cannot promise
@@ -295,12 +303,16 @@ never appear. You can choose an available option knowing it will save.
 
 If a create brought in from CommCare HQ joins pieces of fixed text to name a case
 type, Nova shows the resulting type and keeps the calculation when you publish.
-An imported create can also choose between two types already in the app using
-a condition, when both types accept the same saved values and the create
-has no case connections. Preview creates the case with the type selected by
+An imported create can choose between two named types using a condition,
+when both types accept the same saved values and the create has no case
+connections. A survey can bring in both case types when its form names them,
+even if neither has a case list. Preview creates the case with the type selected by
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+A case created and changed to another type in the same form can replace a Text
+property with a Date. An unanswered or hidden optional Date clears the earlier
+value.
 
 A basic case update brought in from CommCare HQ can keep a write through a
 case connection named **user** when the connection leads to one declared

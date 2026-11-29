@@ -258,7 +258,7 @@ function summarizeCaseList(mod: Module): string | undefined {
 		const grouping = config.tile.grouping;
 		if (grouping !== undefined) {
 			lines.push(
-				`      grouped_by: ${grouping.identifier} connection, top ${grouping.headerRows === 1 ? "row is" : `${grouping.headerRows} rows are`} the group heading (drawn once per group from its first case; choosing a group opens that first case; cases with no ${grouping.identifier} connection are one group)`,
+				`      grouped_by: ${grouping.identifier} connection${grouping.key === "case-type" ? " (connected case type)" : ""}, top ${grouping.headerRows === 1 ? "row is" : `${grouping.headerRows} rows are`} the group heading (drawn once per group from its first case; choosing a group opens that first case; cases with no ${grouping.identifier} connection are one group)`,
 			);
 		}
 	}
@@ -532,7 +532,7 @@ function formatSearchInput(input: SearchInputDef): string {
 	if ("options" in input) {
 		markers.push(
 			input.options.kind === "restored-case-names"
-				? `open ${input.options.caseType} names from the worker’s records`
+				? `${input.options.status ?? "open"} ${input.options.caseType} names from the worker’s records`
 				: input.options.sortColumnId === undefined
 					? "lookup choices"
 					: `lookup choices sorted by column ${input.options.sortColumnId}`,

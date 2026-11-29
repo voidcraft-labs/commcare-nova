@@ -964,7 +964,7 @@ export function questionValue(
 	property: string,
 	days: {
 		readonly hiddenClock?: boolean;
-		readonly category?: boolean;
+		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
 		readonly owner?: boolean;
@@ -1059,14 +1059,14 @@ export function questionValue(
 				},
 				datetimeSibling: false,
 			};
-		const ownCategoryDay =
-			days.category &&
-			property === "category" &&
+		const ownCategoryOrStateDay =
+			days.categoryOrState &&
+			(property === "category" || property === "state") &&
 			field.parent === null &&
 			field.dataParent === null &&
 			!field.expressions.some((slot) => slot.slot === "default_value");
 		if (
-			!ownCategoryDay &&
+			!ownCategoryOrStateDay &&
 			(!DAY_PROPERTY_CLASS.test(property) || STANDARD_KEYS.has(property))
 		)
 			return { kind: "finding", claim: BASIC_CLAIMS.datetimeStraight };
@@ -1547,7 +1547,7 @@ function readUpdate(
 	dayWrites?: {
 		readonly hiddenClock: boolean;
 		readonly parent: boolean;
-		readonly category?: boolean;
+		readonly categoryOrState?: boolean;
 		readonly externalId?: boolean;
 		readonly name?: boolean;
 		readonly owner?: boolean;
@@ -1578,7 +1578,8 @@ function readUpdate(
 					externalId:
 						dayWrites?.externalId === true &&
 						(updateMode === "always" || updateMode === "edit"),
-					category: dayWrites?.category === true && updateMode === "always",
+					categoryOrState:
+						dayWrites?.categoryOrState === true && updateMode === "always",
 					name: dayWrites?.name === true && updateMode === "always",
 					owner: dayWrites?.owner === true && updateMode === "always",
 				})
@@ -2101,7 +2102,7 @@ function readUpdateMap(
 				via === undefined &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType),
 			parent: linkedDay,
-			category: ordinaryOwnFollowup && property === "category",
+			categoryOrState: ordinaryOwnFollowup && categoryOrState,
 			externalId: ordinaryOwnFollowup && property === "external_id",
 			name: ordinaryOwnFollowup && property === "name",
 			owner: ordinaryOwnFollowup && property === "owner_id",

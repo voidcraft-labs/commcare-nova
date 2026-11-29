@@ -58,10 +58,17 @@ export type WireExpr =
 	| { readonly k: "image-mapping-variable"; readonly key: string }
 	| { readonly k: "endpoint-argument-var"; readonly name: string };
 
+export interface RestoredPositionRead {
+	readonly caseType: string;
+	readonly position: number;
+	readonly property: WireStep;
+}
+
 export interface WirePath {
 	readonly k: "path";
 	readonly root: WireRoot;
 	readonly steps: readonly WireStep[];
+	readonly restoredPositionRead?: RestoredPositionRead;
 	/** Core's refusal of this read over an instance with no rows is the
 	 * behavior wanted, so it is never guarded (`emptyRows.ts`): a case
 	 * owner moved to a place, where a worker assigned nowhere must stop the
@@ -92,7 +99,13 @@ export interface WireStep {
 export type WireMode = { readonly formRootName?: string } & (
 	| { readonly target: "xform"; readonly constraint: boolean }
 	| { readonly target: "vellum"; readonly constraint: boolean }
-	| { readonly target: "suite" | "preview" }
+	| { readonly target: "suite" }
+	| {
+			readonly target: "preview";
+			readonly restoredPositionUnavailable?: (
+				read: RestoredPositionRead,
+			) => boolean;
+	  }
 	| {
 			readonly target: "hq-json";
 			readonly interpolation:

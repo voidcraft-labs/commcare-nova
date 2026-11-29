@@ -52,10 +52,16 @@ export const availableCasePropertyMatchSchema = z
 		text: storedCaseMatchText,
 		alternateText: storedCaseMatchText
 			.optional()
-			.describe("Also offer records with this exact stored value."),
+			.describe("Match this second exact stored value."),
 		alternateProperty: storedCaseMatchProperty
 			.optional()
 			.describe("Use this different property for the alternate stored value."),
+		requireBoth: z
+			.literal(true)
+			.optional()
+			.describe(
+				"Require both stored values. Set the second value and a different property for it.",
+			),
 	})
 	.refine(
 		(match) =>
@@ -65,6 +71,17 @@ export const availableCasePropertyMatchSchema = z
 		{
 			path: ["alternateProperty"],
 			message: "Choose a different property and enter its stored value.",
+		},
+	)
+	.refine(
+		(match) =>
+			!match.requireBoth ||
+			(match.alternateProperty !== undefined &&
+				match.alternateText !== undefined),
+		{
+			path: ["requireBoth"],
+			message:
+				"Choose a different case property and enter its stored value to require both matches.",
 		},
 	);
 

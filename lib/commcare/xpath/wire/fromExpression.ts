@@ -32,6 +32,7 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
+import { positionedRestoredSearchProperty } from "@/lib/domain/expression/ruleSets";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import {
 	expressionRowScope,
@@ -47,6 +48,7 @@ import {
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
+	restoredCasePosition,
 	type SessionContextField,
 	type Term,
 } from "@/lib/domain/expression/types";
@@ -1130,6 +1132,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		}
 		case "cases": {
 			const child = queryContext(expr, ctx);
+			const position = restoredCasePosition(expr);
 			return caseNodes(child.root, [
 				...(expr.source === "search-results" &&
 				!readsProjectSearchResults(ctx.types, expr.supplier)
@@ -1143,7 +1146,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						]
 					: []),
 				...expr.where.map((where) => emitExpression(where, child)),
-				...(expr.first === true ? [w.num(1)] : []),
+				...(position === undefined ? [] : [w.num(position)]),
 			]);
 		}
 		case "table-rows": {
@@ -1205,10 +1208,12 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				throw new Error(
 					"A row projection must lower from a selected node-set path.",
 				);
-			return w.append(
-				base,
-				rowLeafSteps(expr.value, queryContext(expr.of, ctx)),
-			);
+			const leaf = rowLeafSteps(expr.value, queryContext(expr.of, ctx));
+			const path = w.append(base, leaf);
+			const restored = positionedRestoredSearchProperty(expr);
+			return restored !== undefined && leaf[0] !== undefined
+				? { ...path, restoredPositionRead: { ...restored, property: leaf[0] } }
+				: path;
 		}
 		case "value-list":
 			throw new Error(

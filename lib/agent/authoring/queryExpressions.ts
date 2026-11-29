@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain/expression/typeChecker";
 import {
 	type Choice,
+	caseIndexTermSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
@@ -405,6 +406,17 @@ function compiler(bindings: QueryBindings) {
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
 			if (name === "record-type") return { kind: "case-row-type" };
+			if (name === "linked-record-id") {
+				if (!bindings.currentCaseType)
+					throw new AuthoringInputError(
+						"A linked record ID needs a case of a known type.",
+					);
+				return caseIndexTermSchema.parse({
+					kind: "case-index",
+					caseType: bindings.currentCaseType,
+					identifier: string(args[0]),
+				});
+			}
 			if (name === "worker-record") {
 				const property = term(args[0]);
 				if (property.kind === "session-user-property")
@@ -613,6 +625,10 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
+		if (name === "numeric") {
+			arity(name, args);
+			return { kind: "call", fn: "number", args: [value(args[0])] };
+		}
 		if (["date", "datetime", "number"].includes(name)) {
 			arity(name, args);
 			return {
@@ -725,20 +741,34 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return { kind: name, date: value(args[0]), pattern: string(args[1]) };
 		}
-		if (name === "cases") {
+		if (name === "cases" || name === "device-record-at") {
 			arity(name, args);
 			const caseType = caseTypeNameSchema.parse(string(args[0]));
 			const rows = compiler(bindings.forRows(caseType));
+			const position =
+				name === "device-record-at" ? number(args[1]) : undefined;
+			if (
+				position !== undefined &&
+				(!Number.isInteger(position) ||
+					position < 1 ||
+					position > 2_147_483_647)
+			)
+				throw new AuthoringInputError(
+					"Choose a whole record position from 1 through 2,147,483,647.",
+				);
 			return {
 				kind: "cases",
 				source: "casedb",
+				...(position === 1 && { first: true }),
+				...(position !== undefined &&
+					position > 1 && { restoredPosition: position }),
 				where: [
 					{
 						kind: "eq",
 						left: { kind: "term", term: { kind: "case-row-type" } },
 						right: { kind: "term", term: { kind: "case-type", caseType } },
 					},
-					...args.slice(1).map(rows.predicate),
+					...(position === undefined ? args.slice(1).map(rows.predicate) : []),
 				],
 			};
 		}

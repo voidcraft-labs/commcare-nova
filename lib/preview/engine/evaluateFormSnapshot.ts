@@ -18,6 +18,7 @@ import {
 	formEntryRecord,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
+import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import type { PreviewEntryChoice } from "@/lib/session/types";
@@ -225,9 +226,12 @@ async function runFormSnapshot(
 				? "Select an existing record to evaluate this form."
 				: "This form does not load a selected record.",
 		);
-	if (ids.length > caseSelectionMaximum(record.menu ?? {}))
+	const maximum = previewCaseSelectionMaximum(
+		caseSelectionMaximum(record.menu ?? {}),
+	);
+	if (ids.length > maximum)
 		throw new FormEvaluationInputError(
-			`This form accepts at most ${caseSelectionMaximum(record.menu ?? {})} selected records.`,
+			`This form accepts at most ${maximum} selected records.`,
 		);
 	for (const id of ids) {
 		const row = context.cases.rows.find((row) => row.case_id === id);

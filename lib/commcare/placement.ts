@@ -1127,10 +1127,92 @@ export function planPlacements(
 	return plan;
 }
 
+/** The authored fixed Text and the later Basic answer address the same
+ * worker property, in the order HQ builds both blocks. */
+export function basicWorkerTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
+	const facts = caseSlotFacts(doc, formUuid);
+	if (
+		facts.form.type !== "followup" ||
+		facts.severalCases ||
+		facts.form.shadowOf !== undefined ||
+		facts.operations.length !== 3 ||
+		facts.module?.caseType === "commcare-user" ||
+		Object.values(doc.forms).some((form) => form.shadowOf?.form === formUuid)
+	)
+		return undefined;
+	const operations = facts.operations.filter(isWorkerRecordUpdate);
+	if (operations.length !== 2) return undefined;
+	const plan = planPlacements(doc, formUuid);
+	const authored = operations.find(
+		(op) => plan.placements.get(op.uuid)?.placement.kind === "save-to-case",
+	);
+	const managed = operations.find((op) => {
+		const placement = plan.placements.get(op.uuid)?.placement;
+		return placement?.kind === "basic" && placement.slot === "usercase";
+	});
+	if (
+		plan.formKind !== "basic" ||
+		authored === undefined ||
+		managed === undefined
+	)
+		return undefined;
+	const first = authored.writes?.[0];
+	const second = managed.writes?.[0];
+	if (
+		authored.placement?.kind !== "save-to-case" ||
+		managed.placement?.kind !== "basic" ||
+		managed.placement.slot !== "usercase" ||
+		authored.writes?.length !== 1 ||
+		managed.writes?.length !== 1 ||
+		authored.condition !== undefined ||
+		managed.condition !== undefined ||
+		authored.forEach !== undefined ||
+		managed.forEach !== undefined ||
+		first === undefined ||
+		second === undefined ||
+		first.property !== second.property ||
+		isStandardCaseListProperty(first.property) ||
+		first.via !== undefined ||
+		second.via !== undefined ||
+		first.condition !== undefined ||
+		second.condition !== undefined ||
+		first.onlyIfChanged ||
+		second.onlyIfChanged ||
+		first.value.kind !== "term" ||
+		first.value.term.kind !== "literal" ||
+		typeof first.value.term.value !== "string" ||
+		first.value.term.value === ""
+	)
+		return undefined;
+	const answer = bareRead(second.value);
+	const field = answer === undefined ? undefined : doc.fields[answer];
+	if (
+		answer === undefined ||
+		doc.fieldParent[answer] !== formUuid ||
+		field?.kind !== "text" ||
+		field.required !== undefined ||
+		field.relevant !== undefined
+	)
+		return undefined;
+	const firstPlacement = plan.placements.get(authored.uuid)?.placement;
+	if (
+		firstPlacement?.kind !== "save-to-case" ||
+		firstPlacement.path.length !== 2
+	)
+		return undefined;
+	return {
+		authored: authored.uuid,
+		managed: managed.uuid,
+		property: first.property,
+	};
+}
+
 /**
  * HQ appends a basic form's Case Management update after its authored blocks.
  * Keep this overlap only when both sides write one ordinary Text property of
- * the same selected case. Other blocks may create fresh child cases but
+ * the same selected case. The authored update can supply a fixed value or
+ * read an answer. The later update reads an optional Text answer. Other
+ * blocks may create fresh child cases but
  * cannot change the selected case's identity, type or lifecycle.
  */
 export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
@@ -1165,6 +1247,14 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 			write.onlyIfChanged
 		)
 			return false;
+		if (
+			!optional &&
+			write.value.kind === "term" &&
+			write.value.term.kind === "literal" &&
+			typeof write.value.term.value === "string" &&
+			write.value.term.value !== ""
+		)
+			return true;
 		const answer = bareRead(write.value);
 		const field = answer === undefined ? undefined : doc.fields[answer];
 		return (
@@ -1462,7 +1552,12 @@ function basicPlacementReasons(
 			return ownSlotReasons(f, operation);
 		case "usercase": {
 			const reasons = usercaseSlotReasons(f, operation);
-			const first = f.operations.find(isWorkerRecordUpdate);
+			const first = f.operations.find(
+				(candidate) =>
+					isWorkerRecordUpdate(candidate) &&
+					candidate.placement?.kind !== "save-to-case" &&
+					!f.positionedOperations.has(candidate.uuid),
+			);
 			return first !== undefined && first.uuid !== operation.uuid
 				? [...reasons, SUBJECT_CANNOT_HOLD]
 				: reasons;

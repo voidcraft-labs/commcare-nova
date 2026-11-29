@@ -43,9 +43,15 @@ import {
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
-import { STANDALONE_SEARCH_INPUT_INSTANCE_ID } from "@/lib/commcare/xpath/wire/instances";
+import {
+	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
+	UNAVAILABLE_RESTORED_ORDER_INSTANCE,
+} from "@/lib/commcare/xpath/wire/instances";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
+import type {
+	RestoredPositionRead,
+	WireExpr,
+} from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
@@ -59,12 +65,8 @@ import {
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
-import { firstRestoredSearchProperty } from "@/lib/domain/expression/ruleSets";
 import type { Expression, Term } from "@/lib/domain/expression/types";
-import {
-	expressionReferencesAnySearchInput,
-	walkExpression,
-} from "@/lib/domain/expression/walk";
+import { expressionReferencesAnySearchInput } from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
@@ -314,12 +316,52 @@ export async function evaluateSearchCsqlRuntime(
 	};
 	const instances = searchCsqlInstances(world);
 	const context = evalContext(instances, world.session);
+	const unknownRestoredOrder = new Error(
+		"Preview cannot determine the restored case order.",
+	);
+	const getInstance = context.resolveXPathInstance;
+	const runtimeContext = {
+		...context,
+		resolveXPathInstance: (id: string) => {
+			if (id === UNAVAILABLE_RESTORED_ORDER_INSTANCE)
+				throw unknownRestoredOrder;
+			return getInstance?.(id);
+		},
+	};
+	const restoredPositionUnavailable = (read: RestoredPositionRead): boolean => {
+		if (world.caseDatabase === null) return true;
+		const rows = (
+			instances.get("casedb")?.root().children("casedb")[0]?.children("case") ??
+			[]
+		).filter(
+			(row) => row.attributes("case_type")[0]?.value() === read.caseType,
+		);
+		// The same projection determines the text of structural and custom
+		// properties. An absent position or equal text gives every order
+		// the same result.
+		return (
+			rows.length >= read.position &&
+			new Set(
+				rows.map((row) => {
+					const nodes =
+						read.property.axis === "attribute"
+							? row.attributes(read.property.name)
+							: row.children(read.property.name);
+					return xpathToString(nodes[0]?.value() ?? "");
+				}),
+			).size > 1
+		);
+	};
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const source = serializeWire(wire, { target: "suite" }).text;
+		const source = serializeWire(wire, {
+			target: "preview",
+			restoredPositionUnavailable,
+		}).text;
 		try {
-			return evaluate(source, context);
+			return evaluate(source, runtimeContext);
 		} catch (error) {
+			if (error === unknownRestoredOrder) return undefined;
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */
 			const refused = previewDataRefusalOf(error);
@@ -360,26 +402,6 @@ export async function evaluateSearchCsqlRuntime(
 		else filterValues[filter.uuid] = xpathToString(result);
 	}
 	for (const [row, clause] of (clauses ?? []).entries()) {
-		let usesUnknownFirst = false;
-		walkExpression(clause.expression, {
-			visitExpression(node) {
-				const first = firstRestoredSearchProperty(node);
-				if (!first) return;
-				// The stored device order can differ from Preview’s synthetic
-				// restore order. Evaluate only when that difference cannot
-				// change the selected value.
-				const seen = new Set(
-					world.caseDatabase?.rows
-						.filter((one) => one.case_type === first.caseType)
-						.map((one) => one.properties[first.property] ?? ""),
-				);
-				if (seen.size > 1) usesUnknownFirst = true;
-			},
-		});
-		if (usesUnknownFirst) {
-			unevaluated = true;
-			continue;
-		}
 		let tree: CsqlNode;
 		try {
 			tree = emitCsqlTree(clause.expression, {

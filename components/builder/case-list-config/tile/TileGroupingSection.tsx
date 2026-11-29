@@ -104,6 +104,7 @@ export function TileGroupingSection({
 			androidOnlyCells.push(cell);
 	}
 	const choices = tileGroupHeaderRowChoices(cells, androidOnlyCells);
+	const groupingKeyId = useId();
 	const reopenNotice = groupingReopenNotice(grouping, platforms);
 
 	if (choices.length === 0 && grouping === undefined) {
@@ -119,8 +120,8 @@ export function TileGroupingSection({
 	return (
 		<div className="space-y-3">
 			<ToggleRow
-				label="Group cases under a connected case"
-				description="Cases that share a connection appear together, under one heading."
+				label="Group cases by a connection"
+				description="Connected cases appear together under one heading."
 				checked={grouping !== undefined}
 				onChange={(on) =>
 					onGroupingChange(
@@ -142,6 +143,36 @@ export function TileGroupingSection({
 							onGroupingChange({ ...grouping, identifier })
 						}
 					/>
+					<Field>
+						<FieldLabel htmlFor={groupingKeyId}>Group by</FieldLabel>
+						<Select
+							value={grouping.key ?? "case"}
+							onValueChange={(key) => {
+								if (key !== "case" && key !== "case-type") return;
+								onGroupingChange({
+									identifier: grouping.identifier,
+									headerRows: grouping.headerRows,
+									...(key === "case-type" && { key }),
+								});
+							}}
+						>
+							<SelectTrigger
+								id={groupingKeyId}
+								aria-label="Group by"
+								className="h-11 w-full"
+							>
+								<SelectValue>
+									{grouping.key === "case-type"
+										? "Connected case type"
+										: "Connected case"}
+								</SelectValue>
+							</SelectTrigger>
+							<SelectContent align="start">
+								<SelectItem value="case">Connected case</SelectItem>
+								<SelectItem value="case-type">Connected case type</SelectItem>
+							</SelectContent>
+						</Select>
+					</Field>
 					<HeadingDepthField
 						value={grouping.headerRows}
 						choices={choices}

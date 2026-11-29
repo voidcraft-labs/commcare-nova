@@ -709,9 +709,14 @@ describe("an advanced form's loads and open actions", () => {
 		},
 	);
 
-	it.each([undefined, "web-apps", "android"] as const)(
-		"offers the runtime reason for the top-level connection with platform %s",
-		async (runsOnlyOn) => {
+	it.each([
+		[undefined, { type: "always" }],
+		["web-apps", { type: "always" }],
+		["android", { type: "always" }],
+		[undefined, { type: "if", question: "/data/age", answer: "3" }],
+	] as const)(
+		"offers the runtime reason for the top-level connection with platform %s and condition %j",
+		async (runsOnlyOn, openCondition) => {
 			const { doc } = memberFollowup();
 			if (runsOnlyOn !== undefined) doc.appSettings.runsOnlyOn = runsOnlyOn;
 			const reading = await readCases(doc, {
@@ -725,7 +730,7 @@ describe("an advanced form's loads and open actions", () => {
 							case_type: "member",
 							name_update: { question_path: "/data/age" },
 							repeat_context: "",
-							open_condition: { type: "always" },
+							open_condition: openCondition,
 							close_condition: { type: "never" },
 							case_indices: [
 								{

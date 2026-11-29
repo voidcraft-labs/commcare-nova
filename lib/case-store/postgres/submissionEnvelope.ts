@@ -71,7 +71,11 @@ import {
 	type Uuid,
 	workerUpdateUsesOpeningCase,
 } from "@/lib/domain";
-import { MAX_AUTHORED_CASE_ID_LENGTH } from "@/lib/domain/caseOperationIdentity";
+import {
+	MAX_AUTHORED_CASE_ID_LENGTH,
+	wholeNumberCaseKey,
+} from "@/lib/domain/caseOperationIdentity";
+import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import {
@@ -569,7 +573,15 @@ function allocateCreateIdentities(
 			? rootFields
 			: instance.formFields;
 		const rawKey = keyFields?.get(operation.target.idFrom);
-		const key = typeof rawKey === "string" ? rawKey : "";
+		const usesWholeNumber =
+			operation.target.shareKeyAcrossRows === true &&
+			program.formFieldTypes?.get(operation.target.idFrom) === "int";
+		const key =
+			typeof rawKey !== "string"
+				? ""
+				: usesWholeNumber
+					? wholeNumberCaseKey(rawKey)
+					: rawKey;
 		const derived = deriveAuthoredCaseId(
 			{
 				appId,
@@ -1327,28 +1339,33 @@ function validatedSelectedCaseIds(
 		return programCaseIds;
 	}
 	const caseIds = ordinary.caseIds;
-	const maximum = ordinary.selection.maximum;
+	const authoredMaximum = ordinary.selection.maximum;
 	const selectedRecordBudget = args.boundedFlatClose
 		? ordinary.kind === "close"
 			? FLAT_CLOSE_CASE_EFFECTS
 			: FLAT_CLOSE_SELECTED_RECORDS
 		: MAX_SELECTED_CASES;
+	const supportedMaximum =
+		args.boundedFlatClose && ordinary.kind === "followup"
+			? BOUNDED_FLAT_FOLLOWUP_MAXIMUM
+			: selectedRecordBudget;
+	const maximum = Math.min(authoredMaximum, selectedRecordBudget);
 	if (
-		!Number.isInteger(maximum) ||
-		maximum < 1 ||
-		maximum > selectedRecordBudget ||
-		(ordinary.selection.kind === "single" && maximum !== 1)
+		!Number.isInteger(authoredMaximum) ||
+		authoredMaximum < 1 ||
+		authoredMaximum > supportedMaximum ||
+		(ordinary.selection.kind === "single" && authoredMaximum !== 1)
 	) {
 		rejectSelection({
 			kind: "selection",
 			reason: "too-many",
-			maximum: Math.min(selectedRecordBudget, Math.max(1, maximum)),
+			maximum: Math.max(1, maximum),
 		});
 	}
 	if (caseIds.length === 0) {
 		rejectSelection({ kind: "selection", reason: "empty", maximum });
 	}
-	if (caseIds.length > maximum || caseIds.length > selectedRecordBudget) {
+	if (caseIds.length > maximum) {
 		rejectSelection({ kind: "selection", reason: "too-many", maximum });
 	}
 	const seen = new Set<string>();

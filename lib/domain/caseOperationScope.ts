@@ -40,7 +40,7 @@ export function operationCanReadFormField(
  * Whether an answer sits in exactly the scope a create's identity key must.
  *
  * An ordinary repeated key must be on its own row. A separate explicit
- * target flag permits deliberate reuse of a case keyed from root Text.
+ * target flag permits deliberate reuse of a case keyed from a root answer.
  */
 export function formFieldCorrelatesWithCreate(
 	fieldRepeat: Uuid | undefined,
@@ -63,4 +63,9 @@ export function formFieldCanKeyCreate(field: {
 }): boolean {
 	if (field.kind === "hidden") return true;
 	return field.dataType === "text" || field.dataType === "single_select";
+}
+
+/** A repeated create can share one case by an outer Text or whole-number answer. */
+export function formFieldCanShareCreateKey(kind: string): boolean {
+	return kind === "text" || kind === "int";
 }

@@ -2345,11 +2345,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A labeled single-date prompt matched by its fifth or sixth ancestor’s property key",
+		"item": "A labeled single-date prompt matched by its fifth, sixth or seventh ancestor’s property key",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "five-parent-links-date-prompt-key",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Web Apps sends the chosen date as exact saved text on the fifth or sixth ancestor’s property.",
+		"dispositionCell": "**HELD**: Web Apps sends the chosen date as exact saved text on the fifth, sixth or seventh ancestor’s property.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -2358,7 +2358,7 @@
 			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "`name` derived from the five or six parent links and the property, with `input_: date`",
+			"cell": "`name` derived from the five to seven parent links and the property, with `input_: date`",
 			"markers": []
 		},
 		"gates": [
@@ -2690,7 +2690,7 @@
 		],
 		"valueClass": "stored-text-on-a-manual-address-picker",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: keeps one text literal, a join of two fixed nonblank text pieces, or a fixed prefix followed by the worker’s username, user ID, device ID, or the app version on the saved app. Web Apps opens the picker blank and leaves the address out of the request. Android leaves out the field and the value.",
+		"dispositionCell": "**HELD**: keeps one text literal, a join of two fixed nonblank text pieces, or a fixed prefix followed by the worker’s username, user ID, device ID, app version or clock drift. Web Apps opens the picker blank and leaves the address out of the request. Android leaves out the field and the value.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3293,6 +3293,37 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/itemset-reads-closed-record-names-with-an-editor-table",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search choice lists closed record names from the worker’s restore",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.input_",
+			"schema:CaseSearchProperty.itemset",
+			"schema:Itemset.instance_id",
+			"schema:Itemset.nodeset",
+			"schema:Itemset.label",
+			"schema:Itemset.value",
+			"schema:Itemset.sort"
+		],
+		"valueClass": "restored-closed-record-names-with-an-editor-table",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: one choice from the closed records of the menu’s own type that the worker’s device holds, ordered by record name. The editor keeps its selected lookup table.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "An itemset over the restored case database with case-name label, value and sort",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
 		"area": "case-search",
 		"section": "Case search",
@@ -3731,7 +3762,7 @@
 		],
 		"valueClass": "required-condition-counts-restored-cases",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the condition counts the worker’s restored cases by their declared type, with an optional exact match between a text property and entered text or another text property on the same case. A child of a flat case property reads as empty text. Web Apps requires an answer when the condition holds.",
+		"dispositionCell": "**HELD**: the condition counts the worker’s restored cases by their declared type, with an optional exact match between a text property and entered text, another text property or the ID stored at a named relationship on the same case. A child of a flat case property reads as empty text. Web Apps requires an answer when the condition holds.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4168,6 +4199,27 @@
 			"cell": "Stored component and suffix with the linked publisher’s current key",
 			"markers": []
 		},
+		"gates": []
+	},
+	{
+		"id": "case-search/address-receiver-uses-a-reserved-component-name",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A text Search field tries to read a reserved object member as an address part",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "address-receiver-uses-a-reserved-component-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: the Web Apps address picker publishes no address part with that name.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The selected name does not identify an address part. In CommCare HQ, choose an address part such as city or region."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
 		"gates": []
 	},
 	{
@@ -5269,6 +5321,29 @@
 		},
 		"emission": {
 			"cell": "The declared case type, first-row position, and named property in a runtime Search value",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/search-value-from-later-restored-case",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "CSQL in `_xpath_query` values and ancestor-path criteria",
+		"item": "A runtime Search operand reads one declared Text property from the second or later restored case of a type",
+		"surfaceKeys": ["schema:DefaultCaseSearchProperty.defaultValue"],
+		"valueClass": "later-restored-case-property",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the device selects the second or later restored case of the declared type and reads its property by identity. Preview can run the search when the selected position is absent or the candidate values agree.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The declared case type, one-based position, and named property in a runtime Search value",
 			"markers": []
 		},
 		"gates": []

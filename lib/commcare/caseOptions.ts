@@ -36,10 +36,11 @@ export function availableCasesNodeset(
 		const matches = (property: string, text: string) =>
 			w.eq(w.context([casePropertyStep(property)]), w.str(text));
 		const equals = matches(match.property, match.text);
+		const combine = match.requireBoth ? w.and : w.or;
 		predicates.push(
 			match.alternateText === undefined
 				? equals
-				: w.or(
+				: combine(
 						equals,
 						matches(
 							match.alternateProperty ?? match.property,

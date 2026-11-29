@@ -30,6 +30,7 @@ import {
 	read as placementRead,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { expandDoc } from "@/lib/commcare/expander";
+import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -38,6 +39,8 @@ import type {
 	CaseOperationWrite,
 	CasePropertyDataType,
 } from "@/lib/domain";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
@@ -49,6 +52,7 @@ type Modules = {
 		unique_id: string;
 		actions: {
 			update_case: { update: Record<string, Record<string, unknown>> };
+			case_preload: { preload: Record<string, string> };
 			usercase_update: {
 				update: Record<string, Record<string, unknown>>;
 				condition: Record<string, unknown>;
@@ -172,6 +176,131 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(
 			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
 		).toEqual([`${F}/any-other-mixed-writer-pair`]);
+	});
+
+	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {
+		const envelope = JSON.parse(
+			readFileSync("proof/hq-apps/hq-case-management/app-source.json", "utf8"),
+		) as { body: string };
+		const mixed = JSON.parse(envelope.body) as Record<string, unknown>;
+		update(mixed.modules, 3).members = {
+			question_path: "/data/seen_at",
+			update_mode: "always",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const outcome = await readHqApp(
+			await inputFor(mixed, { saveOnlyEditedApplied: true }),
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const { doc } = outcome.draft;
+		expect(
+			effectiveCaseTypes(doc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "members"),
+		).toMatchObject({ data_type: "text" });
+		const output = exportedBody(doc);
+		expect(update(output.modules, 1).members).toMatchObject({
+			question_path: "/data/members",
+			update_mode: "edit",
+		});
+		expect(update(output.modules, 3)).toMatchObject({
+			members: { question_path: "/data/seen_at", update_mode: "always" },
+			seen_at: {
+				question_path: "/data/nova_datetime_seen_at",
+				update_mode: "always",
+			},
+		});
+		const returned = await readHqApp(
+			await inputFor(output, { saveOnlyEditedApplied: true }),
+		);
+		if (returned.kind !== "read")
+			throw new Error(JSON.stringify(returned.findings));
+		expect(returned.draft.declaration).toMatchObject({
+			kind: "choices",
+			choices: [
+				expect.objectContaining({ runsOnlyOn: "android", split: false }),
+			],
+		});
+		const casting = produce(mixed, (draft) => {
+			const preload = (draft.modules as Modules)[0].forms[1].actions
+				.case_preload.preload;
+			preload["/data/members"] = "members";
+		});
+		const refused = await readHqApp(
+			await inputFor(casting, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			refused.kind === "account" && refused.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const opening = produce(mixed, (draft) => {
+			const action = (draft.modules as Modules)[0].forms[3].actions
+				.case_preload;
+			action.preload["/data/seen_at"] = "seen_at";
+		});
+		const opened = await readHqApp(
+			await inputFor(opening, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			opened.kind === "account" && opened.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const linked = produce(mixed, (draft) => {
+			const memberVisit = (draft.modules as Modules)[1].forms[0].actions
+				.update_case.update;
+			memberVisit["parent/members"] = {
+				question_path: "/data/status_note",
+				update_mode: "always",
+				doc_type: "ConditionalCaseUpdate",
+			};
+		});
+		const linkedWriter = await readHqApp(
+			await inputFor(linked, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			linkedWriter.kind === "account" &&
+				linkedWriter.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const competing = produce(doc, (draft) => {
+			const member = draft.caseTypes?.find(({ name }) => name === "member");
+			if (!member) throw new Error("Expected the member case type.");
+			delete member.parent_type;
+			delete member.relationship;
+			delete member.relations;
+			const menu = draft.moduleOrder.find(
+				(id) => draft.modules[id].caseType === "member",
+			);
+			if (!menu) throw new Error("Expected member visits.");
+			const visit = draft.forms[draft.formOrder[menu][0]];
+			const own = visit.caseOperations?.find(({ action }) => action === "own");
+			const leaf = own?.writes?.find(
+				({ property }) => property === "status_note",
+			);
+			if (!own || !leaf) throw new Error("Expected the member visit answer.");
+			own.writes?.push({
+				...leaf,
+				property: "members",
+				via: [{ identifier: "parent" }],
+			});
+		});
+		const timestamp = competing.formOrder[competing.moduleOrder[0]][3];
+		expect(planPlacements(competing, timestamp).inexpressible).not.toHaveLength(
+			0,
+		);
+	});
+
+	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {
+		const doc = visits("text");
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const source = doc.fieldOrder[formUuid][0];
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		const write = operation?.writes?.[0];
+		if (!operation || !write) throw new Error("The form saves seen_on.");
+		write.value = dateCoerce(term(formField(source)));
+		const plan = planPlacements(doc, formUuid).placements.get(operation.uuid);
+		expect(plan?.placement.kind).toBe("save-to-case");
+		operation.placement = plan?.placement;
+		expect(update(exportedBody(doc).modules)).not.toHaveProperty("seen_on");
+		expect(planDatetimeSplit(doc, source)).toMatchObject({ ok: true });
 	});
 
 	it("keeps its own external ID calendar day and only offers Android", async () => {

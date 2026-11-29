@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { PersistableDoc, Uuid } from "@/lib/domain";
 import { uuidSchema } from "@/lib/domain";
-import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import {
 	appLanguageIdentitySchema,
 	type LanguageTag,
@@ -245,7 +245,7 @@ function actionSchema<R extends z.ZodType<string>>(reference: R) {
 			caseIds: z
 				.array(z.string().min(1).max(255))
 				.min(1)
-				.max(BOUNDED_FLAT_FOLLOWUP_MAXIMUM),
+				.max(PREVIEW_CASE_SELECTION_MAXIMUM),
 		}),
 		z.strictObject({ kind: z.literal("clearSearch") }),
 		z.strictObject({

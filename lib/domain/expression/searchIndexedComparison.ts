@@ -63,12 +63,12 @@ export function searchIndexedComparison(
 		// HQ sends numeric literals to the exact text index of a custom date.
 		// The wire emits a plain decimal. Preview compares its Elasticsearch
 		// keyword spelling, which can use an exponent. Calendar dates stay on
-		// their own index.
+		// their own index. The inner numeric literal is parsed by HQ's
+		// server query, so it does not pass through the worker's integer cast.
 		if (
 			leftType === "date" &&
 			typeof value === "number" &&
-			((rightType === "int" &&
-				canonicalIntegerText(String(value)) !== undefined) ||
+			((rightType === "int" && Number.isSafeInteger(value)) ||
 				(rightType === "decimal" &&
 					Number.isFinite(value) &&
 					!Number.isInteger(value)))

@@ -32,6 +32,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-extras-worker-context",
 		"menus-and-case-lists/lookup-case-id-confidence",
 		"menus-and-case-lists/lookup-case-property-confidence",
+		"menus-and-case-lists/lookup-case-affixed-result-key",
 		"menus-and-case-lists/lookup-responses-key",
 	],
 	"case-list-icon-actions": [
@@ -280,6 +281,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"tile-grouping": [
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
+		"menus-and-case-lists/case-tile-group-by-connected-case-type",
 	],
 	"case-list-faster-loading": [
 		"menus-and-case-lists/module-show-case-list-optimization-options",

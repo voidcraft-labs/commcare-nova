@@ -1,5 +1,8 @@
 import type { Element } from "domhandler";
-import type { DeviceLookupExtra } from "@/lib/domain/modules";
+import type {
+	DeviceLookupExtra,
+	LookupResultKeyAffixes,
+} from "@/lib/domain/modules";
 import { el, type WireElementContext, xel } from "../../elementBuilders";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
@@ -45,16 +48,27 @@ export function lookupConfidenceLocaleId(moduleIndex: number): string {
 	return `case_lists.m${moduleIndex}.callout.header`;
 }
 
-export function lookupCaseKeyWire(property?: string): WireExpr {
-	return w.context([
+export function lookupCaseKeyWire(
+	property?: string,
+	affixes?: LookupResultKeyAffixes,
+): WireExpr {
+	const key = w.context([
 		property === undefined ? w.attr("case_id") : w.step(property),
 	]);
+	return affixes === undefined
+		? key
+		: w.call("concat", [
+				...(affixes.prefix === undefined ? [] : [w.str(affixes.prefix)]),
+				key,
+				...(affixes.suffix === undefined ? [] : [w.str(affixes.suffix)]),
+			]);
 }
 
 export function lookupConfidenceColumn(
 	moduleIndex: number,
 	wire: WireElementContext,
 	resultProperty?: string,
+	resultKeyAffixes?: LookupResultKeyAffixes,
 ): Element {
 	return el("field", {}, [
 		el("header", {}, [
@@ -66,7 +80,11 @@ export function lookupConfidenceColumn(
 			el("text", {}, [
 				xel(
 					"xpath",
-					{ xpath: { function: lookupCaseKeyWire(resultProperty) } },
+					{
+						xpath: {
+							function: lookupCaseKeyWire(resultProperty, resultKeyAffixes),
+						},
+					},
 					wire,
 				),
 			]),

@@ -403,13 +403,18 @@ describe("a search's settings", () => {
 
 	it.each([
 		{ right: "userid", admitted: true },
-		{ right: "appversion", admitted: false },
+		{ right: "appversion", admitted: true },
+		{ right: "assembled version", admitted: false },
 	])(
 		"accounts for the list filter's owner clause when a device ID is ordered against $right",
 		async ({ right, admitted }) => {
 			// The list mirrors the same request. An unsupported ordering should
 			// yield the Search refusal alone, without a second list finding.
-			const expression = `if(instance('commcaresession')/session/context/deviceid < instance('commcaresession')/session/context/${right}, 'a', 'b')`;
+			const context = "instance('commcaresession')/session/context";
+			const operand = admitted
+				? `${context}/${right}`
+				: `concat(${context}/appversion, '')`;
+			const expression = `if(${context}/deviceid < ${operand}, 'a', 'b')`;
 			const reading = await readLists(
 				doc({ excludedOwnerIds: term(literal("abc")) }),
 				{
@@ -438,7 +443,10 @@ describe("a search's settings", () => {
 					cond: {
 						kind: "lt",
 						left: term(sessionContext("deviceid")),
-						right: term(sessionContext("userid")),
+						right: {
+							kind: "term",
+							term: { kind: "session-context", field: right },
+						},
 					},
 				});
 			} else {

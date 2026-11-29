@@ -83,21 +83,39 @@ function promptName(node: FormSyntax | undefined): string | undefined {
 }
 
 function readListPrompt(node: FormSyntax): ResultDetailTextWire | undefined {
-	const inputName = promptName(node);
+	const scalar = call(node, "string", 1);
+	const inputName = promptName(scalar?.[0] ?? node);
 	if (inputName !== undefined)
-		return { inputName, prefix: "", suffix: "", localText: "", onList: true };
+		return {
+			inputName,
+			prefix: "",
+			suffix: "",
+			localText: "",
+			onList: true,
+			...(scalar && { explicitString: true }),
+		};
 
 	const concat = ungroup(node);
 	if (concat?.kind !== "call" || concat.name !== "concat") return;
 	const answerAt = concat.args.findIndex(
-		(argument) => promptName(argument) !== undefined,
+		(argument) =>
+			promptName(call(argument, "string", 1)?.[0] ?? argument) !== undefined,
 	);
 	if (answerAt < 0) return;
-	const name = promptName(concat.args[answerAt]);
+	const answer = concat.args[answerAt];
+	const wrapped = call(answer, "string", 1);
+	const name = promptName(wrapped?.[0] ?? answer);
 	const prefix = literalArgumentsText(concat.args.slice(0, answerAt));
 	const suffix = literalArgumentsText(concat.args.slice(answerAt + 1));
 	if (name !== undefined && prefix !== undefined && suffix !== undefined)
-		return { inputName: name, prefix, suffix, localText: "", onList: true };
+		return {
+			inputName: name,
+			prefix,
+			suffix,
+			localText: "",
+			onList: true,
+			...(wrapped && { explicitString: true }),
+		};
 }
 
 function readPrompt(node: FormSyntax | undefined, localText: string) {

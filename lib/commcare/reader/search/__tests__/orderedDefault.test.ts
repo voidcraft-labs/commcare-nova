@@ -69,8 +69,30 @@ it.each(["username", "userid", "deviceid"] as const)(
 	},
 );
 
+it("keeps the worker's numeric conversion in a Search starting value", async () => {
+	const reading = await readDefault(numericDefault);
+	expect(reading.findings).toEqual([]);
+	const input = listOf(reading).searchInputs[0];
+	expect(input).toMatchObject({
+		default: {
+			kind: "if",
+			cond: {
+				kind: "gt",
+				left: { kind: "call", fn: "number" },
+				right: { kind: "call", fn: "number" },
+			},
+		},
+	});
+	const doc = reading.ctx.doc;
+	if (!doc) throw new Error("Expected the assembled Search default");
+	const app = await emittedApp(doc);
+	expect(app.modules[0]?.search_config.properties).toMatchObject([
+		{ default_value: numericDefault },
+	]);
+});
+
 it.each([
-	numericDefault,
+	numericDefault.replace("number('m')", "number(concat('m', 'x'))"),
 	`if(${username} < 'm', 'north', 'south')`,
 	`if(${username} > '12:00', 'north', 'south')`,
 ])("keeps the existing refusal for %s", async (expression) => {

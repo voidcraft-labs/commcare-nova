@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from functools import cache
 from math import isfinite
+import re
 
 from proof.rules import _xpath
 
@@ -270,6 +271,8 @@ def _fixture_constant_number(predicate):
     match predicate:
         case ("num", number):
             return number
+        case ("call", "number", (("str", text),)) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text):
+            return float(text)
         case (("PLUS" | "MINUS" | "MULT") as op, left, right):
             left = _fixture_constant_number(left)
             right = _fixture_constant_number(right)

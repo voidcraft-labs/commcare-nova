@@ -399,6 +399,51 @@ def test_retained_guarded_name_search_messages(
 
 
 
+def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.matrix import registry
+
+    variant = next(row for row in registry.load_variants()
+                   if row.id == "hq-search/guarded-name-check-with-an-open-tail")
+    [assertion] = variant.change["value"]
+    document = webapps_documents["hq-search"]
+    restore = Path(__file__).with_name("fixtures").joinpath("restore-search-filter.xml").read_bytes()
+    database = casedata.database_of_restore(restore.replace(b"Matching client", b"amina"))
+
+    def apply(app):
+        app["cloudcare_enabled"] = True
+        app["modules"][0]["search_config"]["properties"][0]["validations"] = [dict(assertion)]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        with project.released(formplayer_runner, change=apply, database=database) as release:
+            opening = [
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                *steps.arrive(any_screen=True),
+            ]
+            for label, value, status in (
+                ("plain", "amina", 200),
+                ("both-quotes", "amina'\"", 400),
+            ):
+                first_exchange = len(release.hq.exchanges)
+                first_search = len(release.hq.searches)
+                run = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, value), steps.SCREEN,
+                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ], name=label)
+                request, = [item for item in release.hq.searches[first_search:]
+                            if f"case_name = '{value}'" in item.values("_xpath_query")]
+                responses = [
+                    item.status for item in release.hq.exchanges[first_exchange:]
+                    if item.path == request.path and item.method == "POST"
+                ]
+                evidence(label, {"requests": request.params, "statuses": responses, "screens": run.screens})
+                assert not run.screens[0]["query"]["prompts"][0]["error"], run.screens[0]
+                assert responses == [status], responses
+                if status == 200:
+                    assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-both"]
+
+
 def _describe(doc):
     doc["modules"][0]["search_config"]["description"] = {"en": DESCRIPTION}
 
@@ -676,6 +721,8 @@ def test_search_lookup_filter_orders_text_as_numbers(
         ("text-column-below", "name < id", ["2"]),
         ("text-column-below-or-equal", "name <= id", ["2"]),
         ("text-column-above-or-equal", "name >= id", ["10"]),
+        ("text-column-nonnumeric-suffix", "name < concat(id, 'x')", []),
+        ("text-column-numeric-suffix", "name < concat(id, '0')", ["10", "2"]),
     ):
         with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
             authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
@@ -1391,8 +1438,8 @@ def test_a_saved_search_group_and_prompt_can_share_one_generated_locale(
     assert prompts == ([] if hidden_member else ["Name"]) + ["Record name", prop_label]
 
 
-def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
-    hq, formplayer_runner, editor_driver, webapps_documents,
+def test_standalone_search_detail_displays_a_hidden_text_value_when_present(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
     from proof.hq import operations
     from proof.matrix import ops, registry
@@ -1406,11 +1453,20 @@ def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
     client = dataclasses.replace(client, name="Fixed detail witness",
                                  properties=(("village", "north"), ("last_visit", "2025-01-01")))
     data = dataclasses.replace(data, cases=(client,))
-    for label in ("original", "fixed"):
+    for label, expected in (
+        ("original", ""), ("fixed", ""), ("hidden-without-default", ""), ("hidden", "north"),
+    ):
         with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
             authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             if label == "original":
                 registry.named_change("standalone_search_detail_with_wrong_prompt")(authoring, project.app_id)
+            elif label.startswith("hidden"):
+                change = (
+                    "standalone_search_detail_with_hidden_text_default"
+                    if label == "hidden"
+                    else "standalone_search_detail_with_hidden_prompt"
+                )
+                registry.named_change(change)(authoring, project.app_id)
             else:
                 app = operations.held_app(project.unit, project.app_id)
                 app.cloudcare_enabled = True
@@ -1433,15 +1489,25 @@ def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
                     {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
                     steps.SCREEN,
                 ])
-                assert not run.page_errors, (label, run.page_errors)
-                assert {"header": "Submitted village", "value": "Entered []"} in run.screens[-1]["detail"]["rows"], (
+                requests = [search.values("village") for search in release.hq.searches]
+                evidence(label, {"screens": run.screens, "errors": run.page_errors, "village": requests})
+                assert not run.page_errors and not run.dialogs, (label, run.page_errors, run.dialogs)
+                if label.startswith("hidden"):
+                    prompt = release.doc["modules"][0]["search_config"]["properties"][1]
+                    assert prompt["name"] == "village" and prompt["hidden"] is True, prompt
+                if label == "hidden":
+                    assert requests == [("north",)], requests
+                assert {"header": "Submitted village", "value": f"Entered [{expected}]"} in run.screens[-1]["detail"]["rows"], (
                     label, run.screens,
                 )
 
 
 @pytest.mark.parametrize("village_answer", ["north", ""], ids=["answered", "missing"])
+@pytest.mark.parametrize("variant_id", [
+    "search-input-in-the-results-detail", "search-input-wrapped-in-the-results-detail",
+], ids=["direct", "wrapped"])
 def test_an_unguarded_answer_on_a_search_first_result_list(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, village_answer,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, village_answer, variant_id,
 ):
     from proof.hq import operations
     from proof.matrix import ops, registry
@@ -1449,7 +1515,7 @@ def test_an_unguarded_answer_on_a_search_first_result_list(
     from proof.observe.search_address import enable_address_search
 
     document = webapps_documents["hq-search"]
-    variant = next(row for row in registry.load_variants() if row.id == "hq-search/search-input-in-the-results-detail")
+    variant = next(row for row in registry.load_variants() if row.id == f"hq-search/{variant_id}")
     data = casedata.document_case_database(document)
     client = next(case for case in data.cases if case.case_type == "client")
     client = dataclasses.replace(client, name="Result details witness", properties=(

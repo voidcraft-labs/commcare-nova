@@ -1,4 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
+import { restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -21,7 +22,7 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "../platforms";
-import { isPortableName } from "../portableName";
+import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
 import {
 	isDeviceOnlyCaseProperty,
 	isSearchOnlyCaseProperty,
@@ -71,7 +72,7 @@ import {
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
-import { serverOnlySearchSlot } from "./profiles";
+import { type SlotProfile, serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
@@ -80,7 +81,6 @@ import {
 	countsOwnRestoredType,
 	describe,
 	type EqualityOperand,
-	firstRestoredSearchProperty,
 	isAnswerWriteAssignable,
 	isDateOrDatetime,
 	isNumeric,
@@ -93,16 +93,19 @@ import {
 	literalType,
 	MATCH_PROPERTY_TYPES_BY_MODE,
 	ORDERED_TYPES,
+	positionedRestoredSearchProperty,
 	type RecordPosition,
 	readsRestoredCaseTypeQuery,
 	recordPositionVerdict,
 	restoredCasePropertyMatch,
 	restoredColumnCountMatch,
+	restoredSearchIndexMatch,
 	sameTypeRestoredScaledComparison,
 	sameTypeRestoredThreshold,
 	searchChoiceColumnOrder,
 	searchChoiceLengthColumn,
-	searchSessionIdentityPairOrder,
+	searchChoiceSuffixedColumn,
+	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
@@ -829,7 +832,7 @@ export function checkExpression(
 			errors.push(
 				refusal(
 					"arm-unavailable",
-					"A case list can compare its restored case count with a nonnegative whole number or with a multiple of the same count.",
+					"A case list can compare its restored case count with a nonnegative whole number, a multiple of the same count, or a nonnegative whole number divided by that count.",
 					"device-list-restored-type-presence",
 				),
 			);
@@ -872,11 +875,13 @@ export function checkExpression(
 		walkExpression(expression, {
 			visitExpression(node, path) {
 				const match = restoredCasePropertyMatch(node);
+				const index = restoredSearchIndexMatch(node);
+				const restored = match ?? index;
 
 				if (
-					match !== undefined &&
-					(!isDeclaredRestoredText(match.caseType, match.property) ||
-						(match.match.kind === "property" &&
+					restored !== undefined &&
+					(!isDeclaredRestoredText(restored.caseType, restored.property) ||
+						(match?.match.kind === "property" &&
 							!isDeclaredRestoredText(match.caseType, match.match.value)))
 				)
 					errors.push({
@@ -1106,6 +1111,30 @@ function effectiveBooleanOfAnswer(
 	);
 }
 
+/** Search evaluates number() over these device strings before any request. */
+function searchDefaultNumber(
+	expression: Expression,
+	profile: SlotProfile,
+): boolean {
+	if (
+		!profile.searchTextDefault ||
+		expression.kind !== "call" ||
+		expression.fn !== "number"
+	)
+		return false;
+	const value = expression.args[0];
+	return (
+		value?.kind === "term" &&
+		((value.term.kind === "literal" &&
+			value.term.data_type === undefined &&
+			typeof value.term.value === "string") ||
+			(value.term.kind === "session-context" &&
+				(value.term.field === "username" ||
+					value.term.field === "userid" ||
+					value.term.field === "deviceid")))
+	);
+}
+
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
@@ -1117,13 +1146,13 @@ function admission(
 	const profile = ctx.profile;
 	if (
 		expression.kind === "cases" &&
-		expression.first === true &&
+		restoredCasePosition(expression) !== undefined &&
 		ctx.slot.slot !== "case_search_filter"
 	)
 		return refusal(
 			"arm-unavailable",
-			"The first restored case is only available as a value in Search.",
-			"first-restored-case-search-only",
+			"A restored case chosen by position is only available as a value in Search.",
+			"restored-case-position-search-only",
 		);
 	if (expression.kind === "call") {
 		const spec = FUNCTION_REGISTRY.get(expression.fn);
@@ -1417,6 +1446,7 @@ function admission(
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
 				!choiceLengthOperand &&
+				!searchDefaultNumber(expression, profile) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||
@@ -1734,6 +1764,20 @@ function termAdmission(
 		}
 	}
 
+	const row = activeRowScope(ctx);
+	const requiredIndex =
+		term.kind === "case-index" &&
+		ctx.slot.slot === "search_input_required_when" &&
+		row?.kind === "case" &&
+		row.root === "casedb" &&
+		row.caseType !== undefined &&
+		term.caseType === row.caseType;
+	if (requiredIndex && hasInterpolatedNamePeriod(term.identifier))
+		return refusal(
+			"arm-unavailable",
+			"CommCare HQ would replace the period in this relationship name. Choose a relationship name without a period.",
+			"search-required-index-period",
+		);
 	if (
 		ctx.ruleSet === "record" &&
 		((term.kind === "form-case" &&
@@ -1741,10 +1785,10 @@ function termAdmission(
 			[
 				"form-node",
 				"repeat-row",
-				"case-index",
 				"location-level",
 				"worker-group-field",
 			].includes(term.kind) ||
+			(term.kind === "case-index" && !requiredIndex) ||
 			(term.kind === "location-field" &&
 				!(
 					activeRowScope(ctx)?.kind === "location" &&
@@ -2590,19 +2634,24 @@ function inferNode(
 			return scalar("text");
 		case "arith": {
 			const left = readScalar(expression.left, ["left"]);
-			const right = readScalar(expression.right, ["right"]);
-			if (
+			const savedAsText =
 				ctx.ruleSet === "record" &&
 				(!("profile" in ctx) ||
-					(whole && ctx.slot.slot === "case_operation_write_value")) &&
-				wholeNumberAndTextSum(expression, (uuid) =>
-					expression.left.kind === "term" &&
-					expression.left.term.kind === "field" &&
-					expression.left.term.uuid === uuid
-						? left
-						: right,
-				)
-			)
+					(whole && ctx.slot.slot === "case_operation_write_value"));
+			const textSum = savedAsText
+				? wholeNumberAndTextSum(expression, (uuid) =>
+						"profile" in ctx
+							? ctx.form?.fields.get(uuid)?.type
+							: ctx.bindings.formFieldTypes.get(uuid),
+					)
+				: undefined;
+			const right =
+				textSum !== undefined && expression.right.kind === "call"
+					? // number() consumes this operand as one value. Keep its
+						// cardinality at the arithmetic child for settle() to check.
+						readScalar(expression.right.args[0], ["right"])
+					: readScalar(expression.right, ["right"]);
+			if (textSum !== undefined && left === "int" && right === "text")
 				return scalar("text");
 			// XPathArithExpr reads each operand through toNumeric, as number() does.
 			const leftNumber = integerCodedSelect(expression.left, ctx)
@@ -3026,7 +3075,8 @@ function inferNode(
 							? "worker-group"
 							: "location",
 				"string",
-				expression.kind === "cases" && expression.first === true
+				expression.kind === "cases" &&
+					restoredCasePosition(expression) !== undefined
 					? "one"
 					: "many",
 			);
@@ -3084,7 +3134,9 @@ function inferNode(
 					: value.held === "sequence"
 						? "string"
 						: value.held,
-				firstRestoredSearchProperty(expression) !== undefined ? "one" : "many",
+				positionedRestoredSearchProperty(expression) !== undefined
+					? "one"
+					: "many",
 				value.caseIdOf,
 			);
 			return value.dayText === undefined
@@ -4437,7 +4489,13 @@ function checkComparison(
 				ctx.slot.slot === "excluded_owner_ids" ||
 				ctx.slot.slot === "search_button_display_condition") &&
 			(searchSessionTextOrder(kind, left, right) ||
-				searchSessionIdentityPairOrder(kind, left, right))
+				searchSessionContextPairOrder(
+					kind,
+					left,
+					right,
+					ctx.slot.slot === "excluded_owner_ids" ||
+						ctx.slot.slot === "search_button_display_condition",
+				))
 		)
 			return;
 		// A Search choice filter orders its own text values by device numeric coercion.
@@ -4447,7 +4505,9 @@ function checkComparison(
 			leftType === "text" &&
 			left.kind === "term" &&
 			left.term.kind === "table-column" &&
-			((rightType === "text" && searchChoiceColumnOrder(kind, left, right)) ||
+			((rightType === "text" &&
+				(searchChoiceColumnOrder(kind, left, right) ||
+					searchChoiceSuffixedColumn(kind, left, right))) ||
 				(rightType === "int" && choiceLengthOperand) ||
 				(kind === "gt" &&
 					right.kind === "term" &&
@@ -4869,8 +4929,8 @@ function csqlFindings(
 		parent: { readonly node: Expression; readonly path: CheckPath } | undefined,
 	): void => {
 		const position = csqlPositionAt(positions, path);
-		if (node.kind === "cases" && node.first === true) {
-			const carrier = parent && firstRestoredSearchProperty(parent.node);
+		if (node.kind === "cases" && restoredCasePosition(node) !== undefined) {
+			const carrier = parent && positionedRestoredSearchProperty(parent.node);
 			const isText =
 				carrier !== undefined &&
 				ctx.facts.caseTypes
@@ -4884,8 +4944,8 @@ function csqlFindings(
 				found.push({
 					...refusal(
 						"arm-unavailable",
-						"Search can read one declared Text property from the first restored case of a type.",
-						"first-restored-case-projection",
+						"Search can read one declared Text property from a restored case of one type, selected by position.",
+						"restored-case-position-projection",
 					),
 					path,
 				});

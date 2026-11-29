@@ -1912,7 +1912,9 @@ export function buildCaseOperations(
 			guards.push(
 				saveToCaseBlock(
 					generatedNodes.guard(operation.uuid, kind),
-					typeChoice === undefined || typeChoice.reapplyPrimaryAtEnd
+					typeChoice === undefined ||
+						typeChoice.reapplyPrimaryAtEnd ||
+						(kind === "text" && typeChoice.keepPrimaryGuardLabel)
 						? guardType
 						: "",
 					[el("update", {}, [el("case_type", {})])],

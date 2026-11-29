@@ -240,6 +240,9 @@ export function CalculatedColumnCard({
 										prefix: searchPrompt?.prefix ?? "",
 										suffix: searchPrompt?.suffix ?? "",
 										...(onList && { onList: true }),
+										...(searchPrompt?.explicitString && {
+											explicitString: true,
+										}),
 									},
 								});
 						}}

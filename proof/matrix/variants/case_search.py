@@ -328,9 +328,15 @@ def search_button_orders_two_session_values(authoring, app_id):
 
 
 def search_button_orders_device_against_app_version(authoring, app_id):
-    """The application version is outside the worker-identity comparison class."""
+    """Search compares the native device and application version strings as numbers."""
     _search_button_orders_worker_with_session(authoring, app_id, "deviceid", operator="<",
                                               right=f"{SESSION}/context/appversion")
+
+
+def search_button_orders_device_against_assembled_version(authoring, app_id):
+    """The action compares the device ID with a computed string."""
+    _search_button_orders_worker_with_session(authoring, app_id, "deviceid", operator="<",
+                                              right=f"concat({SESSION}/context/appversion, '')")
 
 
 def _search_button_orders_worker_with_session(authoring, app_id, field, operator=">", right="'m'"):
@@ -370,9 +376,15 @@ def owner_exclusion_orders_two_session_values(authoring, app_id):
 
 
 def owner_exclusion_orders_device_against_app_version(authoring, app_id):
-    """The application version is outside the worker-identity comparison class."""
+    """Search and its short list hold the same device and version comparison."""
     _owner_exclusion_on_order(authoring, app_id, "deviceid", comparison="<",
                               right=f"{SESSION}/context/appversion")
+
+
+def owner_exclusion_orders_device_against_assembled_version(authoring, app_id):
+    """The owner rule compares the device ID with a computed string."""
+    _owner_exclusion_on_order(authoring, app_id, "deviceid", comparison="<",
+                              right=f"concat({SESSION}/context/appversion, '')")
 
 
 def _owner_exclusion_on_order(authoring, app_id, field, *, comparison=">", right="'m'"):
@@ -793,6 +805,13 @@ def address_picker_receiver_with_extra_hyphen(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-city-extra")
 
 
+
+def address_picker_receivers_share_one_component(authoring, app_id):
+    """The receiver already has a recipient under the shortened name."""
+    address_picker_receiver_with_extra_hyphen(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/1/receiver_expression", "home-city")
+
+
 def address_picker_receiver_with_unknown_component(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-unknown-extra")
@@ -835,3 +854,10 @@ def search_text_prompt_in_web_apps_results_list(authoring, app_id):
         ("/modules/0/case_details/short/columns/1/field",
          "instance('search-input:results')/input/field[@name = 'village']"),
     )
+
+
+def search_wrapped_text_prompt_in_web_apps_results_list(authoring, app_id):
+    """Keep the explicit string conversion on the same Search-first Results screen."""
+    search_text_prompt_in_web_apps_results_list(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field",
+                 "string(instance('search-input:results')/input/field[@name = 'village'])")

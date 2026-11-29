@@ -28,7 +28,10 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
-import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
+import {
+	moveCaseOperationMutation,
+	planCaseOperationUpdate,
+} from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withIdentityMoves } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -43,6 +46,7 @@ import {
 } from "../../../__tests__/advancedPlacementFixture";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { canonDocument } from "../../canon";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { knownCaseTypesOf } from "../../index";
@@ -698,6 +702,68 @@ describe("a Save to Case update of the worker's record beside another update of 
 			);
 		expect(workerWrites).toHaveLength(2);
 		expect(workerWrites).toEqual(expect.arrayContaining([WRITTEN, property]));
+	});
+
+	it("keeps a fixed root update before the optional Basic answer to the same worker property", async () => {
+		const early: CaseOperation = {
+			uuid: testUuid("worker-fixed-early"),
+			id: "early",
+			action: "update",
+			caseType: "commcare-user",
+			target: { kind: "worker-record" },
+			placement: { kind: "save-to-case", path: ["nova_operations", "early"] },
+			writes: [{ property: WRITTEN, value: term(literal("yes")) }],
+		};
+		const doc = produce(basicApp(false), (draft) => {
+			const operations = draft.forms[FORM].caseOperations ?? [];
+			const managed = operations.find((op) => op.action === "update");
+			if (!managed) throw new Error("The form updates the worker record.");
+			managed.placement = { kind: "basic", slot: "usercase" };
+			operations.splice(operations.indexOf(managed), 0, early);
+		});
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const outcome = await readWith(doc, WRITTEN);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const worker = outcome.draft.doc.forms[FORM]?.caseOperations?.filter(
+			(operation) =>
+				operation.action === "update" &&
+				operation.target.kind === "worker-record",
+		);
+		expect(worker?.map(({ placement }) => placement?.kind)).toEqual([
+			"save-to-case",
+			"basic",
+		]);
+		expect(worker?.[0].writes?.[0].value).toEqual(term(literal("yes")));
+		const canonical = canonDocument(doc);
+		const expectedOrder = worker?.map(({ placement }) => placement?.kind);
+		expect(
+			canonical.forms[FORM].caseOperations
+				?.filter(
+					(operation) =>
+						operation.action === "update" &&
+						operation.target.kind === "worker-record",
+				)
+				.map(({ placement }) => placement?.kind),
+		).toEqual(expectedOrder);
+		const managed = doc.forms[FORM].caseOperations?.find(
+			({ placement }) =>
+				placement?.kind === "basic" && placement.slot === "usercase",
+		);
+		if (!managed) throw new Error("Expected the Basic worker update.");
+		const reversed = moveCaseOperationMutation(doc, FORM, managed.uuid, 1);
+		if (!reversed.ok) throw new Error("Expected a proposed reordering.");
+		const rejected = mutationCommitVerdict(
+			doc,
+			reversed.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(rejected.ok ? [] : rejected.findings).toContainEqual(
+			expect.objectContaining({
+				details: expect.objectContaining({ reason: "worker-record-twice" }),
+			}),
+		);
 	});
 
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [

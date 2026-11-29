@@ -47,7 +47,7 @@ export type GetCaseOperationsResult =
 
 export const getCaseOperationsTool = {
 	description:
-		"Read a form's case changes in the order they run, this form's own case first, each with where CommCare HQ keeps it.",
+		"Read a form's case changes with its own case listed first. Each change includes where CommCare HQ keeps it. In a form brought in from HQ, a fixed text write in Save to Case may run before Case Management saves the own case.",
 	inputSchema: operationAddressSchema,
 	async execute(
 		input: GetCaseOperationsInput,

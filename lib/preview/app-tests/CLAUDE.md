@@ -22,8 +22,7 @@ another phone session with the needed apps installed. Web Apps skips that check.
 identity/language choices; omission creates `default`. The first session is
 primary. Each ordered action may address `sessionId`; omission uses primary.
 An unknown ID refuses before identity materialization, navigation or submission,
-and a duplicate ID refuses before namespace admission. Version 20 uses the completed round-trip document and worker settings. Members
-can read stored observations from earlier versions. The owner can finish an
+and a duplicate ID refuses before namespace admission. Version 20 uses the completed round-trip document and worker settings. Version 21 also uses the expanded Search, case selection and case submission behavior. Members can read stored observations from earlier versions. The owner can finish an
 older test without a session ID, which disposes its namespace without executing
 its old checkpoint. New actions start from a new test of the saved app.
 Session IDs are opaque

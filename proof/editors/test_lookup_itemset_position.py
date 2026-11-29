@@ -198,3 +198,23 @@ def test_fractional_fixture_row_index_truncates_after_vellum_reopens(
             assert actual == expected, (kind, actual)
             observed[kind] = {"nodeset": before["nodeset"], **actual}
     write_evidence("lookup-itemset-fractional-row-index", observed)
+
+
+def test_lookup_fixture_converts_decimal_text_into_an_ordinal(
+    hq, core_runner, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-lookups")
+    expected = {"choices": ["Mbeya"], "submitted": "v2"}
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("fixture-number-ordinal:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation)
+        for label, value in (("number-integer", "2"), ("number-fraction", "2.5")):
+            predicate = f"[number('{value}')]"
+            _replace_village_filter(authoring, app_id, predicate, label)
+            form = operations.held_app(unit, app_id).get_module(0).get_form(0)
+            saved = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
+            assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
+            assert _state(saved.stored_source)["nodeset"].endswith("villages" + predicate)
+            assert _village_choices(unit, app_id, formplayer_runner, document, label, submit=True) == expected

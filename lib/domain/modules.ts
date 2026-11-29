@@ -2019,13 +2019,14 @@ z.globalRegistry.add(searchInputLookupOptionsSchema, {
 	id: "SearchInputLookupOptions",
 });
 
-/** The worker chooses the name of an open record in their own restore.
+/** The worker chooses the name of a record in their own restore.
  * The separate lookup table remains selected in the HQ editor. Its rows
  * provide no answers on the device. */
 const restoredCaseNameSearchOptionsSchema = z.strictObject({
 	kind: z.literal("restored-case-names"),
 	tableId: lookupTableIdSchema,
 	caseType: caseTypeNameSchema,
+	status: z.literal("closed").optional(),
 });
 export type RestoredCaseNameSearchOptions = z.infer<
 	typeof restoredCaseNameSearchOptionsSchema
@@ -2194,6 +2195,7 @@ export const SAVED_ADDRESS_WORKER_FIELDS = [
 	"userid",
 	"deviceid",
 	"appversion",
+	"drift",
 ] as const;
 
 export const savedSearchAddressDefaultSchema = z.union([
@@ -3012,7 +3014,7 @@ export function isParentPathSearchProperty(property: string): boolean {
 }
 
 export const MAX_PARENT_PATH_SEARCH_LINKS = 3;
-export const MAX_PARENT_PATH_SEARCH_DATE_LINKS = 6;
+export const MAX_PARENT_PATH_SEARCH_DATE_LINKS = 7;
 
 function parentPathSearchKey(
 	input: Pick<SimpleSearchInputDef, "property" | "via" | "type" | "mode">,
@@ -3068,7 +3070,7 @@ export function searchInputRequestKey(input: SearchInputDef): string {
  * Whether a simple field can take the project space's own matching
  * (`matching: "project-space"`): its prompt rides the bare key CommCare HQ
  * matches by its own rule. The key names this case's own property, or an
- * ordinary property across up to three parent links for text or six for a
+ * ordinary property across up to three parent links for text or seven for a
  * single date. HQ matches the answer whatever the property's type, so a field
  * whose widget doesn't fit the property's type can still search it there.
  * Shared by the commit gate and the builder so the builder offers the
@@ -3294,8 +3296,11 @@ export const caseTileGroupingIdentifierSchema = z
 	);
 
 export const caseTileGroupingSchema = z.strictObject({
-	/** The index whose target is the group key, such as parent or site.parent. */
+	/** The connection to group by, such as parent or site.parent. */
 	identifier: caseTileGroupingIdentifierSchema,
+	/** By default each connected case has its own group. A case-type group
+	 * contains cases whose connections name the same destination type. */
+	key: z.literal("case-type").optional(),
 	/**
 	 * Rows of the tile that form the group header, counted from the
 	 * top. Always stored and always emitted: the two sides default
@@ -3827,6 +3832,26 @@ export const caseListLookupResultPropertySchema =
 		"Choose the record name, a custom text property, or the record ID.",
 	);
 
+const lookupResultKeyAffixesSchema = z
+	.strictObject({
+		prefix: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("Fixed text before each returned key."),
+		suffix: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("Fixed text after each returned key."),
+	})
+	.refine((value) => value.prefix !== undefined || value.suffix !== undefined, {
+		message: "Enter text before or after the returned key.",
+	});
+export type LookupResultKeyAffixes = z.infer<
+	typeof lookupResultKeyAffixesSchema
+>;
+
 export const caseListDeviceLookupSchema = z
 	.strictObject({
 		action: deviceLookupName,
@@ -3834,33 +3859,46 @@ export const caseListDeviceLookupSchema = z
 		icon: mediaAssetIdSchema.optional(),
 		resultHeading: caseListWordingSchema.optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
 		extras: z.array(deviceLookupExtraSchema).min(1),
 		responses: z.array(deviceLookupName).min(1),
 	})
-	.superRefine(({ extras, responses, resultHeading, resultProperty }, ctx) => {
-		if (resultProperty !== undefined && resultHeading === undefined)
-			ctx.addIssue({
-				code: "custom",
-				path: ["resultProperty"],
-				message:
-					"Show match confidence to choose a property for the returned key.",
-			});
-		const names = extras.map(({ name }) => name);
-		if (new Set(names).size !== names.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["extras"],
-				message: "Give each value sent to the app a different name.",
-			});
-		if (new Set(responses).size !== responses.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["responses"],
-				message: "Use each response name once.",
-			});
-	});
+	.superRefine(
+		(
+			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			ctx,
+		) => {
+			if (resultKeyAffixes !== undefined && resultHeading === undefined)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultKeyAffixes"],
+					message:
+						"Show match confidence to add fixed text to the returned key.",
+				});
+			if (resultProperty !== undefined && resultHeading === undefined)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultProperty"],
+					message:
+						"Show match confidence to choose a property for the returned key.",
+				});
+			const names = extras.map(({ name }) => name);
+			if (new Set(names).size !== names.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["extras"],
+					message: "Give each value sent to the app a different name.",
+				});
+			if (new Set(responses).size !== responses.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["responses"],
+					message: "Use each response name once.",
+				});
+		},
+	);
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {

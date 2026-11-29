@@ -2,6 +2,7 @@ import {
 	bareRead,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
+	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 } from "@/lib/domain/basicCaseSlots";
 import { formCaseEntryPlan } from "./formCaseEntryPlan";
@@ -442,10 +443,16 @@ function buildPlan(
 				write.via === undefined
 					? property
 					: `${write.via.map((step) => step.identifier).join("/")}/${property}`;
-			const day =
+			const facts =
 				formKind === "basic" && operation.action === "own"
-					? basicOwnExternalIdDayValue(caseSlotFacts(doc, formUuid), write)
+					? caseSlotFacts(doc, formUuid)
 					: undefined;
+			const calendarDay = facts && basicOwnPropertyCalendarDay(facts, write);
+			const day =
+				facts === undefined
+					? undefined
+					: (basicOwnExternalIdDayValue(facts, write)?.field ??
+						(calendarDay === undefined ? undefined : bareRead(calendarDay)));
 			put(
 				key,
 				write.value,
@@ -453,7 +460,7 @@ function buildPlan(
 				write.onlyIfChanged ? "edit" : "always",
 				"write",
 				write.via,
-				day?.field,
+				day,
 			);
 		}
 		return update;

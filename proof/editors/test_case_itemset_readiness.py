@@ -9,16 +9,15 @@ from proof.formplayer.test_lookup_tags import _opened, _questions
 from proof.formplayer.walk import screen_kind
 from proof.hq.check import hq_check
 from proof.matrix.authoring import Authoring
-from proof.matrix.variants import questions
 from proof.observe import casedata, publish
 
 QUERY = "instance('casedb')/casedb/case[survey_ready = 'yes']"
 
 
-def _case(case_id, case_type, label, ready, owner_id=casedata.USER_ID):
+def _case(case_id, case_type, label, ready, *, phase="pending", owner_id=casedata.USER_ID):
     stamp = "2025-12-01T08:00:00.000Z"
     return casedata.CaseRecord(
-        case_id, case_type, label, owner_id, stamp, stamp, None, (("survey_ready", ready),),
+        case_id, case_type, label, owner_id, stamp, stamp, None, (("survey_ready", ready), ("survey_phase", phase)),
     )
 
 
@@ -27,7 +26,7 @@ def _database():
         _case("ready-clinic", "clinic", "North clinic", "yes"),
         _case("waiting-clinic", "clinic", "Riverside clinic", "no"),
         _case("pending-clinic", "clinic", "Review clinic", "pending"),
-        _case("ready-outpost", "outpost", "Hill outpost", "yes"),
+        _case("ready-outpost", "outpost", "Hill outpost", "yes", phase="done"),
         _case("private-outpost", "outpost", "Private outpost", "yes", owner_id="another-worker"),
     ))
 
@@ -50,8 +49,19 @@ def _worker(unit, app_id, document, runner, label, *, select=None):
         return result
 
 
-@pytest.mark.parametrize("multiple", [False, True], ids=["one-value", "either-value"])
-def test_vellum_filters_available_cases_by_survey_readiness(hq, editor_driver, formplayer_runner, multiple):
+@pytest.mark.parametrize(("change", "tail", "choices", "selected", "saved_id"), [
+    pytest.param("itemset_filters_available_cases_by_survey_readiness", "",
+                 ["Hill outpost", "North clinic"], "Hill outpost", "ready-outpost", id="one-value"),
+    pytest.param("itemset_filters_available_cases_by_multiple_values", " or survey_ready = 'pending'",
+                 ["Hill outpost", "North clinic", "Review clinic"], "Review clinic", "pending-clinic", id="either-value"),
+    pytest.param("itemset_requires_multiple_available_case_properties", " and survey_phase = 'pending'",
+                 ["North clinic"], "North clinic", "ready-clinic", id="both-properties"),
+])
+def test_vellum_filters_available_cases_by_survey_readiness(
+    hq, editor_driver, formplayer_runner, change, tail, choices, selected, saved_id,
+):
+    from proof.matrix.registry import named_change
+
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         with unit.operation("case-itemset:source", b"hq-lookups"):
@@ -59,14 +69,10 @@ def test_vellum_filters_available_cases_by_survey_readiness(hq, editor_driver, f
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         with unit.fork():
-            questions.itemset_over_cases(authoring, app_id)
+            named_change("itemset_over_cases")(authoring, app_id)
             unfiltered = _worker(unit, app_id, document, formplayer_runner, "unfiltered-survey-cases")
 
-        change = (
-            questions.itemset_filters_available_cases_by_multiple_values if multiple
-            else questions.itemset_filters_available_cases_by_survey_readiness
-        )
-        run = change(authoring, app_id)
+        run = named_change(change)(authoring, app_id)
         root = etree.fromstring(run.stored_source.encode())
         itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']")
         source = {
@@ -76,13 +82,13 @@ def test_vellum_filters_available_cases_by_survey_readiness(hq, editor_driver, f
             "instance": root.xpath("//*[local-name()='instance' and @id='casedb']/@src"),
         }
         assert source == {
-            "nodeset": QUERY.replace("]", " or survey_ready = 'pending']") if multiple else QUERY, "label": ["case_name"], "value": ["@case_id"], "instance": ["jr://instance/casedb"],
+            "nodeset": QUERY.replace("]", tail + "]"), "label": ["case_name"], "value": ["@case_id"], "instance": ["jr://instance/casedb"],
         }
         filtered = _worker(
-            unit, app_id, document, formplayer_runner, "survey-ready-cases", select="Review clinic" if multiple else "Hill outpost",
+            unit, app_id, document, formplayer_runner, "survey-ready-cases", select=selected,
         )
 
     write_evidence("case-itemset-survey-readiness", {"source": source, "unfiltered": unfiltered, "filtered": filtered})
     assert sorted(unfiltered["choices"]) == ["Hill outpost", "North clinic", "Review clinic", "Riverside clinic"]
-    assert sorted(filtered["choices"]) == ["Hill outpost", "North clinic"] + (["Review clinic"] if multiple else [])
-    assert filtered["submitted"] == ("pending-clinic" if multiple else "ready-outpost")
+    assert sorted(filtered["choices"]) == choices
+    assert filtered["submitted"] == saved_id

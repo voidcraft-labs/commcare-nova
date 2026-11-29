@@ -555,6 +555,8 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	 * storage-side reading of the wire's `string(./index/<id>)`.
 	 */
 	readonly indexIdentifier: string;
+	/** The type recorded on the connection is the group key when selected. */
+	readonly indexGroupKey?: "case-type";
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -1193,7 +1195,7 @@ export interface CaseStore extends SchemaCaseStore {
 	 * indices those rows held in the same authorized database snapshot. */
 	querySearchResults(
 		args: QueryArgs,
-		grouping?: string,
+		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
 		capture?: true | "offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;

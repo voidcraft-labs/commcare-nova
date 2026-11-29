@@ -1,6 +1,7 @@
 """Formplayer reads existing Advanced links and submits links from HQ-built open actions."""
 
 import io
+from dataclasses import replace
 from zipfile import ZipFile
 
 import pytest
@@ -92,6 +93,79 @@ def _assert_produced_index(raw, name):
     assert link.tag == f"{{{CASE}}}{name}", raw
     assert (link.text, link.get("case_type")) == (PARENT, "clinic"), raw
     return link.getparent().getparent().get("case_id")
+
+
+@pytest.mark.reader("formplayer")
+def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
+    hq, formplayer_runner, editor_driver,
+):
+    from lxml import etree
+
+    from proof.editors.test_advanced_label_write import _restore, HOUSEHOLD, MEMBER
+    from proof.formplayer.test_receiving_answers import _questions
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_advanced import BASE
+    from proof.observe import casedata
+
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
+    with hq_check(config) as (state, _):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = BASE.build(author)
+        for menu, form in BASE.vellum:
+            ops.builder_save(author, app_id, menu, form)
+        registry.named_change("conditional_open_with_web_only_index")(author, app_id)
+        database = casedata.database_of_restore(_restore())
+
+        for name in ("აprobe", "aprobe"):
+            with state.fork():
+                app = operations.held_app(state, app_id)
+                app.cloudcare_enabled = True
+                action = app.modules[1].forms[0].actions.open_cases[0]
+                assert action.open_condition.type == "if"
+                assert action.open_condition.question == "/data/visit_outcome"
+                action.case_indices[0].reference_id = name
+                app.save()
+
+                with serve(state, None, app_id, runner=formplayer_runner, database=database) as served:
+                    with ZipFile(io.BytesIO(served.archive())) as archive:
+                        source = etree.fromstring(archive.read("modules-1/forms-0.xml"))
+                    link, = source.xpath("//*[local-name()='index']/*[local-name()=$name]", name=name)
+                    assert link.get("case_type") == "household"
+                    bindings = source.xpath("//*[local-name()='bind']/@nodeset")
+                    assert any(f"/index/{name}" in path for path in bindings), bindings
+
+                    with served.run(f"conditional-index-{name}"):
+                        web = apps.web(formplayer_runner, served)
+                        menu = _open_command(web, web.navigate(), "Member visits")
+                        assert screen_kind(menu) == "entities", menu
+                        household = web.navigate([*map(str, menu["selections"]), HOUSEHOLD])
+                        assert screen_kind(household) == "entities", household
+                        member = web.navigate([*map(str, household["selections"]), MEMBER])
+                        form = (
+                            _open_command(web, member, "Untitled Form")
+                            if screen_kind(member) == "commands" else member
+                        )
+                        if name == "აprobe":
+                            assert form.get("status") == "error", form
+                            assert "SAXParseException" in form.get("exception", ""), form
+                            assert not served.hq.submissions
+                            continue
+
+                        assert screen_kind(form) == "form", form
+                        inputs = {question["caption"]: question for question in _questions(form["tree"])}
+                        outcome = inputs["Outcome"]
+                        reply = web.submit(form["session_id"], {
+                            inputs["Visited on"]["ix"]: "2026-01-30",
+                            inputs["Notes"]["ix"]: "New visitor",
+                            outcome["ix"]: str(outcome["choices"].index("New member") + 1),
+                        })
+                        assert reply["status"] == "success", reply
+                        submission, = served.hq.submissions
+                        produced, = etree.fromstring(submission.instance).xpath(
+                            "//*[local-name()='index']/*[local-name()=$name]", name=name,
+                        )
+                        assert (produced.text, produced.get("case_type")) == (HOUSEHOLD, "household")
 
 
 @pytest.mark.reader("formplayer")

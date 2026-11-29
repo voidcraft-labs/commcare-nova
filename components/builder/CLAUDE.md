@@ -1205,8 +1205,8 @@ Running Results rows keep their full-row case action and every authored cell act
   unconditionally; a reveal receives one valid re-adjudicated placement.
 - **Grouping is part of the tile, and it says what it costs**
   (`tile/TileGroupingSection.tsx`, `tileMutationPlan.ts::planTileGrouping`).
-  `caseListConfig.tile.grouping` shows the cases that share a connection
-  together under one heading drawn from the first of them. The heading depth
+  `caseListConfig.tile.grouping` groups the cases by the connected case or its
+  type. One heading is drawn from the first member. The heading depth
   offers only the depths `tileGroupHeaderRowChoices` calls clean cuts — the
   same arithmetic the validator refuses on — so an author never reaches a
   rejected commit to learn a depth was unavailable, and a test pins the two

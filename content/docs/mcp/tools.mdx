@@ -267,6 +267,12 @@ filter, `#row/column` reads the current row. A name with punctuation or accents 
 Search input's rule or a form's display condition that runs after a case is
 chosen in an earlier menu reads that case as `chosen-case('<menu name>')` and
 its properties as `chosen-case-property('<menu name>', '<property>')`.
+A Search requirement can compare a case's Text property with the ID of a case
+linked under a named relationship. For example,
+`count(cases('patient', #case/standing = linked-record-id('household'))) > 0`
+requires an answer in Web Apps when that comparison matches any restored
+patient.
+
 `record-type()` reads the record type of the record a rule looks at, as in
 `in(record-type(), 'visit', 'referral')`. In a case-list filter or a Search
 rule, `if(condition, rule, rule)` chooses between two rules. In a Search rule,
@@ -1019,7 +1025,7 @@ A module's case list is the screen that lists existing cases and the search bar 
 | `update_search_input` | Replace a search input's body, addressed by `moduleUuid` and `searchInputUuid`. Accepts the same shapes as `add_search_inputs`. A date range can start with a fixed pair such as `default: {"from":"2026-01-01","to":"2026-01-31"}`, or with one calculated expression that gives the two dates as `YYYY-MM-DD` joined by `' to '`, such as `concat(format-date(date-add(today(), -30, 'days'), '%Y-%m-%d'), ' to ', format-date(today(), '%Y-%m-%d'))`; `get_module` returns fixed dates as a pair and a calculation as an expression. |
 | `remove_search_input` | Remove one search input by `moduleUuid` and `searchInputUuid`. |
 | `reorder_search_inputs` | Reorder search inputs by passing their complete `searchInputUuids` sequence. |
-| `configure_case_selection` | Pass `selection: { kind: "multiple", maximum: N }` to let workers choose several cases, where `N` is 1 through 100, or up to 101 for a single Web Apps list whose only form closes the selected cases and then returns to the app home. A form that returns to the app home and leaves the selected cases unchanged can work with up to 500. A follow-up that leaves the cases unchanged can collect Text answers. A requirement can compare another Text answer with fixed text. A question can appear when an always-visible Text answer matches fixed text. Pass `selection: null` to return to opening one case at a time. A several-case module needs a follow-up or close form that can consume the batch. Questions saved to the selected case start without one case's value; each nonblank answer is saved to every selected case, while blank preserves their existing values. A capture destination updates only when the runtime submission provides a file, and each case then stores the link to that file. Preview creates none. `applied` and `unchanged` are complete outcomes. `needs_changes` applies no mutations. For `needs: "confirmation"`, review the returned effects, then repeat the same request with `confirmedModuleUuids` exactly equal to `requiredConfirmedModuleUuids` and `confirmationToken` copied unchanged from that same result. The token binds the approval to the requested source selection and every reviewed module effect. If that effect changed, no mutation is applied and the result supplies the current review and a new token. For `needs: "repair"`, fix the UUID-owned blockers before retrying. For `needs: "refresh"`, call again without either confirmation field to review the current effects. `unavailable` also applies nothing and returns the reason the request cannot run against the current app. |
+| `configure_case_selection` | Pass `selection: { kind: "multiple", maximum: N }` to let workers choose several cases, where `N` is 1 through 100, or up to 101 for a single Web Apps list whose only form closes the selected cases and then returns to the app home. A single Web Apps list whose only form returns to the app home and leaves the selected cases unchanged can keep an authored limit up to 2,147,483,647. Preview allows up to 500 for that form. A follow-up that leaves the cases unchanged can collect Text answers. A requirement can compare another Text answer with fixed text. A question can appear when an always-visible Text answer matches fixed text. Pass `selection: null` to return to opening one case at a time. A several-case module needs a follow-up or close form that can consume the batch. Questions saved to the selected case start without one case's value; each nonblank answer is saved to every selected case, while blank preserves their existing values. A capture destination updates only when the runtime submission provides a file, and each case then stores the link to that file. Preview creates none. `applied` and `unchanged` are complete outcomes. `needs_changes` applies no mutations. For `needs: "confirmation"`, review the returned effects, then repeat the same request with `confirmedModuleUuids` exactly equal to `requiredConfirmedModuleUuids` and `confirmationToken` copied unchanged from that same result. The token binds the approval to the requested source selection and every reviewed module effect. If that effect changed, no mutation is applied and the result supplies the current review and a new token. For `needs: "repair"`, fix the UUID-owned blockers before retrying. For `needs: "refresh"`, call again without either confirmation field to review the current effects. `unavailable` also applies nothing and returns the reason the request cannot run against the current app. |
 | `set_case_detail_tabs` | Group the fields shown in Details into named tabs. Supply all visible fields once, in the order workers should see them. An existing tab keeps its identity and translations when you move it. A tab can have a display condition evaluated on the selected case. An empty tab list shows the fields together. |
 | `set_case_list_tile` | Lay the case list out as a tile — a grid 12 columns wide with a row for each field it shows (at least 6), where each field shown in Results occupies a rectangle — and place its fields on that grid. `tile` turns the layout on or off (`null` turns it off and keeps every placement), `placements` moves fields, and both may ride one call. While the tile is on, every field shown in Results needs a place and no two fields may share a square, so the whole layout lands in one call. |
 
@@ -1120,12 +1126,12 @@ Pass `contextAboveForm` to keep a line or a tile above a form. For example,
 uses that menu’s layout for the selected case and lets the worker open
 its Details. Both menus need the same case type.
 
-`set_case_list_tile` also carries **grouping**, through `tile.grouping`. It shows
-the cases that share a connection together, under one heading:
+`set_case_list_tile` can group cases under one heading through `tile.grouping`.
 
 | Field | What it does |
 |---|---|
-| `identifier` | The name of the case connection to group by, almost always `parent`. Grouping is by a connection, never by a property value: the heading is drawn from the first case in each group, which is only honest when every case in the group shares it. |
+| `identifier` | The saved name of the case connection, such as `parent`. Choose heading fields the members share. |
+| `key` | Use `case-type` to group connections to different cases of the same type. Omit it to give each connected case its own group. |
 | `headerRows` | How many of the tile's top rows form the group heading. Those rows are drawn once per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut — at least one field above it, at least one below it, and no field crossing it. |
 
 Three consequences to pass on to whoever asked for grouping. Choosing a group
@@ -1331,8 +1337,11 @@ candidate records and eligible earlier form answers.
 
 Use `{ kind: "available-cases" }` on a single-select question to offer all case
 types restored for the worker. This source displays the case name, saves the
-exact ID, and keeps device order. Set `status: "open"` or `status: "closed"` to offer only restored cases with that status. Set `propertyMatch.alternateText` to include cases with a second stored value
-of the same property. Set `propertyMatch.alternateProperty` to use a different property for that value.
+exact ID, and keeps device order. Set `status: "open"` or `status: "closed"`
+to offer restored cases with that status. Set `propertyMatch.alternateText`
+to match a second stored value. Set `propertyMatch.alternateProperty` to use
+a different property for that value. To require both matches, set
+`propertyMatch.requireBoth: true` and supply the second property and its value.
 
 An optional lookup row filter may compare columns from that same table with fixed
 values, worker/session values, and eligible earlier answers from the form. It
@@ -1359,7 +1368,7 @@ child or sibling repeating section.
 
 ## Changing cases on submission
 
-Most forms save their answers onto their own case through their fields. A form's case changes run in order, and this form's own case is always the first: it comes with the form's type, which creates, updates or closes it. Save answers to it with a question's `caseWrite`, or edit it with `update_case_operation` and the `own` arm. It is never added, removed or moved. The other case changes cover additional ordered effects: create another case, update or close a known case or the worker's own record, connect cases, rename or retype one, assign an owner, or repeat an effect for every row in a repeating section.
+Most forms save their answers onto their own case through their fields. The own case appears first in the form's case changes and comes with the form's type, which creates, updates or closes it. Save answers to it with a question's `caseWrite`, or edit it with `update_case_operation` and the `own` arm. It is never added, removed or moved. The other case changes cover additional ordered effects: create another case, update or close a known case or the worker's own record, connect cases, rename or retype one, assign an owner, or repeat an effect for every row in a repeating section. Check the [case changes guide](/docs/case-changes) for the order in which CommCare saves changes from a form brought in from HQ.
 
 Each tool names the form by `moduleUuid` and `formUuid`, both returned by read
 tools. An operation has an immutable `operationUuid` and a separate editable
@@ -1434,7 +1443,7 @@ case change can save attachments.
 
 | Tool | What it does |
 |---|---|
-| `get_case_operations` | Read a form's case changes in the order they run, this form's own case first, each with its `operationUuid`, readable metadata, authored conditions and values, and its `placement`. |
+| `get_case_operations` | Read a form's case changes, with its own case listed first. Each change has its `operationUuid`, readable metadata, authored conditions and values, and its `placement`. |
 | `add_case_operations` | Add one or more complete create, update, or close changes, in the order they run after this form's own case. Never add a create for this form's own case. Predeclare `operationUuid` for same-call references; `afterOperationUuid` is the existing anchor, the own case's included; `null` means first, which only a form with no own case, such as a survey, accepts, and omission appends. |
 | `update_case_operation` | Replace one case change by `operationUuid`, keeping its identity, including this form's own case through the `own` arm. Read it with `get_case_operations` first. Only changed identity-keyed slots are written, so unrelated concurrent edits compose. |
 | `move_case_operation` | Move `operationUuid` after `afterOperationUuid`, or pass `null` to make it first. This form's own case stays first, so it never moves and `null` is refused where the form has one, and a change stays after every change it depends on. |

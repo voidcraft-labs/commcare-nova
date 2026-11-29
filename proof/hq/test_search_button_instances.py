@@ -199,6 +199,8 @@ def test_the_hq_search_button_orders_worker_text_only_with_a_declared_session(hq
 
     worker = "instance('commcaresession')/session/context/username"
     worker_id = "instance('commcaresession')/session/context/userid"
+    device_id = "instance('commcaresession')/session/context/deviceid"
+    app_version = "instance('commcaresession')/session/context/appversion"
     ordered = f"{worker} > 'm'"
     numeric = f"number({worker}) > number('m')"
     # The case-type arm keeps the same restored list even if the test worker
@@ -220,6 +222,8 @@ def test_the_hq_search_button_orders_worker_text_only_with_a_declared_session(hq
             ("device-id-without-session", f"{worker_id.replace('/userid', '/deviceid')} > 'm'", None, "missing"),
             ("device-id-below-with-session", f"{worker_id.replace('/userid', '/deviceid')} < 'm'", filtered, "hidden"),
             ("device-id-below-without-session", f"{worker_id.replace('/userid', '/deviceid')} < 'm'", None, "missing"),
+            ("device-version-with-session", f"{device_id} < {app_version}", filtered, "hidden"),
+            ("device-version-without-session", f"{device_id} < {app_version}", None, "missing"),
             ("shown-control", "true()", filtered, "shown"),
         ):
             app = _search_app(state.domain, list_filter, condition=condition)
@@ -263,17 +267,19 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
     from proof.observe.build import arrange
 
     case_ns = f"{{{CASE_XMLNS}}}"
-    def restore_of(clients, *other, north=()):
+    def restore_of(clients, *other, north=(), phone=()):
         names = (*clients, *other)
         restored = etree.fromstring(person_cases(SESSION_RESTORE.read_bytes(), names))
         for case in restored.iter(f"{case_ns}case"):
             if case.get("case_id") in clients:
                 case.find(f"{case_ns}create/{case_ns}case_type").text = "client"
-            if case.get("case_id") in north:
+            props = [key for key, selected in (("village", north), ("phone", phone)) if case.get("case_id") in selected]
+            if props:
                 update = case.find(f"{case_ns}update")
                 if update is None:
                     update = etree.SubElement(case, f"{case_ns}update")
-                etree.SubElement(update, f"{case_ns}village").text = "north"
+                for key in props:
+                    etree.SubElement(update, f"{case_ns}{key}").text = "north"
         return etree.tostring(restored)
 
     def visible_rows(name, list_filter, restore, *, count_column=False, property_filter=""):
@@ -314,6 +320,10 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
         assert visible_ids("another-case-required", COUNT_CASES, one) == set()
         two = restore_of(("one", "two"))
         assert visible_ids("another-case-witnesses-type", COUNT_CASES, two) == {"one", "two"}
+        divide = COUNT_CASES.replace(" > 1", " > 2 div " + COUNT_CASES.removesuffix(" > 1"))
+        assert visible_ids("divide-one-restored-case", divide, one) == set()
+        assert visible_ids("divide-two-restored-cases", divide, two) == {"one", "two"}
+        assert visible_ids("divide-without-a-restored-case", divide, restore_of((), "other")) == set()
         higher_threshold = COUNT_CASES.replace("> 1", "> 2")
         assert visible_ids("two-with-another-type", higher_threshold, restore_of(("one", "two"), "other")) == set()
         three = restore_of(("one", "two", "three"))
@@ -323,6 +333,12 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
         assert {key: fields[-1] for key, fields in one_with_neighbor.items()} == {"one": "1"}
         two_clients = visible_rows("case-count-two", None, two, count_column=True)
         assert {key: fields[-1] for key, fields in two_clients.items()} == {"one": "2", "two": "2"}
+        unequal = visible_rows(
+            "case-count-with-different-text", None,
+            restore_of(("one", "two", "three"), north=("one", "two"), phone=("two",)),
+            count_column=True, property_filter="[village != phone]",
+        )
+        assert {key: fields[-1] for key, fields in unequal.items()} == {"one": "1", "two": "1", "three": "1"}
 
         for north, expected in [(("one", "other"), "1"), (("one", "two", "other"), "2"), (("other",), "0")]:
             matched = visible_rows(

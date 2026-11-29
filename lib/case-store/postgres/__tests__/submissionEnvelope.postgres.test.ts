@@ -33,6 +33,7 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
+	concat,
 	eq,
 	fixedLocation,
 	formField,
@@ -434,6 +435,134 @@ describe("authored create identity", () => {
 		expect(visits[0]?.case_name).toBe("Visit A");
 		expect(visits[0]?.owner_id).toBe(ACTOR);
 		expect(visits[0]?.status).toBe("open");
+	});
+
+	it("merges repeated creates using the Core spelling of one outer whole number", async () => {
+		const store = makeStore();
+		const operationProgram = [
+			envOp(
+				operation({
+					uuid: VECTOR_OP_UUID,
+					id: "make_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new", idFrom: KEY_FIELD, shareKeyAcrossRows: true },
+					name: term(formField(MEDS_FIELD)),
+					forEach: { repeat: REPEAT_UUID },
+				}),
+			),
+		];
+		for (const key of ["0", "+000", "-7"]) {
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					formUuid: FORM_UUID,
+					operations: operationProgram,
+					formFieldTypes: new Map([[KEY_FIELD, "int"]]),
+					caseTypeSchemas: SCHEMAS,
+					scopes: [
+						{ iterations: [{ formFields: new Map([[KEY_FIELD, key]]) }] },
+						{
+							repeat: REPEAT_UUID,
+							iterations: [
+								{ formFields: new Map([[MEDS_FIELD, "First row"]]) },
+								{ formFields: new Map([[MEDS_FIELD, "Second row"]]) },
+							],
+						},
+					],
+				},
+			});
+		}
+		const visits = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+		});
+		expect(
+			visits.map(({ case_id, case_name }) => [case_id, case_name]).sort(),
+		).toEqual([
+			[`${PINNED_VECTOR_PREFIX}-7`, "Second row"],
+			[`${PINNED_VECTOR_PREFIX}0`, "Second row"],
+		]);
+	});
+
+	it("keeps an existing case closed when a keyed repeat creates it again", async () => {
+		const store = makeStore();
+		const caseId = `${PINNED_VECTOR_PREFIX}shared`;
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: caseId,
+				case_type: "visit",
+				case_name: "Earlier name",
+				status: "open",
+				properties: "{}",
+			},
+		});
+		const close = operation({
+			uuid: OP_A,
+			id: "shut",
+			action: "close",
+			caseType: "visit",
+			target: { kind: "expression", expr: term(formField(FLAG_FIELD)) },
+		});
+		const renameFromRepeat = operation({
+			uuid: VECTOR_OP_UUID,
+			id: "make_visit",
+			action: "create",
+			caseType: "visit",
+			target: { kind: "new", idFrom: KEY_FIELD },
+			name: term(formField(MEDS_FIELD)),
+			forEach: { repeat: REPEAT_UUID },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				formUuid: FORM_UUID,
+				operations: [envOp(close), envOp(renameFromRepeat)],
+				caseTypeSchemas: SCHEMAS,
+				scopes: [
+					{ iterations: [{ formFields: new Map([[FLAG_FIELD, caseId]]) }] },
+					{
+						repeat: REPEAT_UUID,
+						iterations: [
+							{
+								formFields: new Map([
+									[KEY_FIELD, "shared"],
+									[MEDS_FIELD, "First row"],
+								]),
+							},
+							{
+								formFields: new Map([
+									[KEY_FIELD, "shared"],
+									[MEDS_FIELD, "Last row"],
+								]),
+							},
+						],
+					},
+				],
+			},
+		});
+		expect(result.operations.map(({ caseId: id }) => id)).toEqual([
+			caseId,
+			caseId,
+			caseId,
+		]);
+		const cases = await store.query({
+			appId: APP_ID,
+			reading: SEARCH_READING,
+			caseType: "visit",
+			includeHeld: true,
+		});
+		expect(cases).toEqual([
+			expect.objectContaining({
+				case_id: caseId,
+				case_name: "Last row",
+				status: "closed",
+			}),
+		]);
 	});
 
 	it("rejects a blank authored key without committing effects", async () => {
@@ -946,7 +1075,7 @@ describe("bounded flat close", () => {
 		expect((await patientRow(store, parent))?.status).toBe("open");
 	});
 
-	it("reads and submits 500 records without effects and refuses a 501st", async () => {
+	it("opens and submits 500 records without effects under a higher published selection limit", async () => {
 		const store = makeStore();
 		const records = Array.from(
 			{ length: 501 },
@@ -975,7 +1104,7 @@ describe("bounded flat close", () => {
 				kind: "followup",
 				caseType: "patient",
 				caseIds,
-				selection: { kind: "multiple", maximum: 500 },
+				selection: { kind: "multiple", maximum: 501 },
 			},
 			boundedFlatClose: true,
 			operations: {
@@ -3436,43 +3565,57 @@ describe("resolved sequence proof", () => {
 // ---------------------------------------------------------------
 
 describe("text facets", () => {
-	it("checks the raw submitted length and stores the device case name", async () => {
-		const store = makeStore();
-		const run = (answer: string) =>
-			submit(store, {
-				appId: APP_ID,
-				ordinary: { kind: "none" },
-				operations: rootProgram(
-					[
-						envOp(
-							operation({
-								action: "create",
-								caseType: "visit",
-								target: { kind: "new" },
-								keepNameText: true,
-								name: term(formField(KEY_FIELD)),
-							}),
-						),
-					],
-					{ sessionCaseId: null, formFields: [[KEY_FIELD, answer]] },
-				),
+	it.each([
+		{ name: "from an answer", prefix: "", expected: ["", "\u00a0East\u00a0"] },
+		{
+			name: "with a fixed prefix",
+			prefix: "Mrs ",
+			expected: ["Mrs", "Mrs   \u00a0East\u00a0"],
+		},
+	])(
+		"checks raw submitted length and stores the device case name $name",
+		async ({ prefix, expected }) => {
+			const store = makeStore();
+			const rootAnswer = term(formField(KEY_FIELD));
+			const run = (answer: string) =>
+				submit(store, {
+					appId: APP_ID,
+					ordinary: { kind: "none" },
+					operations: rootProgram(
+						[
+							envOp(
+								operation({
+									action: "create",
+									caseType: "visit",
+									target: { kind: "new" },
+									keepNameText: true,
+									name: prefix
+										? concat(term(literal(prefix)), rootAnswer)
+										: rootAnswer,
+								}),
+							),
+						],
+						{ sessionCaseId: null, formFields: [[KEY_FIELD, answer]] },
+					),
+				});
+			const answer = "  \u00a0East\u00a0  ";
+			await run(answer);
+			await run("   ");
+			expect(
+				(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
+			).toMatchObject({
+				kind: "text-value",
+				facet: "name",
+				reason: "too-long",
 			});
-		const answer = "  \u00a0East\u00a0  ";
-		await run(answer);
-		await run("   ");
-		expect(
-			(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
-		).toMatchObject({ kind: "text-value", facet: "name", reason: "too-long" });
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: "visit",
-		});
-		expect(rows.map((row) => row.case_name).sort()).toEqual([
-			"",
-			"\u00a0East\u00a0",
-		]);
-	});
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+			});
+			expect(rows.map((row) => row.case_name).sort()).toEqual(expected);
+		},
+	);
 
 	it("rejects a whitespace-only create name without committing effects", async () => {
 		const store = makeStore();

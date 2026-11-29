@@ -63,6 +63,7 @@ import {
 	emitExcludedOwnerNodesetFilter,
 	emitNodesetFilter,
 } from "./suite/case-list/nodesetFilter";
+import { tileGroupIndexSteps } from "./suite/case-list/tileGroup";
 import { projectSearchResults } from "./suite/case-search/projectSearch";
 import type { FormActions, OpenSubCaseAction } from "./types";
 import {
@@ -1100,8 +1101,7 @@ export function deriveSessionDatums(args: SessionDatumsInput): SessionDatum[] {
 					w.instance(caseDbInstance(), [
 						w.step("casedb"),
 						w.step("case", [predicate]),
-						w.step("index"),
-						w.step(tileGrouping.identifier),
+						...tileGroupIndexSteps(tileGrouping),
 					]),
 				]),
 			]);

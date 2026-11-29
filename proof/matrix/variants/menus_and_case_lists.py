@@ -546,6 +546,13 @@ def fixed_text_callout_with_wrapped_property_confidence(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", "concat(scan_id, '')")
 
 
+def fixed_text_callout_with_affixed_property_confidence(authoring, app_id):
+    """The companion returns a full key made from fixed text and one row property."""
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template",
+                 "concat('Key: ', scan_id, '-v1')")
+
+
 def case_id_callout_without_result_heading(authoring, app_id):
     """A row lookup with the heading map HQ would hold before a language has a saved heading."""
     fixed_text_callout_with_confidence(authoring, app_id)
@@ -1327,6 +1334,14 @@ def tile_grouped_by_a_wildcard_index(authoring, app_id):
 
 def tile_grouped_by_an_index_attribute(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/@case_type", with_body=True)
+
+
+def tile_grouped_by_case_type_with_only_a_heading(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "parent/@case_type", with_body=False)
+
+
+def tile_grouped_by_an_index_relationship(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "parent/@relationship", with_body=True)
 
 
 def _tile_grouped_by_index(authoring, app_id, identifier, *, with_body):

@@ -2266,6 +2266,7 @@ export function settleSearchSettings(
 				rule.left.kind === "term" &&
 				rule.left.term.kind === "input" &&
 				(rule.pattern === "^.+$" ||
+					rule.pattern === "^[a-z].*$" ||
 					(rule.pattern === "^[a-z]+$" &&
 						rule.left.term.searchInputUuid !== prompt.uuid));
 			ctx.accounting.findingAt(

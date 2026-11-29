@@ -587,6 +587,10 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"case-search/name-check-allows-both-quote-delimiters":
 		"CommCare HQ rejects a Search name that includes both single and double quotation marks. In CommCare HQ, you can add a check to the Name prompt that explains which characters workers can use.",
+	"case-search/address-receiver-uses-a-reserved-component-name":
+		"The address picker does not provide this part of an address. In CommCare HQ, you can choose an address part such as city or region for this field.",
+	"forms-and-case-writes/root-open-index-unavailable-on-either-worker":
+		"Web Apps cannot open this form because of the case link's name. Older supported Android versions cannot read the link. In CommCare HQ, you can choose a name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/repeat-open-index-unavailable-on-either-worker":
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":
@@ -626,16 +630,20 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"expressions-and-data/non-ascii-lookup-name-a-form-reads":
 		"A form here reads a lookup table whose export tag holds a letter outside unaccented a to z. CommCare HQ's form builder loses that table from the form when it saves, and CommCare HQ then won't build the form. Renaming the tag in CommCare HQ to unaccented letters, digits, _, . and - fixes it.",
 	"menus-and-case-lists/advanced-inline-search-without-entry-query":
-		"Opening this Advanced form skips the Search prompts and opens an ordinary case list. In CommCare HQ, make Search a separate step before opening the form.",
+		"Opening this Advanced form opens the ordinary case list and skips Search. In CommCare HQ, you can make Search a separate step before the form.",
 };
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
-		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check the case-opening form and its links in CommCare HQ.",
+		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":
-		"This change follows a case link. You can set one destination case type for each step in the case-opening form or parent case selection in CommCare HQ, then check the app again.",
+		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
-		"This change saves through a link from a loaded record. Nova can carry it when the form starts by choosing the record and the app declares which case type the supported link reaches.",
+		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different ordinary case type when saving a regular property. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
+	"questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat":
+		"This form saves to the worker’s record from inside two repeats. In CommCare HQ, you can move the inner repeat to the form’s top level or save a single worker update after the repeats.",
+	"questions/savetocase-update-owner-condition":
+		"This condition changes the case’s owner. A value calculated from an answer can assign the case to an ID that belongs to no worker or group. In CommCare HQ, you can keep the submitting worker as owner, or use a condition that assigns a valid worker or group ID and checks that same assignment.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };

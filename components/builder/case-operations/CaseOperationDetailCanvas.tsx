@@ -99,6 +99,7 @@ import {
 	type CaseOperationWrite,
 	type CasePropertyDataType,
 	canSetOwnerAfterCreate,
+	caseTypeChoiceRunConditionReason,
 	levelOwnsCases,
 	operationTarget,
 } from "@/lib/domain";
@@ -267,6 +268,10 @@ export function CaseOperationDetailCanvas({
 	}
 
 	const own = operation.action === "own";
+	const runConditionReason =
+		operation.action === "create"
+			? caseTypeChoiceRunConditionReason(operation.typeChoice)
+			: undefined;
 	const formType = sentenceContext.formType ?? "followup";
 	const destination =
 		operation.retype ?? view.caseTypeOf(operation) ?? expressionCaseType;
@@ -448,9 +453,10 @@ export function CaseOperationDetailCanvas({
 					<Section
 						title="When this runs"
 						description={
-							operation.condition === undefined
+							runConditionReason ??
+							(operation.condition === undefined
 								? "Every time this form is submitted."
-								: "Only when this is true of the submitted answers."
+								: "Only when this is true of the submitted answers.")
 						}
 						action={
 							operation.condition !== undefined && operationCanEdit ? (
@@ -471,7 +477,7 @@ export function CaseOperationDetailCanvas({
 							<AddSlotButton
 								ref={conditionCleared.addRef}
 								label="Add a condition"
-								disabled={!operationCanEdit}
+								disabled={!operationCanEdit || runConditionReason !== undefined}
 								onClick={() =>
 									commit({
 										...operation,

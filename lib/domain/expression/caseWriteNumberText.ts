@@ -12,15 +12,21 @@ function directField(expression: Expression): Uuid | undefined {
 		: undefined;
 }
 
-/** A raw form calculation can add a whole-number answer to a Text answer.
- * CommCare writes the resulting number as untyped text, with NaN as blank. */
+/** A raw form calculation can add a whole-number answer to a Text answer,
+ * with or without an explicit number() call. CommCare writes the resulting
+ * number as untyped text, with NaN as blank. */
 export function wholeNumberAndTextSum(
 	expression: Expression,
 	fieldType: (uuid: Uuid) => string | undefined,
 ): readonly [wholeNumber: Uuid, text: Uuid] | undefined {
 	if (expression.kind !== "arith" || expression.op !== "+") return undefined;
 	const left = directField(expression.left);
-	const right = directField(expression.right);
+	const source = expression.right;
+	const right = directField(
+		source.kind === "call" && source.fn === "number" && source.args.length === 1
+			? source.args[0]
+			: source,
+	);
 	return left !== undefined &&
 		right !== undefined &&
 		fieldType(left) === "int" &&

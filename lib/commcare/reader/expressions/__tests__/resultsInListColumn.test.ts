@@ -205,18 +205,44 @@ describe("a list column that reads a search's results", () => {
 		expect(outcome.claims.counts[SEARCH_DETAIL]).toBeGreaterThan(0);
 	});
 
-	it("reports a wrapped standalone Search answer under its instance's finding alone", async () => {
-		const outcome = await read(
-			withColumn(
-				app(false),
-				"string(instance('search-input:results')/input/field[@name = 'village'])",
-			),
-		);
+	it("preserves the wrapped standalone answer on Web Apps and explains why Android cannot read it", async () => {
+		const expression =
+			"string(instance('search-input:results')/input/field[@name = 'village'])";
+		const body = withColumn(app(false), expression);
+		body.cloudcare_enabled = true;
+		const outcome = readHqApp(await inputFor(body));
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = {
+			...outcome.draft.doc,
+			appSettings: {
+				...outcome.draft.doc.appSettings,
+				runsOnlyOn: "web-apps" as const,
+			},
+		};
+		assertAdmittedDoc(doc);
 		expect(
-			outcome.findings.map(({ code, place }) => ({ code, place })),
+			doc.modules[doc.moduleOrder[0]]?.caseListConfig?.columns[0],
+		).toMatchObject({
+			searchResultDetail: {
+				inputUuid: expect.any(String),
+				onList: true,
+				explicitString: true,
+			},
+		});
+		const emitted = exportedBody(doc).modules as Array<{
+			case_details: { short: { columns: Array<{ field: string }> } };
+		}>;
+		expect(emitted[0].case_details.short.columns[0].field).toBe(expression);
+
+		body.cloudcare_enabled = false;
+		const android = await read(body);
+		expect(
+			android.findings.map(({ code, place }) => ({ code, place })),
 		).toEqual([
 			{
-				code: "expressions-and-data/search-input-results-read-in-the-search-results-detail",
+				code: "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps",
 				place: { kind: "case-list", menu: 0, name: "Clients" },
 			},
 		]);

@@ -140,6 +140,15 @@ function printSearchScreenTree(wire: WireExpr): string {
 	return serializeWire(wire, { target: "preview" }).text;
 }
 
+export function searchChoicesReadRestoredCases(
+	inputs: readonly SearchInputDef[],
+): boolean {
+	return inputs.some(
+		(input) =>
+			"options" in input && input.options.kind === "restored-case-names",
+	);
+}
+
 export function searchRequirementsReadRestoredCases(
 	inputs: readonly SearchInputDef[],
 ): boolean {
@@ -533,11 +542,11 @@ export function resolveSearchInputChoices(
 	environment: PreviewSearchEnvironment,
 ): readonly LookupChoice[] | undefined {
 	if (input.options.kind === "restored-case-names") {
-		const { caseType } = input.options;
+		const { caseType, status = "open" } = input.options;
 		return environment.caseDatabase?.rows
 			.filter(
 				(row) =>
-					row.case_type === caseType && (row.status ?? "open") === "open",
+					row.case_type === caseType && (row.status ?? "open") === status,
 			)
 			.map((row) => ({
 				key: row.case_id,

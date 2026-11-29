@@ -1190,8 +1190,7 @@ function readProperties(
 						source.field.askForConfirmation,
 						source.field.banner,
 					))) &&
-			(preloads === undefined ||
-				(passive && !options.ownLoad?.closes && onlyOrdinaryLoads)) &&
+			(preloads === undefined || (passive && onlyOrdinaryLoads)) &&
 			!source.expressions.some(
 				(expression) => expression.slot === "default_value",
 			)
@@ -2615,10 +2614,10 @@ function readOrdinaryAdvancedActions(
 				if (nameProblem) {
 					// Formplayer skips templates at opening, but serializes a new row
 					// as ASCII as soon as it saves the session after adding that row.
+					const openCondition = conditionType(openStored);
 					const unavailableWriter =
 						nameProblem === "one-platform" &&
 						form.docType === "AdvancedForm" &&
-						conditionType(openStored) === "always" &&
 						(index.relationship === undefined ||
 							index.relationship === "child") &&
 						indexTag !== "" &&
@@ -2626,9 +2625,18 @@ function readOrdinaryAdvancedActions(
 						submittedElementNameNeedsAndroid(identifier) &&
 						isPortableName(identifier, ["web-apps"]);
 					let onePlatform = ADVANCED_CLAIMS.openIndexName;
-					if (unavailableWriter && context === "")
+					if (
+						unavailableWriter &&
+						context === "" &&
+						(openCondition === "always" || openCondition === "if")
+					)
 						onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
-					else if (unavailableWriter && repeat !== undefined && !closes)
+					else if (
+						unavailableWriter &&
+						openCondition === "always" &&
+						repeat !== undefined &&
+						!closes
+					)
 						onePlatform = ADVANCED_CLAIMS.repeatOpenIndexWebOnly;
 					const claim = {
 						"invalid-xml": ADVANCED_CLAIMS.openIndexInvalidXml,
@@ -2667,9 +2675,11 @@ function readOrdinaryAdvancedActions(
 						field === name?.field &&
 						field.parent === null &&
 						field.dataParent === null &&
-						sourceLogic?.required !== undefined &&
-						sameXPathText(sourceLogic.required, "true()") &&
-						sourceLogic.relevant === undefined &&
+						// HQ's Advanced build already requires the case name even
+						// when the stored question has no required bind.
+						(sourceLogic?.required === undefined ||
+							sameXPathText(sourceLogic.required, "true()")) &&
+						sourceLogic?.relevant === undefined &&
 						validation !== undefined &&
 						sameXPathText(validation, ". = 'child' or . = 'extension'") &&
 						!field.expressions.some((slot) => slot.slot === "default_value") &&
@@ -4349,7 +4359,6 @@ export function advancedKindBlockClaim(module: DraftModule) {
 		isJsonObject(search) &&
 		search.inline_search === true &&
 		search.auto_launch === true &&
-		search.default_search !== true &&
 		Array.isArray(search.properties) &&
 		search.properties.some(
 			(prompt) =>

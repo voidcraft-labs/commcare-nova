@@ -15,6 +15,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
+import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formWireName } from "@/lib/domain/formWireName";
@@ -81,6 +82,7 @@ export function buildEngineInput(
 	const moduleUuid = moduleUuidOfForm(doc, entryUuid);
 	const module = moduleUuid ? doc.modules[moduleUuid] : undefined;
 	const record = formEntryRecord(doc, entryUuid);
+	const basicPlacement = placedBasic(doc, formUuid);
 	const resolved =
 		language === null
 			? undefined
@@ -97,9 +99,12 @@ export function buildEngineInput(
 		rootCaseCreates: rootCaseCreates(doc, formUuid),
 		caseScalarTextGuards: Object.fromEntries(
 			caseScalarTextGuards(doc, formUuid, {
-				placedBasic: placedBasic(doc, formUuid),
+				placedBasic: basicPlacement,
 			}),
 		),
+		caseCreateNames: caseCreateNameFields(doc, formUuid, {
+			placedBasic: basicPlacement,
+		}),
 		...(resolved === undefined ? {} : { language: resolved }),
 		fields:
 			resolved === undefined

@@ -69,6 +69,8 @@ from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _guarded_lookup_count,
+    lookup_with_affixed_result_key,
+    keyed_repeat_beside_root_close,
     bounded_flat_close_maximum,
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
@@ -76,8 +78,11 @@ from proof.checks.manifest_value_classes import (
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
+    case_search_closed_case_names,
+    case_search_later_restored_position,
     default_filter_index_fallback,
     direct_host_text_filter,
+    tile_group_by_connected_case_type,
     direct_parent_date_prompt_key,
     two_parent_links_date_prompt_key,
     three_parent_links_date_prompt_key,
@@ -89,7 +94,9 @@ from proof.checks.manifest_value_classes import (
     itemset_literal_row_index,
     long_itext_role,
     save_to_case_before_optional_own_update,
+    save_to_case_shared_whole_number_key,
     save_to_case_retype_property_types,
+    save_to_case_write_with_old_editor_type,
     worker_record_save_to_case_shape,
     worker_name_order_in_shared_owner_exclusion,
     worker_name_order_in_text_default,
@@ -116,7 +123,7 @@ HQ_BUILD_REASON = "not-hq-buildable"
 DIRECT_PARENT_PROMPT = "case-search/prompt-key-matching-a-direct-parent-property"
 LATER_OWNER_ON_FRESH_CREATE = "questions/savetocase-guarded-owner-after-fresh-create"
 TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case"
-UNDECLARED_CREATE_TYPE = "questions/savetocase-case-type-given-as-an-xpath"
+CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
 SEARCH_DETAIL_PROJECTIONS = {
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
@@ -140,6 +147,8 @@ PARENT_PROMPT_SHAPES = {
     "case-search/prompt-key-matching-three-parent-links": three_parent_links_text_prompt_key,
 }
 ADDRESS_SAVED_TEXT = "case-search/address-picker-with-a-saved-text-default"
+LATER_RESTORED_SEARCH_VALUE = "case-search/search-value-from-later-restored-case"
+SEARCH_CLOSED_CASE_CHOICES = "case-search/itemset-reads-closed-record-names-with-an-editor-table"
 SEARCH_REQUIRED_CASE_COUNT = "case-search/required-condition-counts-restored-cases"
 ORDERED_SEARCH_DEFAULT = "case-search/default-value-ordering-the-worker-name"
 ORDERED_OWNER_EXCLUSION = "case-search/blacklisted-owner-ids-expression-lifting-into-valueexpression"
@@ -545,11 +554,13 @@ ITEMSET_FILTER = "questions/itemset-filter-outside-predicate"
 ITEMSET_PREDICATE = "questions/itemset-filter-lifting-into-predicate"
 HELD_AVAILABLE_CASES = "questions/itemset-over-casedb-in-nova-s-case-choices-shape"
 ITEMSET_NODESETS = frozenset({"xform:select1/itemset@nodeset", "xform:select/itemset@nodeset"})
+BASIC_WORKER_TEXT_OVERLAP = "questions/a-basic-worker-text-write-after-an-authored-update"
 BASIC_OWN_TEXT_OVERLAP = "questions/a-basic-own-text-write-after-an-authored-update"
 DATE_TO_TEXT = "questions/a-savetocase-retype-that-keeps-a-date-as-text"
 RETYPE_CONVERTS = "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type"
 REQUIRED_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-a-required-date"
 OPTIONAL_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date"
+RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
 RETYPE_ENTRIES = {DATE_TO_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
 REGISTRATION_KEYS = {"schema:Module.case_list_form", "schema:AdvancedModule.case_list_form"}
@@ -874,8 +885,7 @@ def _advanced_own_label_write(use):
             for _, prop in preloads
         )
         if (not selected_sources or not ordinary_properties
-                or control.get("appearance") not in {"minimal", "selectable"}
-                or (load.get("close_condition") or {}).get("type") in {"if", "always"}):
+                or control.get("appearance") not in {"minimal", "selectable"}):
             return OTHER_ADVANCED_LABEL
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL
@@ -896,15 +906,18 @@ def _unicode_primary_root(use, held):
 FIRST_ADVANCED_PARENT_WRITE = "forms-and-case-writes/loadupdateaction-first-load-writes-through-a-declared-parent-or-host"
 
 
+KEYED_REPEAT_BESIDE_ROOT_CLOSE = "questions/a-repeat-keyed-create-after-a-root-close"
+SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat"
+
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        BASIC_OWN_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
+        RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, UNDECLARED_CREATE_TYPE,
+        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -919,19 +932,31 @@ def _forms_variant_uses(found, held, entries):
             if (entry := _advanced_own_label_write(use)) in wanted:
                 status = manifest_usage.HELD if entry == PASSIVE_LABEL_WRITE else manifest_usage.HELD_NEW
                 yield Decided(use, status, (by_id[entry],))
-        if wanted.intersection((TYPED_CREATE, UNDECLARED_CREATE_TYPE)) and use.key == "xform:model/bind@calculate":
-            choice = guarded_save_to_case_type_choice(use)
-            if choice in ("restore", "declared") and TYPED_CREATE in wanted:
-                yield Decided(use, manifest_usage.HELD, (by_id[TYPED_CREATE],))
-            if choice == "undeclared" and UNDECLARED_CREATE_TYPE in wanted:
-                bind = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.removesuffix("/@calculate"), at)
-                yield Decided(bind, manifest_usage.HELD_NEW, (by_id[UNDECLARED_CREATE_TYPE],))
+        if (TYPED_CREATE in wanted and use.key == "xform:model/bind@calculate"
+                and guarded_save_to_case_type_choice(use) in ("restore", "declared")):
+            yield Decided(use, manifest_usage.HELD, (by_id[TYPED_CREATE],))
+        if (CHOSEN_CREATE_TYPE_WITH_LABEL in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and guarded_save_to_case_type_choice(use) == "chosen-primary-label"):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[CHOSEN_CREATE_TYPE_WITH_LABEL],))
         if (LATER_OWNER_ON_FRESH_CREATE in wanted and use.key == "xform:model/bind@relevant"
                 and guarded_owner_after_fresh_create(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[LATER_OWNER_ON_FRESH_CREATE],))
         if (AUTOMATIC_MULTI in wanted and use.key == "schema:Detail.auto_select"
                 and _automatic_multiple_case_selection(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[AUTOMATIC_MULTI],))
+        if (KEYED_REPEAT_BESIDE_ROOT_CLOSE in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and keyed_repeat_beside_root_close(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[KEYED_REPEAT_BESIDE_ROOT_CLOSE],))
+        if (SHARED_WHOLE_NUMBER_KEY in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_shared_whole_number_key(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[SHARED_WHOLE_NUMBER_KEY],))
+        if (RETYPE_OLD_EDITOR_LABEL in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_write_with_old_editor_type(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_OLD_EDITOR_LABEL],))
         if wanted.intersection(RETYPE_ENTRIES) and use.key == "vellum-markup:model/instance//*@vellum:role":
             types = save_to_case_retype_property_types(use)
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -947,6 +972,10 @@ def _forms_variant_uses(found, held, entries):
                         yield Decided(block, manifest_usage.HELD, (by_id[OPTIONAL_DATE_RETYPE],))
                     elif not required and not optional and RETYPE_CONVERTS in wanted:
                         yield Decided(block, manifest_usage.HELD_NEW, (by_id[RETYPE_CONVERTS],))
+        if (BASIC_WORKER_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_before_optional_own_update(use, worker=True)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[BASIC_WORKER_TEXT_OVERLAP],))
         if (BASIC_OWN_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_before_optional_own_update(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1004,7 +1033,9 @@ def _forms_variant_uses(found, held, entries):
 
 
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
+TILE_GROUP_CASE_TYPE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
+AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
 FLAT_FOLLOWUP_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-followup"
 OTHER_101_MAXIMUM = "menus-and-case-lists/detail-max-select-value-101-outside-flat-close"
 OTHER_LARGE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-above-100"
@@ -1072,13 +1103,29 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if use.key == "schema:Detail.filter" and direct_host_text_filter(use, held)
             )
 
+        if AFFIXED_LOOKUP_RESULT_KEY in entries:
+            entry = _entries_by_id(held)[AFFIXED_LOOKUP_RESULT_KEY]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:Detail.lookup_field_template" and lookup_with_affixed_result_key(use, held)
+            )
+
+        if TILE_GROUP_CASE_TYPE in entries:
+            entry = _entries_by_id(held)[TILE_GROUP_CASE_TYPE]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connected_case_type(use, held)
+            )
+
         if {FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, OTHER_101_MAXIMUM, OTHER_LARGE_MAXIMUM}.intersection(entries):
             by_id = _entries_by_id(held)
             for use in found.uses:
                 if use.key != "schema:Detail.max_select_value":
                     continue
                 maximum = _basic_multi_select_maximum(use)
-                if maximum is None or not 101 <= maximum <= 500 or large_maximum_on_android_only_app(use, held):
+                if maximum is None or not 101 <= maximum <= 2_147_483_647 or large_maximum_on_android_only_app(use, held):
                     continue
                 close = bounded_flat_close_maximum(use, held)
                 followup = bounded_flat_followup_maximum(use, held)
@@ -1165,6 +1212,21 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 for use in found.uses
                 if use.key == "schema:CaseSearchProperty.default_value"
                 and worker_name_order_in_text_default(use, held)
+            )
+        if LATER_RESTORED_SEARCH_VALUE in entries:
+            entry = _entries_by_id(held)[LATER_RESTORED_SEARCH_VALUE]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:DefaultCaseSearchProperty.defaultValue"
+                and case_search_later_restored_position(use, held)
+            )
+        if SEARCH_CLOSED_CASE_CHOICES in entries:
+            entry = _entries_by_id(held)[SEARCH_CLOSED_CASE_CHOICES]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:Itemset.nodeset" and case_search_closed_case_names(use, held)
             )
         if SEARCH_REQUIRED_CASE_COUNT in entries:
             entry = _entries_by_id(held)[SEARCH_REQUIRED_CASE_COUNT]
@@ -1260,8 +1322,9 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         return record.standing == "not-yet", record.entry in resting
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, LATER_OWNER_ON_FRESH_CREATE,
-        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK,
+        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
+        SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting

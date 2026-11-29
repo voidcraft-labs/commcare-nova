@@ -222,6 +222,32 @@ describe("PostgresCaseStore.queryGrouped", () => {
 		expect(page.totalGroups).toBe(1);
 	});
 
+	it("groups separate connections that record the same case type", async () => {
+		const store = makeStore();
+		await seed(store);
+		const page = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "parent",
+			indexGroupKey: "case-type",
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			page.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["household", ["Ada", "Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		]);
+		expect(page.totalGroups).toBe(2);
+	});
+
 	it("pages by group, and a returned group is whole", async () => {
 		const store = makeStore();
 		const { north, south } = await seed(store);
