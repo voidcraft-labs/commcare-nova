@@ -12967,6 +12967,21 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/callout-with-partly-spaced-integer-sum",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-enabled-lookup-action",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "named",
+			"name": "callout_with_partly_spaced_integer_sum"
+		}
+	},
+	{
 		"id": "hq-case-lists/calculation-loading-faster",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/optimization-cache-lazy-load-cache-and-lazy-load",
