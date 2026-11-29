@@ -3346,6 +3346,15 @@ describe("several values where one is needed", () => {
 		expect(codes(slotOutcome(operation(false), slot, value).errors)).toEqual([
 			"many-values:repeat",
 		]);
+		const numeric = arith("+", term({ kind: "field", uuid: RULES.n }), {
+			kind: "call",
+			fn: "number",
+			args: [value],
+		});
+		expect(slotOutcome(operation(true), slot, numeric).errors).toEqual([]);
+		expect(codes(slotOutcome(operation(false), slot, numeric).errors)).toEqual([
+			"many-values:repeat",
+		]);
 	});
 });
 

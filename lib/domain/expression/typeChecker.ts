@@ -2629,7 +2629,9 @@ function inferNode(
 				: undefined;
 			const right =
 				textSum !== undefined && expression.right.kind === "call"
-					? readScalar(expression.right.args[0], ["right", "call", "args", 0])
+					? // number() consumes this operand as one value. Keep its
+						// cardinality at the arithmetic child for settle() to check.
+						readScalar(expression.right.args[0], ["right"])
 					: readScalar(expression.right, ["right"]);
 			if (textSum !== undefined && left === "int" && right === "text")
 				return scalar("text");
