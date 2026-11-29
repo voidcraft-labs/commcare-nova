@@ -211,7 +211,7 @@ export function requestOrderText(order: SearchFilterOrder): string {
 			if (term.comparison === "discarded")
 				return `${term.savedDirectionSigns}${term.property}:${term.savedComparison}`;
 			if (term.comparison === "indexed-fallback")
-				return `+${term.property}::${term.savedSuffix ?? "ignored"}`;
+				return `${term.direction === "descending" ? "-" : "+"}${term.property}::${term.savedSuffix ?? "ignored"}`;
 			return (
 				(term.implicitDirection
 					? ""
@@ -225,7 +225,7 @@ export function requestOrderText(order: SearchFilterOrder): string {
 		.join(",");
 }
 
-/** The fixed wire spelling of the retained ascending index reset. The
+/** The retained wire spellings of the built-in index reset. The
  * caller verifies the whole built-in search before claiming this term. */
 export function readIndexResetOrderText(
 	text: string,
@@ -236,8 +236,12 @@ export function readIndexResetOrderText(
 	const terms: SearchFilterOrder = [];
 	for (const [index, value] of (single ? [prefix] : resets).entries()) {
 		const [signedProperty, blank, suffix, ...extra] = value.split(":");
+		const direction = signedProperty.startsWith("-")
+			? "descending"
+			: "ascending";
 		if (
-			!signedProperty?.startsWith("+") ||
+			(!signedProperty.startsWith("+") &&
+				!(single && direction === "descending")) ||
 			blank !== "" ||
 			suffix !== (single || index === 1 ? "ignored" : "obsolete") ||
 			extra.length
@@ -248,7 +252,7 @@ export function readIndexResetOrderText(
 		terms.push({
 			property,
 			comparison: "indexed-fallback",
-			direction: "ascending",
+			direction,
 			...(suffix === "obsolete" && { savedSuffix: suffix }),
 		});
 	}

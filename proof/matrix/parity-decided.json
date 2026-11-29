@@ -780,6 +780,7 @@
 		"hq-search/default-filter-with-no-value",
 		"hq-search/default-order-mixes-an-index-reset-with-another-property",
 		"hq-search/default-order-mixes-two-index-resets",
+		"hq-search/default-order-with-a-descending-index-reset",
 		"hq-search/field-from-a-mobile-report",
 		"hq-search/field-hint",
 		"hq-search/field-matching-the-owner",

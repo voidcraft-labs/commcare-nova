@@ -182,6 +182,7 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
         ("republished-masked-comparison", ("++priority:unknown", "+priority::ignored", "-visit:date"), ("two-later", "two-earlier")),
         ("nova-republish", ("-visit:date", "+priority::ignored", "-visit:date"), ("two-later", "two-earlier")),
         ("mixed-index-reset", ("-visit:date,+priority::obsolete",), ("two-earlier", "two-later")),
+        ("descending-index-reset", ("-visit::ignored",), ("ten", "letter")),
         ("explicit-order", ("+priority:numeric,+priority:date,+priority:exact,-visit:date",), ("letter", "two-later")),
     )
     for label, terms, expected in controls:
@@ -199,7 +200,7 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
                 app = operations.held_app(project.unit, project.app_id)
                 app.cloudcare_enabled = True
                 app.save()
-            if label in ("nova-republish", "republished-masked-comparison"):
+            if label in ("nova-republish", "republished-masked-comparison", "descending-index-reset"):
                 state = project.unit
                 with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
                     with state.operation("read-first-publish", b"retained-search-reset"):
@@ -211,7 +212,9 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
                 source = retain.reading_input(answers, project_answers, media, registry.base(document.id), claims="full")
                 [read] = retain.run_bundle([{
                     "id": ("hq-search/default-filter-reset-masks-an-unknown-comparison"
-                           if label == "republished-masked-comparison" else "hq-search/default-filter-resets-earlier-sort"),
+                           if label == "republished-masked-comparison" else
+                           "hq-search/default-order-with-a-descending-index-reset" if label == "descending-index-reset"
+                           else "hq-search/default-filter-resets-earlier-sort"),
                     "mode": "first-read", "input": source,
                     "emitApplication": {"appId": project.app_id, "domain": project.domain},
                 }])

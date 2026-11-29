@@ -3629,7 +3629,7 @@ export type SearchRequestOrder = z.infer<typeof searchRequestOrderSchema>;
 const searchFilterResetTermSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
 	comparison: z.literal("indexed-fallback"),
-	direction: z.literal("ascending"),
+	direction: searchRequestOrderTermSchema.shape.direction,
 });
 export const searchFilterOrderSchema = z
 	.array(z.union([searchRequestOrderTermSchema, searchFilterResetTermSchema]))
@@ -3672,9 +3672,11 @@ const storedSearchFilterOrderSchema = z
 				order[0].comparison === "date" &&
 				order[0].direction === "descending" &&
 				order[1].comparison === "indexed-fallback" &&
+				order[1].direction === "ascending" &&
 				order[1].savedSuffix === "obsolete" &&
 				(order[2] === undefined ||
 					(order[2].comparison === "indexed-fallback" &&
+						order[2].direction === "ascending" &&
 						order[2].savedSuffix === undefined))),
 		{ error: "Give the automatic comparison or saved order its own filter." },
 	);
