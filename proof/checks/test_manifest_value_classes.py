@@ -246,7 +246,9 @@ def _bounded_flat_close_shapes():
                 key,
                 where,
             ),
-            accepted("app", followup(501), key, where),
+            refused("app", followup(501), key, where),
+            refused("app", followup(2_147_483_647), key, where),
+            accepted("app", app(501), key, where, standing=manifest_usage.HELD_NEW),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",

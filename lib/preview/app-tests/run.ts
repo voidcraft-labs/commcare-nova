@@ -11,6 +11,7 @@ import {
 } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
+import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
 import {
 	type GeneratedWordingRole,
 	generatedWordingId,
@@ -275,7 +276,7 @@ async function appTestFormContext(
 			scope,
 			flatClose.caseType,
 			screen.caseIds,
-			flatClose.selection.autoSelect ? flatClose.selection.maximum : undefined,
+			flatClose.selection.autoSelect ? flatClose.previewMaximum : undefined,
 		);
 		screen = { ...screen, entryCases: selected };
 	}
@@ -1042,23 +1043,24 @@ async function advanceAutomaticChoices(
 			selection?.autoSelect &&
 			appTestCanContinue(context, screen)
 		) {
+			const maximum = previewCaseSelectionMaximum(selection.maximum);
 			const read = await appTestRecords(
 				context,
 				scope,
 				cursor,
 				undefined,
-				selection.maximum,
+				maximum,
 			);
 			if (read.result?.kind !== "rows") return read.state;
 			const count = Math.max(
 				read.result.totalCount ?? 0,
 				read.result.rows.length,
 			);
-			if (count > selection.maximum)
+			if (count > maximum)
 				throw new AppTestActionError(
 					runtimeMessage(context.language, "automaticSelectionTooMany", {
 						count,
-						maximum: selection.maximum,
+						maximum,
 					}),
 				);
 			if (isCaseListMenuItemList(context, read.state.screen))

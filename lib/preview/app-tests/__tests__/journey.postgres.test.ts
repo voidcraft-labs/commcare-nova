@@ -5774,12 +5774,16 @@ it("automatically opens and atomically closes the whole ordered case datum", {
 	}
 });
 
-it.each([false, true])(
-	"closes 101 records in one bounded flat close App Test (automatic %s)",
+it.each([
+	{ type: "close", automatic: false, maximum: 101, count: 101 },
+	{ type: "close", automatic: true, maximum: 101, count: 101 },
+	{ type: "followup", automatic: true, maximum: 501, count: 2 },
+] as const)(
+	"opens a bounded $type App Test with automatic selection $automatic and an authored limit of $maximum",
 	{
 		timeout: 30_000,
 	},
-	async (automatic) => {
+	async ({ type, automatic, maximum, count }) => {
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -5799,14 +5803,14 @@ it.each([false, true])(
 						searchInputs: [],
 						selection: {
 							kind: "multiple",
-							maximum: 101,
+							maximum,
 							...(automatic && { autoSelect: true }),
 						},
 					},
 					forms: [
 						{
 							name: "Close these records",
-							type: "close",
+							type,
 							postSubmit: "app_home",
 							fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
 						},
@@ -5816,10 +5820,10 @@ it.each([false, true])(
 		});
 		const [moduleUuid] = doc.moduleOrder;
 		const [formUuid] = doc.formOrder[moduleUuid];
-		const records = Array.from({ length: 101 }, (_, index) => ({
+		const records = Array.from({ length: count }, (_, index) => ({
 			id: `case-${String(index).padStart(3, "0")}`,
 			caseType: "person",
-			name: `Name ${101 - index}`,
+			name: `Name ${count - index}`,
 		}));
 		const caseIds = records.map(({ id }) => id);
 		const ordered = automatic ? caseIds : caseIds.toReversed();
@@ -5833,7 +5837,7 @@ it.each([false, true])(
 			requestId: "flat-batch-start",
 			expectedBlueprintSeq: 0,
 			input: {
-				purpose: "Close all chosen records together",
+				purpose: "Submit the form for all chosen records together",
 				scenario: { records },
 			},
 		});
@@ -5867,7 +5871,9 @@ it.each([false, true])(
 			SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
 			WHERE status = 'closed' AND case_type = 'person' ORDER BY case_id
 		`.execute(h.db());
-			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(caseIds);
+			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
+				type === "close" ? caseIds : [],
+			);
 		} finally {
 			await step({ kind: "finish" });
 		}

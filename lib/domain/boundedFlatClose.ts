@@ -3,6 +3,7 @@ import type { BlueprintDoc } from "./blueprint";
 import {
 	BOUNDED_FLAT_CLOSE_MAXIMUM,
 	BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
+	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "./caseSelectionLimits";
 import type { Expression } from "./expression/types";
@@ -147,7 +148,12 @@ export function boundedFlatSelectionForm(
 		owner.type === "close"
 			? BOUNDED_FLAT_CLOSE_MAXIMUM
 			: BOUNDED_FLAT_FOLLOWUP_MAXIMUM;
-	return { caseType: menu.caseType, selection, maximum };
+	return {
+		caseType: menu.caseType,
+		selection,
+		maximum,
+		previewMaximum: previewCaseSelectionMaximum(selection.maximum),
+	};
 }
 
 /** Only the higher authored limit routes through the bounded worker path. */

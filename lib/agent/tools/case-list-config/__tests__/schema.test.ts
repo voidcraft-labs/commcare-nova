@@ -198,6 +198,7 @@ describe("case-list author command boundaries", () => {
 			{ kind: "multiple", maximum: 100 },
 			{ kind: "multiple", maximum: 101 },
 			{ kind: "multiple", maximum: 500 },
+			{ kind: "multiple", maximum: 2_147_483_647 },
 			null,
 		]) {
 			expect(
@@ -210,7 +211,7 @@ describe("case-list author command boundaries", () => {
 		for (const selection of [
 			{ kind: "single", maximum: 1 },
 			{ kind: "multiple", maximum: 0 },
-			{ kind: "multiple", maximum: 501 },
+			{ kind: "multiple", maximum: 2_147_483_648 },
 			{ kind: "multiple", maximum: 1.5 },
 		]) {
 			expect(

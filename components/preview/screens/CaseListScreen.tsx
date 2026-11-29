@@ -134,6 +134,7 @@ import {
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
+import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -1484,7 +1485,9 @@ export function CaseListScreen({
 		selectionRevisionRef.current += 1;
 	}
 	const multipleSelection = config?.selection;
-	const selectionMaximum = multipleSelection?.maximum ?? 1;
+	const selectionMaximum = previewCaseSelectionMaximum(
+		multipleSelection?.maximum ?? 1,
+	);
 	const automaticSelection =
 		previewing &&
 		canContinue &&

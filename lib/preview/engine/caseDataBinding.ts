@@ -80,7 +80,10 @@ import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
-import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import {
+	previewCaseSelectionMaximum,
+	STANDARD_CASE_SELECTION_MAXIMUM,
+} from "@/lib/domain/caseSelectionLimits";
 import type { Expression } from "@/lib/domain/expression";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { caseQueryReadingFor } from "@/lib/domain/expression/temporalType";
@@ -1001,7 +1004,7 @@ export async function loadCasesAction(
 				...prepared.read,
 				page: undefined,
 				datumOrder: true,
-				automaticMaximum: selection.maximum,
+				automaticMaximum: previewCaseSelectionMaximum(selection.maximum),
 				...(boundedFlatClose && { boundedFlatClose: true }),
 			},
 			retain,

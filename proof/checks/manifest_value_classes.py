@@ -14726,7 +14726,7 @@ def _bounded_flat_form(use, *, followup):
     value = _basic_multi_select_maximum(use)
     if value is None:
         return None
-    if not 101 <= value <= (500 if followup else 101):
+    if not 101 <= value <= (2_147_483_647 if followup else 101):
         return False
     at = _json(use)
     app = at.app
@@ -14823,11 +14823,14 @@ def large_maximum_on_android_only_app(use, manifest):
 
 
 def max_select_value_above_100(use, manifest):
-    """Above 500 is outside every supported topology. Retained parity judges smaller values by their full form."""
+    """Above 500 needs the bounded follow-up topology. Retained parity judges smaller values separately."""
     value = _basic_multi_select_maximum(use)
     if value is None:
         return None
-    return 500 < value <= 2_147_483_647 and not large_maximum_on_android_only_app(use, manifest)
+    if not 500 < value <= 2_147_483_647 or large_maximum_on_android_only_app(use, manifest):
+        return False
+    allows = bounded_flat_followup_maximum(use, manifest)
+    return None if allows is None else not allows
 
 
 def multi_select_maximum_exceeds_java_int(use, manifest):

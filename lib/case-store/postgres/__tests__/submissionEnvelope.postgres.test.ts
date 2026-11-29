@@ -947,7 +947,7 @@ describe("bounded flat close", () => {
 		expect((await patientRow(store, parent))?.status).toBe("open");
 	});
 
-	it("reads and submits 500 records without effects and refuses a 501st", async () => {
+	it("opens and submits 500 records without effects under a higher published selection limit", async () => {
 		const store = makeStore();
 		const records = Array.from(
 			{ length: 501 },
@@ -976,7 +976,7 @@ describe("bounded flat close", () => {
 				kind: "followup",
 				caseType: "patient",
 				caseIds,
-				selection: { kind: "multiple", maximum: 500 },
+				selection: { kind: "multiple", maximum: 501 },
 			},
 			boundedFlatClose: true,
 			operations: {

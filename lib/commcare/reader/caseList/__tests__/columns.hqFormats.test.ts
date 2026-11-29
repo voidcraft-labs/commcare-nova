@@ -671,14 +671,16 @@ describe("CommCare HQ's column formats", () => {
 	});
 
 	it.each([
-		["close", false, false],
-		["close", true, false],
-		["followup", false, false],
-		["followup", true, false],
-		["followup", true, true],
+		["close", false, false, 101],
+		["close", true, false, 101],
+		["followup", false, false, 101],
+		["followup", true, false, 101],
+		["followup", true, true, 101],
+		["followup", false, false, 501],
+		["followup", true, true, 2_147_483_647],
 	] as const)(
-		"keeps the bounded %s maximum with auto-select %s and compound visibility %s",
-		async (type, autoSelect, compoundVisibility) => {
+		"keeps the bounded %s maximum with auto-select %s and compound visibility %s at %s",
+		async (type, autoSelect, compoundVisibility, maximum) => {
 			const name = plainColumn(uuid(1), "case_name", "Name");
 			const doc = buildDoc({
 				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -694,7 +696,7 @@ describe("CommCare HQ's column formats", () => {
 							searchInputs: [],
 							selection: {
 								kind: "multiple",
-								maximum: 101,
+								maximum,
 								...(autoSelect && { autoSelect: true }),
 							},
 						},
@@ -730,11 +732,11 @@ describe("CommCare HQ's column formats", () => {
 			expect(reading.ctx.close().findings).toEqual([]);
 			expect(reading.ctx.assembled).toBeDefined();
 			expect(reading.app.modules[0]?.case_details.short.max_select_value).toBe(
-				101,
+				maximum,
 			);
 			expect(listOf(reading).selection).toEqual({
 				kind: "multiple",
-				maximum: 101,
+				maximum,
 				...(autoSelect && { autoSelect: true }),
 			});
 		},

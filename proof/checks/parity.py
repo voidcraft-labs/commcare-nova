@@ -1091,7 +1091,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if use.key != "schema:Detail.max_select_value":
                     continue
                 maximum = _basic_multi_select_maximum(use)
-                if maximum is None or not 101 <= maximum <= 500 or large_maximum_on_android_only_app(use, held):
+                if maximum is None or not 101 <= maximum <= 2_147_483_647 or large_maximum_on_android_only_app(use, held):
                     continue
                 close = bounded_flat_close_maximum(use, held)
                 followup = bounded_flat_followup_maximum(use, held)

@@ -171,7 +171,7 @@ describe("caseListConfigSchema — canonical shape", () => {
 		},
 	);
 
-	it.each([0, 501, 1.5, -0])(
+	it.each([0, 2_147_483_648, 1.5, -0])(
 		"rejects a noncanonical multiple-selection maximum (%s)",
 		(maximum) => {
 			expect(

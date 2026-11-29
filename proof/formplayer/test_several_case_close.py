@@ -288,9 +288,9 @@ def test_basic_automatic_multi_selection_uses_the_whole_datum_and_refuses_overfl
 
 
 
-@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility"])
+@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
-    hq, formplayer_runner, formplayer_documents, evidence, kind,
+    hq, formplayer_runner, formplayer_documents, evidence, request, kind,
 ):
     import json
     from dataclasses import replace
@@ -307,6 +307,8 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     conditional = kind == "required-match"
     visibility = kind == "visibility"
     witness = json.loads((Path(__file__).parent / "fixtures" / "bounded-flat-close-case-list.json").read_text())
+    if kind == "large-read-only":
+        witness.update(selectedCount=501, overflowCount=502)
     doc = formplayer_documents["hq-bounded-flat-close"]
     database = casedata.document_case_database(doc)
     seed = next(case for case in database.cases if case.case_type == "sample")
@@ -326,8 +328,20 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                     "required": "limit_101_with_required_text",
                     "required-match": "limit_101_with_conditionally_required_text",
                     "visibility": "limit_101_with_compound_visibility",
+                    "large-read-only": "multi_select_web_apps_above_read_only_limit",
                 }[kind]
                 registry.named_change(change)(author, app_id)
+        if kind == "large-read-only":
+            from proof.editors import pages
+            from proof.hq import operations
+
+            module = operations.held_app(unit, app_id).modules[0]
+            saved = pages.fresh_section_save(
+                request.getfixturevalue("editor_driver"), unit, pages.CASE_LIST, app_id, module.unique_id,
+            )
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            module = operations.held_app(unit, app_id).modules[0]
+            assert module.case_details.short.max_select_value == witness["selectedCount"]
         batches = [("at-maximum", witness["selectedCount"]), ("overflow", witness["overflowCount"])]
         if conditional:
             batches.insert(1, ("guard-false", witness["selectedCount"]))
@@ -380,7 +394,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                     answers[questions[1]["ix"]] = recommendation_answer
                                 else:
                                     recommendation_answer = ""
-                            if kind in ("answer", "answers", "required") or conditional:
+                            if kind in ("answer", "answers", "required", "large-read-only") or conditional:
                                 questions = [node for node in page["tree"] if node.get("type") == "question"]
                                 expected = [outcome] if kind == "answer" else [outcome, recommendation_answer]
                                 answers = {question["ix"]: value for question, value in zip(questions, expected, strict=True)}
@@ -396,7 +410,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                 payload = etree.fromstring(submission.instance, PARSER)
                                 assert not list(payload.iter(CASE))
                                 assert payload.findtext("{*}outcome") == (outcome if answers else "done")
-                                if kind in ("answers", "required") or conditional or visibility:
+                                if kind in ("answers", "required", "large-read-only") or conditional or visibility:
                                     assert (payload.findtext("{*}recommendation") or "") == recommendation_answer
                                 assert _held(served.domain, sorted(ids)) == before
                                 observations[batch] = {"caseTransactions": 0, "offered": count}

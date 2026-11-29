@@ -1915,7 +1915,7 @@ function readSelection(
 		return { ok: false };
 	}
 	// Core's SessionDatumParser parses the suite attribute as a signed Java integer.
-	if (max > 2_147_483_647) {
+	if (max > BOUNDED_FLAT_FOLLOWUP_MAXIMUM) {
 		short.refuse("max_select_value", D.maxSelectOutsideRuntime);
 		return { ok: false };
 	}
@@ -1931,7 +1931,6 @@ function readSelection(
 	}
 	if (
 		max > STANDARD_CASE_SELECTION_MAXIMUM &&
-		max <= BOUNDED_FLAT_FOLLOWUP_MAXIMUM &&
 		module.docType === "Module" &&
 		ctx.facts.webAppsOnInHq
 	) {

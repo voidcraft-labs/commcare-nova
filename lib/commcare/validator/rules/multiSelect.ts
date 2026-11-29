@@ -104,7 +104,7 @@ export function multiSelectTopology(
 			validationError(
 				"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
 				"module",
-				"A single Web Apps list can choose up to 101 records to close them, or up to 500 to collect text answers without changing any records. Use a limit of 100 for other workflows.",
+				"For a batch above 100, use one Web Apps list with one form. That form can close up to 101 records or collect text answers without changing any records.",
 				{ moduleUuid, moduleName: module.name },
 			),
 		);

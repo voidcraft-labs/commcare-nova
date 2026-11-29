@@ -240,7 +240,7 @@ async function readOpening(
 				Date.now() + 24 * 60 * 60 * 1000;
 			if (
 				!caseIds.length ||
-				!validSelectionIds(caseIds, profile.selection.maximum) ||
+				!validSelectionIds(caseIds, profile.previewMaximum) ||
 				expiresAt <= Date.now()
 			)
 				return unavailable;
@@ -251,7 +251,7 @@ async function readOpening(
 				restoreScope: context.restoreScope,
 				...(!previous &&
 					profile.selection.autoSelect && {
-						automaticMaximum: profile.selection.maximum,
+						automaticMaximum: profile.previewMaximum,
 					}),
 			});
 			if (!cases) return unavailable;

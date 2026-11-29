@@ -12526,17 +12526,18 @@
 	{
 		"id": "hq-bounded-flat-close/large-selection-outside-the-no-write-limit",
 		"base": "hq-bounded-flat-close",
-		"entry": "menus-and-case-lists/detail-max-select-value-above-100",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Records"
-		},
+		"entry": "menus-and-case-lists/detail-max-select-value-for-flat-followup",
 		"change": {
 			"op": "named",
 			"name": "multi_select_web_apps_above_read_only_limit"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/selection/maximum",
+				"value": 501
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/multi-select-exceeds-runtime-integer",

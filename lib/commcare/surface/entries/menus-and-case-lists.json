@@ -3579,11 +3579,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "`Detail.max_select_value` from 101 through 500 on a single Web Apps list with one follow-up form with no record writes",
+		"item": "`Detail.max_select_value` from 101 through 2,147,483,647 on a single Web Apps list with one follow-up form with no record writes",
 		"surfaceKeys": ["schema:Detail.max_select_value"],
 		"valueClass": "101-on-a-web-apps-flat-followup-without-writes",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 500 for the bounded Web Apps follow-up. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
+		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. Preview opens up to 500 selected records at a time. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
