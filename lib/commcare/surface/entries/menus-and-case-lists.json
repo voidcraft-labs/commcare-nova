@@ -4121,6 +4121,34 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-by-connected-case-type",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile groups cases by the case type recorded on the named connection",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-connected-case-type",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a group can combine different connected cases of the same type. The form entry receives the connected case type for the selected case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored",
+				"note": "flat list"
+			}
+		},
+		"emission": {
+			"cell": "`case_tile_group.index_identifier = <connection>/@case_type`",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

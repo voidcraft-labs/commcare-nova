@@ -33,6 +33,7 @@ import {
 } from "@/lib/domain/modules";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readNamedTileSlot } from "../../suite/case-list/namedTile";
+import { parseTileGroupSourceIdentifier } from "../../suite/case-list/tileGroup";
 import { TILE_VERTICAL_ALIGN_WIRE } from "../../suite/case-list/tileStyle";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { withCandidate } from "../candidate";
@@ -106,6 +107,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIdentifier: take(
 		`${A}detail-case-tile-group-index-identifier-header-rows`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupCaseType: take(
+		`${A}case-tile-group-by-connected-case-type`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupRows: take(
@@ -330,10 +335,16 @@ function readCell(
 	};
 	const border = column.peek("show_border");
 	const shading = column.peek("show_shading");
-	if (typeof border === "boolean")
-		cell.showBorder = column.take("show_border", T.border, Boolean).value;
-	if (typeof shading === "boolean")
-		cell.showShading = column.take("show_shading", T.shading, Boolean).value;
+	if (
+		typeof border === "boolean" &&
+		column.take("show_border", T.border, Boolean).value
+	)
+		cell.showBorder = true;
+	if (
+		typeof shading === "boolean" &&
+		column.take("show_shading", T.shading, Boolean).value
+	)
+		cell.showShading = true;
 	return cell;
 }
 
@@ -422,8 +433,10 @@ export function widthZeroTileValueShowsInWebApps(
 	)
 		return false;
 	// An omitted header is the two rows HQ's CaseTileGroupConfig supplies.
+	const key = parseTileGroupSourceIdentifier(group.index_identifier);
+	if (key === undefined) return false;
 	const grouping = caseTileGroupingSchema.safeParse({
-		identifier: group.index_identifier,
+		...key,
 		headerRows: group.header_rows === undefined ? 2 : group.header_rows,
 	});
 	if (!grouping.success) return false;
@@ -633,8 +646,7 @@ export function readTile(
 		group.index_identifier !== ""
 	) {
 		const identifier = group.index_identifier;
-		const validIdentifier =
-			caseTileGroupingIdentifierSchema.safeParse(identifier).success;
+		const groupKey = parseTileGroupSourceIdentifier(identifier);
 		const headerRows = group.header_rows ?? 2;
 		// The source's placed geometry remains known when a column's style
 		// or format is independently refused.
@@ -648,7 +660,7 @@ export function readTile(
 				occupiedRows = Math.max(occupiedRows, tileCellBottomEdge(box));
 		}
 		if (
-			validIdentifier &&
+			groupKey !== undefined &&
 			!named &&
 			occupiedRows > 0 &&
 			typeof headerRows === "number" &&
@@ -667,7 +679,7 @@ export function readTile(
 				"CaseTileGroupConfig",
 				T.group,
 			);
-			if (!validIdentifier) {
+			if (groupKey === undefined) {
 				const claim = named
 					? T.groupIdentifierOutside
 					: customGroupIndexRefusal(identifier);
@@ -681,8 +693,11 @@ export function readTile(
 				ok = false;
 			} else {
 				config.grouping = {
-					identifier: cursor.take("index_identifier", T.groupIdentifier, String)
-						.value,
+					...cursor.take(
+						"index_identifier",
+						groupKey.key === "case-type" ? T.groupCaseType : T.groupIdentifier,
+						() => groupKey,
+					).value,
 					headerRows: cursor.take("header_rows", T.groupRows, Number).value,
 				};
 			}

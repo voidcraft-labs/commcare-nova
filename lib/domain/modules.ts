@@ -3294,8 +3294,11 @@ export const caseTileGroupingIdentifierSchema = z
 	);
 
 export const caseTileGroupingSchema = z.strictObject({
-	/** The index whose target is the group key, such as parent or site.parent. */
+	/** The connection to group by, such as parent or site.parent. */
 	identifier: caseTileGroupingIdentifierSchema,
+	/** By default each connected case has its own group. A case-type group
+	 * contains cases whose connections name the same destination type. */
+	key: z.literal("case-type").optional(),
 	/**
 	 * Rows of the tile that form the group header, counted from the
 	 * top. Always stored and always emitted: the two sides default

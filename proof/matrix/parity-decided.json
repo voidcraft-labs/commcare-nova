@@ -223,6 +223,7 @@
 		"hq-case-lists/tile-grouped-by-a-wildcard-index",
 		"hq-case-lists/tile-grouped-by-an-index-attribute",
 		"hq-case-lists/tile-grouped-by-an-index-path",
+		"hq-case-lists/tile-grouped-by-an-index-relationship",
 		"hq-case-lists/tile-grouped-by-an-invalid-index",
 		"hq-case-lists/tile-taller-than-twelve-rows",
 		"hq-case-lists/time-since-in-fortnights",

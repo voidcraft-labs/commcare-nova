@@ -476,9 +476,18 @@ function columnDifference(
 			return "schema:MappingItem.value";
 	}
 	if (tile)
-		for (const key of CELL_KEYS)
+		for (const key of CELL_KEYS) {
+			// HQ's Case List editor sends false for off switches. Core's
+			// StyleParser reads the same false when the attribute is absent.
+			if (
+				(key === "show_border" || key === "show_shading") &&
+				stored[key] === false &&
+				(ours[key] === null || ours[key] === undefined)
+			)
+				continue;
 			if (!sameJson(stored[key] ?? null, ours[key] ?? null))
 				return `schema:DetailColumn.${key}`;
+		}
 	return undefined;
 }
 

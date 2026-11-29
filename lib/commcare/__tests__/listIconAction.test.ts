@@ -295,6 +295,14 @@ describe("the forms an icon may submit", () => {
 		expect(listIconActionIssue(doc, module, icon)).toEqual({
 			reason: "grouped-body",
 		});
+		config.tile = {
+			grouping: { identifier: "parent", key: "case-type", headerRows: 1 },
+		};
+		icon.tile = tileCell(0, 0, 1, 1);
+		expect(listIconCaseType(doc, module, icon)).toBeUndefined();
+		expect(listIconActionIssue(doc, module, icon)).toEqual({
+			reason: "grouped-by-case-type",
+		});
 	});
 });
 

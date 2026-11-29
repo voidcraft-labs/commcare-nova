@@ -48,6 +48,7 @@ export function listIconCaseType(
 	const layout = module.caseListConfig?.tile;
 	const grouping = layout?.grouping;
 	if (!grouping) return module.caseType;
+	if (grouping.key === "case-type") return undefined;
 	const cell = tileCellFor(column, layout);
 	if (!cell || cell.y >= grouping.headerRows) return undefined;
 	return relationDestinationCaseType(
@@ -160,6 +161,7 @@ export function listIconDestinations(
 export type ListIconActionReason =
 	| "not-on-results"
 	| "grouped-body"
+	| "grouped-by-case-type"
 	| "no-destination";
 
 /** The sentence each reason reads as, about the column `label` names (when
@@ -180,6 +182,8 @@ export function listIconActionSentence(
 			return `${subject} needs to show on Results for a worker to tap its icon. You can show it on Results or remove the icon's action.`;
 		case "grouped-body":
 			return `${subject} is in the body of a grouped tile, where Web Apps passes the group's first case whichever icon a worker taps. You can move the icon to the group's header, remove the grouping, or remove the icon's action.`;
+		case "grouped-by-case-type":
+			return `${subject} needs a specific case for its action. You can group by connected case and place the icon in the heading, turn off grouping, or remove the icon's action.`;
 		case "no-destination":
 			return anotherForm
 				? `${subject} needs a form that opens with one ${caseType ?? "chosen"} case and submits as soon as it opens. You can choose another form for the icon or remove its action.`
@@ -203,6 +207,8 @@ export function listIconActionIssue(
 	| undefined {
 	if (column.entryPointUuid === undefined) return undefined;
 	if (column.visibleInList === false) return { reason: "not-on-results" };
+	if (module.caseListConfig?.tile?.grouping?.key === "case-type")
+		return { reason: "grouped-by-case-type" };
 	const caseType = listIconCaseType(doc, module, column);
 	if (caseType === undefined) return { reason: "grouped-body" };
 	const item = entryPointByUuid(doc, column.entryPointUuid);

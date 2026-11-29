@@ -135,6 +135,7 @@ export interface SetCaseListTileSuccess extends MutationSuccess {
 	contextAboveForm: CaseFormContextChoice | null;
 	grouping?: {
 		identifier: string;
+		key?: "case-type";
 		headerRows: number;
 		selection: "first-case";
 		unlinkedCases: "one-group";

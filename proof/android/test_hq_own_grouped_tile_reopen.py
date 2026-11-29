@@ -147,7 +147,8 @@ WITH_DOTTED_PARENT = _database(
 )
 
 
-@pytest.fixture(scope="module", params=("parent", "my.parent"))
+@pytest.fixture(scope="module", params=("parent", "my.parent", "my.parent/@case_type"),
+                ids=("parent", "dotted", "connected-case-type"))
 def reopened(hq, editor_driver, lane_services, request):
     """What a device makes of HQ's own app: the first release installed, every form left incomplete, the update to
     the second release, and each form reopened; for the visit with no parent and for the one with a parent."""
@@ -174,7 +175,7 @@ def reopened(hq, editor_driver, lane_services, request):
                 second = android.release_archive(served)
                 answer = android.update(served, blobs, label=name, before=first, after=second, incomplete=True)
             found[name] = blobs.get_json(answer["answer"])
-    return found
+    return {**found, "companion": PARENT_TYPE if identifier.endswith("/@case_type") else "household-1"}
 
 
 def test_android_grouped_tile_reopen(reopened):
@@ -203,4 +204,4 @@ def test_a_form_left_for_a_visit_with_a_parent_reopens(reopened):
     assert "homeRaised" not in form, form["homeRaised"]
     assert form["form"]["loaded"], form
     assert not hq_own_reports.reopen_ends_at_empty_parent_ids(form)
-    assert (form.get("SessionStateDescriptor.getSessionDescriptor") or "").endswith(" household-1"), form
+    assert (form.get("SessionStateDescriptor.getSessionDescriptor") or "").endswith(f" {reopened['companion']}"), form

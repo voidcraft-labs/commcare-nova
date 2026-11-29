@@ -29,22 +29,55 @@
 // The `function` value is the only thing the device validates, and it
 // validates it loosely: `DetailGroupParser::parse` runs
 // `XPathParseTool.parseXPath` and nothing else. Nova narrows it to a
-// case index by construction — see `caseTileGroupingSchema` for why —
-// and the grouping name is a single case-index path step. The
-// name can include a hyphen or period after its first character.
+// single case index or its case type attribute. The index name can include
+// a hyphen or period after its first character.
 
 import type { Element } from "domhandler";
 import { type WireElementContext, xel } from "@/lib/commcare/elementBuilders";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
-import type { CaseTileGrouping } from "@/lib/domain";
+import {
+	type CaseTileGrouping,
+	caseTileGroupingIdentifierSchema,
+} from "@/lib/domain";
 
-/** The group key expression: `string(./index/<identifier>)`, evaluated
- *  per row against the case node and kept as an opaque string by the
+type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key">;
+
+/** The case index supplies either its target ID or its target case type. */
+export function tileGroupIndexSteps(grouping: GroupingKey) {
+	return [
+		w.step("index"),
+		w.step(grouping.identifier),
+		...(grouping.key === "case-type" ? [w.attr("case_type")] : []),
+	];
+}
+
+export function tileGroupSourceIdentifier(grouping: GroupingKey): string {
+	return grouping.key === "case-type"
+		? `${grouping.identifier}/@case_type`
+		: grouping.identifier;
+}
+
+/** HQ stores the suffix as part of the free-text index identifier. */
+export function parseTileGroupSourceIdentifier(
+	value: unknown,
+): GroupingKey | undefined {
+	if (typeof value !== "string") return undefined;
+	const [identifier, attribute, ...tail] = value.split("/");
+	if (!caseTileGroupingIdentifierSchema.safeParse(identifier).success)
+		return undefined;
+	if (attribute === undefined) return { identifier };
+	if (attribute === "@case_type" && tail.length === 0)
+		return { identifier, key: "case-type" };
+	return undefined;
+}
+
+/** The group key expression, evaluated per row against the case node and
+ *  kept as an opaque string by the
  *  runtime (`commcare-core/.../cases/entity/NodeEntityFactory::getEntity`). */
-export function tileGroupFunction(identifier: string): WireExpr {
+function tileGroupFunction(grouping: GroupingKey): WireExpr {
 	return w.call("string", [
-		w.context([w.self(), w.step("index"), w.step(identifier)]),
+		w.context([w.self(), ...tileGroupIndexSteps(grouping)]),
 	]);
 }
 
@@ -57,7 +90,7 @@ export function buildTileGroupElement(
 		"group",
 		{
 			attributes: { "header-rows": String(grouping.headerRows) },
-			xpath: { function: tileGroupFunction(grouping.identifier) },
+			xpath: { function: tileGroupFunction(grouping) },
 		},
 		context,
 	);

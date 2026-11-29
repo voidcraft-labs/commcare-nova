@@ -1120,12 +1120,12 @@ Pass `contextAboveForm` to keep a line or a tile above a form. For example,
 uses that menu’s layout for the selected case and lets the worker open
 its Details. Both menus need the same case type.
 
-`set_case_list_tile` also carries **grouping**, through `tile.grouping`. It shows
-the cases that share a connection together, under one heading:
+`set_case_list_tile` can group cases under one heading through `tile.grouping`.
 
 | Field | What it does |
 |---|---|
-| `identifier` | The name of the case connection to group by, almost always `parent`. Grouping is by a connection, never by a property value: the heading is drawn from the first case in each group, which is only honest when every case in the group shares it. |
+| `identifier` | The saved name of the case connection, such as `parent`. Choose heading fields the members share. |
+| `key` | Use `case-type` to group connections to different cases of the same type. Omit it to give each connected case its own group. |
 | `headerRows` | How many of the tile's top rows form the group heading. Those rows are drawn once per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut — at least one field above it, at least one below it, and no field crossing it. |
 
 Three consequences to pass on to whoever asked for grouping. Choosing a group

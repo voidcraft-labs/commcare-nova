@@ -14828,7 +14828,7 @@ def index_identifier_unaddressable_in_worker_xpath(use, manifest):
     )
 
 
-def _custom_short_tile_group(use):
+def _custom_short_tile_group(use, templates=("custom",)):
     at = _json(use)
     if at is None:
         return None, None
@@ -14841,13 +14841,25 @@ def _custom_short_tile_group(use):
     detail, pair, module = at.nearest("Detail"), at.nearest("DetailPair"), at.nearest(*MODULES)
     if detail is None or pair is None or pair.get("short") is not detail or module is None:
         return at, None
-    if not module.get("case_type") or detail.get("case_tile_template") != "custom" or not isinstance(group, dict):
+    if not module.get("case_type") or detail.get("case_tile_template") not in templates or not isinstance(group, dict):
         return at, None
     return at, (group, detail)
 
 
 TILE_GROUP_CONNECTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*")
+TILE_GROUP_CONNECTED_CASE_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*/@case_type")
+
+
+def tile_group_by_connected_case_type(use, manifest):
+    """The active short tile's group reads the type recorded on a case index."""
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    identifier = tile[0].get("index_identifier")
+    return isinstance(identifier, str) and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None
 
 
 def _tile_group_index_starts_with_hyphen(identifier):
@@ -14904,6 +14916,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
             and TILE_GROUP_CONNECTION.fullmatch(identifier) is None
+            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
             and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is None
             and not _tile_group_index_has_two_steps(identifier)
             and not _tile_group_index_starts_with_hyphen(identifier))
@@ -15869,6 +15882,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),

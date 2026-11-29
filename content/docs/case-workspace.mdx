@@ -328,9 +328,12 @@ A tile can also **group** its cases. Cases that are connected to the same case
 appear together, under one heading: the visits of a household under that
 household, the deliveries on a route under that route.
 
-You choose two things. The **connection** to group by, which is the saved name
-of the link between the two case types, such as `parent`, `site-parent`, or `site.parent`. And how many of
-the tile's top rows form the **heading**. Those top rows are drawn once for the
+Choose the **connection name**, such as `parent`, `site-parent`, or
+`site.parent`. In **Group by**, choose **Connected case** to give each
+connected case its own group. **Connected case type** puts cases with the same
+destination type together, even when they link to different cases. For
+example, visits linked to two different households appear under one heading.
+**Rows in the heading** sets how many of the tile's top rows are drawn once for the
 whole group, from the first case in it; the rows below them are drawn for every
 case. Nova offers only the depths that cut the tile cleanly, with something
 above the line, something below it, and no piece of information crossing it.

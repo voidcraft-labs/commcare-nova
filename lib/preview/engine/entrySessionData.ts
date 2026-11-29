@@ -658,10 +658,9 @@ function datumSelectsSeveral(
 }
 
 /**
- * A several-case grouped tile's companion: the distinct targets of the
- * grouping index over the chosen cases, in casedb order, joined by spaces —
- * `join(' ', distinct-values(casedb/case[selected(…, @case_id)]/index/<id>))`
- * over the selection, which Core reads from the selected-entities instance.
+ * A several-case grouped tile's companion: the distinct group keys for
+ * the chosen cases, in casedb order, joined by spaces. Core reads the case
+ * IDs from the selected-entities instance before extracting those keys.
  */
 function groupedParentIds(
 	doc: BlueprintDoc,
@@ -669,14 +668,17 @@ function groupedParentIds(
 	cases: readonly PreviewCaseChoice[],
 	caseDatabase: CaseDatabaseSnapshot | null,
 ): string {
-	const identifier =
-		doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping?.identifier;
-	if (identifier === undefined) return "";
+	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
+	if (grouping === undefined) return "";
 	const chosen = new Set(cases.map((choice) => choice.caseId));
 	const targets = new Map<string, string>();
 	for (const index of caseDatabase?.indices ?? []) {
-		if (index.identifier !== identifier || !chosen.has(index.case_id)) continue;
-		targets.set(index.case_id, index.ancestor_id);
+		if (index.identifier !== grouping.identifier || !chosen.has(index.case_id))
+			continue;
+		targets.set(
+			index.case_id,
+			grouping.key === "case-type" ? index.target_case_type : index.ancestor_id,
+		);
 	}
 	const distinct: string[] = [];
 	for (const row of caseDatabase?.rows ?? []) {

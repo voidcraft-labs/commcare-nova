@@ -393,7 +393,8 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
-@pytest.mark.parametrize("identifier", ["my-parent", "my.parent"])
+@pytest.mark.parametrize("identifier", ["my-parent", "my.parent", "my.parent/@case_type"],
+                         ids=["hyphen", "dot", "connected-case-type"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -404,6 +405,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     from proof.matrix.ops import set_form_source
 
     document = webapps_documents[GROUP_FILTER]
+    group_by_type = identifier.endswith("/@case_type")
+    connection = identifier.split("/", 1)[0]
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     kijiji = "targeted-kijiji-household"
     riverside = "targeted-riverside-household"
@@ -416,7 +419,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     database = replace(database, cases=tuple(
         replace(case, indices=(
             ("parent", "household", kijiji, "child"),
-            *(((identifier, "household", targets[case.name], "child"),) if case.name in targets else ()),
+            *(((connection, "household", targets[case.name], "child"),) if case.name in targets else ()),
         )) if case.case_type == "visit" else case
         for case in database.cases
     ))
@@ -453,14 +456,20 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     evidence(f"tile-grouping-{identifier}", {"listed": listed, "selected": selected, "opened": opened})
     assert run.page_errors == []
     assert listed["list"]["tiles"] is True
-    assert [_card(row) for row in listed["list"]["rows"]] == [
+    groups = [
+        ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen", "Ben", "Referred", "Cal", "Referred", "Dot", "Referred"]),
+    ] if group_by_type else [
         ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen", "Cal", "Referred"]),
         ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Dot", "Referred"]),
+    ]
+    assert [_card(row) for row in listed["list"]["rows"]] == [
+        *groups,
         ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"]),
     ]
     assert selected["breadcrumbs"][-1] == "Ada"
     assert opened["form"]["title"] == "Follow up"
-    assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {riverside}"]
+    expected = "household" if group_by_type else riverside
+    assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {expected}"]
 
 
 def test_web_apps_rejects_tile_group_paths_through_a_scalar_index(

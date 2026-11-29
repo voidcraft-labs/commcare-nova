@@ -329,11 +329,18 @@ describe("entrySessionData", () => {
 		});
 	});
 
-	it.each(["parent", "my-parent"])(
-		"evaluates a grouped tile's %s companion over the chosen case",
-		(identifier) => {
+	it.each([
+		["parent", undefined, "h1"],
+		["my-parent", undefined, "h1"],
+		["my-parent", "case-type", "household"],
+	] as const)(
+		"evaluates a grouped tile's %s companion over the chosen case (%s)",
+		(identifier, key, expected) => {
 			const doc = tileFixture("grouped-one", identifier);
 			const moduleUuid = doc.moduleOrder[0];
+			const grouping = doc.modules[moduleUuid].caseListConfig?.tile?.grouping;
+			if (grouping === undefined) throw Error("Expected a grouped tile");
+			if (key !== undefined) grouping.key = key;
 			const formUuid = doc.formOrder[moduleUuid][0];
 			const snapshot: CaseDatabaseSnapshot = {
 				rows: [row("v1", "visit"), row("v2", "visit"), row("h1", "household")],
@@ -359,7 +366,7 @@ describe("entrySessionData", () => {
 				boundCases: [{ caseId: "v1" }],
 				caseDatabase: snapshot,
 			});
-			expect(chosen.data[companion as string]).toBe("h1");
+			expect(chosen.data[companion as string]).toBe(expected);
 			const ungrouped = session(doc, formUuid, {
 				boundCases: [{ caseId: "v2" }],
 				caseDatabase: snapshot,

@@ -906,6 +906,7 @@ async function readGroupedCases(
 			),
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
+			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
 			groupOffset,
 			groupLimit: page.limit,
 		});

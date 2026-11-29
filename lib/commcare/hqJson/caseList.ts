@@ -153,6 +153,7 @@ import {
 	hqExpressionField,
 } from "../suite/case-list/orderPlanOptions";
 import { SORT_DIRECTION_WIRE_MAP } from "../suite/case-list/sortKeys";
+import { tileGroupSourceIdentifier } from "../suite/case-list/tileGroup";
 import {
 	storedTileCell,
 	TILE_VERTICAL_ALIGN_WIRE,
@@ -1829,7 +1830,7 @@ function applyTileLayoutToShortDetail(
 	if (tile.grouping !== undefined) {
 		shortDetail.case_tile_group = {
 			doc_type: "CaseTileGroupConfig",
-			index_identifier: tile.grouping.identifier,
+			index_identifier: tileGroupSourceIdentifier(tile.grouping),
 			header_rows: tile.grouping.headerRows,
 		};
 	}
