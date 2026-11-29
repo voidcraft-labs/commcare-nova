@@ -12532,9 +12532,16 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     writer = form.bind(f"{form.paths[block]}/case/update/{name}")
     text = writer.get("calculate") if writer is not None else None
     path = expression_tree(text) if text else None
-    if (permit_fixed_text and path and path[0] == "text" and path[1] and len(rows) == 1
-            and not {"type", "constraint", "relevant"}.intersection(writer.attrib)):
-        return name, "string"
+    if permit_fixed_text and path and path[0] == "text" and path[1]:
+        block_bind = form.bind(form.paths[block])
+        wrapper = block.getparent()
+        wrapper_bind = form.bind(form.paths[wrapper]) if wrapper is not form.data_root else None
+        if (len(rows) == 1
+                and not {"type", "constraint", "relevant"}.intersection(writer.attrib)
+                and (block_bind is None or block_bind.get("relevant") is None)
+                and (wrapper_bind is None or wrapper_bind.get("relevant") is None)):
+            return name, "string"
+        return None
     if not path or path[:2] != ["path", "absolute"] or len(path[4]) != 2:
         return None
     if not all(step[0] == "child" and step[2] == 0 for step in path[4]):

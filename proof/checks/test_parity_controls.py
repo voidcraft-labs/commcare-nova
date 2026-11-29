@@ -694,7 +694,7 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
-@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype"])
+@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype", "wrapper", "block"])
 def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text_row(monkeypatch, control):
     root = Path(__file__).resolve().parents[1]
     variant_id = "hq-case-management/save-to-case-positioned-fixed-write-beside-own"
@@ -707,6 +707,21 @@ def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text
         if control == "retype":
             update, = xml.xpath("//*[local-name()='again']//*[local-name()='update']")
             etree.SubElement(update, "{http://commcarehq.org/case/transaction/v2}case_type").text = "member"
+        elif control == "block":
+            model, = xml.xpath("//*[local-name()='model']")
+            etree.SubElement(model, "{http://www.w3.org/2002/xforms}bind",
+                             nodeset="/data/again", relevant="false()")
+        elif control == "wrapper":
+            block, = xml.xpath("//*[local-name()='again']")
+            data = block.getparent()
+            wrapper = etree.Element(f"{{{etree.QName(data).namespace}}}nova_condition_fixed")
+            data.replace(block, wrapper)
+            wrapper.append(block)
+            for bind in xml.xpath("//*[starts-with(@nodeset, '/data/again/')]"):
+                bind.set("nodeset", bind.get("nodeset").replace("/data/again/", "/data/nova_condition_fixed/again/", 1))
+            model, = xml.xpath("//*[local-name()='model']")
+            etree.SubElement(model, "{http://www.w3.org/2002/xforms}bind",
+                             nodeset="/data/nova_condition_fixed", relevant="/data/visited = 'yes'")
         else:
             binds = xml.xpath("//*[@nodeset='/data/again/case/update/note']")
             bind, = binds
