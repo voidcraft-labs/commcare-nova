@@ -7646,15 +7646,19 @@ def _lexical_results_instance(text):
 
 def _result_list_affix(parts):
     """Canonical consecutive literal pieces around a wrapped Search value."""
-    if any(not isinstance(part, list) or part[0] != "text" or not part[1] for part in parts):
+    if not parts:
+        return True
+    if any(not isinstance(part, list) or part[0] != "text" for part in parts):
         return False
     text = "".join(part[1] for part in parts)
+    if not text:
+        return False
     head = re.compile(r"""instance\(\s*['"]""")
     cuts = {match.start() + len("instance") for match in head.finditer(text)}
     if head.search(html.unescape(text)):
         cuts.update(i + 1 for i, value in enumerate(text) if value == "&")
     edges = [0, *sorted(cuts), len(text)]
-    return [part[1] for part in parts] == [text[left:right] for left, right in zip(edges, edges[1:]) if left != right]
+    return [part[1] for part in parts] == [text[left:right] for left, right in zip(edges, edges[1:])]
 
 
 def _standalone_result_list_text(use, *, web_apps):
