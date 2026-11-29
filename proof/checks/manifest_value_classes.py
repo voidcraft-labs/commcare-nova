@@ -14176,6 +14176,9 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     module = at.nearest("Module")
     if module is None or _multi_select(module):
         return False
+    case_type = module.get("case_type")
+    if cyrillic and (not isinstance(case_type, str) or not case_type):
+        return False
     search = module.get("search_config") or {}
     if _offers_search(module) and search.get("data_registry") and search.get("data_registry_workflow") == "load_case":
         return False
@@ -14199,6 +14202,11 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
         return False
     controls = xform.question_controls(path)
     bind = xform.bind(path)
+    if cyrillic and (
+        (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
+        or (len(controls) == 1 and controls[0].get("appearance") is not None)
+    ):
+        return False
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
 

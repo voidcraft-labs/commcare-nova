@@ -1648,6 +1648,7 @@ function isBasicCyrillicEditorKey(name: string): boolean {
 function hasBasicAccentedEditorWrite(
 	r: FormReading,
 	cursor: JsonCursor,
+	ordinaryInputOnly: boolean,
 ): boolean {
 	const question = cursor.peek("question_path");
 	const mode = cursor.peek("update_mode");
@@ -1662,9 +1663,17 @@ function hasBasicAccentedEditorWrite(
 	const node = path === undefined ? undefined : r.form.xform.nodes.get(path);
 	const field =
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
+	const bindType =
+		node === undefined ? undefined : r.form.xform.binds.get(node)?.type;
 	return (
 		field?.kind === "text" &&
 		field.dataParent === null &&
+		(!ordinaryInputOnly ||
+			(field.control?.tag === "input" &&
+				field.control.appearance === undefined &&
+				(bindType === undefined ||
+					bindType === "string" ||
+					bindType === "xsd:string"))) &&
 		!isMultiSelectMenu({
 			case_details: r.module.json.peek("case_details"),
 			search_config: r.module.json.peek("search_config"),
@@ -1683,9 +1692,12 @@ function hasSoleCyrillicEditorMapping(
 	update: unknown,
 ): boolean {
 	const question = cursor.peek("question_path");
+	const caseType = r.module.json.peek("case_type");
 	if (
 		typeof question !== "string" ||
 		!question.startsWith("/") ||
+		typeof caseType !== "string" ||
+		caseType === "" ||
 		!isJsonObject(update)
 	)
 		return false;
@@ -1876,7 +1888,11 @@ function readUpdateMap(
 							: undefined;
 				if (
 					editorRefusal !== undefined &&
-					hasBasicAccentedEditorWrite(r, cursor)
+					hasBasicAccentedEditorWrite(
+						r,
+						cursor,
+						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey,
+					)
 				) {
 					refuseEntry(cursor, editorRefusal, key);
 					continue;

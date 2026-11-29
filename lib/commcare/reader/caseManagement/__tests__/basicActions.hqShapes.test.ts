@@ -1539,10 +1539,25 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it.each(["second property", "relative path", "inactive open case"] as const)(
+	it.each([
+		"second property",
+		"relative path",
+		"inactive open case",
+		"phone input",
+	] as const)(
 		"keeps the general Cyrillic finding with a %s",
 		async (control) => {
-			const reading = await readMenusOf(app([visit]), (json) => {
+			const source =
+				control === "phone input"
+					? {
+							...visit,
+							fields: [
+								visit.fields[0],
+								f({ kind: "text", id: "other", keypad: "numbers" }),
+							],
+						}
+					: visit;
+			const reading = await readMenusOf(app([source]), (json) => {
 				const actions = actionsOf(json as AppJson);
 				const updates = actions.update_case.update as Record<string, unknown>;
 				const mapping = { question_path: "/data/other", update_mode: "always" };
