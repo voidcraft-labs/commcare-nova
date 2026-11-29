@@ -5568,7 +5568,7 @@ describe("the case name and external id guard", () => {
 		expect(engine.validateAll()).toBe(true);
 	});
 
-	it("revalidates an entered answer when a case destination edit moves the guard", () => {
+	it("revalidates an entered answer when a case destination edit moves the guard", async () => {
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -5666,6 +5666,68 @@ describe("the case name and external id guard", () => {
 			valid: false,
 			errorMessage: "Invalid value",
 		});
+
+		const fullName = uuidOf("full_name");
+		const fields = {
+			...doc.fields,
+			[fullName]: {
+				...doc.fields[fullName],
+				required: { kind: "match-all" },
+			},
+		} as typeof doc.fields;
+		engine.refreshCaseWriteDoc(input);
+		const requiredInput = buildEngineInput({ ...doc, fields }, FORM, null);
+		if (requiredInput === undefined) throw new Error("The form has no input.");
+		engine.updateSchema(requiredInput);
+		const movedInput = buildEngineInput({ ...swapped, fields }, FORM, null);
+		if (movedInput === undefined) throw new Error("The form has no input.");
+		engine.refreshCaseWriteDoc(movedInput);
+		expect(engine.getState("/data/full_name").required).toBe(true);
+
+		const staged = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{
+				stagedAsync: true,
+			},
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(
+			staged,
+			"case-name-requiredness",
+		);
+		await staged.initializeAsync(evaluateAsync);
+		expect(await staged.validateAllAsync(evaluateAsync)).toBe(false);
+		expect(staged.getState("/data/full_name")).toMatchObject({
+			required: true,
+			valid: false,
+		});
+		staged.refreshCaseWriteDoc(next);
+		expect(staged.getState("/data/full_name")).toMatchObject({
+			required: false,
+			valid: true,
+			errorMessage: undefined,
+		});
+		const reopened = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{
+				restoredEntry: {
+					checkpoint: staged.entryCheckpoint(),
+					preserveAllValues: true,
+				},
+			},
+		);
+		expect(reopened.getState("/data/full_name").required).toBe(true);
+		expect(reopened.validateAll()).toBe(false);
+		expect(reopened.getState("/data/full_name").valid).toBe(false);
 	});
 
 	it("refuses a whitespace-only and an over-long name at the question, with the runtime's text", () => {

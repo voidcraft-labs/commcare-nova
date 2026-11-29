@@ -131,6 +131,7 @@ export function fieldStatesEqual(a: FieldState, b: FieldState): boolean {
 		a.androidPickerDatetime === b.androidPickerDatetime &&
 		a.visible === b.visible &&
 		a.required === b.required &&
+		a.authoredRequired === b.authoredRequired &&
 		a.valid === b.valid &&
 		a.touched === b.touched &&
 		a.edited === b.edited &&

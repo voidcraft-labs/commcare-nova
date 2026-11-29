@@ -1229,6 +1229,10 @@ export class FormEngine {
 		this.dag = new TriggerDag();
 		this.dag.build(this.tree, this.expressions, this.rootPath);
 		const state = structuredClone(checkpoint.state);
+		for (const [path, saved] of Object.entries(state)) {
+			if (this.caseCreateNames.size > 0 || saved.authoredRequired !== undefined)
+				state[path] = this.reprojectRequired(this.findField(path), saved);
+		}
 		this.repeatInsertRefusals = new Map(
 			Object.entries(state).flatMap(([path, fieldState]) =>
 				fieldState.insertRefusal === undefined
@@ -3462,6 +3466,28 @@ export class FormEngine {
 			this.caseCreateNames.has(field.uuid)
 			? { required: true, authoredRequired }
 			: { required: authoredRequired };
+	}
+
+	private reprojectRequired(
+		field: Field | undefined,
+		state: FieldState,
+	): FieldState {
+		const required = this.projectRequired(
+			field,
+			state.authoredRequired ?? state.required,
+		);
+		if (
+			state.required === required.required &&
+			state.authoredRequired === required.authoredRequired
+		)
+			return state;
+		const projected = { ...state, authoredRequired: undefined, ...required };
+		if (state.required && !projected.required && !state.value) {
+			// Blank answers skip the constraint in both runtimes.
+			const errorMessage = this.answerShapeError(state.path, projected);
+			return { ...projected, valid: errorMessage === undefined, errorMessage };
+		}
+		return projected;
 	}
 
 	/** The writes of the form's case operations that save `field`'s answer
@@ -7369,14 +7395,7 @@ export class FormEngine {
 			)
 				continue;
 			const reprojected = changedName
-				? {
-						...state,
-						authoredRequired: undefined,
-						...this.projectRequired(
-							field,
-							state.authoredRequired ?? state.required,
-						),
-					}
+				? this.reprojectRequired(field, state)
 				: state;
 			if (changedName) updates[path] = reprojected;
 			if (state.touched) this.validateAndCollect(path, reprojected, updates);
