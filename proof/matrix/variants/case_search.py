@@ -328,9 +328,15 @@ def search_button_orders_two_session_values(authoring, app_id):
 
 
 def search_button_orders_device_against_app_version(authoring, app_id):
-    """The application version is outside the worker-identity comparison class."""
+    """Search compares the native device and application version strings as numbers."""
     _search_button_orders_worker_with_session(authoring, app_id, "deviceid", operator="<",
                                               right=f"{SESSION}/context/appversion")
+
+
+def search_button_orders_device_against_assembled_version(authoring, app_id):
+    """The action compares the device ID with a computed string."""
+    _search_button_orders_worker_with_session(authoring, app_id, "deviceid", operator="<",
+                                              right=f"concat({SESSION}/context/appversion, '')")
 
 
 def _search_button_orders_worker_with_session(authoring, app_id, field, operator=">", right="'m'"):
@@ -370,9 +376,15 @@ def owner_exclusion_orders_two_session_values(authoring, app_id):
 
 
 def owner_exclusion_orders_device_against_app_version(authoring, app_id):
-    """The application version is outside the worker-identity comparison class."""
+    """Search and its short list hold the same device and version comparison."""
     _owner_exclusion_on_order(authoring, app_id, "deviceid", comparison="<",
                               right=f"{SESSION}/context/appversion")
+
+
+def owner_exclusion_orders_device_against_assembled_version(authoring, app_id):
+    """The owner rule compares the device ID with a computed string."""
+    _owner_exclusion_on_order(authoring, app_id, "deviceid", comparison="<",
+                              right=f"concat({SESSION}/context/appversion, '')")
 
 
 def _owner_exclusion_on_order(authoring, app_id, field, *, comparison=">", right="'m'"):

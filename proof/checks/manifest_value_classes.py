@@ -5978,7 +5978,7 @@ def worker_name_order_in_text_default(use, manifest):
     return _orders_worker_identity(tree(raw), pair=True)
 
 
-def _orders_worker_identity(node, *, pair=False):
+def _orders_worker_identity(node, *, pair=False, include_app_version=False):
     from proof.checks.xpath_tree import tree
 
     worker_paths = (
@@ -5986,12 +5986,16 @@ def _orders_worker_identity(node, *, pair=False):
         tree("instance('commcaresession')/session/context/userid"),
         tree("instance('commcaresession')/session/context/deviceid"),
     )
+    paired_paths = (
+        (*worker_paths, tree("instance('commcaresession')/session/context/appversion"))
+        if include_app_version else worker_paths
+    )
 
     def contains_order(node):
         if not isinstance(node, tuple):
             return False
         if (pair and len(node) == 3 and node[0] in ("LT", "GT", "LTE", "GTE", "LE", "GE")
-                and node[1] in worker_paths and node[2] in worker_paths):
+                and node[1] in paired_paths and node[2] in paired_paths):
             return True
         if len(node) == 3 and (
             (node[0] == "GT" and node[1] in worker_paths)
@@ -6029,7 +6033,7 @@ def worker_name_order_in_shared_owner_exclusion(use, manifest):
     case_details = module.get("case_details")
     short = case_details.get("short") if isinstance(case_details, dict) else None
     restriction = short.get("filter") if isinstance(short, dict) else None
-    if not isinstance(restriction, str) or not _orders_worker_identity(tree(raw), pair=True):
+    if not isinstance(restriction, str) or not _orders_worker_identity(tree(raw), pair=True, include_app_version=True):
         return False
     clause = tree(f"{raw} = '' or not(selected({raw}, @owner_id))")
     filters = tree(restriction)

@@ -102,7 +102,7 @@ import {
 	sameTypeRestoredThreshold,
 	searchChoiceColumnOrder,
 	searchChoiceLengthColumn,
-	searchSessionIdentityPairOrder,
+	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
@@ -4437,7 +4437,13 @@ function checkComparison(
 				ctx.slot.slot === "excluded_owner_ids" ||
 				ctx.slot.slot === "search_button_display_condition") &&
 			(searchSessionTextOrder(kind, left, right) ||
-				searchSessionIdentityPairOrder(kind, left, right))
+				searchSessionContextPairOrder(
+					kind,
+					left,
+					right,
+					ctx.slot.slot === "excluded_owner_ids" ||
+						ctx.slot.slot === "search_button_display_condition",
+				))
 		)
 			return;
 		// A Search choice filter orders its own text values by device numeric coercion.

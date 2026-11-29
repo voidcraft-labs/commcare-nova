@@ -493,11 +493,12 @@ export function searchSessionTextOrder(
 	);
 }
 
-/** A Search expression can compare two raw session identities numerically. */
-export function searchSessionIdentityPairOrder(
+/** Native Search compares two worker or device session strings numerically. */
+export function searchSessionContextPairOrder(
 	kind: ComparisonKind,
 	left: Expression,
 	right: Expression,
+	includeAppVersion = false,
 ): boolean {
 	return (
 		(kind === "gt" || kind === "lt" || kind === "gte" || kind === "lte") &&
@@ -507,7 +508,8 @@ export function searchSessionIdentityPairOrder(
 				value.term.kind === "session-context" &&
 				(value.term.field === "username" ||
 					value.term.field === "userid" ||
-					value.term.field === "deviceid"),
+					value.term.field === "deviceid" ||
+					(includeAppVersion && value.term.field === "appversion")),
 		)
 	);
 }

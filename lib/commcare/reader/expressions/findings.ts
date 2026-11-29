@@ -16,7 +16,7 @@ import {
 } from "@/lib/domain/expression/formStructure";
 import {
 	readsSearchRequiredCaseQuery,
-	searchSessionIdentityPairOrder,
+	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 } from "@/lib/domain/expression/ruleSets";
 import type {
@@ -2111,7 +2111,7 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 									expression.left,
 									expression.right,
 								) ||
-									searchSessionIdentityPairOrder(
+									searchSessionContextPairOrder(
 										expression.kind,
 										expression.left,
 										expression.right,

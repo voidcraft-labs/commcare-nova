@@ -21,14 +21,18 @@ from proof.webapps import hq as webapps_hq
 pytestmark = pytest.mark.reader("android")
 
 
-@pytest.mark.parametrize("source", ["text", "worker-id", "device-id"])
+@pytest.mark.parametrize("source", ["text", "worker-id", "device-id", "app-version"])
 def test_installed_search_sends_the_owner_the_worker_comparison_selects(
     android_documents, hq, android_walk_evidence, source,
 ):
     from proof.matrix import registry
 
     document = android_documents["hq-search"]
-    variant = next(one for one in load_variants() if one.id == f"hq-search/owner-exclusion-on-an-ordered-{source}")
+    variant_id = (
+        "hq-search/owner-exclusion-orders-device-against-app-version"
+        if source == "app-version" else f"hq-search/owner-exclusion-on-an-ordered-{source}"
+    )
+    variant = next(one for one in load_variants() if one.id == variant_id)
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
     clients = tuple(

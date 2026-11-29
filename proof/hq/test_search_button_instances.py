@@ -199,6 +199,8 @@ def test_the_hq_search_button_orders_worker_text_only_with_a_declared_session(hq
 
     worker = "instance('commcaresession')/session/context/username"
     worker_id = "instance('commcaresession')/session/context/userid"
+    device_id = "instance('commcaresession')/session/context/deviceid"
+    app_version = "instance('commcaresession')/session/context/appversion"
     ordered = f"{worker} > 'm'"
     numeric = f"number({worker}) > number('m')"
     # The case-type arm keeps the same restored list even if the test worker
@@ -220,6 +222,8 @@ def test_the_hq_search_button_orders_worker_text_only_with_a_declared_session(hq
             ("device-id-without-session", f"{worker_id.replace('/userid', '/deviceid')} > 'm'", None, "missing"),
             ("device-id-below-with-session", f"{worker_id.replace('/userid', '/deviceid')} < 'm'", filtered, "hidden"),
             ("device-id-below-without-session", f"{worker_id.replace('/userid', '/deviceid')} < 'm'", None, "missing"),
+            ("device-version-with-session", f"{device_id} < {app_version}", filtered, "hidden"),
+            ("device-version-without-session", f"{device_id} < {app_version}", None, "missing"),
             ("shown-control", "true()", filtered, "shown"),
         ):
             app = _search_app(state.domain, list_filter, condition=condition)

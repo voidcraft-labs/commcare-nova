@@ -41597,6 +41597,22 @@
 	{
 		"id": "hq-search/button-orders-device-against-app-version",
 		"base": "hq-search",
+		"entry": "case-search/search-button-display-condition-lifting-into-predicate",
+		"change": {
+			"op": "named",
+			"name": "search_button_orders_device_against_app_version"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseSearchConfig/searchButtonDisplayCondition/right/term",
+				"value": { "kind": "session-context", "field": "appversion" }
+			}
+		]
+	},
+	{
+		"id": "hq-search/button-orders-device-against-assembled-version",
+		"base": "hq-search",
 		"entry": "case-search/search-button-display-condition-outside-predicate",
 		"standing": "not-yet",
 		"place": {
@@ -41606,7 +41622,7 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "search_button_orders_device_against_app_version"
+			"name": "search_button_orders_device_against_assembled_version"
 		}
 	},
 	{
@@ -45938,6 +45954,22 @@
 	{
 		"id": "hq-search/owner-exclusion-orders-device-against-app-version",
 		"base": "hq-search",
+		"entry": "case-search/blacklisted-owner-ids-expression-lifting-into-valueexpression",
+		"change": {
+			"op": "named",
+			"name": "owner_exclusion_orders_device_against_app_version"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseSearchConfig/excludedOwnerIds/cond/right/term",
+				"value": { "kind": "session-context", "field": "appversion" }
+			}
+		]
+	},
+	{
+		"id": "hq-search/owner-exclusion-orders-device-against-assembled-version",
+		"base": "hq-search",
 		"entry": "case-search/blacklisted-owner-ids-expression-outside-valueexpression",
 		"standing": "not-yet",
 		"place": {
@@ -45947,7 +45979,7 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "owner_exclusion_orders_device_against_app_version"
+			"name": "owner_exclusion_orders_device_against_assembled_version"
 		}
 	},
 	{
