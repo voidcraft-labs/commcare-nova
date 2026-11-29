@@ -849,6 +849,8 @@
 		"hq-search/search-endpoint",
 		"hq-search/search-input-in-the-results-detail",
 		"hq-search/search-input-in-the-web-apps-results-list",
+		"hq-search/search-input-wrapped-in-the-results-detail",
+		"hq-search/search-input-wrapped-in-the-web-apps-results-list",
 		"hq-search/search-on-clear",
 		"hq-search/search-on-clear-with-auto-select",
 		"hq-search/search-result-prompt-composed-in-the-results-list",

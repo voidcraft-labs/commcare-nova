@@ -13,6 +13,7 @@ export interface ResultDetailPromptWire {
 	readonly suffix: string;
 	readonly localText: string;
 	readonly onList?: true;
+	readonly explicitString?: true;
 }
 
 /** Both native detail projections share one column. The outer branch never
@@ -26,6 +27,7 @@ export type ResultDetailTextWire =
 export function resultDetailTextWire(input: ResultDetailTextWire) {
 	if ("onList" in input && input.onList === true) {
 		const node = resultPromptNode(input.inputName);
+		if (input.explicitString) return w.call("string", [node]);
 		const args = [
 			...(input.prefix ? [w.str(input.prefix)] : []),
 			node,

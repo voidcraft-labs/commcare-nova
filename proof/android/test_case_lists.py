@@ -739,6 +739,59 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
         {"status": exchange["status"], "params": parse_qs(urlsplit(exchange["url"]).query)}
         for exchange in exchanges if "/phone/search/" in exchange["url"]
     ]
+
+
+def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
+    android_documents, hq, android_walk_evidence,
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    variant = next(
+        row for row in registry.load_variants()
+        if row.id == "hq-search/search-input-wrapped-in-the-results-detail"
+    )
+    source = variant.change["value"]
+    seed = casedata.document_case_database(document)
+    client = next(case for case in seed.cases if case.case_type == "client")
+    client = replace(client, name="Wrapped answer witness", properties=(("village", "north"),))
+    database = replace(seed, cases=(client,))
+    command = "search_command.m0"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        ops.set_json(author, project.app_id, variant.change["pointer"], source)
+        with project.released(services.formplayer(), database=database) as release:
+            archive = observe.release_archive(release)
+            with ZipFile(BytesIO(archive)) as emitted:
+                suite = etree.fromstring(emitted.read("suite.xml"))
+            storage, = suite.xpath(f".//remote-request[command/@id='{command}']//query/@storage-instance")
+            assert source in suite.xpath(".//field/template/text/xpath/@function")
+            submitted = {"client_name": "Wrapped answer witness", "village": "north"}
+            blobs = Blobs()
+            record = observe.app(
+                release, blobs, label="wrapped-results-answer", archive=archive,
+                commands=[command], views=True, search_answers={storage: submitted},
+            )
+            answer = blobs.get_json(record["answer"])
+    observation = {"completed": answer.get("completedSearches"), "walk": answer.get("walks", {}).get(command)}
+    android_walk_evidence(observation)
+    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    assert answer["completedSearches"] == [{
+        "query": storage,
+        "sources": {storage: True, f"search-input:{storage}": False},
+        "submitted": submitted,
+    }], observation
     android_walk_evidence({"built": built, "query": query, "searches": searches, "completed": answer["completedSearches"]})
     assert "client_name" in query["prompts"] and "village" not in query["prompts"]
     assert "Village" not in _texts(query["controls"])

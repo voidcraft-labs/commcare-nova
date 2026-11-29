@@ -847,3 +847,10 @@ def search_text_prompt_in_web_apps_results_list(authoring, app_id):
         ("/modules/0/case_details/short/columns/1/field",
          "instance('search-input:results')/input/field[@name = 'village']"),
     )
+
+
+def search_wrapped_text_prompt_in_web_apps_results_list(authoring, app_id):
+    """Keep the explicit string conversion on the same Search-first Results screen."""
+    search_text_prompt_in_web_apps_results_list(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field",
+                 "string(instance('search-input:results')/input/field[@name = 'village'])")

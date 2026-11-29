@@ -18,6 +18,7 @@ type ResolvedResultText = { readonly localText: string } & (
 			readonly prefix: string;
 			readonly suffix: string;
 			readonly onList?: true;
+			readonly explicitString?: true;
 	  }
 );
 
@@ -82,6 +83,8 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
+	if (branch.explicitString && (!onList || branch.prefix || branch.suffix))
+		return;
 	const prompt = config.searchInputs.find(
 		(input) => input.uuid === branch.inputUuid,
 	);
@@ -103,6 +106,7 @@ export function resolveSearchResultDetailRoute(
 		suffix: branch.suffix,
 		localText,
 		...(onList && { onList }),
+		...(branch.explicitString && { explicitString: true }),
 	};
 }
 

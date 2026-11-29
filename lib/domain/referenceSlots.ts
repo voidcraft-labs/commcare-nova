@@ -2530,6 +2530,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].showOwner": "config",
 	"caseListConfig.columns[].header": "display-text",
 	"caseListConfig.columns[].searchResultDetail.onList": "config",
+	"caseListConfig.columns[].searchResultDetail.explicitString": "config",
 	"caseListConfig.columns[].searchResultDetail.prefix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.suffix": "display-text",
 	"caseListConfig.columns[].searchResultDetail.text": "display-text",

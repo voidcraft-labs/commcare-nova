@@ -11,6 +11,7 @@ export const searchResultDetailTextSchema = z.union([
 		prefix: z.string(),
 		suffix: z.string(),
 		onList: z.literal(true).optional(),
+		explicitString: z.literal(true).optional(),
 	}),
 	z.strictObject({ text: z.string() }),
 ]);

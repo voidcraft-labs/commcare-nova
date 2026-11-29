@@ -74,6 +74,23 @@ describe("standalone Search result-detail text", () => {
 			onList: true,
 		});
 		expect(readResultDetailText(direct)).toBeUndefined();
+		const wrapped = `string(${direct})`;
+		const recovered = readResultDetailText(wrapped, "short");
+		expect(recovered).toEqual({
+			inputName: "village",
+			prefix: "",
+			suffix: "",
+			localText: "",
+			onList: true,
+			explicitString: true,
+		});
+		if (!recovered)
+			throw new Error("The native Results expression was not read.");
+		expect(
+			serializeWire(resultDetailTextWire(recovered), { target: "hq-json" })
+				.text,
+		).toBe(wrapped);
+		expect(readResultDetailText(wrapped)).toBeUndefined();
 		expect(
 			readResultDetailText(`concat('Answer: ', ${direct})`, "short"),
 		).toEqual({

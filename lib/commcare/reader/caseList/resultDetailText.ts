@@ -83,9 +83,17 @@ function promptName(node: FormSyntax | undefined): string | undefined {
 }
 
 function readListPrompt(node: FormSyntax): ResultDetailTextWire | undefined {
-	const inputName = promptName(node);
+	const scalar = call(node, "string", 1);
+	const inputName = promptName(scalar?.[0] ?? node);
 	if (inputName !== undefined)
-		return { inputName, prefix: "", suffix: "", localText: "", onList: true };
+		return {
+			inputName,
+			prefix: "",
+			suffix: "",
+			localText: "",
+			onList: true,
+			...(scalar && { explicitString: true }),
+		};
 
 	const concat = ungroup(node);
 	if (concat?.kind !== "call" || concat.name !== "concat") return;

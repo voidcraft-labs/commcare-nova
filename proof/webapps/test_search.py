@@ -1440,8 +1440,11 @@ def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
 
 
 @pytest.mark.parametrize("village_answer", ["north", ""], ids=["answered", "missing"])
+@pytest.mark.parametrize("variant_id", [
+    "search-input-in-the-results-detail", "search-input-wrapped-in-the-results-detail",
+], ids=["direct", "wrapped"])
 def test_an_unguarded_answer_on_a_search_first_result_list(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, village_answer,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, village_answer, variant_id,
 ):
     from proof.hq import operations
     from proof.matrix import ops, registry
@@ -1449,7 +1452,7 @@ def test_an_unguarded_answer_on_a_search_first_result_list(
     from proof.observe.search_address import enable_address_search
 
     document = webapps_documents["hq-search"]
-    variant = next(row for row in registry.load_variants() if row.id == "hq-search/search-input-in-the-results-detail")
+    variant = next(row for row in registry.load_variants() if row.id == f"hq-search/{variant_id}")
     data = casedata.document_case_database(document)
     client = next(case for case in data.cases if case.case_type == "client")
     client = dataclasses.replace(client, name="Result details witness", properties=(

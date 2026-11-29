@@ -7660,7 +7660,7 @@ def _standalone_result_list_text(use, *, web_apps):
             and prompt.get("input_") in (None, "", "text")
         ):
             path = expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
-            if source == path:
+            if source == path or _call_of(source, "string", 1) == [path]:
                 return True
             for length in (2, 3):
                 args = _call_of(source, "concat", length)

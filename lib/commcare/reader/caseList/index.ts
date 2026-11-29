@@ -1423,6 +1423,7 @@ function settleSearchResultDetailColumns(
 					prefix: source.prefix,
 					suffix: source.suffix,
 					...(source.onList && { onList: true }),
+					...(source.explicitString && { explicitString: true }),
 				};
 			}
 		}
