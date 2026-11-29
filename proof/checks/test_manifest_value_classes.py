@@ -8494,6 +8494,22 @@ def _held_new():
             accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
         ),
+        "menus-and-case-lists/case-tile-group-by-connected-case-type": (
+            refused(
+                "app", tile("parent/@case_type"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app", tile("parent/@case_type", template=None),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
+            ),
+        ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
                 "app",
@@ -9585,7 +9601,8 @@ def _standalone_result_detail_shapes():
         "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": (
             refused("app", list_app(False, prompt), key, short),
             accepted("app", list_app(True, prompt), key, short),
-            accepted("app", list_app(False, f"string({prompt})"), key, short),
+            refused("app", list_app(False, f"string({prompt})"), key, short),
+            accepted("app", list_app(False, "string(village)"), key, short),
         ),
         "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": (
             refused("app", _standalone_result_detail_app("checked"), key, field),
