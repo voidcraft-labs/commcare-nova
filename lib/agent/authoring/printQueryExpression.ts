@@ -13,6 +13,7 @@ import {
 	isRelationPath,
 	type Literal,
 	type RelationPath,
+	restoredCasePosition,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { caseReferenceText } from "@/lib/domain/hashtagSegments";
@@ -356,6 +357,9 @@ export function queryPrinter(context: QueryPrintContext) {
 						"device-records",
 						...value.where.map(printerForRows(value).predicate),
 					);
+				const position = restoredCasePosition(value);
+				if (position !== undefined)
+					return call("device-record-at", quote(caseType), String(position));
 				const rows = queryPrinter(context.forRows(caseType));
 				return call(
 					"cases",

@@ -729,20 +729,34 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return { kind: name, date: value(args[0]), pattern: string(args[1]) };
 		}
-		if (name === "cases") {
+		if (name === "cases" || name === "device-record-at") {
 			arity(name, args);
 			const caseType = caseTypeNameSchema.parse(string(args[0]));
 			const rows = compiler(bindings.forRows(caseType));
+			const position =
+				name === "device-record-at" ? number(args[1]) : undefined;
+			if (
+				position !== undefined &&
+				(!Number.isInteger(position) ||
+					position < 1 ||
+					position > 2_147_483_647)
+			)
+				throw new AuthoringInputError(
+					"Choose a whole record position from 1 through 2,147,483,647.",
+				);
 			return {
 				kind: "cases",
 				source: "casedb",
+				...(position === 1 && { first: true }),
+				...(position !== undefined &&
+					position > 1 && { restoredPosition: position }),
 				where: [
 					{
 						kind: "eq",
 						left: { kind: "term", term: { kind: "case-row-type" } },
 						right: { kind: "term", term: { kind: "case-type", caseType } },
 					},
-					...args.slice(1).map(rows.predicate),
+					...(position === undefined ? args.slice(1).map(rows.predicate) : []),
 				],
 			};
 		}

@@ -17,6 +17,7 @@ import {
 	literal,
 	matchesPattern,
 	prop,
+	sessionContext,
 	sessionUser,
 	tableColumn,
 	tableLookup,
@@ -233,6 +234,72 @@ describe("a search's runtime values in Preview", () => {
 		expect(JSON.stringify(query)).toContain('"North"');
 	});
 
+	function restoredHouseholdProperty(property: string): Expression {
+		return {
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				restoredPosition: 2,
+				where: [
+					eq(
+						term({ kind: "case-row-type" }),
+						term({ kind: "case-type", caseType: "household" }),
+					),
+				],
+			},
+			value: prop("household", property),
+		};
+	}
+
+	it.each(["clause", "value"] as const)(
+		"only refuses an unavailable position after taking its %s branch",
+		(scope) => {
+			const key = term(prop("member", "home_village"));
+			const supervisor = eq(
+				term(sessionContext("username")),
+				term(literal("supervisor")),
+			);
+			const restored = restoredHouseholdProperty("village");
+			const fallback = term(literal("Fallback"));
+			const predicate =
+				scope === "clause"
+					? ifExpr(supervisor, eq(key, restored), eq(key, fallback))
+					: eq(key, ifExpr(supervisor, restored, fallback));
+			const { doc, moduleUuid } = withRule(predicate, []);
+			return expect(
+				searched(doc, moduleUuid, {}, undefined, undefined, {
+					rows: [
+						row("a", "household", { village: "North" }),
+						row("b", "household", { village: "South" }),
+					],
+					indices: [],
+				}),
+			).resolves.toMatchObject({
+				unevaluated: false,
+				query: { kind: "eq", right: term(literal("Fallback")) },
+			});
+		},
+	);
+
+	it("detects ambiguity in structural case names", async () => {
+		const { doc, moduleUuid } = withRule(
+			eq(
+				term(prop("member", "home_village")),
+				restoredHouseholdProperty("case_name"),
+			),
+			[],
+		);
+		const rows = [row("a", "household", {}), row("b", "household", {})];
+		for (const order of [rows, rows.toReversed()]) {
+			const result = await searched(doc, moduleUuid, {}, undefined, undefined, {
+				rows: order,
+				indices: [],
+			});
+			expect(result.unevaluated).toBe(true);
+		}
+	});
+
 	it.each([
 		{ villages: ["North", "North"], unevaluated: false, expected: "North" },
 		{ villages: ["North", "South"], unevaluated: true, expected: undefined },
@@ -240,21 +307,7 @@ describe("a search's runtime values in Preview", () => {
 	])(
 		"only folds an order-independent second restored case read ($villages)",
 		async ({ villages, unevaluated, expected }) => {
-			const selectedVillage: Expression = {
-				kind: "project",
-				of: {
-					kind: "cases",
-					source: "casedb",
-					restoredPosition: 2,
-					where: [
-						eq(
-							term({ kind: "case-row-type" }),
-							term({ kind: "case-type", caseType: "household" }),
-						),
-					],
-				},
-				value: prop("household", "village"),
-			};
+			const selectedVillage = restoredHouseholdProperty("village");
 			const { doc, moduleUuid } = withRule(
 				eq(term(prop("member", "home_village")), selectedVillage),
 				[],
