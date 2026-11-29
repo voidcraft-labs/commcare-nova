@@ -3894,17 +3894,25 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom"):
+    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom", complete=True):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
         icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
         if grouping is None:
             app = columns_app(icon, forms=[target])
         else:
-            icon.update(grid_x=0, grid_y=0, width=12, height=1)
+            if template == "icon_text_grid":
+                icon["case_tile_field"] = "top_left_image"
+                fields = [
+                    _column(slot, case_tile_field=slot)
+                    for slot in sorted(classes.NAMED_TILE_FIELDS - {"top_left_image"})
+                ] if complete else []
+            else:
+                icon.update(grid_x=0, grid_y=0, width=12, height=1)
+                fields = [_column("notes", grid_x=0, grid_y=1, width=12, height=1)]
             app = columns_app(
                 icon,
-                _column("notes", grid_x=0, grid_y=1, width=12, height=1),
+                *fields,
                 forms=[target],
                 short={
                     "case_tile_template": template,
@@ -5099,6 +5107,10 @@ def _search_and_menus():
             ),
             refused(
                 "app", icon_action(grouping="parent/@case_type", template="icon_text_grid"),
+                "format:clickable-icon", f"{short}/columns/0/format",
+            ),
+            unsettled(
+                "app", icon_action(grouping="parent/@case_type", template="icon_text_grid", complete=False),
                 "format:clickable-icon", f"{short}/columns/0/format",
             ),
             refused("app", icon_action("missing"), "format:clickable-icon", f"{short}/columns/0/format"),

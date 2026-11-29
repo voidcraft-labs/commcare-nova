@@ -6727,6 +6727,13 @@ clickable_icon_on_detail.__doc__ = """``menus-and-case-lists/16pp-clickable-icon
 column, read on each use of its keys, its icon mapping (``enum``) among them."""
 
 
+NAMED_TILE_FIELDS = frozenset(
+    f"{position}_{content}"
+    for position in ("top_left", "top_right", "middle_left", "middle_right", "bottom_left")
+    for content in ("image", "text")
+)
+
+
 def _unusable_clickable_icon(at, column, detail, kind, module):
     if _format(column) != "clickable-icon" or kind != "short" or not column.get("endpoint_action_id"):
         return False
@@ -6734,8 +6741,13 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
     grouping = detail.get("case_tile_group")
     if isinstance(grouping, dict):
         identifier = grouping.get("index_identifier")
-        if (detail.get("case_tile_template") in ("custom", "icon_text_grid") and isinstance(identifier, str)
+        template = detail.get("case_tile_template")
+        if (template in ("custom", "icon_text_grid") and isinstance(identifier, str)
                 and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None):
+            if template == "icon_text_grid":
+                assigned = {value for col in _columns(detail) if isinstance(value := col.get("case_tile_field"), str)}
+                if not NAMED_TILE_FIELDS <= assigned:
+                    return None
             return True
         row, header = column.get("grid_y"), grouping.get("header_rows")
         if isinstance(row, int) and isinstance(header, int) and row >= header:
