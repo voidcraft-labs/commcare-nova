@@ -190,6 +190,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	linkBindLost: refuse(`${Q}/savetocase-link-bind-lost-on-save`, ROLE),
 	caseTypeXPath: refuse(`${Q}/savetocase-case-type-given-as-an-xpath`, MUG),
+	chosenTypeWithPrimaryLabel: take(
+		`${Q}/a-case-type-choice-with-its-original-editor-guard-label`,
+		MUG,
+	),
 	authoredCreateId: refuse(
 		`${Q}/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside`,
 		"xform:setvalue@value",
@@ -852,6 +856,7 @@ export interface ProposedBlock {
 		readonly site: ClaimSite;
 		readonly otherwise: string;
 		readonly reapplyPrimaryAtEnd?: true;
+		readonly keepPrimaryGuardLabel?: true;
 	};
 	readonly writes: readonly ProposedRow[];
 	readonly links: readonly ProposedLink[];
@@ -1585,35 +1590,41 @@ function laterOwnerGuardIsHeld(
 	);
 }
 
-/** A following text guard may explicitly apply the primary type to the
- * newly created case. The full form boundary still compares all its binds. */
-function guardReappliesPrimaryType(
+/** A following text guard can set the primary type or preserve the selected type under the primary label. */
+function guardWithPrimaryTypeLabel(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	primary: string,
-): boolean {
-	if (block.repeat !== null) return false;
+): "restore" | "chosen" | undefined {
+	if (block.repeat !== null) return undefined;
 	const name = block.path.at(-1);
-	if (name === undefined) return false;
 	const parent = block.element.parent;
-	if (parent === null || !isTag(parent)) return false;
+	if (name === undefined || parent === null || !isTag(parent)) return undefined;
 	const siblings = children(parent);
 	const next = siblings[siblings.indexOf(block.element) + 1];
 	const guard = xform.saveToCaseBlocks.find(
 		(candidate) => candidate.element === next,
 	);
-	return (
-		guard !== undefined &&
-		isAllocatedName(
+	if (
+		guard === undefined ||
+		!isAllocatedName(
 			guard.path.at(-1) ?? "",
 			generatedBaseName("guard", name, "text"),
-		) &&
-		guard.element.attribs["vellum:case_type"] === primary &&
-		literalOf(
-			bindsUnder(xform, guard.path).get("case/update/case_type")?.attribs
-				.calculate,
-		) === primary
-	);
+		) ||
+		guard.element.attribs["vellum:case_type"] !== primary
+	)
+		return undefined;
+	const calculate = bindsUnder(xform, guard.path).get("case/update/case_type")
+		?.attribs.calculate;
+	if (literalOf(calculate) === primary) return "restore";
+	return calculate !== undefined &&
+		sameXPathText(
+			calculate,
+			`current()/../../../../${name}/case/create/case_type`,
+			{ ruleSet: "form" },
+		)
+		? "chosen"
+		: undefined;
 }
 
 /** Reads one block's content into its proposal, or the finding it is. */
@@ -1697,7 +1708,7 @@ function readBlock(
 				{ name: reserved, reason: "platform-owned-output" },
 				typeBind,
 			);
-		const reapplyPrimaryAtEnd = guardReappliesPrimaryType(
+		const primaryLabelGuard = guardWithPrimaryTypeLabel(
 			xform,
 			block,
 			primaryType.value,
@@ -1705,7 +1716,7 @@ function readBlock(
 		const undeclared = names.find(
 			(type) =>
 				caseOperationCaseTypeNameProblem(type) !== undefined ||
-				(!reapplyPrimaryAtEnd && !isDeclared(type)),
+				(primaryLabelGuard === undefined && !isDeclared(type)),
 		);
 		if (undeclared !== undefined)
 			return fail(
@@ -1716,7 +1727,12 @@ function readBlock(
 		choiceType = {
 			type: primaryType.value,
 			otherwise: alternateType.value,
-			...(reapplyPrimaryAtEnd && { reapplyPrimaryAtEnd: true as const }),
+			...(primaryLabelGuard === "restore" && {
+				reapplyPrimaryAtEnd: true as const,
+			}),
+			...(primaryLabelGuard === "chosen" && {
+				keepPrimaryGuardLabel: true as const,
+			}),
 			text: createTypeText.slice(caseCondition.from, caseCondition.to),
 			site: { element: typeBind, attribute: "calculate" },
 		};
@@ -4439,6 +4455,9 @@ function operationOf(
 						reapplyPrimaryAtEnd: true as const,
 					}),
 					otherwise: one.typeChoice.otherwise,
+					...(one.typeChoice.keepPrimaryGuardLabel && {
+						keepPrimaryGuardLabel: true as const,
+					}),
 					condition: placeholder("condition"),
 				},
 			}),
@@ -5210,6 +5229,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
 			if (operation.action === "create") {
+				if (operation.typeChoice?.keepPrimaryGuardLabel)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.chosenTypeWithPrimaryLabel,
+						[MUG],
+					);
 				if (operation.target.kind !== "new") continue;
 				const key = operation.target.idFrom;
 				if (

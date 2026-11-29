@@ -2482,6 +2482,12 @@ function validateCreateTypeChoice(
 				operation.forEach !== undefined ||
 				operation.condition !== undefined ||
 				ctx.form.caseOperations?.length !== 1)) ||
+		(choice.keepPrimaryGuardLabel &&
+			(choice.reapplyPrimaryAtEnd ||
+				ctx.form.type !== "survey" ||
+				operation.forEach !== undefined ||
+				operation.condition !== undefined ||
+				operation.placement?.kind !== "save-to-case")) ||
 		choice.otherwise === operation.caseType ||
 		operation.target.kind !== "new" ||
 		operation.target.idFrom !== undefined ||

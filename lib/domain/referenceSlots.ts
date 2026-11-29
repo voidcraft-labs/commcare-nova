@@ -2410,6 +2410,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	// Imported case-type calculations contain literal pieces only.
 	// The checked caseType above supplies the case catalog reference.
 	"caseOperations[].typeChoice.reapplyPrimaryAtEnd": "config",
+	"caseOperations[].typeChoice.keepPrimaryGuardLabel": "config",
 	"caseOperations[].typeCalculation.kind": "discriminator",
 	"caseOperations[].typeCalculation.parts[].kind": "discriminator",
 	"caseOperations[].typeCalculation.parts[].term.kind": "discriminator",
@@ -2524,6 +2525,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.label": "display-text",
 	"caseListConfig.deviceLookup.responses[]": "wire-token",
 	"caseListConfig.deviceLookup.resultHeading": "display-text",
+	"caseListConfig.deviceLookup.resultKeyAffixes.prefix": "data-literal",
+	"caseListConfig.deviceLookup.resultKeyAffixes.suffix": "data-literal",
 	"caseListConfig.columns[].loadBehavior": "config",
 	"caseListConfig.columns[].uuid": "identity",
 	"caseListConfig.columns[].kind": "discriminator",

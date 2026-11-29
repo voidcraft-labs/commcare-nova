@@ -628,6 +628,7 @@ const caseTypeChoiceSchema = z.strictObject({
 	condition: conditionSchema,
 	otherwise: z.string(),
 	reapplyPrimaryAtEnd: z.literal(true).optional(),
+	keepPrimaryGuardLabel: z.literal(true).optional(),
 });
 export type CaseTypeChoice = z.infer<typeof caseTypeChoiceSchema>;
 

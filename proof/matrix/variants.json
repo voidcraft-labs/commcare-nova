@@ -38994,20 +38994,28 @@
 	{
 		"id": "hq-questions/save-to-case-undeclared-type-without-primary-restore",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-case-type-given-as-an-xpath",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/a-case-type-choice-with-its-original-editor-guard-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_undeclared_type_without_primary_restore"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeChoice/otherwise",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/typeChoice/keepPrimaryGuardLabel",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-leaf-constraint",

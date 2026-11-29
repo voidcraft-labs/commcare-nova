@@ -1162,9 +1162,13 @@ default out before the query manager seeds answers.
 When a text receiver uses a reserved object member as an address part, the
 reader offers a repair because the picker publishes no part under that name.
 
-A Save to Case survey can retype its freshly created, unlinked case where
-the single property goes from a root text question to a visible, required
-root date question. The shared validator checks that shape and the reader
-claims it at the retype block. An optional or conditional write remains held. CommCare HQ
-stores an explicitly empty leaf, which Nova's typed date storage would
-otherwise remove.
+A Save to Case survey can retype its freshly created, unlinked case. The one
+property reads a root Text question before the retype and a root Date question
+in the unconditional replacement. The required Date stays visible. An optional
+Date that is blank or irrelevant writes a present empty value. A conditional
+replacement write cannot prove the conversion.
+
+A root survey create can also name two case types and keep the primary type
+label on the adjacent text guard. The guard preserves the chosen type during
+submission. The reader derives both types for the catalog and compares the
+original create and guard together when it checks emission.

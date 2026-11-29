@@ -13107,8 +13107,13 @@ def conditioned_aliased_create_owner(use, manifest):
 
 def guarded_save_to_case_type_choice(use):
     """The two-output create with a following text guard on the fresh case."""
-    form, bind, node = _bind(use)
-    if form is None or node is None or isinstance(node, tuple) or node.tag != f"{{{CASE}}}case_type":
+    form, element = _form_element(use)
+    if form is not None and element.get(f"{{{VELLUM}}}role") == "SaveToCase" and element in form.paths:
+        type_path = f"{form.paths[element]}/case/create/case_type"
+        bind, node = form.bind(type_path), form.node(type_path)
+    else:
+        form, bind, node = _bind(use)
+    if form is None or bind is None or node is None or isinstance(node, tuple) or node.tag != f"{{{CASE}}}case_type":
         return None
     create = node.getparent()
     case = create.getparent()
@@ -13160,8 +13165,9 @@ def guarded_save_to_case_type_choice(use):
     declared = {module.get("case_type") for module in app.modules}
     if primary[1] in declared and other[1] in declared and guard.get(f"{{{VELLUM}}}case_type") == "":
         return "declared"
-    if (primary[1] not in declared or other[1] not in declared) and guard.get(f"{{{VELLUM}}}case_type") == primary[1]:
-        return "undeclared"
+    if (guard.get(f"{{{VELLUM}}}case_type") == primary[1]
+            and block.getparent().getparent() is form.data_root):
+        return "chosen-primary-label"
     return None
 
 

@@ -3463,6 +3463,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-case-type-choice-with-its-original-editor-guard-label",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A survey creates one fresh case of either of two named types, with a guard still labeled with the primary type",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "fresh-create-type-choice-with-guard-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the survey creates the selected case type. The guard reads that same result, and keeps its original primary type label for the editor. Both types enter Nova’s case catalog, even when a case list does not name them.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The root create and its text guard keep their distinct Vellum case type labels.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/savetocase-create-with-an-authored-non-uuid-case-id-xpath-inside",
 		"area": "questions",
 		"section": "Question types",
