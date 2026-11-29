@@ -671,13 +671,14 @@ describe("CommCare HQ's column formats", () => {
 	});
 
 	it.each([
-		["close", false],
-		["close", true],
-		["followup", false],
-		["followup", true],
+		["close", false, false],
+		["close", true, false],
+		["followup", false, false],
+		["followup", true, false],
+		["followup", true, true],
 	] as const)(
-		"keeps the bounded %s maximum with auto-select %s",
-		async (type, autoSelect) => {
+		"keeps the bounded %s maximum with auto-select %s and compound visibility %s",
+		async (type, autoSelect, compoundVisibility) => {
 			const name = plainColumn(uuid(1), "case_name", "Name");
 			const doc = buildDoc({
 				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -702,7 +703,18 @@ describe("CommCare HQ's column formats", () => {
 								name: "Close selected cases",
 								type,
 								postSubmit: "app_home",
-								fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
+								fields: compoundVisibility
+									? [
+											f({ kind: "text", id: "outcome", label: "Outcome" }),
+											f({
+												kind: "text",
+												id: "recommendation",
+												label: "Recommendation",
+												relevant:
+													"#form/outcome = 'followup' or #form/outcome = 'complete'",
+											}),
+										]
+									: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
 							},
 						],
 					},

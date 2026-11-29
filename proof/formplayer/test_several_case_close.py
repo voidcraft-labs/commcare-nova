@@ -288,7 +288,7 @@ def test_basic_automatic_multi_selection_uses_the_whole_datum_and_refuses_overfl
 
 
 
-@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match"])
+@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, kind,
 ):
@@ -305,6 +305,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
 
     followup = kind != "close"
     conditional = kind == "required-match"
+    visibility = kind == "visibility"
     witness = json.loads((Path(__file__).parent / "fixtures" / "bounded-flat-close-case-list.json").read_text())
     doc = formplayer_documents["hq-bounded-flat-close"]
     database = casedata.document_case_database(doc)
@@ -324,11 +325,17 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                     "answers": "limit_101_with_two_visible_questions",
                     "required": "limit_101_with_required_text",
                     "required-match": "limit_101_with_conditionally_required_text",
+                    "visibility": "limit_101_with_compound_visibility",
                 }[kind]
                 registry.named_change(change)(author, app_id)
         batches = [("at-maximum", witness["selectedCount"]), ("overflow", witness["overflowCount"])]
         if conditional:
             batches.insert(1, ("guard-false", witness["selectedCount"]))
+        if visibility:
+            batches[1:1] = [
+                ("other-match", witness["selectedCount"]),
+                ("guard-false", witness["selectedCount"]),
+            ]
         for batch, count in batches:
             overflow = batch == "overflow"
             supplied = replace(database, cases=cases[:count])
@@ -360,6 +367,19 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                 outcome = "complete" if batch == "guard-false" else "followup"
                                 if batch == "guard-false":
                                     recommendation_answer = ""
+                            if visibility:
+                                outcome = {"at-maximum": "followup", "other-match": "complete", "guard-false": "skip"}[batch]
+                                (first,) = [node for node in page["tree"] if node.get("type") == "question"]
+                                answered = web.answer(page["session_id"], first["ix"], outcome)
+                                assert answered["status"] == "accepted", answered
+                                questions = [node for node in answered["tree"] if node.get("type") == "question"]
+                                show_recommendation = batch != "guard-false"
+                                assert len(questions) == (2 if show_recommendation else 1), answered
+                                answers = {first["ix"]: outcome}
+                                if show_recommendation:
+                                    answers[questions[1]["ix"]] = recommendation_answer
+                                else:
+                                    recommendation_answer = ""
                             if kind in ("answer", "answers", "required") or conditional:
                                 questions = [node for node in page["tree"] if node.get("type") == "question"]
                                 expected = [outcome] if kind == "answer" else [outcome, recommendation_answer]
@@ -376,7 +396,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                 payload = etree.fromstring(submission.instance, PARSER)
                                 assert not list(payload.iter(CASE))
                                 assert payload.findtext("{*}outcome") == (outcome if answers else "done")
-                                if kind in ("answers", "required") or conditional:
+                                if kind in ("answers", "required") or conditional or visibility:
                                     assert (payload.findtext("{*}recommendation") or "") == recommendation_answer
                                 assert _held(served.domain, sorted(ids)) == before
                                 observations[batch] = {"caseTransactions": 0, "offered": count}

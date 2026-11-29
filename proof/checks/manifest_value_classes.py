@@ -14616,16 +14616,22 @@ def _bounded_answer_condition(expression, nodeset, plain_answers, *, allow_alway
         return False
     if allow_always and expression == "true()":
         return True
-    tree = expression_tree(expression)
-    if not tree or tree[:2] != ["binary", "="]:
-        return False
-    _, _, left, right = tree
-    return (
-        left[:2] == ["path", "absolute"]
-        and left[2] in plain_answers - {nodeset}
-        and left == expression_tree(left[2])
-        and right[:1] == ["text"]
-    )
+    def local_condition(node):
+        if not node:
+            return False
+        if not allow_always and node[:2] in (["binary", "and"], ["binary", "or"]):
+            return local_condition(node[2]) and local_condition(node[3])
+        if node[:2] != ["binary", "="]:
+            return False
+        _, _, left, right = node
+        return (
+            left[:2] == ["path", "absolute"]
+            and left[2] in plain_answers - {nodeset}
+            and left == expression_tree(left[2])
+            and right[:1] == ["text"]
+        )
+
+    return local_condition(expression_tree(expression))
 
 
 def _bounded_flat_form(use, *, followup):

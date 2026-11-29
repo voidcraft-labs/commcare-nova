@@ -12435,17 +12435,23 @@
 	{
 		"id": "hq-bounded-flat-close/large-selection-with-compound-visibility",
 		"base": "hq-bounded-flat-close",
-		"entry": "menus-and-case-lists/detail-max-select-value-101-outside-flat-close",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Records"
-		},
+		"entry": "menus-and-case-lists/detail-max-select-value-for-flat-followup",
 		"change": {
 			"op": "named",
 			"name": "limit_101_with_compound_visibility"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/selection/maximum",
+				"value": 101
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["recommendation"]],
+				"pointer": "/relevant/kind",
+				"value": "or"
+			}
+		]
 	},
 	{
 		"id": "hq-bounded-flat-close/large-selection-with-conditional-visibility",

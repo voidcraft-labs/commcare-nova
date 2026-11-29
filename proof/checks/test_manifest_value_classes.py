@@ -240,11 +240,24 @@ def _bounded_flat_close_shapes():
         "menus-and-case-lists/detail-max-select-value-for-flat-followup": (
             refused("app", followup(101), key, where),
             refused("app", followup(), key, where),
+            refused(
+                "app",
+                followup(101, body=read_only.replace(b" = 'followup'", b" = 'followup' or /data/choice = 'complete'")),
+                key,
+                where,
+            ),
             accepted("app", followup(501), key, where),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",
                 followup(body=read_only.replace(b" = 'followup'", b" != 'followup'")),
+                key,
+                where,
+                standing=manifest_usage.HELD,
+            ),
+            accepted(
+                "app",
+                followup(101, body=read_only.replace(b" = 'followup'", b" = 'followup' or /data/note = 'complete'")),
                 key,
                 where,
                 standing=manifest_usage.HELD,

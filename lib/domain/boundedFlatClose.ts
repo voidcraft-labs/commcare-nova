@@ -25,6 +25,13 @@ function localTextCondition(
 				expression.term.kind === "literal" && expression.term.value === true
 			);
 	}
+	if (
+		slot === "relevant" &&
+		(expression.kind === "and" || expression.kind === "or")
+	)
+		return expression.clauses.every((clause) =>
+			localTextCondition(doc, form, field, clause, slot),
+		);
 	if (expression.kind !== "eq") return false;
 	const { left, right } = expression;
 	const source =
