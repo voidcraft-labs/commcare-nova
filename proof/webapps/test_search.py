@@ -1393,7 +1393,7 @@ def test_a_saved_search_group_and_prompt_can_share_one_generated_locale(
     assert prompts == ([] if hidden_member else ["Name"]) + ["Record name", prop_label]
 
 
-def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
+def test_standalone_search_detail_displays_a_hidden_text_value_when_present(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
     from proof.hq import operations
@@ -1408,14 +1408,20 @@ def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
     client = dataclasses.replace(client, name="Fixed detail witness",
                                  properties=(("village", "north"), ("last_visit", "2025-01-01")))
     data = dataclasses.replace(data, cases=(client,))
-    for label in ("original", "fixed", "hidden"):
+    for label, expected in (
+        ("original", ""), ("fixed", ""), ("hidden-without-default", ""), ("hidden", "north"),
+    ):
         with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
             authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             if label == "original":
                 registry.named_change("standalone_search_detail_with_wrong_prompt")(authoring, project.app_id)
-            elif label == "hidden":
-                registry.named_change("standalone_search_detail_with_hidden_prompt")(authoring, project.app_id)
-                ops.set_json(authoring, project.app_id, "/modules/0/search_config/properties/1/default_value", "'north'")
+            elif label.startswith("hidden"):
+                change = (
+                    "standalone_search_detail_with_hidden_text_default"
+                    if label == "hidden"
+                    else "standalone_search_detail_with_hidden_prompt"
+                )
+                registry.named_change(change)(authoring, project.app_id)
             else:
                 app = operations.held_app(project.unit, project.app_id)
                 app.cloudcare_enabled = True
@@ -1441,9 +1447,12 @@ def test_standalone_search_detail_with_a_missing_prompt_keeps_fixed_text(
                 requests = [search.values("village") for search in release.hq.searches]
                 evidence(label, {"screens": run.screens, "errors": run.page_errors, "village": requests})
                 assert not run.page_errors and not run.dialogs, (label, run.page_errors, run.dialogs)
+                if label.startswith("hidden"):
+                    prompt = release.doc["modules"][0]["search_config"]["properties"][1]
+                    assert prompt["name"] == "village" and prompt["hidden"] is True, prompt
                 if label == "hidden":
                     assert requests == [("north",)], requests
-                assert {"header": "Submitted village", "value": "Entered []"} in run.screens[-1]["detail"]["rows"], (
+                assert {"header": "Submitted village", "value": f"Entered [{expected}]"} in run.screens[-1]["detail"]["rows"], (
                     label, run.screens,
                 )
 

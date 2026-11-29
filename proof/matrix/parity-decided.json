@@ -864,6 +864,8 @@
 		"hq-search/standalone-search-detail-with-date-prompt",
 		"hq-search/standalone-search-detail-with-date-range-prompt",
 		"hq-search/standalone-search-detail-with-hidden-prompt",
+		"hq-search/standalone-search-detail-with-hidden-text-default",
+		"hq-search/standalone-search-detail-with-multiple-choices",
 		"hq-search/standalone-search-detail-with-wrong-prompt",
 		"hq-search/starting-value-of-an-ordered-text",
 		"hq-search/starting-value-ordering-a-device-id",

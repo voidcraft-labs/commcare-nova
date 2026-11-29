@@ -454,9 +454,19 @@ def standalone_search_detail_with_choice_prompt(authoring, app_id):
 
 
 def standalone_search_detail_with_hidden_prompt(authoring, app_id):
-    """A hidden request value does not become a visible submitted answer."""
+    """A calculated detail reads a Text field the worker does not edit."""
     _optional_search_detail(authoring, app_id, "village")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/1/hidden", True)
+
+
+def standalone_search_detail_with_hidden_text_default(authoring, app_id):
+    standalone_search_detail_with_hidden_prompt(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/1/default_value", "'north'")
+
+
+def standalone_search_detail_with_multiple_choices(authoring, app_id):
+    _optional_search_detail(authoring, app_id, "district")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/5/input_", "select")
 
 
 # Expressions --------------------------------------------------------------------------------------------------------

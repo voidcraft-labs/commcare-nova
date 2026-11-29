@@ -31,7 +31,7 @@ function literalText(column: CalculatedColumn): string | undefined {
 		: undefined;
 }
 
-/** Read a submitted answer only on the Web Apps route that supplied it. */
+/** Read a submitted value only on the Web Apps route that supplied it. */
 export function resolveSearchResultDetailText(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
@@ -92,7 +92,8 @@ export function resolveSearchResultDetailRoute(
 		(prompt.type !== "text" &&
 			(onList ||
 				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
-		prompt.hidden ||
+		(prompt.hidden &&
+			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
 		searchInputRequestKey(prompt) !== prompt.name ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)

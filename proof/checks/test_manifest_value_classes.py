@@ -9555,18 +9555,24 @@ def _standalone_result_detail_shapes():
     }
 
 
-@pytest.mark.parametrize(("prompt", "guarded", "expected"), [
-    ("village", True, True),
-    ("district", True, True),
-    ("window", True, True),
-    ("checked", True, False),
-    ("code", True, True),
-    ("region", True, True),
-    ("not_offered", True, False),
-    ("village", False, False),
+@pytest.mark.parametrize(("prompt", "guarded", "hidden", "exclude", "expected"), [
+    ("village", True, False, False, True),
+    ("village", True, True, False, True),
+    ("village", True, True, True, False),
+    ("district", True, True, False, False),
+    ("district", True, False, False, True),
+    ("window", True, False, False, True),
+    ("checked", True, False, False, False),
+    ("code", True, False, False, True),
+    ("region", True, False, False, True),
+    ("not_offered", True, False, False, False),
+    ("village", False, False, False, False),
 ])
-def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded, expected):
+def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded, hidden, exclude, expected):
     body = _standalone_result_detail_app(prompt, guarded)
+    for field in body["modules"][0]["search_config"]["properties"]:
+        if field["name"] == prompt:
+            field.update(hidden=hidden, exclude=exclude)
     found = manifest_usage.Uses()
     manifest_usage.app_json_uses(body, manifest, "app.json", found)
     (field,) = [use for use in found.uses if use.key == "schema:DetailColumn.field"]

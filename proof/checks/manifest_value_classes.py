@@ -7622,11 +7622,13 @@ def standalone_result_detail_text(use, manifest):
         return False
     name, search = source
     prompts = [prompt for prompt in search.get("properties", ())
-               if isinstance(prompt, dict) and prompt.get("name") == name and not prompt.get("hidden")]
+               if isinstance(prompt, dict) and prompt.get("name") == name]
     if len(prompts) != 1:
         return False
     prompt = prompts[0]
     widget, appearance = prompt.get("input_"), prompt.get("appearance")
+    if prompt.get("hidden"):
+        return not prompt.get("exclude") and not appearance and widget in (None, "", "text")
     return (
         not appearance and widget in (None, "", "text", "date", "daterange", "select1")
         or appearance == "barcode_scan" and widget in (None, "", "text")
