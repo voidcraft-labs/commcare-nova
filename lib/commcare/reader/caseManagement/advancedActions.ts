@@ -712,6 +712,7 @@ interface AdvancedProposal {
 	readonly writes: readonly {
 		readonly property: string;
 		readonly value: ProposedValue;
+		readonly fromLinkedRecord?: true;
 		readonly via?: CaseWriteVia;
 		readonly onlyIfChanged?: true;
 	}[];
@@ -1009,6 +1010,7 @@ function readProperties(
 	writes: {
 		property: string;
 		value: ProposedValue;
+		fromLinkedRecord?: true;
 		via?: CaseWriteVia;
 		onlyIfChanged?: true;
 	}[];
@@ -1041,6 +1043,7 @@ function readProperties(
 		const segments = key.split("/");
 		const property = segments[segments.length - 1] as string;
 		let via: CaseWriteVia | undefined;
+		let fromLinkedRecord = false;
 		if (segments.length > 1) {
 			const refuseKey = (claim: Claim<"refuse">) => {
 				cursor.refuseMapEntry(claim, { name: key });
@@ -1072,20 +1075,35 @@ function readProperties(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
-			if (
-				firstUserIndex &&
-				(steps === undefined ||
-					steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type)) ||
-					steps.types[0] === steps.types[1])
-			) {
-				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
-				continue;
+			const identifier = indices[0];
+			fromLinkedRecord =
+				steps === undefined &&
+				indices.length === 1 &&
+				(identifier === "parent" || identifier === "user") &&
+				slashes.kind === "first" &&
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
+				property !== "name" &&
+				property !== "owner_id" &&
+				!namesAttachment(r.form, cursor.peek("question_path"));
+			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
+			else {
+				if (
+					firstUserIndex &&
+					(steps === undefined ||
+						steps.types.some((type) =>
+							RESERVED_CASE_OPERATION_TYPES.has(type),
+						) ||
+						steps.types[0] === steps.types[1])
+				) {
+					refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
+					continue;
+				}
+				if (steps === undefined) {
+					refuseKey(ADVANCED_CLAIMS.loadViaUnknown);
+					continue;
+				}
+				via = steps.steps as CaseWriteVia;
 			}
-			if (steps === undefined) {
-				refuseKey(ADVANCED_CLAIMS.loadViaUnknown);
-				continue;
-			}
-			via = steps.steps as CaseWriteVia;
 			if (slashes.kind === "first")
 				cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFirst);
 		}
@@ -1262,6 +1280,7 @@ function readProperties(
 		if (viaFacet) cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet);
 		if (via !== undefined)
 			out.writes.push({
+				...(fromLinkedRecord && { fromLinkedRecord: true }),
 				property: viaFacet && property === "name" ? "case_name" : property,
 				value: read.value,
 				via,
@@ -3390,6 +3409,7 @@ export function writeAdvancedOperations(
 					property: write.property,
 					value,
 					...(write.via !== undefined && { via: write.via }),
+					...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 				});
 		}

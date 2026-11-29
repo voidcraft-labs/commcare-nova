@@ -1,3 +1,7 @@
+import {
+	linkedExamples,
+	readLinkedExample,
+} from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { proseText } from "@/lib/domain/prose";
 // Submission-program acceptance: the ENGINE's collected answers flow
 // through the PURE program builder into the REAL storage executor —
@@ -983,6 +987,187 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each(linkedExamples)(
+		"submits the signed retained form %s to the exact linked row",
+		async (id, menuIndex, formIndex, identifier, property, path, answer) => {
+			const doc = await readLinkedExample(id, APP_ID);
+			const moduleUuid = doc.moduleOrder[menuIndex];
+			const form = doc.formOrder[moduleUuid][formIndex];
+			const store = makeStore(true);
+			const catalog = buildCaseTypeMap(doc);
+			for (const caseType of catalog.keys())
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas: catalog,
+				});
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			const household = "selected-household",
+				member = "selected-member";
+			for (const [caseId, type] of [
+				[household, "household"],
+				[member, "member"],
+				["worker", "commcare-user"],
+			] as const)
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: type,
+						case_name: type,
+						status: "open",
+						properties: type === "commcare-user" ? { hq_user_id: ACTOR } : {},
+						...(type === "member" && { parent_case_id: household }),
+					},
+				});
+			const selected =
+				doc.modules[moduleUuid].caseType === "member" ? member : household;
+			const advanced = id.startsWith("hq-advanced/");
+			const origin = advanced ? household : selected;
+			const device = androidDevice();
+			for (const [caseId, type] of [
+				["district-a", "district"],
+				["district-b", "district"],
+				["outreach-a", "outreach"],
+			] as const)
+				await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties) VALUES(${APP_ID},${PROJECT},${caseId},${type},${caseId},'open',now(),now(),${ACTOR},'{}'::jsonb)`.execute(
+					db,
+				);
+			const connect = async (caseId: string, caseType: string) => {
+				await db
+					.deleteFrom("case_indices")
+					.where("case_id", "=", origin)
+					.where("identifier", "=", identifier)
+					.execute();
+				await db
+					.insertInto("case_indices")
+					.values({
+						case_id: origin,
+						ancestor_id: caseId,
+						target_case_type: caseType,
+						identifier,
+						relationship: "child",
+						depth: 1,
+					})
+					.execute();
+			};
+			const submit = async (label: string, change?: () => Promise<void>) => {
+				const entry = testUuid(id + label);
+				const snapshot = await store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: [ACTOR] },
+				});
+				const choices = formCaseSelections(doc, form).map((selection) => ({
+					selection: selection.uuid,
+					caseId: selection.caseType === "member" ? member : household,
+				}));
+				const ready = entrySessionData(doc, form, {
+					appId: APP_ID,
+					entryKey: entry,
+					caseDatabase: snapshot,
+					session: IDENTITY.session,
+					boundCases: [],
+					menuSelections: {},
+					entryChoices: choices.map((row) => ({
+						selectionUuid: row.selection,
+						caseId: row.caseId,
+						caseName: row.caseId,
+					})),
+				});
+				const audience = {
+					app: APP_ID,
+					project: PROJECT,
+					actor: ACTOR,
+					worker: ACTOR,
+					session: "session",
+					persona: null,
+					device,
+					module: moduleUuid,
+					form,
+					entry,
+					run: ENTRY_KEY,
+					revision: 0,
+					blueprintDigest: "0".repeat(64),
+				};
+				const secret = "synthetic retained linked write";
+				const signed = await signFormOpening(secret, audience, {
+					cases: openingCaseData(snapshot),
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices,
+					primaryCaseIds: [selected],
+					datums: { ...ready.datumsByRef },
+					resolvedEntries: { ...ready.resolvedEntryValues },
+					sessionData: { ...ready.data },
+					complete: true,
+				});
+				if (change) await change();
+				const input = buildEngineInput(doc, form, null);
+				if (!input) throw new Error("Missing imported form");
+				const engine = new FormEngine(
+					input,
+					doc.modules[moduleUuid].caseType,
+					undefined,
+					IDENTITY,
+					null,
+					snapshot,
+					{ device, sessionData: ready.data },
+				);
+				engine.setValue(path, String(answer));
+				const mutation = engine.computeSubmissionMutation({
+					caseIds: [selected],
+					entryKey: entry,
+				});
+				const projection = validateCaptureSubmissionProjection(mutation);
+				const built = buildCaseOperationProgramFromDoc({
+					device,
+					blueprint: doc,
+					mutation,
+					projection,
+					identity: IDENTITY,
+					opening: await verifyFormOpening(secret, audience, signed),
+				});
+				return store.applySubmission(
+					submissionEnvelopeArgs(mutation, APP_ID, {
+						...built,
+						submissionReceipt: {
+							...buildSubmissionReceiptIdentity({
+								appId: APP_ID,
+								identity: IDENTITY,
+								mutation,
+								projection,
+							}),
+							expectedAppMutationSeq: 0,
+							blueprintDigest: audience.blueprintDigest,
+						},
+					}),
+				);
+			};
+			await expect(submit("missing")).rejects.toBeInstanceOf(
+				SubmissionRejectedError,
+			);
+			await connect("district-a", "district");
+			await expect(
+				submit("repoint", () => connect("district-b", "district")),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			for (const [caseId, type] of [
+				["district-b", "district"],
+				["outreach-a", "outreach"],
+			] as const) {
+				await connect(caseId, type);
+				const applied = await submit(caseId);
+				expect(
+					applied.caseDatabasePatch?.rows.find((row) => row.case_id === caseId)
+						?.properties[property],
+				).toEqual(answer);
+				const decoy = await db
+					.selectFrom("cases")
+					.select("properties")
+					.where("case_id", "=", "district-a")
+					.executeTakeFirstOrThrow();
+				expect(decoy.properties).not.toHaveProperty(property);
+			}
+		},
+	);
 	it("keeps the signed parent user block with omitted and present blank answers", async () => {
 		const { doc, form } = parentUserWriteFixture(APP_ID);
 		const middle = testUuid("parent-user-first-target");

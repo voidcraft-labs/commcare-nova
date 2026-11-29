@@ -650,6 +650,7 @@ export interface ProposedValue {
 interface ProposedWrite {
 	readonly property: string;
 	readonly value: ProposedValue;
+	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
 }
@@ -1923,6 +1924,7 @@ function readUpdateMap(
 		const parentUserIndex = parentUserPath(indices);
 		const typedUserPath = directUserIndex || parentUserIndex;
 		let via: CaseWriteVia | undefined;
+		let fromLinkedRecord = false;
 		if (slot === "own" && indices.length > 0) {
 			const known =
 				typedUserPath ||
@@ -1944,26 +1946,39 @@ function readUpdateMap(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
-			if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
-			if (
-				steps === undefined ||
-				(typedUserPath &&
-					steps.types.some((type) =>
-						RESERVED_CASE_OPERATION_TYPES.has(type),
-					)) ||
-				(parentUserIndex &&
-					(!supportsParentUserRoute ||
-						namesAttachment(r.form, cursor.peek("question_path")) ||
-						new Set(steps.types).size !== steps.types.length))
-			) {
-				refuseEntry(
-					cursor,
-					typedUserPath ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.ancestorUnknown,
-					key,
-				);
-				continue;
+			const identifier = indices[0];
+			fromLinkedRecord =
+				steps === undefined &&
+				indices.length === 1 &&
+				(identifier === "parent" || identifier === "user") &&
+				r.type === "followup" &&
+				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
+				property !== "name" &&
+				property !== "owner_id" &&
+				!namesAttachment(r.form, cursor.peek("question_path"));
+			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
+			else {
+				if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
+				if (
+					steps === undefined ||
+					(typedUserPath &&
+						steps.types.some((type) =>
+							RESERVED_CASE_OPERATION_TYPES.has(type),
+						)) ||
+					(parentUserIndex &&
+						(!supportsParentUserRoute ||
+							namesAttachment(r.form, cursor.peek("question_path")) ||
+							new Set(steps.types).size !== steps.types.length))
+				) {
+					refuseEntry(
+						cursor,
+						typedUserPath ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.ancestorUnknown,
+						key,
+					);
+					continue;
+				}
+				via = steps.steps as CaseWriteVia;
 			}
-			via = steps.steps as CaseWriteVia;
 		}
 		// `location_id` and `hq_user_id` are read as any other key: HQ's server
 		// keeps the first as the case's location column and copies the second
@@ -2151,6 +2166,7 @@ function readUpdateMap(
 			continue;
 		}
 		out.writes.push({
+			...(fromLinkedRecord && { fromLinkedRecord: true }),
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
 			...(via !== undefined && { via }),
@@ -3153,6 +3169,7 @@ export function writeBasicOperations(
 				property: write.property,
 				value,
 				...(write.via !== undefined && { via: write.via }),
+				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 			});
 		}

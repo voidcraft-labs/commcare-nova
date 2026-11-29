@@ -809,7 +809,7 @@ class Inference {
 						name: true,
 					});
 				for (const write of operation.writes ?? []) {
-					if (write.property.length === 0) continue;
+					if (write.property.length === 0 || write.fromLinkedRecord) continue;
 					// A write through `via` lands on the case above, as a `prop`
 					// read's ancestor arm resolves it; an unresolved one has no
 					// destination to type.

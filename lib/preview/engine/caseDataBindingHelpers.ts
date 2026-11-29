@@ -3214,7 +3214,7 @@ function viaDestinationTypes(
 ): ReadonlyMap<number, string> {
 	const types = new Map<number, string>();
 	for (const [index, write] of (operation.writes ?? []).entries()) {
-		if (write.via === undefined) continue;
+		if (write.via === undefined || write.fromLinkedRecord) continue;
 		const reached = resolveRelationDestination(
 			{ kind: "ancestor", via: write.via },
 			originCaseType,

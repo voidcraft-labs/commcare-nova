@@ -140,11 +140,11 @@ import * as hqRoundTripPlatformsMediaFormatValidated from "./20261101030000_hq_r
 import * as caseWritesPublishPlacement from "./20261110000000_hq_round_trip_case_writes_publish_placement";
 import * as caseWritesCommtrackConfirmation from "./20261110010000_hq_round_trip_case_writes_commtrack_confirmation";
 import * as caseWritesFoldHorizon from "./20261110020000_hq_round_trip_case_writes_fold_horizon";
-
 import * as hqRoundTripCompletionHorizon from "./20261208000002_hq_round_trip_completion_horizon";
 import * as authoringWorkspaceFold from "./20261208000003_authoring_workspace_fold";
 import * as formOpeningData from "./20261208010000_form_opening_data";
 import * as casesLocationId from "./20261208030000_cases_location_id";
+import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -299,6 +299,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261208200000_allow_cleared_case_name": allowClearedCaseName,
 	"20261208500000_preserve_empty_case_dates": preserveEmptyCaseDates,
 	"20261209000000_hq_round_trip_complete": hqRoundTripComplete,
+	"20261210000000_linked_case_properties": linkedCaseProperties,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

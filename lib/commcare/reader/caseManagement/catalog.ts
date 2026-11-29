@@ -603,6 +603,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
 				for (const write of op.writes) {
+					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
 					const collection = reached === undefined ? writes : linkedWrites;
 					const field = write.value.field;
@@ -652,6 +653,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
 				for (const write of op.writes) {
+					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
 					const collection = reached === undefined ? writes : linkedWrites;
 					collection.push({

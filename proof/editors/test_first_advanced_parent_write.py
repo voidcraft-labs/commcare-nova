@@ -1,5 +1,6 @@
 """The first chosen case's declared parent receives the visit update."""
 
+import json
 from datetime import date
 
 import pytest
@@ -86,6 +87,42 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
+def republish_linked_form(authoring, base, app_id, menu, form, variant):
+    from corehq import privileges
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+
+    unit = authoring.state
+    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+        with authoring.step("linked-write-reader"):
+            credential = operations.seed_api_user(unit, "linked-write-reader@example.com", edit_locations=True)
+        def first_read():
+            answers = retain.app_reads(authoring, app_id, credential)
+            project, media = retain.project_data_reads(authoring, app_id, credential)
+            return retain.reading_input(answers, project, media, base, claims="full")
+
+        [read] = retain.run_bundle([{
+            "id": variant.id, "mode": "first-read", "input": first_read(),
+            "emitApplication": {"appId": app_id, "domain": unit.domain},
+        }])
+        assert read["kind"] == "read", read
+        application = read["application"]
+        upload = operations.Upload(encode_multipart(BOUNDARY, {
+            "app_id": app_id, "app_name": application["name"],
+            "app_file": SimpleUploadedFile("app.json", json.dumps(application).encode(), "application/json"),
+        }), MULTIPART_CONTENT)
+        with authoring.step("linked-write-first-publish"):
+            result = operations.apply_upload(unit, upload)
+        assert result.status == 200 and result.response["success"], result
+        ops.builder_save(authoring, app_id, menu, form)
+        [again] = retain.run_bundle([{"id": variant.id, "mode": "first-read", "input": first_read()}])
+        assert again["kind"] == "read", again
+
+
 @pytest.mark.parametrize(
     ("base", "variant_name", "menu", "form_index", "origin_type", "index", "property_name", "question", "answer"),
     [
@@ -108,8 +145,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     assert variant.change["op"] == "set-json"
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
 
-    def seed(target_type):
-        edge = "" if target_type is None else f'<{index} case_type="{target_type}">{DISTRICT}</{index}>'
+    def seed(target_type, linked_id):
+        edge = "" if target_type is None else f'<{index} case_type="{target_type}">{linked_id}</{index}>'
         if origin == MEMBER:
             blocks = [
                 _case(HOUSEHOLD, _create("household", "Selected household")),
@@ -124,7 +161,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                       + f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
             ]
         return [*blocks, _case(DISTRICT, _create(target_type or "district", "Linked case")),
-                _case(OTHER, _create("district", "Unrelated case")), worker_record()]
+                _case(OTHER, _create(target_type or "district", "Second candidate")), worker_record()]
 
     with hq_check(base.configuration) as (unit, _):
         authoring = Authoring(unit, {}, base.id, editor_driver, unit.operation)
@@ -132,6 +169,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         for position in base.vellum:
             ops.builder_save(authoring, app_id, *position)
         ops.set_json(authoring, app_id, variant.change["pointer"], variant.change["value"])
+        republish_linked_form(authoring, base, app_id, menu, form_index, variant)
         visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
         built = compare.build(unit, app_id, unit.record)
         assert not built.errors, built.errors
@@ -140,8 +178,9 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         table["novaKinds"]["answer-for-index-write"] = [answer]
         with admitted(core_runner, arrange(built.files, tmp_path / variant_name)) as application:
             assert application["admitted"], application["problems"]
-            for target_type in ("district", "outreach", None):
-                blocks = seed(target_type)
+            for target_type, linked_id in (("district", DISTRICT), ("district", OTHER), ("outreach", OTHER), (None, None)):
+                unrelated_id = OTHER if linked_id == DISTRICT else DISTRICT
+                blocks = seed(target_type, linked_id)
                 restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
                 for block in blocks:
                     restore.append(etree.fromstring(block.encode()))
@@ -160,14 +199,14 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 assert all(run["end"] == "submitted" for run in runs), runs
                 submission, _ = unmarked_submission(runs[0])
                 root = etree.fromstring(submission)
-                (update,) = root.findall(f".//{CASE}case[@case_id='{DISTRICT}']/{CASE}update")
+                (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
                 assert update.findtext(f"{CASE}{property_name}") == answer
-                assert not root.findall(f".//{CASE}case[@case_id='{OTHER}']")
+                assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
                 initial = operations.process_case_blocks(unit, _submission(*blocks))
                 assert initial.refusal is None
                 applied = operations.process_case_blocks(
                     unit, submission, cases=[entry.case for entry in initial.touched.values()],
                 )
                 assert applied.refusal is None
-                assert applied.touched[DISTRICT].case.case_json[property_name] == answer
-                assert OTHER not in applied.touched
+                assert applied.touched[linked_id].case.case_json[property_name] == answer
+                assert unrelated_id not in applied.touched

@@ -148,6 +148,14 @@ export interface SubmissionEnvelopeHost {
 	readonly projectId: string;
 	/** CommCare worker the submission runs as; authorization happened earlier. */
 	readonly actingUserId: string;
+	linkedPropertyType(
+		trx: Transaction<Database>,
+		appId: string,
+		caseType: string,
+		property: string,
+		answerType: CasePropertyDataType,
+		catalogued: boolean,
+	): Promise<CasePropertyDataType>;
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
 	validateProperties(
 		trx: Transaction<Database>,
@@ -2771,9 +2779,48 @@ async function resolveOperationProgram(
 			// HQ calculates the linked case ID from the entry snapshot. A
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
+			let linkedType: CasePropertyDataType | undefined;
 			let destinationCaseId = target.caseId;
 			let actualType = target.snapshotCaseType;
-			if (
+			if (write.fromLinkedRecord) {
+				const step = write.via?.[0];
+				if (
+					!step ||
+					write.via?.length !== 1 ||
+					(step.identifier !== "parent" && step.identifier !== "user")
+				)
+					throw new CaptureSubmissionRejectedError(
+						"This case change needs one named link.",
+					);
+				const linked = await lockLinkedRecord(
+					trx,
+					host,
+					appId,
+					operation.uuid,
+					writeIndex,
+					target.caseId,
+					step.identifier,
+					opening,
+					currentAccess,
+				);
+				destinationCaseId = linked.caseId;
+				actualType = linked.caseType;
+				const answer = caseWriteValueField(write.value);
+				const answerType =
+					answer && !answer.link && program.formFieldTypes?.get(answer.field);
+				if (!answerType)
+					throw new CaptureSubmissionRejectedError(
+						"The answer type could not be verified. Reopen the form.",
+					);
+				linkedType = await host.linkedPropertyType(
+					trx,
+					appId,
+					actualType,
+					write.property,
+					answerType,
+					program.caseTypeSchemas.has(actualType),
+				);
+			} else if (
 				isParentUserWritePath(write.via) &&
 				parentUserCaseId !== undefined &&
 				requiredTypes
@@ -2865,7 +2912,8 @@ async function resolveOperationProgram(
 				}
 				value = prepared.value;
 			} else {
-				const dataType = writeDataType(program, instance.envelope, writeIndex);
+				const dataType =
+					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
 				value = storageValueFromEvaluation(
 					bag?.writes.get(writeIndex),
 					dataType,
@@ -3975,6 +4023,88 @@ async function lockParentUserWrite(
 		else if (row.caseType !== types[index]) reject("case-type-mismatch");
 	});
 	return terminal;
+}
+
+/** Compare the signed direct connection with the one held by the current
+ * transaction. The caller holds the app relationship writer lock. */
+async function lockLinkedRecord(
+	trx: Transaction<Database>,
+	host: SubmissionEnvelopeHost,
+	appId: string,
+	operationUuid: Uuid,
+	writeIndex: number,
+	origin: string,
+	identifier: string,
+	opening: CaseOperationProgram["openingReads"],
+	currentAccess: RestoreScopeQuery | undefined,
+): Promise<{ caseId: string; caseType: string }> {
+	const reject = (
+		reason:
+			| "missing-connection"
+			| "case-type-mismatch"
+			| "not-found-or-out-of-scope",
+	): never => {
+		throw new SubmissionRejectedError({
+			kind: "target",
+			operationUuid,
+			slot: `write:${writeIndex}`,
+			reason,
+		});
+	};
+	if (!opening)
+		throw new CaptureSubmissionRejectedError(
+			"Reopen the form to load its linked record.",
+		);
+	const signed = opening.cases.indices.filter(
+		(row) =>
+			row.depth === 1 &&
+			row.case_id === origin &&
+			row.identifier === identifier,
+	);
+	const [edge] = signed;
+	if (!edge || signed.length !== 1) return reject("missing-connection");
+	const signedRow = (id: string) =>
+		opening.cases.rows.find(
+			(row) => row.case_id === id && row.app_id === appId,
+		);
+	const start = signedRow(origin);
+	const destination = signedRow(edge.ancestor_id);
+	if (!start || !destination) return reject("not-found-or-out-of-scope");
+	if (
+		edge.target_case_type !== destination.case_type ||
+		RESERVED_CASE_OPERATION_TYPES.has(destination.case_type)
+	)
+		return reject("case-type-mismatch");
+	const rows = await loadTargetRows(
+		trx,
+		host,
+		appId,
+		{ unheldIds: [origin, edge.ancestor_id], anyIds: [] },
+		currentAccess,
+		opening.submittedCaseIds,
+	);
+	const current = rows.get(edge.ancestor_id);
+	if (!current || !rows.has(origin)) return reject("not-found-or-out-of-scope");
+	if (
+		rows.get(origin)?.caseType !== start.case_type ||
+		current.caseType !== edge.target_case_type
+	)
+		return reject("case-type-mismatch");
+	const live = await trx
+		.selectFrom("case_indices")
+		.select(["ancestor_id", "relationship", "target_case_type"])
+		.where("case_id", "=", origin)
+		.where("depth", "=", 1)
+		.where("identifier", "=", identifier)
+		.execute();
+	if (
+		live.length !== 1 ||
+		live[0]?.ancestor_id !== edge.ancestor_id ||
+		live[0].relationship !== edge.relationship ||
+		live[0].target_case_type !== edge.target_case_type
+	)
+		return reject("missing-connection");
+	return current;
 }
 
 async function ancestorCaseId(

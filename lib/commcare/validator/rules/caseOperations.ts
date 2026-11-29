@@ -67,6 +67,7 @@ import {
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
 	isReservedCaseOperationWrite,
+	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
@@ -1489,6 +1490,15 @@ function validateWrites(
 ): void {
 	const seenWrites: CaseOperationWrite[] = [];
 	for (const write of operation.writes ?? []) {
+		if (write.fromLinkedRecord && !write.via)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_WRITE_VIA_INVALID",
+					"This change needs the connection that reaches the record.",
+				),
+			);
 		const reached =
 			write.via === undefined
 				? destination
@@ -1853,6 +1863,34 @@ function validateVia(
 				"target",
 				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
 			);
+	}
+	if (write.fromLinkedRecord) {
+		const answer = caseWriteValueField(write.value);
+		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
+			operation.uuid,
+		)?.placement;
+		const basic =
+			operation.action === "own" &&
+			ctx.form.type === "followup" &&
+			placement?.kind === "basic";
+		const advanced =
+			operation.action === "update" && placement?.kind === "advanced";
+		if (
+			(!basic && !advanced) ||
+			via.length !== 1 ||
+			(via[0].identifier !== "parent" && !directUserIndex) ||
+			via[0].throughCaseType !== undefined ||
+			!answer ||
+			answer.link ||
+			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
+			isStandardCaseListProperty(write.property) ||
+			write.property === "hq_user_id"
+		)
+			return refuse(
+				"placement",
+				"This change needs an ordinary answer saved through one connection from the selected record.",
+			);
+		return undefined;
 	}
 	if (isParentUserWritePath(via)) {
 		if (caseWriteValueField(write.value)?.link === true)

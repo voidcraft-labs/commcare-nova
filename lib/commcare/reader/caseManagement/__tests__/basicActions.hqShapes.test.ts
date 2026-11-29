@@ -884,10 +884,38 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 				),
 			).toContainEqual(expect.objectContaining({ id: "user_case" }));
 
-			const untyped = await readCases(base, { edit: addUserWrite });
-			expect(codes(untyped)).toContain(
-				`${F}/update-key-whose-index-segments-include-user-each-parent-host-or`,
-			);
+			for (const identifier of ["parent", "user"]) {
+				const untyped = await readCases(base, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[`${identifier}/size`] = { question_path: "/data/other" };
+					},
+				});
+				expect(codes(untyped)).toEqual([]);
+				expect(ownWrites(untyped)).toContainEqual(
+					expect.objectContaining({
+						property: "size",
+						via: [{ identifier }],
+						fromLinkedRecord: true,
+					}),
+				);
+				const whole = await untyped.whole;
+				if (whole?.kind !== "read")
+					throw new Error("Expected a complete reading.");
+				const linkedForm = Object.values(whole.draft.doc.forms).find(
+					(candidate) => candidate.name === visit.name,
+				);
+				if (!linkedForm) throw new Error("Expected the visiting form.");
+				const wire = planFormCaseWire(whole.draft.doc, linkedForm.uuid);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(
+					wire.actions.update_case.update[`${identifier}/size`],
+				).toMatchObject({ question_path: "/data/other" });
+			}
 		});
 
 		it("refuses a write through an index no link fixes", async () => {
