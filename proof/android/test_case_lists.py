@@ -778,7 +778,9 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     source = variant.change["value"]
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
-    client = replace(client, name="Wrapped answer witness", properties=(("village", "north"),))
+    client = replace(client, name="Wrapped answer witness", properties=(
+        ("village", "north"), ("last_visit", "2025-01-01"),
+    ))
     database = replace(seed, cases=(client,))
     command = "search_command.m0"
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
