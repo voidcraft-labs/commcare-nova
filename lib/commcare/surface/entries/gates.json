@@ -340,7 +340,8 @@
 			"menus-and-case-lists/detail-persist-tile-on-forms",
 			"menus-and-case-lists/detail-persistent-case-tile-from-module",
 			"menus-and-case-lists/detail-pull-down-tile",
-			"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows"
+			"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
+			"menus-and-case-lists/case-tile-group-by-connected-case-type"
 		],
 		"platforms": "n/a",
 		"preflight": {
@@ -2906,7 +2907,8 @@
 			"forms-and-case-writes/auto-select-mode-usercase",
 			"forms-and-case-writes/user-prop-in-xform-expressions",
 			"forms-and-case-writes/user-prop-in-module-filter-form-filter-case-list-slots-the",
-			"forms-and-case-writes/usercase-datum-usercase-id-assertion-case-autoload-usercase-case"
+			"forms-and-case-writes/usercase-datum-usercase-id-assertion-case-autoload-usercase-case",
+			"questions/a-basic-worker-text-write-after-an-authored-update"
 		],
 		"platforms": "n/a",
 		"preflight": {

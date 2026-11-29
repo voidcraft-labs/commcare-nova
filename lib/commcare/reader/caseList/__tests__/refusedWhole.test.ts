@@ -361,7 +361,7 @@ describe("a callout on the case list", () => {
 		[
 			"result formula",
 			{ en: "Scanned" },
-			"concat(scan_id, 'x')",
+			"concat(scan_id, 'x', @case_id)",
 			"lookup-enabled-lookup-action",
 		],
 	])(

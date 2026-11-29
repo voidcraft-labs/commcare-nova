@@ -805,6 +805,13 @@ def address_picker_receiver_with_extra_hyphen(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-city-extra")
 
 
+
+def address_picker_receivers_share_one_component(authoring, app_id):
+    """The receiver already has a recipient under the shortened name."""
+    address_picker_receiver_with_extra_hyphen(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/1/receiver_expression", "home-city")
+
+
 def address_picker_receiver_with_unknown_component(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
     ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-unknown-extra")

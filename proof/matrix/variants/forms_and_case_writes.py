@@ -1093,3 +1093,33 @@ def open_relationship_from_optional_constrained_text(authoring, app_id):
 
     ops.set_form_source(authoring, app_id, 1, 0, optional_notes, what="allow a blank case relationship answer")
 
+
+
+def load_writes_a_banner_and_closes(authoring, app_id):
+    """A floating message is not a passive write beside an Advanced close."""
+    load_writes_a_banner(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_LOADS}/1/close_condition", _condition("always"))
+
+
+def members_written_as_number_and_day_with_casting_preload(authoring, app_id):
+    """A number question opening the shared leaf needs a consistent case property type."""
+    ops.set_json(authoring, app_id, "/modules/0/forms/3/actions/update_case/update/members", _update("/data/seen_at"))
+    ops.set_json(authoring, app_id, "/modules/0/forms/1/actions/case_preload/preload/~1data~1members", "members")
+
+
+def open_relationship_from_text_constrained_to_one_answer(authoring, app_id):
+    """The editor keeps a different constraint on the relationship question."""
+    open_relationship_from_constrained_text(authoring, app_id)
+
+    def restrict_notes(root, _form):
+        bind, = root.xpath("//*[local-name()='bind'][@nodeset='/data/notes']")
+        bind.set("constraint", ". = 'child'")
+
+    ops.set_form_source(authoring, app_id, 1, 0, restrict_notes, what="keep a different relationship check")
+
+
+def conditional_extension_with_web_only_index(authoring, app_id):
+    """Keep the one-platform index name on an extension, outside the proved child writer."""
+    open_member_under_a_condition(authoring, app_id)
+    ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/case_indices/0/reference_id", "აprobe")
+    ops.set_json(authoring, app_id, f"{_VISIT_OPENS}/0/case_indices/0/relationship", "extension")

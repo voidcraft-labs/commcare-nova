@@ -3470,14 +3470,14 @@ def save_to_case_keyed_beside_root_close(authoring, app_id):
 # household's ``note`` under a condition.
 
 
-def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen"):
+def save_to_case_worker_twice(authoring, app_id, property_name="visit_seen", *, value="'yes'"):
     """Add a root Save to Case worker update beside the basic managed block."""
     block = _block(
         "worker",
         "commcare-user",
         f"<update><{property_name}/></update>",
         WORKER_CASE,
-        [(f"update/{property_name}", "calculate=\"'yes'\"")],
+        [(f"update/{property_name}", f'calculate="{value}"')],
     )
     _edit(
         authoring,
@@ -4419,4 +4419,86 @@ def deliver_shared_receiver_key(authoring, app_id):
             '<repeat vellum:nodeset="#form/visits" nodeset="/data/visits" /></group>\n</h:body>',
             1,
         ),
+    )
+
+
+def itemset_filter_negative_row_index(authoring, app_id):
+    _itemset_filter_numeric_row(authoring, app_id, "(1 - 2)", "itemset-filter-negative-row-index")
+
+
+def itemset_unknown_available_case_status(authoring, app_id):
+    _case_itemset(authoring, app_id, "itemset-unknown-available-case-status", "[@status = &apos;pending&apos;]")
+
+
+def save_to_case_create_without_text_guard(authoring, app_id):
+    data = STC_DATA.split("<nova_guard_make_household_text", 1)[0] + "</nova_operations>"
+    binds = STC_BINDS.split(f'<bind nodeset="{GUARD}/update/case_type"', 1)[0]
+    _save_to_case(authoring, app_id, "save-to-case-create-without-text-guard", (STC_DATA, data, 1), (STC_BINDS, binds, 1))
+
+
+def save_to_case_choose_platform_owned_type(authoring, app_id):
+    save_to_case_undeclared_type_without_primary_restore(authoring, app_id)
+    _change(authoring, app_id, "choose-a-platform-owned-type", ("&apos;household&apos;, &apos;visit&apos;)\"", "&apos;household&apos;, &apos;commcare-user&apos;)\"", 1))
+
+
+def save_to_case_keyed_by_decimal_from_outside_its_row(authoring, app_id):
+    _edit(
+        authoring, app_id,
+        "save-to-case-keyed-by-decimal-from-outside-its-row",
+        lambda text: _transplanted(
+            text, KEYED_IN_REPEAT_DATA,
+            KEYED_IN_REPEAT_MODEL.replace("current()/../../../../member_name", "/data/weight"),
+            KEYED_IN_REPEAT_BODY, data_before="</members>", body_after=MEMBER_NAME_CLOSE,
+        ),
+    )
+
+
+def save_to_case_id_calculates_a_prefixed_uuid(authoring, app_id):
+    _save_to_case(
+        authoring, app_id, "save-to-case-id-calculates-a-prefixed-uuid",
+        ('value="uuid()"', 'value="concat(\'household-\', uuid())"', 1),
+    )
+
+
+def save_to_case_worker_overlapping_computed_text(authoring, app_id):
+    save_to_case_worker_twice(authoring, app_id, "last_visit_note", value="concat('Earlier: ', /data/visit_note)")
+
+
+def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-retype-converts-with-a-conditional-write",
+        ('again/case/update/kept" calculate="/data/visit_date"',
+         'again/case/update/kept" calculate="/data/visit_date" relevant="/data/age &gt; 18"', 1),
+    )
+
+
+def save_to_case_conditionally_updates_under_earlier_type(authoring, app_id):
+    save_to_case_update_under_earlier_type(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-conditionally-updates-under-earlier-type",
+        ('later/case/update/kept" calculate="/data/full_name"',
+         'later/case/update/kept" calculate="/data/full_name" relevant="/data/age &gt; 18"', 1),
+    )
+
+
+def save_to_case_writes_a_fresh_case_as_another_type(authoring, app_id):
+    data, binds = _block(
+        "again", "visit", "<update><seen/></update>", "current()/../../../make_household/case/@case_id",
+        [("update/seen", "calculate=\"'yes'\"")],
+    )
+    _save_to_case(
+        authoring, app_id, "save-to-case-writes-a-fresh-case-as-another-type",
+        ("</nova_operations>", data + "</nova_operations>", 1),
+        (STC_ID_SETVALUE, binds + STC_ID_SETVALUE, 1),
+    )
+
+
+def save_to_case_keyed_beside_a_close_of_another_type(authoring, app_id):
+    save_to_case_keyed_beside_root_close(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-keyed-beside-a-close-of-another-type",
+        ('shut vellum:role="SaveToCase" vellum:case_type="visit"',
+         'shut vellum:role="SaveToCase" vellum:case_type="household"', 1),
+        ("@case_type = 'visit']/@case_id", "@case_type = 'household']/@case_id", 1),
     )
