@@ -452,7 +452,7 @@ describe("authored create identity", () => {
 				}),
 			),
 		];
-		for (const key of [0, "+000", -7]) {
+		for (const key of ["0", "+000", "-7"]) {
 			await submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },

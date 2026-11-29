@@ -86,13 +86,11 @@ export function isAuthoredCaseIdPrefix(text: string): boolean {
 }
 
 /** Core's xsd:int answer is printed as signed decimal text in a case ID. */
-export function wholeNumberCaseKey(value: unknown): string {
-	const number =
-		typeof value === "number"
-			? value
-			: typeof value === "string" && /^[+-]?[0-9]+$/.test(value)
-				? Number(value)
-				: Number.NaN;
+export function wholeNumberCaseKey(
+	value: string | readonly string[] | undefined,
+): string {
+	if (typeof value !== "string" || !/^[+-]?[0-9]+$/.test(value)) return "";
+	const number = Number(value);
 	return Number.isInteger(number) &&
 		number >= -2_147_483_648 &&
 		number <= 2_147_483_647

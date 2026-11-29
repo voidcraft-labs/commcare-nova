@@ -5210,6 +5210,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
 			if (operation.action === "create") {
+				if (operation.target.kind !== "new") continue;
 				const key = operation.target.idFrom;
 				if (
 					key !== undefined &&
