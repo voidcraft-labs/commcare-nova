@@ -9,7 +9,6 @@ from proof.formplayer.test_lookup_tags import _opened, _questions
 from proof.formplayer.walk import screen_kind
 from proof.hq.check import hq_check
 from proof.matrix.authoring import Authoring
-from proof.matrix.variants import questions
 from proof.observe import casedata, publish
 
 QUERY = "instance('casedb')/casedb/case[survey_ready = 'yes']"
@@ -51,16 +50,18 @@ def _worker(unit, app_id, document, runner, label, *, select=None):
 
 
 @pytest.mark.parametrize(("change", "tail", "choices", "selected", "saved_id"), [
-    pytest.param(questions.itemset_filters_available_cases_by_survey_readiness, "",
+    pytest.param("itemset_filters_available_cases_by_survey_readiness", "",
                  ["Hill outpost", "North clinic"], "Hill outpost", "ready-outpost", id="one-value"),
-    pytest.param(questions.itemset_filters_available_cases_by_multiple_values, " or survey_ready = 'pending'",
+    pytest.param("itemset_filters_available_cases_by_multiple_values", " or survey_ready = 'pending'",
                  ["Hill outpost", "North clinic", "Review clinic"], "Review clinic", "pending-clinic", id="either-value"),
-    pytest.param(questions.itemset_requires_multiple_available_case_properties, " and survey_phase = 'pending'",
+    pytest.param("itemset_requires_multiple_available_case_properties", " and survey_phase = 'pending'",
                  ["North clinic"], "North clinic", "ready-clinic", id="both-properties"),
 ])
 def test_vellum_filters_available_cases_by_survey_readiness(
     hq, editor_driver, formplayer_runner, change, tail, choices, selected, saved_id,
 ):
+    from proof.matrix.registry import named_change
+
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         with unit.operation("case-itemset:source", b"hq-lookups"):
@@ -68,10 +69,10 @@ def test_vellum_filters_available_cases_by_survey_readiness(
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         with unit.fork():
-            questions.itemset_over_cases(authoring, app_id)
+            named_change("itemset_over_cases")(authoring, app_id)
             unfiltered = _worker(unit, app_id, document, formplayer_runner, "unfiltered-survey-cases")
 
-        run = change(authoring, app_id)
+        run = named_change(change)(authoring, app_id)
         root = etree.fromstring(run.stored_source.encode())
         itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']")
         source = {
