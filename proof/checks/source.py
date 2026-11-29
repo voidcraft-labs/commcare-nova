@@ -78,13 +78,12 @@ from dataclasses import replace
 from proof.checks import observations, xform_parts
 from proof.checks.changes import (
     HELD,
-    LEGACY_SEARCH_GROUP_KEY,
-    POSITIONAL_SEARCH_GROUP_KEY,
     SEARCH_GROUP_WORDING_PATH,
     SEARCH_GROUP_WORDING_DUPLICATE_PATH,
     SEARCH_GROUP_WORDING_REPLACED_PATH,
     SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH,
     legacy_related_case_formula,
+    legacy_search_group_key,
 )
 from proof.checks.differences import Difference, pointer_token
 
@@ -407,15 +406,14 @@ def preserved_search_group_wording(a, b):
                     (new, {**labels, "es": labels["en"]}, members),
                 )
             )
-            if (not LEGACY_SEARCH_GROUP_KEY.fullmatch(old)
-                    or POSITIONAL_SEARCH_GROUP_KEY.fullmatch(old)
+            before_fields = before["search_config"]["properties"]
+            if (not legacy_search_group_key(old, len(before_fields))
                     or not isinstance(labels, dict)
                     or not (bilingual_fallback or (
                         canonical.get(index) == (new, labels, members)
                         and all(isinstance(labels.get(code), str) and labels[code].strip() for code in languages)
                     ))):
                 continue
-            before_fields = before["search_config"]["properties"]
             if any(row.get("name") == new or row.get("group_key") == new for row in before_fields):
                 continue
             old, new = (f"search_property.m{menu}.{key}" for key in (old, new))
