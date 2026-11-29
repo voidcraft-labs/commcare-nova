@@ -238,6 +238,7 @@ describe("engine → builder → executor acceptance", () => {
 			const property = mode === "case-property";
 			const toggle = testUuid("datetime-external-id-toggle");
 			const seen = testUuid("datetime-external-id-seen");
+			const count = testUuid("datetime-mixed-member-count");
 			const doc = buildDoc({
 				caseTypes: [
 					{
@@ -249,7 +250,6 @@ describe("engine → builder → executor acceptance", () => {
 										{
 											name: "members",
 											label: proseText("Members"),
-											data_type: "text" as const,
 										},
 									]
 								: []),
@@ -277,6 +277,21 @@ describe("engine → builder → executor acceptance", () => {
 									}),
 								],
 							},
+							...(property
+								? [
+										{
+											name: "Count members",
+											type: "followup" as const,
+											fields: [
+												f({
+													kind: "int",
+													id: "number_of_members",
+													uuid: count,
+												}),
+											],
+										},
+									]
+								: []),
 						],
 					},
 				],
@@ -309,6 +324,17 @@ describe("engine → builder → executor acceptance", () => {
 							}),
 				},
 			];
+			if (property) {
+				const numberForm = doc.forms[doc.formOrder[moduleUuid][1]];
+				numberForm.caseOperations = [
+					{
+						uuid: testUuid("mixed-member-count-write"),
+						id: "patient",
+						action: "own",
+						writes: [{ property: "members", value: term(formField(count)) }],
+					},
+				];
+			}
 			const verdict = mutationCommitVerdict(
 				doc,
 				[],

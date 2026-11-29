@@ -30,6 +30,7 @@ import {
 	read as placementRead,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { expandDoc } from "@/lib/commcare/expander";
+import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -39,6 +40,7 @@ import type {
 	CasePropertyDataType,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
@@ -231,6 +233,21 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(
 			refused.kind === "account" && refused.findings.map(({ code }) => code),
 		).toContain(`${F}/any-other-mixed-writer-pair`);
+	});
+
+	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {
+		const doc = visits("text");
+		const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+		const source = doc.fieldOrder[formUuid][0];
+		const operation = doc.forms[formUuid].caseOperations?.[0];
+		const write = operation?.writes?.[0];
+		if (!operation || !write) throw new Error("The form saves seen_on.");
+		write.value = dateCoerce(term(formField(source)));
+		const plan = planPlacements(doc, formUuid).placements.get(operation.uuid);
+		expect(plan?.placement.kind).toBe("save-to-case");
+		operation.placement = plan?.placement;
+		expect(update(exportedBody(doc).modules)).not.toHaveProperty("seen_on");
+		expect(planDatetimeSplit(doc, source)).toMatchObject({ ok: true });
 	});
 
 	it("keeps its own external ID calendar day and only offers Android", async () => {

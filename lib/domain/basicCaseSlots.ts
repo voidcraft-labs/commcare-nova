@@ -38,6 +38,7 @@ import {
 	type CaseOperationWrite,
 	caseOperationRunsPerSelectedCase,
 	type Form,
+	operationCaseType,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -326,14 +327,16 @@ export function basicOwnNameCalendarDay(
 		: undefined;
 }
 
-/** A direct Basic follow-up update holds the device day in its untyped leaf. */
-export function basicOwnPropertyCalendarDay(
+/** The root DateTime source of a day projection eligible for Basic Case Management. */
+function rootBasicPropertyDay(
 	f: CaseSlotFacts,
 	write: CaseOperationWrite,
 ): Extract<Expression, { kind: "term" }> | undefined {
 	if (
 		f.form.type !== "followup" ||
 		f.own?.condition !== undefined ||
+		f.own?.placement?.kind !== "basic" ||
+		f.own.placement.slot !== "own" ||
 		f.severalCases ||
 		f.module?.caseType === undefined ||
 		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
@@ -355,6 +358,47 @@ export function basicOwnPropertyCalendarDay(
 		f.submittedChildren.get(f.formUuid)?.includes(uuid)
 		? value
 		: undefined;
+}
+
+/** HQ source only establishes the text property when another form saves a
+ * number here. Otherwise the direct update would read back as an ordinary
+ * date property, or be refused because the writer types are ambiguous. */
+export function basicOwnPropertyCalendarDay(
+	f: CaseSlotFacts,
+	write: CaseOperationWrite,
+): Extract<Expression, { kind: "term" }> | undefined {
+	const source = rootBasicPropertyDay(f, write);
+	if (source === undefined) return undefined;
+	const type = f.module?.caseType;
+	let hasWholeNumber = false;
+	for (const form of Object.values(f.doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			for (const other of operation.writes ?? []) {
+				if (other.property !== write.property) continue;
+				const destination =
+					other.via?.at(-1)?.throughCaseType ??
+					operation.retype ??
+					operationCaseType(f.doc, form.uuid, operation);
+				const alternate =
+					operation.action === "create"
+						? operation.typeChoice?.otherwise
+						: undefined;
+				if (destination !== type && alternate !== type) continue;
+				const field = bareRead(other.value);
+				if (field !== undefined && f.doc.fields[field]?.kind === "int") {
+					hasWholeNumber = true;
+					continue;
+				}
+				if (
+					operation.action !== "own" ||
+					rootBasicPropertyDay(caseSlotFacts(f.doc, form.uuid), other) ===
+						undefined
+				)
+					return undefined;
+			}
+		}
+	}
+	return hasWholeNumber ? source : undefined;
 }
 
 /** The values a basic slot writes from: the name, the owner and each
