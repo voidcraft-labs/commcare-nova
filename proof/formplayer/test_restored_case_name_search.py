@@ -145,3 +145,63 @@ def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver
                 )
                 assert screen_kind(screen) == "entities", screen
                 assert [entity["id"] for entity in screen["entities"]] == ["c-client"], screen
+
+
+def test_search_requires_an_answer_when_restored_text_matches_its_case_index(
+    hq, editor_driver, formplayer_runner, evidence,
+):
+    row, = [variant for variant in load_variants()
+            if variant.id == "hq-search/required-counting-a-case-list-with-an-index-container-read"]
+    source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
+    assert row.change["pointer"] == "/modules/0/search_config/properties/1"
+    source["modules"][0]["search_config"]["properties"][1] = row.change["value"]
+    source["cloudcare_enabled"] = True
+    stamp = "2025-12-01T08:00:00.000Z"
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+
+    def record(case_id, case_type, standing, *, indexes=()):
+        return casedata.CaseRecord(
+            case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None,
+            (("standing", standing),), indexes,
+        )
+
+    traces = {}
+    with hq_check(config) as (unit, _):
+        with unit.operation("required-case-index:import", row.id.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Relationship requirement")])
+        module = operations.held_app(unit, app_id).modules[0]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        requirement = operations.held_app(unit, app_id).modules[0].search_config.properties[1].required
+        assert requirement.test == row.change["value"]["required"]["test"]
+
+        for standing in ("household-a", "elsewhere"):
+            database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+                record("household-a", "household", "tracking"),
+                record("client-a", "client", standing, indexes=(("household", "household", "household-a", "child"),)),
+                record("other", "client", "household-a"),
+                record("another-kind", "visitor", "household-a",
+                       indexes=(("household", "household", "household-a", "child"),)),
+            ))
+            with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+                with served.run(f"required-case-index:{standing}"):
+                    web = apps.web(formplayer_runner, served)
+                    menu = web.navigate(["0"])
+                    assert screen_kind(menu) == "commands", menu
+                    path = [*menu["selections"], "1"]
+                    screen = web.navigate(path)
+                    if screen_kind(screen) == "entities":
+                        action, = (index for index, item in enumerate(screen["actions"])
+                                   if item["text"] == "Search All Cases")
+                        screen = web.navigate([*screen["selections"], f"action {action}"])
+                    assert screen_kind(screen) == "query", screen
+                    village, = [display for display in screen["displays"] if display["id"] == "village"]
+                    traces[standing] = village
+                    assert bool(village["required"]) is (standing == "household-a"), village
+        evidence("search-required-case-index", {"stored": requirement.to_json(), "screens": traces})

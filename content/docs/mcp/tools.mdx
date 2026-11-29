@@ -267,6 +267,12 @@ filter, `#row/column` reads the current row. A name with punctuation or accents 
 Search input's rule or a form's display condition that runs after a case is
 chosen in an earlier menu reads that case as `chosen-case('<menu name>')` and
 its properties as `chosen-case-property('<menu name>', '<property>')`.
+A Search requirement can compare a case's Text property with the ID of a case
+linked under a named relationship. For example,
+`count(cases('patient', #case/standing = linked-record-id('household'))) > 0`
+requires an answer in Web Apps when that comparison matches any restored
+patient.
+
 `record-type()` reads the record type of the record a rule looks at, as in
 `in(record-type(), 'visit', 'referral')`. In a case-list filter or a Search
 rule, `if(condition, rule, rule)` chooses between two rules. In a Search rule,

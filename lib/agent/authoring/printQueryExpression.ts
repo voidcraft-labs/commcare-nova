@@ -199,6 +199,8 @@ export function queryPrinter(context: QueryPrintContext) {
 				return call("result-field", quote(value.name));
 			case "case-row-type":
 				return "record-type()";
+			case "case-index":
+				return call("linked-record-id", quote(value.identifier));
 			case "input":
 				return call("search", quote(value.searchInputUuid));
 			case "capture-link":

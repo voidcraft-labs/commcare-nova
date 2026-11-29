@@ -99,6 +99,7 @@ import {
 	recordPositionVerdict,
 	restoredCasePropertyMatch,
 	restoredColumnCountMatch,
+	restoredSearchIndexMatch,
 	sameTypeRestoredScaledComparison,
 	sameTypeRestoredThreshold,
 	searchChoiceColumnOrder,
@@ -874,11 +875,13 @@ export function checkExpression(
 		walkExpression(expression, {
 			visitExpression(node, path) {
 				const match = restoredCasePropertyMatch(node);
+				const index = restoredSearchIndexMatch(node);
+				const restored = match ?? index;
 
 				if (
-					match !== undefined &&
-					(!isDeclaredRestoredText(match.caseType, match.property) ||
-						(match.match.kind === "property" &&
+					restored !== undefined &&
+					(!isDeclaredRestoredText(restored.caseType, restored.property) ||
+						(match?.match.kind === "property" &&
 							!isDeclaredRestoredText(match.caseType, match.match.value)))
 				)
 					errors.push({
@@ -1761,6 +1764,14 @@ function termAdmission(
 		}
 	}
 
+	const row = activeRowScope(ctx);
+	const requiredIndex =
+		term.kind === "case-index" &&
+		ctx.slot.slot === "search_input_required_when" &&
+		row?.kind === "case" &&
+		row.root === "casedb" &&
+		row.caseType !== undefined &&
+		term.caseType === row.caseType;
 	if (
 		ctx.ruleSet === "record" &&
 		((term.kind === "form-case" &&
@@ -1768,10 +1779,10 @@ function termAdmission(
 			[
 				"form-node",
 				"repeat-row",
-				"case-index",
 				"location-level",
 				"worker-group-field",
 			].includes(term.kind) ||
+			(term.kind === "case-index" && !requiredIndex) ||
 			(term.kind === "location-field" &&
 				!(
 					activeRowScope(ctx)?.kind === "location" &&

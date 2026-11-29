@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain/expression/typeChecker";
 import {
 	type Choice,
+	caseIndexTermSchema,
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
@@ -405,6 +406,17 @@ function compiler(bindings: QueryBindings) {
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
 			if (name === "record-type") return { kind: "case-row-type" };
+			if (name === "linked-record-id") {
+				if (!bindings.currentCaseType)
+					throw new AuthoringInputError(
+						"A linked record ID needs a case of a known type.",
+					);
+				return caseIndexTermSchema.parse({
+					kind: "case-index",
+					caseType: bindings.currentCaseType,
+					identifier: string(args[0]),
+				});
+			}
 			if (name === "worker-record") {
 				const property = term(args[0]);
 				if (property.kind === "session-user-property")

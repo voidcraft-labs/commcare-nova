@@ -6169,6 +6169,10 @@ def required_condition_counts_restored_cases(use, manifest):
                                 case ("path", None, None, (("step", "child", second, ()),)):
                                     return bool(first and second)
                                 case ("path", None, None, (
+                                    ("step", "child", "index", ()), ("step", "child", identifier, ()),
+                                )):
+                                    return _authored_property_name(first) and _authored_property_name(identifier)
+                                case ("path", None, None, (
                                     ("step", "child", parent, ()), ("step", "child", child, ()),
                                 )):
                                     # Core reads a child of a flat case property as empty text.

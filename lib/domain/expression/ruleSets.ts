@@ -279,10 +279,10 @@ type RestoredCaseMatchValue =
 	| { kind: "text"; value: string }
 	| { kind: "property"; value: string };
 
-export function restoredCasePropertyMatch(
+function restoredCaseTextComparison(
 	expression: Expression,
 	allowInequality = false,
-): (RestoredColumnCountMatch & { caseType: string }) | undefined {
+) {
 	if (expression.kind !== "cases" || expression.where.length !== 2) return;
 	const caseType = restoredCaseType(expression);
 	const check = expression.where[1];
@@ -298,9 +298,33 @@ export function restoredCasePropertyMatch(
 	)
 		return;
 
-	const right = check.right.term;
-	const property = check.left.term.property;
-	const comparison = check.kind;
+	return {
+		caseType,
+		property: check.left.term.property,
+		comparison: check.kind,
+		right: check.right.term,
+	};
+}
+
+export function restoredSearchIndexMatch(expression: Expression) {
+	const match = restoredCaseTextComparison(expression, false);
+	return match?.right.kind === "case-index" &&
+		match.right.caseType === match.caseType
+		? {
+				caseType: match.caseType,
+				property: match.property,
+				identifier: match.right.identifier,
+			}
+		: undefined;
+}
+
+export function restoredCasePropertyMatch(
+	expression: Expression,
+	allowInequality = false,
+): (RestoredColumnCountMatch & { caseType: string }) | undefined {
+	const matched = restoredCaseTextComparison(expression, allowInequality);
+	if (matched === undefined) return;
+	const { right, caseType, property, comparison } = matched;
 	if (
 		right.kind === "literal" &&
 		right.data_type === undefined &&
@@ -329,7 +353,8 @@ export function restoredCasePropertyMatch(
 export function isSearchRequiredCaseQuery(expression: Expression): boolean {
 	return (
 		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined
+		restoredCasePropertyMatch(expression) !== undefined ||
+		restoredSearchIndexMatch(expression) !== undefined
 	);
 }
 

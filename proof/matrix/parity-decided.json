@@ -843,6 +843,7 @@
 		"hq-search/required-counting-a-case-list-with-a-nested-property-comparison",
 		"hq-search/required-counting-a-case-list-with-a-property-comparison",
 		"hq-search/required-counting-a-case-list-with-a-property-filter",
+		"hq-search/required-counting-a-case-list-with-an-index-container-read",
 		"hq-search/required-field-condition",
 		"hq-search/required-hidden-field",
 		"hq-search/required-reading-the-case-list",

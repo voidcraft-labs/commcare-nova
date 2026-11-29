@@ -10,11 +10,13 @@ import {
 } from "@/lib/domain";
 import {
 	type Expression,
+	eq,
 	gt,
 	ifExpr,
 	input,
 	literal,
 	matchesPattern,
+	prop,
 	sessionContext,
 	term,
 } from "@/lib/domain/expression";
@@ -462,3 +464,105 @@ it("lists only names of the requested status and type from the worker's restore"
 		],
 	);
 });
+
+it.each(["household-a", "somewhere-else"])(
+	"checks a Search requirement against the named relationship of each restored case (%s)",
+	async (standing) => {
+		const when: Expression = gt(
+			{
+				kind: "count",
+				via: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "case-row-type" }),
+							term({ kind: "case-type", caseType: "client" }),
+						),
+						eq(
+							term(prop("client", "standing")),
+							term({
+								kind: "case-index",
+								caseType: "client",
+								identifier: "household",
+							}),
+						),
+					],
+				},
+			},
+			term(literal(0)),
+		);
+		const message = "Give a village.";
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "client",
+					properties: [
+						{ name: "standing", label: "Standing" },
+						{ name: "village", label: "Village" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Clients",
+					caseType: "client",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("required-village"),
+								"village",
+								"Village",
+								"text",
+								"village",
+								{
+									required: { when, message },
+								},
+							),
+						],
+					},
+				},
+			],
+		});
+		const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+		if (!identity) throw new Error("Missing identity");
+		const client = choiceRow("client-a", "client", "Client");
+		const context = {
+			identity,
+			device: webAppsDevice(),
+			cases: {
+				rows: [
+					{ ...client, properties: { standing } },
+					{
+						...choiceRow("unlinked", "client", "Unlinked"),
+						properties: { standing: "household-a" },
+					},
+					choiceRow("household-a", "household", "Household"),
+				],
+				indices: [
+					{
+						case_id: client.case_id,
+						ancestor_id: "household-a",
+						identifier: "household",
+						target_case_type: "household",
+						relationship: "child" as const,
+						depth: 1,
+					},
+				],
+			},
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		};
+		const submitted = await evaluateSearch(
+			doc,
+			{
+				moduleUuid: doc.moduleOrder[0],
+				answers: [{ name: "village", value: "" }],
+			},
+			context,
+		);
+		expect(submitted.errors).toEqual(
+			standing === "household-a" ? { village: message } : {},
+		);
+	},
+);
