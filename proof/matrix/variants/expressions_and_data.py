@@ -186,6 +186,13 @@ def fingerprint_query_singleton_guard_on_second_result(authoring, app_id):
     _language(authoring, app_id, f"if(count({read}) = 1, 'No lookup result', string({read}[2]))",
               "fingerprint-query-singleton-guard-on-second-result")
 
+def fingerprint_query_two_result_guard(authoring, app_id):
+    """The calculation checks for two lookup results before reading the second."""
+    read = f"{SESSION}/data/fingerprintquery"
+    _language(authoring, app_id, f"if(count({read}) = 2, 'No lookup result', string({read}[2]))",
+              "fingerprint-query-two-result-guard")
+
+
 def window_width_in_form_logic(authoring, app_id):
     """A read of ``session/context/window_width`` in a calculation."""
     _language(authoring, app_id, f"{SESSION}/context/window_width", "window-width-in-form-logic")
