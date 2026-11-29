@@ -128,20 +128,6 @@ search setting calls a function such as `int()` or `substr()`. It lists each one
 with where it sits in your app. Inside a form, Nova can bring in calculations
 that use `int()` or `substr()`.
 
-A Basic follow-up or the first manually selected case in an Advanced form can
-save an answer through the selected record’s `parent` or `user` link. You can
-bring in the app with the link as written. Different records can link to
-different types of cases. If the app declares several possible case types,
-Nova checks the reached type against those declarations. A `user` link
-follows the case named by that connection.
-
-In Preview, Nova checks the link the worker opened against the current record
-before saving. The reached record must still be available and its property must
-accept the answer. Where the property has no declaration, Nova checks values
-already stored for that type of case before recording the answer’s type.
-If the connection has changed, the worker can reopen the form to see the
-current record. Publishing keeps the original connection and property in HQ.
-
 The review can point to a Basic follow-up whose Case Property name the
 CommCare form builder marks as an error. For example, a name containing a
 Cyrillic letter can produce this finding. You can choose a name such as
@@ -175,17 +161,26 @@ Nova doesn't bring in part of an app.
 
 ### Saves through a case link
 
-When a form saves through a link such as `parent` or `user`, Nova reads the
-destination case type from the app's case-opening actions or parent case
-selections. A type attached to an existing case describes that case's link.
-The form still needs the app to define which case type the link can reach.
+A Basic follow-up or the first manually selected case in an Advanced form can
+save an answer through the selected record’s `parent` or `user` link. You can
+bring in the app with the link as written. Different records can link to
+different types of cases. If the app declares several possible case types,
+Nova checks the reached type against those declarations. A `user` link
+follows the case named by that connection.
 
-For a `parent` link, you can set the parent case selection in CommCare HQ or
-open the linked child from a form on the parent case. For a custom link such
-as `user`, you can define the link and its destination case type in an
-Advanced case-opening action. Use the same reference ID as the save. If the
-destination varies, you can choose the intended case explicitly in the form
-and save directly to it. **Check again** reads the updated setup.
+In Preview, Nova checks the link the worker opened against the current record
+before saving. The reached record must still be available and its property must
+accept the answer. Where the property has no declaration, Nova checks values
+already stored for that type of case before recording the answer’s type.
+If the connection has changed, the worker can reopen the form to see the
+current record. Publishing keeps the original connection and property in HQ.
+
+When the app names a single destination type in its case-opening actions or
+parent case selections, Nova keeps that type. If a different kind of save
+needs a destination the app leaves open, the import review identifies the
+affected save. In CommCare HQ, a parent case selection or a case-opening
+action can declare the destination when the workflow consistently reaches
+one type. The reference ID in the case-opening action is the name of the link.
 
 Where a lookup table holds more than Nova reads at once while bringing in an
 app, the app comes in with the table's columns, and the table's page in Project

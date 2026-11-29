@@ -159,7 +159,7 @@ it.each([false, true])(
 						op.writes?.some((w) => w.fromLinkedRecord),
 					);
 					const parent = op?.writes?.find((w) => w.fromLinkedRecord);
-					if (!field || !op?.writes || !parent)
+					if (field?.kind !== "int" || !op?.writes || !parent)
 						throw new Error("Missing the imported linked answer");
 					const blank = testUuid("blank-members-answer");
 					draft.fields[blank] = { ...field, id: "blank_members", uuid: blank };
