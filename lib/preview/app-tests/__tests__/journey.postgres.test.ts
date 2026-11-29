@@ -27,6 +27,7 @@ import {
 	noMatchesWireFixture,
 	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
+import { readLinkedExample } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readAppTestSteps } from "@/lib/db/appTests";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -136,6 +137,111 @@ it("keeps the exact ID set when an App Test form opens after its answer changes"
 	expect(records.rows).toEqual([{ case_id: "opened-id" }]);
 	await step({ kind: "finish" });
 });
+
+it.each([false, true])(
+	"saves an imported follow-up in App Test, including aliased connections (%s)",
+	{
+		timeout: 15_000,
+	},
+	async (aliases) => {
+		const imported = await readLinkedExample(
+			"hq-case-management/write-through-an-unfixed-parent",
+			scope.appId,
+		);
+		const moduleUuid = imported.moduleOrder[0];
+		const formUuid = imported.formOrder[moduleUuid][1];
+		const doc = aliases
+			? produce(imported, (draft) => {
+					const field = Object.values(draft.fields).find(
+						(f) => f.id === "members" && draft.fieldParent[f.uuid] === formUuid,
+					);
+					const op = draft.forms[formUuid].caseOperations?.find((op) =>
+						op.writes?.some((w) => w.fromLinkedRecord),
+					);
+					const parent = op?.writes?.find((w) => w.fromLinkedRecord);
+					if (!field || !op?.writes || !parent)
+						throw new Error("Missing the imported linked answer");
+					const blank = testUuid("blank-members-answer");
+					draft.fields[blank] = { ...field, id: "blank_members", uuid: blank };
+					delete draft.fields[blank].default_value;
+					draft.fieldOrder[formUuid].push(blank);
+					draft.fieldParent[blank] = formUuid;
+					// Reverse authoring order: HQ processes parent first and user second.
+					op.writes.unshift({ ...parent, via: [{ identifier: "user" }] });
+					parent.value = term(formField(blank));
+				})
+			: imported;
+		const admission = mutationCommitVerdict(
+			doc,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!admission.ok) throw new Error(JSON.stringify(admission.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Save to the district linked to the household",
+				scenario: { records: [{ id: "home", caseType: "household" }] },
+			},
+		});
+		const namespace = appTestNamespace(current.testId);
+		const cases = sql.id(namespace, "cases");
+		const edges = sql.id(namespace, "case_indices");
+		// This connection and its target come from case data outside the imported app.
+		await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+		VALUES (${scope.appId}, ${scope.projectId}, 'district-one', 'district', 'District', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES ('home', 'district-one', 'district', 'parent', 'child', 1)`.execute(
+			h.db(),
+		);
+		if (aliases)
+			await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES ('home', 'district-one', 'district', 'user', 'child', 1)`.execute(
+				h.db(),
+			);
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		await step({ kind: "sync" });
+		if (current.observation.screen === "device-home")
+			await step({ kind: "continue" });
+		await step({ kind: "menu", moduleUuid });
+		await step({ kind: "form", formUuid });
+		await step({ kind: "select", caseIds: ["home"] });
+		if (current.observation.screen === "details")
+			await step({ kind: "continue" });
+		await step({ kind: "answer", answers: [{ path: "members", value: "7" }] });
+		for (const _ of doc.fieldOrder[formUuid].slice(1))
+			await step({ kind: "pageNext" });
+		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+		expect(
+			(
+				await sql<{
+					properties: unknown;
+				}>`SELECT properties FROM ${cases} WHERE case_id = 'district-one'`.execute(
+					h.db(),
+				)
+			).rows,
+		).toEqual([{ properties: { members: 7 } }]);
+		await step({ kind: "finish" });
+	},
+);
 
 it.each(["guarded", "repeated"] as const)(
 	"submits a %s worker record update through an isolated App Test journey",

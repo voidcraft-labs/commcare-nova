@@ -119,7 +119,9 @@ export async function submitAppTest(
 					operation.target.kind === "new" &&
 					operation.target.expr !== undefined) ||
 				workerUpdateUsesOpeningCase(operation) ||
-				operation.writes?.some((write) => isParentUserWritePath(write.via)),
+				operation.writes?.some(
+					(write) => write.fromLinkedRecord || isParentUserWritePath(write.via),
+				),
 		);
 
 	const built = await buildSubmissionOperationProgram({

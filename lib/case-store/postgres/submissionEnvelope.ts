@@ -1275,18 +1275,21 @@ interface ResolvedInstance {
 	/** Executing writes that save through an index to a case above, each
 	 * on the case the chain reached in the pre-submission snapshot. A chain
 	 * that reaches no case saves nothing, so it has no entry. */
-	readonly viaWrites: ReadonlyArray<{
-		linkedCaseType?: string;
-		caseId: string;
-		property: string;
-		value: JsonValue | undefined;
-	}>;
+	readonly viaWrites: readonly ResolvedViaWrite[];
 	/** A fully authorized routed update whose case block has no relevant property. */
 	readonly emptyLinkedCaseIds?: readonly string[];
 	readonly linkedTargetTypes?: ReadonlyMap<string, string>;
 	/** The case closes after its writes: a close operation, or the own arm
 	 * whose close condition held. */
 	readonly closes: boolean;
+}
+
+interface ResolvedViaWrite {
+	readonly path: string;
+	readonly caseId: string;
+	readonly linkedCaseType?: string;
+	readonly property: string;
+	readonly value: JsonValue | undefined;
 }
 
 export interface ResolvedLink {
@@ -2727,12 +2730,7 @@ async function resolveOperationProgram(
 		// the type its chain reaches and saves to that case instead.
 		const writes: Array<{ property: string; value: JsonValue | undefined }> =
 			[];
-		const viaWrites: Array<{
-			linkedCaseType?: string;
-			caseId: string;
-			property: string;
-			value: JsonValue | undefined;
-		}> = [];
+		const viaWrites: ResolvedViaWrite[] = [];
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
 			!requiredTypes &&
@@ -3047,6 +3045,7 @@ async function resolveOperationProgram(
 				);
 			if (write.via !== undefined) {
 				viaWrites.push({
+					path: write.via.map((step) => step.identifier).join("/"),
 					caseId: destinationCaseId,
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
 					property: write.property,
@@ -3419,20 +3418,20 @@ async function applyOperationEffects(
 			await stampModified(trx, host, appId, entry.caseId);
 		}
 
-		// The writes through an index, after the block of the case they start
-		// from. CommCare HQ's build gathers the writes reaching one case into
-		// one block (`xform.py::_add_case_updates`), whose known keys it
-		// applies before its other keys, so each reached case takes its writes
-		// as one partition, whatever their authored order.
+		// HQ emits one block per index path in lexical order. Different paths
+		// can reach the same row and write the same key in consecutive blocks.
 		for (const id of entry.emptyLinkedCaseIds ?? [])
 			await stampModified(trx, host, appId, id);
-		const byCase = new Map<string, (typeof entry.viaWrites)[number][]>();
+		const blocks = new Map<string, ResolvedViaWrite[]>();
 		for (const write of entry.viaWrites) {
-			const writes = byCase.get(write.caseId);
-			if (writes) writes.push(write);
-			else byCase.set(write.caseId, [write]);
+			const block = blocks.get(write.path);
+			if (block) block.push(write);
+			else blocks.set(write.path, [write]);
 		}
-		for (const [caseId, writes] of byCase) {
+		for (const [, writes] of [...blocks].sort(([a], [b]) =>
+			a < b ? -1 : a > b ? 1 : 0,
+		)) {
+			const caseId = writes[0].caseId;
 			const named = writes.findLast((write) => write.property === "case_name");
 			const owned = writes.findLast((write) => write.property === "owner_id");
 			const part = partitionWrites(
