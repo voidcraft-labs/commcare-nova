@@ -694,7 +694,7 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
-@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype", "wrapper", "block"])
+@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype", "wrapper", "block", "select"])
 def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text_row(monkeypatch, control):
     root = Path(__file__).resolve().parents[1]
     variant_id = "hq-case-management/save-to-case-positioned-fixed-write-beside-own"
@@ -711,6 +711,13 @@ def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text
             model, = xml.xpath("//*[local-name()='model']")
             etree.SubElement(model, "{http://www.w3.org/2002/xforms}bind",
                              nodeset="/data/again", relevant="false()")
+        elif control == "select":
+            question, = xml.xpath("//*[@ref='/data/visit_note']")
+            xforms = "{http://www.w3.org/2002/xforms}"
+            question.tag = f"{xforms}select1"
+            item = etree.SubElement(question, f"{xforms}item")
+            etree.SubElement(item, f"{xforms}label").text = "Seen"
+            etree.SubElement(item, f"{xforms}value").text = "seen"
         elif control == "wrapper":
             block, = xml.xpath("//*[local-name()='again']")
             data = block.getparent()

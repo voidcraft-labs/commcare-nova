@@ -12625,15 +12625,17 @@ def save_to_case_before_optional_own_update(use):
     property_name, authored_type = authored
     updates = own.get("update") or {}
     write = updates.get(property_name) or {}
+    answer_path = write.get("question_path")
+    controls = form.question_controls(answer_path) if answer_path else []
     if (authored_type != "string" or len(updates) != 1
             or property_name in SAVE_TO_CASE_RESERVED_UPDATE_KEYS or write.get("update_mode") != "always"
-            or not form.controls.get(write.get("question_path"))):
+            or len(controls) != 1 or _local(controls[0]) != "input" or controls[0].get("readonly") is not None):
         return False
-    answer_path = expression_tree(write["question_path"])
-    if (not answer_path or answer_path[:2] != ["path", "absolute"] or len(answer_path[4]) != 2
-            or any(step[0] != "child" or step[2] != 0 for step in answer_path[4])):
+    answer_tree = expression_tree(answer_path)
+    if (not answer_tree or answer_tree[:2] != ["path", "absolute"] or len(answer_tree[4]) != 2
+            or any(step[0] != "child" or step[2] != 0 for step in answer_tree[4])):
         return False
-    answer = form.bind(write["question_path"])
+    answer = form.bind(answer_path)
     if answer is not None and (
         (answer.get("required") or "").strip()
         or answer.get("relevant")
