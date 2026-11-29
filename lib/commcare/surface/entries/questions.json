@@ -3551,6 +3551,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-root-update-with-a-case-type-label-from-before-retype",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A root Text update keeps the editor’s earlier case type after an unconditional retype",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "fresh-retyped-case-update-with-old-editor-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the update reaches the case created and retyped earlier in the same submission. Its editor label carries the original type.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The update’s case-ID expression and Vellum type label stay in the original block.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
 		"area": "questions",
 		"section": "Question types",

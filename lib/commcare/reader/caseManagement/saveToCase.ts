@@ -279,6 +279,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches`,
 		MUG,
 	),
+	retypedEditorLabel: take(
+		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
+		MUG,
+	),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -2851,6 +2855,74 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
+/** A plain root write to an earlier fresh case can keep the old editor label
+ * after an unconditional retype. Core and HQ address the case by its ID. */
+function afterRootRetype(
+	root: string,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+): NonNullable<BlockRead["proposal"]> {
+	const target = proposal.target;
+	const write = proposal.writes[0];
+	const sameRoot = (one: NonNullable<BlockRead["proposal"]>) =>
+		one.block.repeat === null &&
+		one.block.authoredScopeLength === undefined &&
+		one.block.path.slice(0, -1).join("/") ===
+			proposal.block.path.slice(0, -1).join("/");
+	if (
+		target.kind !== "op" ||
+		proposal.kind !== "update" ||
+		!sameRoot(proposal) ||
+		proposal.condition !== undefined ||
+		proposal.retype !== undefined ||
+		proposal.owner !== undefined ||
+		proposal.rename !== undefined ||
+		proposal.closes ||
+		proposal.links.length > 0 ||
+		proposal.writes.length !== 1 ||
+		write.condition !== undefined ||
+		write.value.kind !== "text" ||
+		write.value.readsField?.kind !== "text"
+	)
+		return proposal;
+	const made = earlier.find(
+		({ read: one }) =>
+			one.kind === "create" &&
+			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` ===
+				target.path,
+	)?.read;
+	if (
+		made === undefined ||
+		!sameRoot(made) ||
+		made.target.kind !== "new" ||
+		made.target.idFrom !== undefined ||
+		made.target.authoredId !== undefined ||
+		made.typeChoice !== undefined ||
+		made.caseType !== proposal.caseType
+	)
+		return proposal;
+	const transition = earlier.findLast(
+		({ read: one }) =>
+			one.target.kind === "op" &&
+			one.target.path === target.path &&
+			one.retype !== undefined,
+	)?.read;
+	if (
+		transition?.retype === undefined ||
+		transition.retype === proposal.caseType ||
+		!sameRoot(transition) ||
+		transition.condition !== undefined ||
+		transition.closes ||
+		transition.caseType !== proposal.caseType
+	)
+		return proposal;
+	return {
+		...proposal,
+		caseType: transition.retype,
+		editorCaseType: proposal.caseType,
+	};
+}
+
 /**
  * Pass 1: reads every Save to Case block of `form` by the four tests, the
  * last of which waits for the bound document. Each block that passes the
@@ -2987,7 +3059,7 @@ export function readSaveToCaseBlocks(
 						caseType: selectedType,
 						editorCaseType: proposal.caseType,
 					}
-				: proposal,
+				: afterRootRetype(root, proposal, proposed),
 		});
 	}
 	for (const proposal of [...proposed]) {
@@ -5123,13 +5195,23 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
 		for (const operation of operations) {
-			if (operation.action !== "update" || operation.retype === undefined)
-				continue;
+			if (operation.action !== "update") continue;
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
 			)?.block;
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
+			if (
+				operation.target.kind === "op" &&
+				operation.placement?.kind === "save-to-case" &&
+				operation.placement.editorCaseType !== undefined
+			)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retypedEditorLabel,
+					[MUG],
+				);
+			if (operation.retype === undefined) continue;
 			const plan = planCaseRetype(
 				settled,
 				operation.caseType,

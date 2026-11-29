@@ -12873,6 +12873,10 @@ def save_to_case_retype_property_types(use, *, required_date=False, optional_dat
     direct question writes across a literal retype of its earlier sibling's
     freshly created case. Wider graphs need the typed reader's verdict."""
     form, block = _form_element(use)
+    return _retype_property_types(form, block, required_date=required_date, optional_date=optional_date)
+
+
+def _retype_property_types(form, block, *, required_date=False, optional_date=False):
     if form is None or block.get(f"{{{VELLUM}}}role") != "SaveToCase" or block not in form.paths:
         return None
     case = block.find(f"{{{CASE}}}case")
@@ -12943,6 +12947,46 @@ def save_to_case_retype_property_types(use, *, required_date=False, optional_dat
                 if optional_date and required not in (None, "false()"):
                     return None
     return types
+
+
+def save_to_case_write_with_old_editor_type(use):
+    """An unconditional Text update addresses a fresh case just retyped in its own root group."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.getparent().getparent() is not form.data_root
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase"):
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["update"]:
+        return False
+    written = _one_save_to_case_write(form, block, case)
+    path = form.paths[block]
+    if (written is None or written[1] != "string" or case.find(f"{{{CASE}}}update/{{{CASE}}}case_type") is not None
+            or form.in_repeat(path)):
+        return False
+    target = form.bind(f"{path}/case/@case_id")
+    writer = form.bind(f"{path}/case/update/{written[0]}")
+    if (target is None or not target.get("calculate") or writer is None or writer.get("relevant")):
+        return False
+    placed = form.bind(path)
+    if placed is not None and placed.get("relevant"):
+        return False
+    followed = expression_tree(target.get("calculate"))
+    if followed is None:
+        return False
+    for previous in block.itersiblings(preceding=True):
+        if previous not in form.paths or previous.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        previous_path = form.paths[previous]
+        destination = form.bind(f"{previous_path}/case/update/case_type")
+        selected = form.bind(f"{previous_path}/case/@case_id")
+        if destination is None or selected is None or expression_tree(selected.get("calculate") or "") != followed:
+            continue
+        previous_bind = form.bind(previous_path)
+        if previous_bind is not None and previous_bind.get("relevant"):
+            return False
+        return (block.get(f"{{{VELLUM}}}case_type") == previous.get(f"{{{VELLUM}}}case_type")
+                and _retype_property_types(form, previous) == ("string", "string"))
+    return False
 
 
 # Binds -------------------------------------------------------------------------------

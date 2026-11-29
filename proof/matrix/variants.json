@@ -39569,19 +39569,23 @@
 	{
 		"id": "hq-questions/save-to-case-update-under-earlier-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-root-update-with-a-case-type-label-from-before-retype",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_update_under_earlier_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/caseType",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/placement/editorCaseType",
+				"value": "patient"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-type-expression",

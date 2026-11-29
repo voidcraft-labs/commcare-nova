@@ -2814,6 +2814,11 @@ answer to that same property. Native submission and Preview apply the
 authored block first. The later answer replaces its value, including when
 the worker leaves the answer blank.
 
+A plain root Save to Case Text update that follows an unconditional retype
+of a newly generated case keeps its older Vellum type label. Preview uses
+the type the case holds at that point. CommCare’s submission addresses the
+same case by ID. The editor label stays in the original block.
+
 ### Ordinary datetime case writes
 
 Hidden datetime writers derive their `xsd:dateTime` bind from the effective

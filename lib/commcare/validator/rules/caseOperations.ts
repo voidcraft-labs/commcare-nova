@@ -679,6 +679,63 @@ export function validateCaseOperations(
 	return errors;
 }
 
+/** Whether an old Vellum label belongs to a root update of the same
+ * generated case after an earlier unconditional type change. */
+function holdsRetypedEditorLabel(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	editorCaseType: string,
+	priorCreates: ReadonlyMap<Uuid, CaseOperation>,
+): boolean {
+	if (
+		operation.action !== "update" ||
+		operation.target.kind !== "op" ||
+		operation.placement?.kind !== "save-to-case" ||
+		operation.writes?.length !== 1 ||
+		operation.writes[0].condition !== undefined
+	)
+		return false;
+	const source = caseWriteValueField(operation.writes[0].value);
+	if (source?.link !== false || ctx.doc.fields[source.field]?.kind !== "text")
+		return false;
+	const target = operation.target.opUuid;
+	const made = priorCreates.get(target);
+	if (
+		made?.action !== "create" ||
+		made.target.kind !== "new" ||
+		made.target.idFrom !== undefined ||
+		made.target.expr !== undefined ||
+		made.typeChoice !== undefined ||
+		made.caseType !== editorCaseType
+	)
+		return false;
+	const operations = ctx.form.caseOperations ?? [];
+	const earlier = operations.slice(
+		0,
+		operations.findIndex(({ uuid }) => uuid === operation.uuid),
+	);
+	const transition = earlier.findLast(
+		(one) =>
+			one.action === "update" &&
+			one.target.kind === "op" &&
+			one.target.opUuid === target &&
+			one.retype !== undefined,
+	);
+	const parent = operation.placement.path.slice(0, -1).join("/");
+	const sameRoot = (one: CaseOperation) =>
+		one.forEach === undefined &&
+		one.placement?.kind === "save-to-case" &&
+		one.placement.path.slice(0, -1).join("/") === parent;
+	return (
+		transition?.retype === operation.caseType &&
+		transition.caseType === editorCaseType &&
+		transition.condition === undefined &&
+		transition.closeAfter !== true &&
+		sameRoot(made) &&
+		sameRoot(transition)
+	);
+}
+
 function validateOperation(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -695,14 +752,23 @@ function validateOperation(
 			operation.writes?.length &&
 			operation.writes.every((write) => write.via === undefined)) ||
 		(operation.action === "close" && !operation.writes?.length);
+	const directlySelected =
+		editorCaseType !== undefined &&
+		ctx.form.type === "followup" &&
+		caseSelectionCardinality(ctx.module) === "single" &&
+		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
+		operation.target?.kind === "session" &&
+		operation.caseType === ctx.module.caseType;
 	if (
 		editorCaseType !== undefined &&
 		(!directEffect ||
-			ctx.form.type !== "followup" ||
-			caseSelectionCardinality(ctx.module) !== "single" ||
-			menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) ||
-			operation.target.kind !== "session" ||
-			operation.caseType !== ctx.module.caseType ||
+			(!directlySelected &&
+				!holdsRetypedEditorLabel(
+					ctx,
+					operation,
+					editorCaseType,
+					priorCreates,
+				)) ||
 			operation.forEach !== undefined ||
 			operation.condition !== undefined ||
 			operation.retype !== undefined ||
@@ -717,7 +783,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a direct update or close of the case this form opens. Keep that target when editing the change.",
+				"This saved case type label belongs to a direct change to the case this form opens or a case the form has just changed to another type. Keep the same target and order when editing this change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
