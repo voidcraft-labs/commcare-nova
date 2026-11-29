@@ -14153,11 +14153,13 @@ def basic_update_key_with_unaddressable_letter(use, manifest):
     return None if written is None else any(_basic_update_has_unaddressable_letter(*entry) for entry in written)
 
 
-def _basic_accented_update(at, slot, key, name, *, roman_numeral=False):
+def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic=False):
     """A stock Basic follow-up, whose selected case receives this exact root text answer on each submit."""
     if slot != "own" or key != name or not 1 <= len(name) <= 255 or name.isascii():
         return False
     permitted = r"[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*" if roman_numeral else r"[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*"
+    if cyrillic:
+        permitted = r"[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*"
     if re.fullmatch(permitted, name) is None:
         return False
     android = _worker_name_ranges()[1]
@@ -14210,6 +14212,15 @@ def basic_roman_numeral_update_editor_refusal(use, manifest):
     )
 
 
+def basic_cyrillic_update_editor_refusal(use, manifest):
+    """A Cyrillic letter leaves the pinned Vellum Case Property editor's alphabet."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(
+        _basic_accented_update(at, *entry, cyrillic=True) for entry in written
+    )
+
+
 def non_ascii_core_name_key(use, manifest):
     """Non-ASCII XML names outside the witnessed basic runtime refusal."""
     at = _json(use)
@@ -14219,6 +14230,7 @@ def non_ascii_core_name_key(use, manifest):
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
+        and not _basic_accented_update(at, slot, key, property_name, cyrillic=True)
         for slot, key, property_name in written
     )
 
@@ -15683,6 +15695,7 @@ VALUE_CLASSES = {
     # HELD-NEW classes beside an allowing class of their key, each decided by the use's own value
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_update_editor_refusal,
     "forms-and-case-writes/basic-update-key-with-a-roman-numeral": basic_roman_numeral_update_editor_refusal,
+    "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_update_editor_refusal,
     "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": basic_update_key_with_unaddressable_letter,
     "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": non_ascii_core_name_key,
     "forms-and-case-writes/root-open-index-unavailable-on-either-worker": root_open_index_writer_unavailable,

@@ -414,7 +414,7 @@ def test_basic_vellum_edit_reopens_and_installs_with_its_exact_saved_mapping(hq,
             "walk": answer["walks"]["m0-f0"], "receipt": receipt, "storedProperties": observed,
         })
 
-@pytest.mark.parametrize("property_key", [ACCENTED, "aⅣ", ASCII_NEIGHBOR], ids=["accented", "roman-numeral", "ascii"])
+@pytest.mark.parametrize("property_key", [ACCENTED, "aⅣ", "aЖ", ASCII_NEIGHBOR], ids=["accented", "roman-numeral", "cyrillic", "ascii"])
 def test_vellum_marks_the_same_case_property_in_edit_only_mode(hq, editor_driver, property_key):
     from proof.editors.conftest import write_evidence
 

@@ -703,7 +703,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					string,
 					unknown
 				>;
-				update.aЖ = { question_path: "/data/other" };
+				update.aΩ = { question_path: "/data/other" };
 			},
 		});
 		expect(codes(reading)).toContain(NON_ASCII);
@@ -727,7 +727,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			at("actions/update_case", "schema:FormActions.update_case"),
 			{
 				...at("actions/update_case/update", "schema:UpdateCaseAction.update"),
-				at: "/modules/0/forms/0/actions/update_case/update/aЖ",
+				at: "/modules/0/forms/0/actions/update_case/update/aΩ",
 			},
 		]);
 	});
@@ -1478,6 +1478,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		["n名字", `${F}/basic-update-key-with-an-unaddressable-uncased-letter`],
 		["estado_é", `${F}/basic-update-key-with-an-accented-latin-name`],
 		["aⅣ", `${F}/basic-update-key-with-a-roman-numeral`],
+		["aЖ", `${F}/basic-update-key-with-a-cyrillic-letter`],
 		["größe", `${F}/basic-update-key-with-an-accented-latin-name`],
 		[
 			"note½",
@@ -1498,24 +1499,25 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 	);
 
 	it.each([
-		["always", "basic-update-key-with-an-accented-latin-name", "fix-in-hq"],
-		["edit", "basic-update-key-with-an-accented-latin-name", "fix-in-hq"],
+		["estado_é", "always", "basic-update-key-with-an-accented-latin-name"],
+		["estado_é", "edit", "basic-update-key-with-an-accented-latin-name"],
+		["aЖ", "edit", "basic-update-key-with-a-cyrillic-letter"],
 	])(
-		"places the accented Basic mapping's %s mode under its exact refusal",
-		async (update_mode, entry, standing) => {
+		"places the Basic mapping of %s in %s mode under its exact refusal",
+		async (key, update_mode, entry) => {
 			const reading = await readMenusOf(app([visit]), (json) => {
 				const update = actionsOf(json as AppJson).update_case.update as Record<
 					string,
 					unknown
 				>;
-				update.estado_é = { question_path: "/data/other", update_mode };
+				update[key] = { question_path: "/data/other", update_mode };
 			});
 			expect(atActions(reading)).toEqual([`${F}/${entry}`]);
 			expect(reading.findings).toContainEqual(
 				expect.objectContaining({
 					code: `${F}/${entry}`,
-					standing,
-					detail: { name: "estado_é" },
+					standing: "fix-in-hq",
+					detail: { name: key },
 				}),
 			);
 		},

@@ -19593,8 +19593,8 @@
 	{
 		"id": "hq-case-management/other-non-ascii-update-key-edited-only",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
-		"standing": "not-yet",
+		"entry": "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
 			"menu": 1,

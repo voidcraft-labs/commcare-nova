@@ -296,6 +296,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/basic-update-key-with-a-roman-numeral`,
 		"schema:UpdateCaseAction.update",
 	),
+	cyrillicEditorKey: refuse(
+		`${F}/basic-update-key-with-a-cyrillic-letter`,
+		"schema:UpdateCaseAction.update",
+	),
 	nonAsciiKey: refuse(
 		`${F}/update-key-holding-a-non-ascii-core-name-character`,
 		"schema:UpdateCaseAction.update",
@@ -1629,6 +1633,16 @@ function isBasicAccentedEditorKey(name: string): boolean {
 	);
 }
 
+/** A Cyrillic continuation the pinned Android name table admits but Vellum rejects. */
+function isBasicCyrillicEditorKey(name: string): boolean {
+	return (
+		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
+		/[Ѐ-ӿ]/u.test(name) &&
+		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
+		isPortableName(name, ["android"])
+	);
+}
+
 /** The measured editor refusal is a write of a root text answer
  * to the case already selected for this Basic follow-up. */
 function hasBasicAccentedEditorWrite(
@@ -1820,7 +1834,9 @@ function readUpdateMap(
 							/[Ⅰ-ⅿ]/u.test(property) &&
 							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
 						? BASIC_CLAIMS.romanNumeralEditorKey
-						: undefined;
+						: isBasicCyrillicEditorKey(property)
+							? BASIC_CLAIMS.cyrillicEditorKey
+							: undefined;
 				if (
 					editorRefusal !== undefined &&
 					hasBasicAccentedEditorWrite(r, cursor)
