@@ -14221,6 +14221,9 @@ def _root_question_binds(xform, node):
     question = xform.paths[node]
     binds = []
     for path, rows in xform.binds.items():
+        # Core's bind reader takes abbreviated steps and no explicit axes.
+        if "::" in path:
+            continue
         tree = expression_tree(path)
         if not tree or tree[0] != "path":
             continue

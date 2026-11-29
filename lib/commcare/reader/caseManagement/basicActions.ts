@@ -53,6 +53,7 @@ import {
 	isMultiSelectMenu,
 	menuMayLoadRegistryCase,
 } from "../../hq/publishedCaseBlocks";
+import { chargeWork } from "../../workMeter";
 import {
 	isElement,
 	type NamespaceScope,
@@ -1665,21 +1666,6 @@ function hasBasicAccentedEditorWrite(
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
 	const bindType =
 		node === undefined ? undefined : r.form.xform.binds.get(node)?.type;
-	const inputBinds = ordinaryInputOnly
-		? r.form.xform.parsed.binds.filter((bind) => {
-				const raw = bind.attribs.nodeset;
-				const steps = raw === undefined ? undefined : pathSteps(raw);
-				if (steps === undefined) return false;
-				const relative =
-					steps[0] === "/"
-						? steps[1] === r.form.xform?.parsed.dataRoot.name
-							? steps.slice(2)
-							: []
-						: steps;
-				const names = relative.filter((step) => step !== ".");
-				return names.length === 1 && names[0] === path;
-			})
-		: [];
 	return (
 		field?.kind === "text" &&
 		field.dataParent === null &&
@@ -1688,8 +1674,6 @@ function hasBasicAccentedEditorWrite(
 				field.control.element.attribs.ref === question &&
 				field.control.appearance === undefined &&
 				field.control.element.attribs.readonly === undefined &&
-				inputBinds.length <= 1 &&
-				inputBinds.every((bind) => bind.attribs.nodeset === question) &&
 				(bindType === undefined ||
 					bindType === "string" ||
 					bindType === "xsd:string"))) &&
@@ -1701,42 +1685,64 @@ function hasBasicAccentedEditorWrite(
 }
 
 /** Vellum looks up the absolute path and puts only its first mapping on the
- * question's property editor. HQ includes inactive open-case name mappings
- * and unresolved conflicts in that editor data. */
-function hasSoleCyrillicEditorMapping(
+ * question's property editor. Index these mappings and their root binds once
+ * for all candidate writes of this update map. */
+function cyrillicEditorInput(
 	r: FormReading,
-	cursor: JsonCursor,
 	parent: JsonCursor,
-	key: string,
 	update: unknown,
-): boolean {
-	const question = cursor.peek("question_path");
+): (question: unknown) => boolean {
+	const xform = r.form.xform;
 	const caseType = r.module.json.peek("case_type");
 	if (
-		typeof question !== "string" ||
-		!question.startsWith("/") ||
+		xform === null ||
 		typeof caseType !== "string" ||
 		caseType === "" ||
 		!isJsonObject(update)
 	)
-		return false;
-	const mapsQuestion = (mapping: unknown) =>
-		isJsonObject(mapping) && mapping.question_path === question;
-	const hasMapping = (values: unknown) =>
-		Array.isArray(values) && values.some(mapsQuestion);
+		return () => false;
+
+	const counts = new Map<string, number>();
+	const addMapping = (mapping: unknown) => {
+		const question = isJsonObject(mapping) ? mapping.question_path : undefined;
+		chargeWork("visit", typeof question === "string" ? question.length + 1 : 1);
+		if (typeof question === "string" && question.startsWith("/"))
+			counts.set(question, (counts.get(question) ?? 0) + 1);
+	};
+	Object.values(update).forEach(addMapping);
 	const actions = r.form.json.peek("actions");
 	const open = isJsonObject(actions) ? actions.open_case : undefined;
+	if (isJsonObject(open)) {
+		addMapping(open.name_update);
+		if (Array.isArray(open.conflicts)) open.conflicts.forEach(addMapping);
+	}
 	const conflicts = parent.peek("conflicts");
-	return (
-		!Object.entries(update).some(
-			([other, mapping]) => other !== key && mapsQuestion(mapping),
-		) &&
-		!(
-			isJsonObject(open) &&
-			(mapsQuestion(open.name_update) || hasMapping(open.conflicts))
-		) &&
-		!(isJsonObject(conflicts) && Object.values(conflicts).some(hasMapping))
-	);
+	if (isJsonObject(conflicts))
+		for (const rows of Object.values(conflicts))
+			if (Array.isArray(rows)) rows.forEach(addMapping);
+
+	const root = xform.parsed.dataRoot.name;
+	const binds = new Map<string, boolean>();
+	for (const bind of xform.parsed.binds) {
+		chargeWork("visit", 1);
+		const raw = bind.attribs.nodeset;
+		const steps = raw === undefined ? undefined : pathSteps(raw);
+		if (steps === undefined) continue;
+		let relative = steps;
+		if (steps[0] === "/") {
+			if (steps[1] !== root) continue;
+			relative = steps.slice(2);
+		}
+		const names = relative.filter((step) => step !== ".");
+		if (names.length !== 1) continue;
+		const question = `/${root}/${names[0]}`;
+		if (counts.has(question))
+			binds.set(question, raw === question && !binds.has(question));
+	}
+	return (question) =>
+		typeof question === "string" &&
+		counts.get(question) === 1 &&
+		binds.get(question) !== false;
 }
 
 /** The own case's `update_case.update` and the usercase's, read key by key. */
@@ -1775,6 +1781,7 @@ function readUpdateMap(
 		return out;
 	}
 	const values = parent.map("update", "ConditionalCaseUpdate", mapClaim);
+	let isCyrillicEditorInput: ReturnType<typeof cyrillicEditorInput> | undefined;
 	const loads = r.type === "followup" || r.type === "close";
 	const parentUserPath = (indices: readonly string[]) =>
 		indices.length === 2 && indices[0] === "parent" && indices[1] === "user";
@@ -1895,16 +1902,18 @@ function readUpdateMap(
 				indices.length === 0 &&
 				conditionType(parent.peek("condition")) === "always"
 			) {
-				const editorRefusal = isBasicAccentedEditorKey(property)
+				let editorRefusal = isBasicAccentedEditorKey(property)
 					? BASIC_CLAIMS.accentedEditorKey
 					: property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 							/[Ⅰ-ⅿ]/u.test(property) &&
 							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
 						? BASIC_CLAIMS.romanNumeralEditorKey
-						: isBasicCyrillicEditorKey(property) &&
-								hasSoleCyrillicEditorMapping(r, cursor, parent, key, stored)
-							? BASIC_CLAIMS.cyrillicEditorKey
-							: undefined;
+						: undefined;
+				if (editorRefusal === undefined && isBasicCyrillicEditorKey(property)) {
+					isCyrillicEditorInput ??= cyrillicEditorInput(r, parent, stored);
+					if (isCyrillicEditorInput(cursor.peek("question_path")))
+						editorRefusal = BASIC_CLAIMS.cyrillicEditorKey;
+				}
 				if (
 					editorRefusal !== undefined &&
 					hasBasicAccentedEditorWrite(
