@@ -9,6 +9,7 @@ import { Migrator } from "kysely/migration";
 import { expect, it, vi } from "vitest";
 import { rehydrateChangeSet } from "@/lib/agent/change-set/runtime";
 import { loadChangeSet } from "@/lib/agent/change-set/store";
+import { caseStoreMigrations } from "@/lib/case-store/migrations";
 import { readReleasedFoldSnapshot } from "@/lib/case-store/migrations/20261208000000_connect_activity_roles";
 import { retainedSourceBody } from "@/lib/commcare/reader/__tests__/readerInput";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
@@ -337,6 +338,17 @@ it("rolls back pending DDL and the first app when the second app refuses, then v
 		SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'apps' AND column_name = 'connect_type'
 	) AS old_column`.execute(h.db());
 		expect(retired.rows).toEqual([{ old_column: false }]);
+		const rollout = await new Migrator({
+			db: h.db(),
+			provider: { getMigrations: async () => caseStoreMigrations },
+		}).migrateToLatest();
+		expect(rollout.error).toBeUndefined();
+		expect(rollout.results).toContainEqual(
+			expect.objectContaining({
+				migrationName: "20261210000000_linked_case_properties",
+				status: "Success",
+			}),
+		);
 	} finally {
 		vi.unstubAllEnvs();
 		await rm(directory, { recursive: true, force: true });

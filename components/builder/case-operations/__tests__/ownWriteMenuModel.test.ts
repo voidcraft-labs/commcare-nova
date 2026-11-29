@@ -140,6 +140,39 @@ function land(
 }
 
 describe("the own arm's write overflow", () => {
+	it("moves a record-supplied destination to the selected case or a declared parent", () => {
+		const original = fixture();
+		const own = ownOf(original, FUP);
+		const linked = land(original, FUP, {
+			...own,
+			writes: own.writes?.map((write) => ({
+				...write,
+				fromLinkedRecord: true,
+				via: [{ identifier: "user" }],
+			})),
+		});
+		const menu = menuOf(linked, FUP, "followup");
+		if (!menu) throw new Error("No linked write menu");
+		expect(menu.above.items).toHaveLength(2);
+		for (const item of menu.above.items) {
+			expect(item.disabledReason).toBeUndefined();
+			const moved = ownOf(land(linked, FUP, item.next), FUP).writes?.[0];
+			expect(moved?.fromLinkedRecord).toBeUndefined();
+			expect(moved?.via).toEqual(
+				item.label === THIS_FORMS_CASE_LABEL
+					? undefined
+					: [{ identifier: "parent" }],
+			);
+		}
+		expect(
+			ownOf(land(linked, FUP, menu.onlyIfChanged.next), FUP).writes?.[0],
+		).toMatchObject({
+			fromLinkedRecord: true,
+			via: [{ identifier: "user" }],
+			onlyIfChanged: true,
+		});
+	});
+
 	it("offers this form's case and the case above it, and moving there lands", () => {
 		const doc = fixture();
 		const menu = menuOf(doc, FUP, "followup");
