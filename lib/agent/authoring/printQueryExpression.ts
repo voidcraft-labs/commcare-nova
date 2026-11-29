@@ -269,6 +269,8 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "call":
 				if (value.fn === "position")
 					return call(value.fn, ...value.args.map(expression));
+				if (value.fn === "number")
+					return call("numeric", ...value.args.map(expression));
 				throw new Error(
 					`The saved ${value.fn}() call has no record value spelling.`,
 				);

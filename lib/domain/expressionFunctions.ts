@@ -355,6 +355,7 @@ export type FunctionArity = Pick<
 /** Query expressions share ordinary operations with forms. Relationships and
  * record selection add functions whose arguments have a different scope. */
 export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
+	["numeric", { minArgs: 1, maxArgs: 1 }],
 	...[
 		"true",
 		"false",

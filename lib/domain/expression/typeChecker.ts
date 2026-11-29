@@ -71,7 +71,7 @@ import {
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
-import { serverOnlySearchSlot } from "./profiles";
+import { type SlotProfile, serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
@@ -1106,6 +1106,30 @@ function effectiveBooleanOfAnswer(
 	);
 }
 
+/** Search evaluates number() over these device strings before any request. */
+function searchDefaultNumber(
+	expression: Expression,
+	profile: SlotProfile,
+): boolean {
+	if (
+		!profile.searchTextDefault ||
+		expression.kind !== "call" ||
+		expression.fn !== "number"
+	)
+		return false;
+	const value = expression.args[0];
+	return (
+		value?.kind === "term" &&
+		((value.term.kind === "literal" &&
+			value.term.data_type === undefined &&
+			typeof value.term.value === "string") ||
+			(value.term.kind === "session-context" &&
+				(value.term.field === "username" ||
+					value.term.field === "userid" ||
+					value.term.field === "deviceid")))
+	);
+}
+
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
@@ -1417,6 +1441,7 @@ function admission(
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
 				!choiceLengthOperand &&
+				!searchDefaultNumber(expression, profile) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||

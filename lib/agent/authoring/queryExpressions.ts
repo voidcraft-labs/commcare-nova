@@ -613,6 +613,10 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
+		if (name === "numeric") {
+			arity(name, args);
+			return { kind: "call", fn: "number", args: [value(args[0])] };
+		}
 		if (["date", "datetime", "number"].includes(name)) {
 			arity(name, args);
 			return {

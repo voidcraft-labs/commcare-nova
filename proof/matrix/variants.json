@@ -48660,13 +48660,7 @@
 	{
 		"id": "hq-search/starting-value-orders-unrepresented-number-coercions",
 		"base": "hq-search",
-		"entry": "case-search/default-value-outside-valueexpression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/default-value-lifting-into-valueexpression",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -48692,6 +48686,29 @@
 				"doc_type": "CaseSearchProperty",
 				"default_value": "if(number(instance('commcaresession')/session/context/username) > number('m'), 'north', 'south')"
 			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/1/default/cond/left/fn",
+				"value": "number"
+			}
+		]
+	},
+	{
+		"id": "hq-search/starting-value-orders-coercions-of-computed-text",
+		"base": "hq-search",
+		"entry": "case-search/default-value-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/default_value",
+			"value": "if(number(instance('commcaresession')/session/context/username) > number(concat('m', 'x')), 'north', 'south')"
 		}
 	},
 	{
