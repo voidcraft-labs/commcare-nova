@@ -8165,6 +8165,12 @@ def _held_new():
             accepted("app", own_update("aIV", mode="edit"), update_map, updates),
             accepted("app", own_update("aⅣ", mode="edit", question="/data/s"), update_map, updates),
         ),
+        "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": (
+            refused("app", own_update("aЖ", mode="edit"), update_map, updates),
+            refused("app", own_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aZ", mode="edit"), update_map, updates),
+            accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates),
+        ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
             refused("app", child_update("größe"), child_map, children),
@@ -8173,7 +8179,8 @@ def _held_new():
             accepted("app", own_update("estado_é", mode="edit"), update_map, updates),
             accepted("app", own_update("aⅣ"), update_map, updates),
             accepted("app", own_update("aⅣ", mode="edit"), update_map, updates),
-            refused("app", own_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aЖ"), update_map, updates),
+            refused("app", own_update("aΩ"), update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),

@@ -600,7 +600,7 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"menus-and-case-lists/case-tile-group-path-through-a-scalar-index":
 		"A case tile’s group tries to read inside a case connection. Choose the connection itself in CommCare HQ’s Case List settings, save, then bring the app in again.",
 	"forms-and-case-writes/basic-update-key-with-a-cyrillic-letter":
-		"The form builder marks this Case Property name as an error because it contains a Cyrillic letter. In CommCare HQ, you can choose a name with unaccented Latin letters or digits. If existing cases use this property, move its values before switching the mapping.",
+		"The form builder marks this Case Property name as an error because it contains a Cyrillic letter. In CommCare HQ, you can choose a name such as last_visit. If existing cases use this property, move its values before switching the mapping.",
 	"forms-and-case-writes/basic-update-key-with-an-accented-latin-name":
 		"The form builder marks this question’s accented Case Property name as an error. You can choose a property with unaccented letters in CommCare HQ. If existing cases use the accented property, move those values before switching the mapping.",
 	"application-and-settings/translations-generated-menu-audio-outside-installation-languages":
