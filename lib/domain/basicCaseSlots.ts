@@ -54,6 +54,7 @@ import type {
 	SaveToCasePlacement,
 } from "./placements";
 import { isDeeplySettled, isSettled } from "./settled";
+import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
@@ -325,6 +326,37 @@ export function basicOwnNameCalendarDay(
 		: undefined;
 }
 
+/** A direct Basic follow-up update holds the device day in its untyped leaf. */
+export function basicOwnPropertyCalendarDay(
+	f: CaseSlotFacts,
+	write: CaseOperationWrite,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (
+		f.form.type !== "followup" ||
+		f.own?.condition !== undefined ||
+		f.severalCases ||
+		f.module?.caseType === undefined ||
+		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
+		isStandardCaseListProperty(write.property) ||
+		write.via !== undefined ||
+		write.condition !== undefined ||
+		write.onlyIfChanged === true ||
+		write.value.kind !== "date-coerce"
+	)
+		return undefined;
+	const value = write.value.value;
+	const uuid = bareRead(value);
+	if (uuid === undefined || value.kind !== "term") return undefined;
+	const field = f.doc.fields[uuid];
+	return field?.kind === "datetime" &&
+		field.default_value === undefined &&
+		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
+		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
+		f.submittedChildren.get(f.formUuid)?.includes(uuid)
+		? value
+		: undefined;
+}
+
 /** The values a basic slot writes from: the name, the owner and each
  *  write's value, the name first. */
 function slotValues(
@@ -339,7 +371,10 @@ function slotValues(
 		...(operation.owner === undefined ? [] : [operation.owner]),
 		...(operation.writes ?? []).map(
 			(write) =>
-				(own && basicOwnExternalIdDayValue(own, write)?.value) ?? write.value,
+				(own &&
+					(basicOwnExternalIdDayValue(own, write)?.value ??
+						basicOwnPropertyCalendarDay(own, write))) ??
+				write.value,
 		),
 	];
 }

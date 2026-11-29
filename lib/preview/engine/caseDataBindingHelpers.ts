@@ -46,6 +46,7 @@ import {
 	basicCaseSlots,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
+	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
@@ -2842,7 +2843,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 		);
 	const facts =
 		externalIdCalendarDayField(own) !== undefined ||
-		own?.name?.kind === "format-date"
+		own?.name?.kind === "format-date" ||
+		own?.writes?.some(({ value }) => value.kind === "date-coerce") === true
 			? caseSlotFacts(doc, formUuid)
 			: undefined;
 	const basicOwnDaySlot =
@@ -2875,6 +2877,16 @@ export function buildCaseOperationProgramFromDoc(args: {
 		const writes = operation.writes.filter((write) => {
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
+			if (
+				basicOwnDaySlot &&
+				facts !== undefined &&
+				operation.action === "own"
+			) {
+				const propertyDay = basicOwnPropertyCalendarDay(facts, write);
+				const field =
+					propertyDay === undefined ? undefined : bareRead(propertyDay);
+				if (field !== undefined) return !absentRootFields.has(field);
+			}
 			const answer = caseWriteValueField(write.value);
 			return (
 				(overlap?.own === operation.uuid &&

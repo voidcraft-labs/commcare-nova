@@ -2818,7 +2818,11 @@ A Hidden Value that writes nothing binds `xsd:dateTime` only where its calculati
 its day through basic Case Management on a follow-up. The source bind stays
 `xsd:dateTime`, and the untyped case update saves the viewer's local date.
 This form of direct write uses one ordinary declared date property, with no
-starting answer, field relevance, or save-only-if-changed mode. Ordinary
+starting answer, field relevance, or save-only-if-changed mode. When a basic follow-up's root timestamp instead saves its day to the same
+property as a whole-number question, Nova keeps a day projection and joins
+both values as text if no opening answer reads the property as a typed value.
+The published day update still names the original Android timestamp. This
+direct case write needs to be changed before splitting the timestamp. Ordinary
 datetime writes use a sibling text node,
 `nova_datetime_<question>` (`xform/datetimeCaseValue.ts`, named by the
 allocator), as their HQ action question path. HQ creates

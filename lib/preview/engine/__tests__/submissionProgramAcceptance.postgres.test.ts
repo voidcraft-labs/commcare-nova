@@ -230,18 +230,30 @@ async function loadCase(store: CaseStore, caseId: string) {
 }
 
 describe("engine → builder → executor acceptance", () => {
-	const modes = ["always", "edit", "case-name"] as const;
+	const modes = ["always", "edit", "case-name", "case-property"] as const;
 	it.each(modes)(
 		"%s keeps the signed case facet's calendar day",
 		async (mode) => {
 			const rename = mode === "case-name";
+			const property = mode === "case-property";
 			const toggle = testUuid("datetime-external-id-toggle");
 			const seen = testUuid("datetime-external-id-seen");
 			const doc = buildDoc({
 				caseTypes: [
 					{
 						name: "patient",
-						properties: [{ name: "case_name", label: proseText("Name") }],
+						properties: [
+							{ name: "case_name", label: proseText("Name") },
+							...(property
+								? [
+										{
+											name: "members",
+											label: proseText("Members"),
+											data_type: "text" as const,
+										},
+									]
+								: []),
+						],
 					},
 				],
 				modules: [
@@ -280,7 +292,7 @@ describe("engine → builder → executor acceptance", () => {
 					placement: {
 						kind: "basic",
 						slot: "own",
-						...(!rename && { externalIdCalendarDayField: seen }),
+						...(!rename && !property && { externalIdCalendarDayField: seen }),
 					},
 					...(rename
 						? {
@@ -289,7 +301,7 @@ describe("engine → builder → executor acceptance", () => {
 						: {
 								writes: [
 									{
-										property: "external_id",
+										property: property ? "members" : "external_id",
 										value: dateCoerce(term(formField(seen))),
 										...(mode === "edit" && { onlyIfChanged: true }),
 									},
@@ -397,7 +409,7 @@ describe("engine → builder → executor acceptance", () => {
 					opening: await verifyFormOpening(secret, audience, signed),
 					viewerTimeZone: zone,
 				});
-				if (kind === "same-day" && !rename)
+				if (kind === "same-day" && !rename && !property)
 					await store.update({
 						appId: APP_ID,
 						caseId: SESSION_CASE,
@@ -418,14 +430,23 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					}),
 				);
-				expect(await loadCase(store, SESSION_CASE)).toMatchObject({
-					external_id: rename ? "seed-external" : expectedExternalId,
+				const row = await loadCase(store, SESSION_CASE);
+				expect(row).toMatchObject({
+					external_id:
+						rename || property ? "seed-external" : expectedExternalId,
 					case_name: rename
 						? kind === "irrelevant"
 							? "Ada"
 							: expectedExternalId
 						: "Ada",
 				});
+				if (property) {
+					expect(row?.properties.members).toBe(
+						kind === "irrelevant" || kind === "retained-blank"
+							? undefined
+							: expectedExternalId,
+					);
+				}
 				expect(await loadCase(store, SECOND_SESSION_CASE)).toMatchObject({
 					external_id: "seed-external-2",
 					case_name: "Grace",

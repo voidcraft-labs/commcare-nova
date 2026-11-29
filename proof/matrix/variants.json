@@ -19714,9 +19714,7 @@
 	{
 		"id": "hq-case-management/members-written-as-number-and-datetime-day",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/any-other-mixed-writer-pair",
-		"standing": "not-yet",
-		"place": { "kind": "menu", "menu": 0, "name": "Households" },
+		"entry": "forms-and-case-writes/writers-saved-as-text",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/3/actions/update_case/update/members",

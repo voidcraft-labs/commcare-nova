@@ -38,6 +38,7 @@ import type {
 	CaseOperationWrite,
 	CasePropertyDataType,
 } from "@/lib/domain";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { proseText } from "@/lib/domain/prose";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
@@ -49,6 +50,7 @@ type Modules = {
 		unique_id: string;
 		actions: {
 			update_case: { update: Record<string, Record<string, unknown>> };
+			case_preload: { preload: Record<string, string> };
 			usercase_update: {
 				update: Record<string, Record<string, unknown>>;
 				condition: Record<string, unknown>;
@@ -172,6 +174,63 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(
 			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
 		).toEqual([`${F}/any-other-mixed-writer-pair`]);
+	});
+
+	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {
+		const envelope = JSON.parse(
+			readFileSync("proof/hq-apps/hq-case-management/app-source.json", "utf8"),
+		) as { body: string };
+		const mixed = JSON.parse(envelope.body) as Record<string, unknown>;
+		update(mixed.modules, 3).members = {
+			question_path: "/data/seen_at",
+			update_mode: "always",
+			doc_type: "ConditionalCaseUpdate",
+		};
+		const outcome = await readHqApp(
+			await inputFor(mixed, { saveOnlyEditedApplied: true }),
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const { doc } = outcome.draft;
+		expect(
+			effectiveCaseTypes(doc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "members"),
+		).toMatchObject({ data_type: "text" });
+		const output = exportedBody(doc);
+		expect(update(output.modules, 1).members).toMatchObject({
+			question_path: "/data/members",
+			update_mode: "edit",
+		});
+		expect(update(output.modules, 3)).toMatchObject({
+			members: { question_path: "/data/seen_at", update_mode: "always" },
+			seen_at: {
+				question_path: "/data/nova_datetime_seen_at",
+				update_mode: "always",
+			},
+		});
+		const returned = await readHqApp(
+			await inputFor(output, { saveOnlyEditedApplied: true }),
+		);
+		if (returned.kind !== "read")
+			throw new Error(JSON.stringify(returned.findings));
+		expect(returned.draft.declaration).toMatchObject({
+			kind: "choices",
+			choices: [
+				expect.objectContaining({ runsOnlyOn: "android", split: false }),
+			],
+		});
+		const casting = produce(mixed, (draft) => {
+			const preload = (draft.modules as Modules)[0].forms[1].actions
+				.case_preload.preload;
+			preload["/data/members"] = "members";
+		});
+		const refused = await readHqApp(
+			await inputFor(casting, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			refused.kind === "account" && refused.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
 	});
 
 	it("keeps its own external ID calendar day and only offers Android", async () => {

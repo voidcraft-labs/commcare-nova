@@ -31,14 +31,14 @@ DAY = "2025-04-06"
 
 @pytest.mark.parametrize(
     "property_name",
-    ["external_id", "name", "owner_id", "category", "state"],
-    ids=["external-id", "case-name", "case-owner", "case-category", "case-state"],
+    ["external_id", "name", "owner_id", "category", "state", "members"],
+    ids=["external-id", "case-name", "case-owner", "case-category", "case-state", "day-and-number"],
 )
 def test_datetime_question_stored_directly_in_a_case_text_facet(
     hq, core_runner, editor_driver, tmp_path, property_name,
 ):
     wire_property = "case_name" if property_name == "name" else property_name
-    ordinary_property = property_name in ("category", "state")
+    ordinary_property = property_name in ("category", "state", "members")
     with hq_check(BASE.configuration) as (unit, record):
         authoring = Authoring(state=unit, documents={}, base=BASE.id, driver=editor_driver, operation=unit.operation)
         app_id = BASE.build(authoring)
@@ -60,6 +60,10 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
         assert fields[property_name].question_path == QUESTION
         assert fields[property_name].update_mode == "always"
         assert fields["seen_at"].question_path == "/data/nova_datetime_seen_at"
+        number_form = operations.held_app(unit, app_id).get_module(0).get_form(1)
+        if property_name == "members":
+            assert number_form.actions.update_case.update["members"].question_path == "/data/members"
+            assert number_form.actions.update_case.update["members"].update_mode == "edit"
 
         stored_property = wire_property if ordinary_property else "external_id"
         starting_case = _case(
@@ -78,11 +82,15 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             assert bind.get("relevant") == f"count({QUESTION}) > 0"
             table = load_answer_table()
             table["novaKinds"]["original-datetime-answer"] = answers
+            kinds = {QUESTION: "original-datetime-answer"}
+            if property_name == "members":
+                table["novaKinds"]["case-members-answer"] = ["7"]
+                kinds["/data/members"] = "case-members-answer"
             with admitted(core_runner, arrange(built.files, tmp_path / label)) as admission:
                 assert admission["admitted"], admission["problems"]
                 trace = core_runner.session(
                     admission["app"], restore=etree.tostring(restore), answer_table=table,
-                    question_kinds={QUESTION: "original-datetime-answer"},
+                    question_kinds=kinds,
                 )
             (run,) = (
                 run for run in trace["runs"] if (step := form_step(run)) and step.get("xmlns") == form.xmlns
@@ -97,6 +105,21 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             applied = operations.process_case_blocks(unit, submission, cases=[initial.touched[RECORD].case])
             assert applied.refusal is None
             kept = applied.touched.get(RECORD) or initial.touched[RECORD]
+            if property_name == "members" and label == "utc-clock":
+                (number_run,) = (
+                    run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == number_form.xmlns
+                )
+                assert number_run["end"] == "submitted", number_run.get("refusal")
+                number_submission, _ = unmarked_submission(number_run)
+                assert etree.fromstring(number_submission).findtext(
+                    f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}members"
+                ) == "7"
+                next_case = operations.process_case_blocks(unit, number_submission, cases=[kept.case])
+                assert next_case.refusal is None
+                values = next_case.touched[RECORD].case.case_json
+                assert values["members"] == "7"
+                assert datetime.fromisoformat(values["seen_at"]) == datetime.fromisoformat(MOMENT)
             return payload, tokens.get(stored, stored), kept.case
 
         def hq_value(case):

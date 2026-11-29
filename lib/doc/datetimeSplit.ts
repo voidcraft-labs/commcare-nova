@@ -38,6 +38,7 @@ import {
 	bareRead,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
+	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
@@ -331,6 +332,11 @@ export function planDatetimeSplit(
 		return refusal("saves-day-as-external-id");
 	const writes = fieldCaseWriteViews(doc, fieldUuid);
 	if (
+		(facts !== undefined &&
+			own?.writes?.some((write) => {
+				const source = basicOwnPropertyCalendarDay(facts, write);
+				return source !== undefined && bareRead(source) === fieldUuid;
+			})) ||
 		writes.some(
 			({ caseType, property, slot }) =>
 				slot === "write" &&
