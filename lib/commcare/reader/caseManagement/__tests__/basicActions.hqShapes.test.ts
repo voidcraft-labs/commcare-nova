@@ -1544,6 +1544,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		"relative path",
 		"inactive open case",
 		"phone input",
+		"competing trigger",
 	] as const)(
 		"keeps the general Cyrillic finding with a %s",
 		async (control) => {
@@ -1557,7 +1558,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 							],
 						}
 					: visit;
-			const reading = await readMenusOf(app([source]), (json) => {
+			const reading = await readMenusOfUnheld(app([source]), (json) => {
 				const actions = actionsOf(json as AppJson);
 				const updates = actions.update_case.update as Record<string, unknown>;
 				const mapping = { question_path: "/data/other", update_mode: "always" };
@@ -1565,11 +1566,24 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				if (control === "inactive open case") {
 					Object.assign(actions.open_case, { name_update: mapping });
 				}
+				if (control === "competing trigger") {
+					const attachments = json._attachments as Record<string, string>;
+					for (const [name, xml] of Object.entries(attachments)) {
+						attachments[name] = xml.replace(
+							"</h:body>",
+							'<trigger ref="/data/other"/></h:body>',
+						);
+					}
+				}
 				updates.aЖ = {
 					question_path: control === "relative path" ? "other" : "/data/other",
 					update_mode: "edit",
 				};
 			});
+			expect(reading.outcome.defects).toEqual([]);
+			expect(unrecognizedOf(reading.findings)).toEqual(
+				control === "competing trigger" ? ["xform:trigger at form"] : [],
+			);
 			expect(atActions(reading)).toEqual([
 				`${F}/update-key-holding-a-non-ascii-core-name-character`,
 			]);

@@ -58,6 +58,7 @@ import {
 	isElement,
 	type NamespaceScope,
 	scopeOf,
+	splitName,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
 import type { Admitted } from "../accounting";
@@ -81,6 +82,7 @@ import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
 import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
+import { coreControlPath } from "../xform/body";
 import { type DataNode, pathSteps } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
@@ -1718,15 +1720,22 @@ function cyrillicEditorInput(
 	}
 	const conflicts = parent.peek("conflicts");
 	if (isJsonObject(conflicts))
-		for (const rows of Object.values(conflicts))
+		for (const rows of Object.values(conflicts)) {
+			chargeWork("visit", 1);
 			if (Array.isArray(rows)) rows.forEach(addMapping);
+		}
 
 	const root = xform.parsed.dataRoot.name;
+	const rootPrefix = `/${root}/`;
 	const binds = new Map<string, boolean>();
+	const bindPathsById = new Map<string, string>();
 	for (const bind of xform.parsed.binds) {
 		chargeWork("visit", 1);
 		const raw = bind.attribs.nodeset;
-		const steps = raw === undefined ? undefined : pathSteps(raw);
+		if (raw === undefined) continue;
+		const id = bind.attribs.id;
+		if (id && !bindPathsById.has(id)) bindPathsById.set(id, raw);
+		const steps = pathSteps(raw);
 		if (steps === undefined) continue;
 		let relative = steps;
 		if (steps[0] === "/") {
@@ -1735,14 +1744,55 @@ function cyrillicEditorInput(
 		}
 		const names = relative.filter((step) => step !== ".");
 		if (names.length !== 1) continue;
-		const question = `/${root}/${names[0]}`;
-		if (counts.has(question))
-			binds.set(question, raw === question && !binds.has(question));
+		const name = names[0];
+		binds.set(
+			name,
+			raw.startsWith(rootPrefix) &&
+				raw.length === rootPrefix.length + name.length &&
+				raw.endsWith(name) &&
+				!binds.has(name),
+		);
 	}
+	const controls = new Map<string, number>();
+	const controlTags = new Set([
+		"input",
+		"secret",
+		"select",
+		"select1",
+		"trigger",
+		"upload",
+		"range",
+		"group",
+		"repeat",
+	]);
+	const scan = (parent: Element): void => {
+		for (const child of parent.children) {
+			chargeWork("visit", 1);
+			if (!isTag(child)) continue;
+			const { local } = splitName(child.name);
+			if (controlTags.has(local)) {
+				const path = coreControlPath(child, local);
+				const raw =
+					path?.attribute === "bind"
+						? bindPathsById.get(path.text)
+						: path?.text;
+				if (raw !== undefined) {
+					chargeWork("visit", raw.length);
+					const question = raw.trim();
+					if (counts.has(question))
+						controls.set(question, (controls.get(question) ?? 0) + 1);
+				}
+			}
+			scan(child);
+		}
+	};
+	scan(xform.parsed.body);
 	return (question) =>
 		typeof question === "string" &&
+		question.startsWith(rootPrefix) &&
 		counts.get(question) === 1 &&
-		binds.get(question) !== false;
+		controls.get(question) === 1 &&
+		binds.get(question.slice(rootPrefix.length)) !== false;
 }
 
 /** The own case's `update_case.update` and the usercase's, read key by key. */

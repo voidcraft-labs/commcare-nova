@@ -8047,6 +8047,9 @@ def _held_new():
     readonly_input = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b'<input ref="/data/q"/>', b'<input ref="/data/q" readonly="true()"/>',
     ))
+    competing_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q"/><trigger ref="/data/q"/>',
+    ))
     duplicate_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b"</model>", b'<bind nodeset="/data/q" type="int"/><bind nodeset="/data/q" type="string"/></model>',
     ))
@@ -8210,6 +8213,7 @@ def _held_new():
             accepted("app", previous_open_mapping, update_map, updates),
             accepted("app", phone_input, update_map, updates),
             accepted("app", readonly_input, update_map, updates),
+            accepted("app", competing_trigger, update_map, updates),
             accepted("app", duplicate_bind, update_map, updates),
             accepted("app", aliased_bind, update_map, updates),
             accepted("app", no_case_type, update_map, updates),
@@ -8230,6 +8234,7 @@ def _held_new():
             refused("app", previous_open_mapping, update_map, updates),
             refused("app", phone_input, update_map, updates),
             refused("app", readonly_input, update_map, updates),
+            refused("app", competing_trigger, update_map, updates),
             refused("app", duplicate_bind, update_map, updates),
             refused("app", aliased_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
