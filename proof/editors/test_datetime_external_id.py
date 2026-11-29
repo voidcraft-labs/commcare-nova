@@ -29,11 +29,16 @@ OFFSET_CAST = "2025-04-05T06:24:47.125Z"
 DAY = "2025-04-06"
 
 
-@pytest.mark.parametrize("property_name", ["external_id", "name", "owner_id"], ids=["external-id", "case-name", "case-owner"])
+@pytest.mark.parametrize(
+    "property_name",
+    ["external_id", "name", "owner_id", "category", "state"],
+    ids=["external-id", "case-name", "case-owner", "case-category", "case-state"],
+)
 def test_datetime_question_stored_directly_in_a_case_text_facet(
     hq, core_runner, editor_driver, tmp_path, property_name,
 ):
     wire_property = "case_name" if property_name == "name" else property_name
+    ordinary_property = property_name in ("category", "state")
     with hq_check(BASE.configuration) as (unit, record):
         authoring = Authoring(state=unit, documents={}, base=BASE.id, driver=editor_driver, operation=unit.operation)
         app_id = BASE.build(authoring)
@@ -56,8 +61,10 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
         assert fields[property_name].update_mode == "always"
         assert fields["seen_at"].question_path == "/data/nova_datetime_seen_at"
 
+        stored_property = wire_property if ordinary_property else "external_id"
         starting_case = _case(
-            RECORD, _create("household", "One household") + f"<update><external_id>{ORIGINAL}</external_id></update>",
+            RECORD, _create("household", "One household")
+            + f"<update><{stored_property}>{ORIGINAL}</{stored_property}></update>",
         )
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(starting_case.encode()))
@@ -93,6 +100,8 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             return payload, tokens.get(stored, stored), kept.case
 
         def hq_value(case):
+            if ordinary_property:
+                return case.case_json.get(wire_property)
             return case.name if property_name == "name" else case.external_id
 
         def expects_moment(label, answer, moment, day):
@@ -102,7 +111,8 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             assert update.findtext(f"{{{CASE}}}{wire_property}") == day
             assert datetime.fromisoformat(update.findtext(f"{{{CASE}}}seen_at")) == datetime.fromisoformat(moment)
             assert on_device == hq_value(on_hq) == day
-            assert wire_property not in on_hq.case_json
+            if not ordinary_property:
+                assert wire_property not in on_hq.case_json
             assert datetime.fromisoformat(on_hq.case_json["seen_at"]) == datetime.fromisoformat(moment)
 
         if property_name == "owner_id":
