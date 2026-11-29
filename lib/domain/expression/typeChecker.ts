@@ -2616,19 +2616,22 @@ function inferNode(
 			return scalar("text");
 		case "arith": {
 			const left = readScalar(expression.left, ["left"]);
-			const right = readScalar(expression.right, ["right"]);
-			if (
+			const savedAsText =
 				ctx.ruleSet === "record" &&
 				(!("profile" in ctx) ||
-					(whole && ctx.slot.slot === "case_operation_write_value")) &&
-				wholeNumberAndTextSum(expression, (uuid) =>
-					expression.left.kind === "term" &&
-					expression.left.term.kind === "field" &&
-					expression.left.term.uuid === uuid
-						? left
-						: right,
-				)
-			)
+					(whole && ctx.slot.slot === "case_operation_write_value"));
+			const textSum = savedAsText
+				? wholeNumberAndTextSum(expression, (uuid) =>
+						"profile" in ctx
+							? ctx.form?.fields.get(uuid)?.type
+							: ctx.bindings.formFieldTypes.get(uuid),
+					)
+				: undefined;
+			const right =
+				textSum !== undefined && expression.right.kind === "call"
+					? readScalar(expression.right.args[0], ["right", "call", "args", 0])
+					: readScalar(expression.right, ["right"]);
+			if (textSum !== undefined && left === "int" && right === "text")
 				return scalar("text");
 			// XPathArithExpr reads each operand through toNumeric, as number() does.
 			const leftNumber = integerCodedSelect(expression.left, ctx)

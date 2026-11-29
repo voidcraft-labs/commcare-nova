@@ -41,6 +41,7 @@ import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	and,
+	arith,
 	dateCoerce,
 	eq,
 	formatDate,
@@ -1832,6 +1833,75 @@ describe("engine → builder → executor acceptance", () => {
 				mixed: 10 / Number(denominator),
 				large: 715827882,
 			});
+		},
+	);
+	it.each([
+		["7", "19"],
+		["3.5", "15.5"],
+		["Alice", undefined],
+	] as const)(
+		"saves the case field using explicit number conversion from %s",
+		async (answer, expected) => {
+			const formUuid = testUuid("case-write-number-form");
+			const age = testUuid("case-write-number-age");
+			const name = testUuid("case-write-number-name");
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: "head", label: "Head", data_type: "text" }],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								type: "followup",
+								name: "Visit",
+								fields: [
+									f({ uuid: age, id: "age", kind: "int" }),
+									f({ uuid: name, id: "full_name", kind: "text" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: OP_ROOT,
+					id: "save_answer",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "head",
+							value: arith("+", term(formField(age)), {
+								kind: "call",
+								fn: "number",
+								args: [term(formField(name))],
+							}),
+						},
+					],
+				},
+			];
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/age", "12");
+			engine.setValue("/data/full_name", answer);
+			await submit(doc, engine, store);
+			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
+				expected,
+			);
 		},
 	);
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {

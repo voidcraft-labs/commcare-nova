@@ -39605,20 +39605,23 @@
 	{
 		"id": "hq-questions/save-to-case-number-call-in-write",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-property-rows-calculation-condition-lifting-into",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_number_call_in_write"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/0/value/right/fn",
+				"value": "number"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-user-type",
