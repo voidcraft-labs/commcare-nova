@@ -46,7 +46,6 @@ import { rethrowWorkStop } from "../../workMeter";
 import type { FormParseIssue } from "../../xpath/formParseIssues";
 import {
 	type FormSyntax,
-	formSyntaxKey,
 	literalInstanceId,
 	visitSyntax,
 } from "../../xpath/formSyntax";
@@ -55,6 +54,7 @@ import { parser } from "../../xpath/parser";
 import { defineClaims, drop, refuse, take } from "../claims";
 import { sameJson } from "../jsonCursor";
 import type { PendingExpression } from "../pendingExpressions";
+import { sameSyntax } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import {
 	locationDataNameRefused,
@@ -2580,11 +2580,6 @@ const fingerprintPath =
 const singletonFingerprintRead = readFormSyntax(
 	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
 );
-const singletonFingerprintKey =
-	singletonFingerprintRead.ok && singletonFingerprintRead.node
-		? formSyntaxKey(singletonFingerprintRead.node)
-		: undefined;
-
 function bareLookupCountCalculate(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
@@ -2609,10 +2604,16 @@ function bareLookupCountCalculate(
 		node.args.length === 3 &&
 		node.args[1].kind === "string" &&
 		questionContext(doc, pending, "data")?.length === 2 &&
-		formSyntaxKey({
-			...node,
-			args: [node.args[0], { ...node.args[1], value: "" }, node.args[2]],
-		}) === singletonFingerprintKey
+		singletonFingerprintRead.ok &&
+		singletonFingerprintRead.node !== undefined &&
+		sameSyntax(
+			{
+				...node,
+				args: [node.args[0], { ...node.args[1], value: "" }, node.args[2]],
+			},
+			singletonFingerprintRead.node,
+			{ ruleSet: "form" },
+		)
 	) {
 		// The absent count never equals one. Core enters the branch that reads
 		// the missing second result and stops the form.
