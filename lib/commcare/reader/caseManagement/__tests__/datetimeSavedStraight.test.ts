@@ -260,6 +260,32 @@ describe("a date-and-time question saved straight to a case", () => {
 			linkedWriter.kind === "account" &&
 				linkedWriter.findings.map(({ code }) => code),
 		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const competing = produce(doc, (draft) => {
+			const member = draft.caseTypes?.find(({ name }) => name === "member");
+			if (!member) throw new Error("Expected the member case type.");
+			delete member.parent_type;
+			delete member.relationship;
+			delete member.relations;
+			const menu = draft.moduleOrder.find(
+				(id) => draft.modules[id].caseType === "member",
+			);
+			if (!menu) throw new Error("Expected member visits.");
+			const visit = draft.forms[draft.formOrder[menu][0]];
+			const own = visit.caseOperations?.find(({ action }) => action === "own");
+			const leaf = own?.writes?.find(
+				({ property }) => property === "status_note",
+			);
+			if (!own || !leaf) throw new Error("Expected the member visit answer.");
+			own.writes?.push({
+				...leaf,
+				property: "members",
+				via: [{ identifier: "parent" }],
+			});
+		});
+		const timestamp = competing.formOrder[competing.moduleOrder[0]][3];
+		expect(planPlacements(competing, timestamp).inexpressible).not.toHaveLength(
+			0,
+		);
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {

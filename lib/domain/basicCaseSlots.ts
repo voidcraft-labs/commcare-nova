@@ -26,6 +26,7 @@
 // document under a declaration choice, whose root stays open, still shares
 // the answer of the modules it did not change.
 
+import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import { caseWriteValueField } from "./caseWriteViews";
 import { resolveRelationDestination } from "./expression/relationDestination";
@@ -372,6 +373,7 @@ export function basicOwnPropertyCalendarDay(
 	if (source === undefined) return undefined;
 	const type = f.module?.caseType;
 	let hasWholeNumber = false;
+	let relations: ReturnType<typeof caseTypesWithRelations> | undefined;
 	for (const form of Object.values(f.doc.forms)) {
 		for (const operation of form.caseOperations ?? []) {
 			for (const other of operation.writes ?? []) {
@@ -380,10 +382,11 @@ export function basicOwnPropertyCalendarDay(
 					operation.retype ?? operationCaseType(f.doc, form.uuid, operation);
 				if (base === undefined) continue;
 				if (other.via !== undefined) {
+					relations ??= caseTypesWithRelations(f.doc);
 					const reached = resolveRelationDestination(
 						{ kind: "ancestor", via: other.via },
 						base,
-						f.doc.caseTypes ?? [],
+						relations,
 					);
 					if (reached.ok && reached.caseType === type) return undefined;
 					continue;
