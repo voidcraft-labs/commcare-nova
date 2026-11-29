@@ -102,6 +102,7 @@ import {
 	sameTypeRestoredThreshold,
 	searchChoiceColumnOrder,
 	searchChoiceLengthColumn,
+	searchChoiceSuffixedColumn,
 	searchSessionContextPairOrder,
 	searchSessionTextOrder,
 	TEXT_SHAPED_TYPES,
@@ -4478,7 +4479,9 @@ function checkComparison(
 			leftType === "text" &&
 			left.kind === "term" &&
 			left.term.kind === "table-column" &&
-			((rightType === "text" && searchChoiceColumnOrder(kind, left, right)) ||
+			((rightType === "text" &&
+				(searchChoiceColumnOrder(kind, left, right) ||
+					searchChoiceSuffixedColumn(kind, left, right))) ||
 				(rightType === "int" && choiceLengthOperand) ||
 				(kind === "gt" &&
 					right.kind === "term" &&

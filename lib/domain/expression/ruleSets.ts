@@ -448,6 +448,24 @@ export function searchChoiceColumnOrder(
 	);
 }
 
+/** A fixture-row text comparison can append fixed text before Core's coercion. */
+export function searchChoiceSuffixedColumn(
+	kind: ComparisonKind,
+	left: Expression,
+	right: Expression,
+): boolean {
+	if (right.kind !== "concat" || right.parts.length !== 2) return false;
+	const [column, suffix] = right.parts;
+	return (
+		searchChoiceColumnOrder(kind, left, column) &&
+		suffix.kind === "term" &&
+		suffix.term.kind === "literal" &&
+		suffix.term.data_type === undefined &&
+		typeof suffix.term.value === "string" &&
+		suffix.term.value !== ""
+	);
+}
+
 /** A choice can order a text column against the length of another text
  * value on the same fixture row. Core compares the column numerically. */
 export function searchChoiceLengthColumn(
