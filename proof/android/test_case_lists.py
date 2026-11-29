@@ -740,6 +740,19 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
         for exchange in exchanges if "/phone/search/" in exchange["url"]
     ]
 
+    android_walk_evidence({"built": built, "query": query, "searches": searches, "completed": answer["completedSearches"]})
+    assert "client_name" in query["prompts"] and "village" not in query["prompts"]
+    assert "Village" not in _texts(query["controls"])
+    name_filter = "case_name = 'Amina'"
+    assert name_filter in params["_xpath_query"] and "village" not in params, params
+    assert answer["completedSearches"] == [{
+        "query": built["storage"], "sources": {"results": True, "search-input:results": False},
+        "submitted": {"client_name": "Amina"},
+    }]
+    assert all("village" not in search["params"] and "Old address" not in str(search["params"]) for search in searches), searches
+    submitted = [search for search in searches if name_filter in search["params"].get("_xpath_query", [])]
+    assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
+
 
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     android_documents, hq, android_walk_evidence,
@@ -776,7 +789,9 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
             with ZipFile(BytesIO(archive)) as emitted:
                 suite = etree.fromstring(emitted.read("suite.xml"))
             storage, = suite.xpath(f".//remote-request[command/@id='{command}']//query/@storage-instance")
-            assert source in suite.xpath(".//field/template/text/xpath/@function")
+            assert source in suite.xpath(
+                ".//field/template/text/xpath/variable[@name='calculated_property']/xpath/@function"
+            )
             submitted = {"client_name": "Wrapped answer witness", "village": "north"}
             blobs = Blobs()
             record = observe.app(
@@ -792,18 +807,6 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "sources": {storage: True, f"search-input:{storage}": False},
         "submitted": submitted,
     }], observation
-    android_walk_evidence({"built": built, "query": query, "searches": searches, "completed": answer["completedSearches"]})
-    assert "client_name" in query["prompts"] and "village" not in query["prompts"]
-    assert "Village" not in _texts(query["controls"])
-    name_filter = "case_name = 'Amina'"
-    assert name_filter in params["_xpath_query"] and "village" not in params, params
-    assert answer["completedSearches"] == [{
-        "query": built["storage"], "sources": {"results": True, "search-input:results": False},
-        "submitted": {"client_name": "Amina"},
-    }]
-    assert all("village" not in search["params"] and "Old address" not in str(search["params"]) for search in searches), searches
-    submitted = [search for search in searches if name_filter in search["params"].get("_xpath_query", [])]
-    assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
 
 
 def test_android_shows_a_linked_search_receiver_as_an_ordinary_field(android_documents, hq, android_walk_evidence):

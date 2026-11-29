@@ -83,8 +83,7 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
-	if (branch.explicitString && (!onList || branch.prefix || branch.suffix))
-		return;
+	if (branch.explicitString && !onList) return;
 	const prompt = config.searchInputs.find(
 		(input) => input.uuid === branch.inputUuid,
 	);

@@ -7660,16 +7660,21 @@ def _standalone_result_list_text(use, *, web_apps):
             and prompt.get("input_") in (None, "", "text")
         ):
             path = expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
-            if source == path or _call_of(source, "string", 1) == [path]:
+            wrapped = ["call", "string", [path]]
+            answers = (path, wrapped) if "search-input:results" in scanned_instance_names(at.value) else (path,)
+            if source in answers:
                 return True
             for length in (2, 3):
                 args = _call_of(source, "concat", length)
-                if args is not None and args.count(path) == 1 and all(
-                    arg == path or (isinstance(arg, list) and arg[0] == "text" and arg[1])
-                    for arg in args
-                ):
-                    if length == 2 or args[1] == path:
-                        return True
+                if args is None:
+                    continue
+                for answer in answers:
+                    if args.count(answer) == 1 and all(
+                        arg == answer or (isinstance(arg, list) and arg[0] == "text" and arg[1])
+                        for arg in args
+                    ):
+                        if length == 2 or args[1] == answer:
+                            return True
     return False
 
 

@@ -27,13 +27,13 @@ export type ResultDetailTextWire =
 export function resultDetailTextWire(input: ResultDetailTextWire) {
 	if ("onList" in input && input.onList === true) {
 		const node = resultPromptNode(input.inputName);
-		if (input.explicitString) return w.call("string", [node]);
+		const value = input.explicitString ? w.call("string", [node]) : node;
 		const args = [
 			...(input.prefix ? [w.str(input.prefix)] : []),
-			node,
+			value,
 			...(input.suffix ? [w.str(input.suffix)] : []),
 		];
-		return args.length === 1 ? node : w.call("concat", args);
+		return args.length === 1 ? value : w.call("concat", args);
 	}
 	return guardRead(
 		"text" in input ? w.str(input.text) : answeredText(input),

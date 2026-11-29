@@ -91,6 +91,22 @@ describe("standalone Search result-detail text", () => {
 				.text,
 		).toBe(wrapped);
 		expect(readResultDetailText(wrapped)).toBeUndefined();
+		const withAffix = `concat('Answer: ', ${wrapped})`;
+		expect(readResultDetailText(withAffix, "short")).toEqual({
+			...recovered,
+			prefix: "Answer: ",
+		});
+		expect(
+			serializeWire(
+				resultDetailTextWire({ ...recovered, prefix: "Answer: " }),
+				{
+					target: "hq-json",
+				},
+			).text,
+		).toBe(withAffix);
+		expect(
+			readResultDetailText(wrapped.replace("instance(", "instance ("), "short"),
+		).toBeUndefined();
 		expect(
 			readResultDetailText(`concat('Answer: ', ${direct})`, "short"),
 		).toEqual({
