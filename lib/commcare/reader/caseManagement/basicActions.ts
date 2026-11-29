@@ -248,6 +248,14 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/an-update-key-with-an-index-segment-on-a-form-that-opens-its`,
 		"schema:UpdateCaseAction.update",
 	),
+	linkedParent: take(
+		`${F}/answer-through-the-selected-records-parent-link`,
+		"schema:UpdateCaseAction.update",
+	),
+	linkedUser: take(
+		`${F}/answer-through-the-selected-records-user-link`,
+		"schema:UpdateCaseAction.update",
+	),
 	viaUser: refuse(
 		`${F}/update-key-whose-index-segments-include-user-each-parent-host-or`,
 		"schema:UpdateCaseAction.update",
@@ -650,6 +658,7 @@ export interface ProposedValue {
 interface ProposedWrite {
 	readonly property: string;
 	readonly value: ProposedValue;
+	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
 }
@@ -1298,7 +1307,7 @@ function propertyNameFinding(
  */
 function indexTargets(
 	ctx: ReadContext,
-): (caseType: string, identifier: string) => string | undefined {
+): (caseType: string, identifier: string) => ReadonlySet<string> {
 	const seen = new Map<string, Set<string>>();
 	const note = (child: unknown, identifier: string, parent: unknown) => {
 		if (
@@ -1362,11 +1371,15 @@ function indexTargets(
 	}
 	const known = ctx.input.knownCaseTypes;
 	return (caseType, identifier) => {
-		const types = seen.get(`${caseType}\u0000${identifier}`);
-		// Where the app fixes no type for the index, the one Nova holds for it.
-		if (types === undefined)
-			return known?.targetOf(caseType, identifier)?.caseType;
-		return types?.size === 1 ? [...types][0] : undefined;
+		const types = new Set(seen.get(`${caseType}\u0000${identifier}`));
+		if (known?.relationsOf) {
+			for (const edge of known.relationsOf(caseType))
+				if (edge.identifier === identifier) types.add(edge.targetType);
+		} else if (types.size === 0) {
+			const saved = known?.targetOf(caseType, identifier)?.caseType;
+			if (saved) types.add(saved);
+		}
+		return types;
 	};
 }
 
@@ -1376,17 +1389,40 @@ const INDEX_TARGETS = new WeakMap<
 >();
 
 /** The case type `identifier` reaches from a case of `caseType`. */
-export function indexTarget(
+function targetsOfIndex(
 	ctx: ReadContext,
 	caseType: string,
 	identifier: string,
-): string | undefined {
+): ReadonlySet<string> {
 	let known = INDEX_TARGETS.get(ctx);
 	if (known === undefined) {
 		known = indexTargets(ctx);
 		INDEX_TARGETS.set(ctx, known);
 	}
 	return known(caseType, identifier);
+}
+
+export function indexTarget(
+	ctx: ReadContext,
+	caseType: string,
+	identifier: string,
+): string | undefined {
+	const types = targetsOfIndex(ctx, caseType, identifier);
+	return types.size === 1 ? [...types][0] : undefined;
+}
+
+export function unresolvedWriteLink(
+	ctx: ReadContext,
+	origin: string,
+	indices: readonly string[],
+): boolean {
+	const [identifier] = indices;
+	return (
+		indices.length === 1 &&
+		(identifier === "parent" || identifier === "user") &&
+		targetsOfIndex(ctx, origin, identifier).size !== 1 &&
+		!RESERVED_CASE_OPERATION_TYPES.has(origin)
+	);
 }
 
 /** The steps of an index path from `caseType`, each typed with the case type
@@ -1923,6 +1959,7 @@ function readUpdateMap(
 		const parentUserIndex = parentUserPath(indices);
 		const typedUserPath = directUserIndex || parentUserIndex;
 		let via: CaseWriteVia | undefined;
+		let fromLinkedRecord = false;
 		if (slot === "own" && indices.length > 0) {
 			const known =
 				typedUserPath ||
@@ -1944,26 +1981,40 @@ function readUpdateMap(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, r.caseType, indices);
-			if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
-			if (
-				steps === undefined ||
-				(typedUserPath &&
-					steps.types.some((type) =>
-						RESERVED_CASE_OPERATION_TYPES.has(type),
-					)) ||
-				(parentUserIndex &&
-					(!supportsParentUserRoute ||
-						namesAttachment(r.form, cursor.peek("question_path")) ||
-						new Set(steps.types).size !== steps.types.length))
-			) {
-				refuseEntry(
-					cursor,
-					typedUserPath ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.ancestorUnknown,
-					key,
-				);
-				continue;
+			const identifier = indices[0];
+			fromLinkedRecord =
+				steps === undefined &&
+				property !== "location_id" &&
+				property !== "external_id" &&
+				property !== "hq_user_id" &&
+				unresolvedWriteLink(r.ctx, r.caseType, indices) &&
+				r.type === "followup" &&
+				property !== "name" &&
+				property !== "owner_id" &&
+				!namesAttachment(r.form, cursor.peek("question_path"));
+			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
+			else {
+				if (parentUserIndex) supportsParentUserRoute ??= parentUserScope();
+				if (
+					steps === undefined ||
+					(typedUserPath &&
+						steps.types.some((type) =>
+							RESERVED_CASE_OPERATION_TYPES.has(type),
+						)) ||
+					(parentUserIndex &&
+						(!supportsParentUserRoute ||
+							namesAttachment(r.form, cursor.peek("question_path")) ||
+							new Set(steps.types).size !== steps.types.length))
+				) {
+					refuseEntry(
+						cursor,
+						typedUserPath ? BASIC_CLAIMS.viaUser : BASIC_CLAIMS.ancestorUnknown,
+						key,
+					);
+					continue;
+				}
+				via = steps.steps as CaseWriteVia;
 			}
-			via = steps.steps as CaseWriteVia;
 		}
 		// `location_id` and `hq_user_id` are read as any other key: HQ's server
 		// keeps the first as the case's location column and copies the second
@@ -2052,8 +2103,11 @@ function readUpdateMap(
 				: BASIC_CLAIMS.editElsewhere;
 		// The rows the own case's `update` names by its key: a key through the
 		// cases above the loaded one is its own row's.
-		const keyClaim =
-			typedUserPath && via !== undefined
+		const keyClaim = fromLinkedRecord
+			? indices[0] === "user"
+				? BASIC_CLAIMS.linkedUser
+				: BASIC_CLAIMS.linkedParent
+			: typedUserPath && via !== undefined
 				? BASIC_CLAIMS.viaUserHeld
 				: viaFacet
 					? BASIC_CLAIMS.viaFacet
@@ -2151,6 +2205,7 @@ function readUpdateMap(
 			continue;
 		}
 		out.writes.push({
+			...(fromLinkedRecord && { fromLinkedRecord: true }),
 			property: viaFacet && property === "name" ? "case_name" : property,
 			value: read.value,
 			...(via !== undefined && { via }),
@@ -3153,6 +3208,7 @@ export function writeBasicOperations(
 				property: write.property,
 				value,
 				...(write.via !== undefined && { via: write.via }),
+				...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 			});
 		}

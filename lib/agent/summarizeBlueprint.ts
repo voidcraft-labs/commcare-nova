@@ -95,7 +95,7 @@ function summarizeField(
 	}
 	// Every place the answer is saved, read off the form's case changes.
 	for (const view of fieldCaseWriteViews(doc, uuid))
-		pieces[0] += ` → ${view.caseType}.${view.property}`;
+		pieces[0] += ` → ${view.fromLinkedRecord ? view.via?.[0].identifier : view.caseType}.${view.property}`;
 	const rows = queryRepeatRows(doc, field);
 	if (rows !== undefined)
 		pieces[0] += ` [rows ${rows === "set-when-opened" ? "set when opened" : "follow query"}${queryRepeatRowsKept(field) ? ", kept" : ""}]`;

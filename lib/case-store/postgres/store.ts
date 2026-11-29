@@ -71,6 +71,7 @@ import {
 	caseTypeToJsonSchema,
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
+import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import type { RelationPath } from "@/lib/domain/expression/types";
 import {
 	caseDatetimeValue,
@@ -161,6 +162,7 @@ import {
 import {
 	applyLinkEffect,
 	executeSubmissionEnvelope,
+	type LinkedPropertyWrite,
 	prepareSubmissionEnvelope,
 	type SubmissionEnvelopeHost,
 } from "./submissionEnvelope";
@@ -262,6 +264,7 @@ function assertNullableNonblankIdentity(
  * update invalidates the cached validator without manual eviction.
  */
 interface ValidatorCacheEntry {
+	linkedOnly: boolean;
 	schemaJson: string;
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
@@ -2859,9 +2862,9 @@ export class PostgresCaseStore implements CaseStore {
 				await this.checkFlatCloseSelection(trx, prepared.flatClose);
 			await this.lockRelationshipWrites(trx, args.appId);
 			const flatCloseCaseType = prepared.flatClose?.caseType;
-			if (flatCloseCaseType === undefined)
-				await this.lockValidators(trx, args.appId, submissionCaseTypes(args));
-			else await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
+			if (flatCloseCaseType !== undefined)
+				await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
+			else await this.lockSubmissionSchemas(trx, args);
 			const { deviceExternalIds, reachedWriteCaseIds, ...effects } =
 				await executeSubmissionEnvelope(
 					trx,
@@ -2923,6 +2926,160 @@ export class PostgresCaseStore implements CaseStore {
 		});
 	}
 
+	/** Dynamic destinations can need a first schema. Take the lifecycle advisory
+	 * locks before any schema row locks, then lock the union of read and write
+	 * types in the same order as schema maintenance. */
+	private async lockSubmissionSchemas(
+		trx: Transaction<Database>,
+		args: ApplySubmissionArgs,
+	) {
+		const program = args.operations;
+		const required = new Set(submissionCaseTypes(args));
+		const identifiers = new Set(
+			program?.operations.flatMap(({ operation }) =>
+				(operation.writes ?? []).flatMap((write) =>
+					write.fromLinkedRecord && write.via ? [write.via[0].identifier] : [],
+				),
+			),
+		);
+		if (!identifiers.size) {
+			await this.lockValidators(trx, args.appId, required);
+			return;
+		}
+		const origins = new Set([
+			...(program?.sessionCaseIds ?? []),
+			...(program?.entryDatums?.values() ?? []),
+		]);
+		const destinations = new Set(
+			(program?.openingReads?.cases.indices ?? [])
+				.filter(
+					(edge) =>
+						edge.depth === 1 &&
+						origins.has(edge.case_id) &&
+						identifiers.has(edge.identifier),
+				)
+				.map((edge) => edge.target_case_type),
+		);
+		for (const type of [...destinations].sort())
+			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
+				trx,
+			);
+		for (const type of [...new Set([...required, ...destinations])].sort()) {
+			if (destinations.has(type))
+				await trx
+					.selectFrom("case_type_schemas")
+					.select("case_type")
+					.where("app_id", "=", args.appId)
+					.where("case_type", "=", type)
+					.forUpdate()
+					.execute();
+			if (required.has(type)) await this.getValidator(args.appId, type, trx);
+		}
+	}
+
+	/** Establish a property only after the executor has verified a signed link.
+	 * The relationship and destination schema locks live to the end of the submission. */
+	private async linkedPropertyType(
+		trx: Transaction<Database>,
+		write: LinkedPropertyWrite,
+		effect: "lookup" | "save" | "clear",
+	): Promise<CasePropertyDataType> {
+		const { appId, caseType, caseId, property, answerType, catalog } = write;
+		const row = await trx
+			.selectFrom("case_type_schemas")
+			.select(["schema", "is_active", "linked_properties"])
+			.where("app_id", "=", appId)
+			.where("case_type", "=", caseType)
+			.forUpdate()
+			.executeTakeFirst();
+		if ((row && !row.is_active) || (!row && catalog))
+			throw new SchemaNotSyncedError(appId, caseType);
+		const decoded = row && decodeStoredCaseSchema(appId, caseType, row.schema);
+		const existing = decoded?.dataTypes.get(property);
+		const declared = catalog?.properties.find(
+			(entry) => entry.name === property,
+		);
+		if (
+			declared
+				? (declared.data_type ?? "text") !== existing
+				: existing && !row?.linked_properties.includes(property)
+		)
+			throw new SchemaNotSyncedError(appId, caseType);
+		if (existing) {
+			if (!isWriteAssignable(answerType, existing, false))
+				throw new CaptureSubmissionRejectedError(
+					"The linked record's property takes a different kind of answer.",
+				);
+			if (effect !== "lookup") {
+				const prior = await trx
+					.selectFrom("cases")
+					.select(sql<unknown>`properties -> ${property}::text`.as("value"))
+					.where("app_id", "=", appId)
+					.where("project_id", "=", this.requireProjectId())
+					.where("case_id", "=", caseId)
+					.where("case_type", "=", caseType)
+					.where(sql<boolean>`properties ? ${property}`)
+					.executeTakeFirst();
+				if (prior && !castConformance(existing)(prior.value))
+					throw new CaptureSubmissionRejectedError(
+						"The linked property already holds a value of a different kind.",
+					);
+			}
+			return existing;
+		}
+		if (effect === "lookup") return answerType;
+		assertSafeIdentifierFragment(property);
+		const validate = castConformance(answerType);
+		const candidates = trx
+			.selectFrom("cases")
+			.select([
+				"case_id",
+				sql<unknown>`properties -> ${property}::text`.as("value"),
+			])
+			.where("app_id", "=", appId)
+			.where("project_id", "=", this.requireProjectId())
+			.where("case_type", "=", caseType)
+			.where(sql<boolean>`properties ? ${property}`)
+			.orderBy("case_id")
+			.limit(128);
+		let after: string | undefined;
+		for (;;) {
+			const batch = await (after === undefined
+				? candidates
+				: candidates.where("case_id", ">", after)
+			).execute();
+			if (batch.some(({ value }) => !validate(value)))
+				throw new CaptureSubmissionRejectedError(
+					"The linked property already holds a value of a different kind.",
+				);
+			if (effect === "clear" && after === undefined && batch.length === 0)
+				return answerType;
+			if (batch.length < 128) break;
+			after = batch[batch.length - 1].case_id;
+		}
+		const schema =
+			decoded?.schema ??
+			caseTypeToJsonSchema({ name: caseType, properties: [] });
+		schema.properties[property] = schemaForDataType(answerType);
+		const values = {
+			schema: JSON.stringify(schema),
+			linked_properties: [...(row?.linked_properties ?? []), property],
+		};
+		await trx
+			.insertInto("case_type_schemas")
+			.values({
+				app_id: appId,
+				case_type: caseType,
+				linked_only: true,
+				...values,
+			})
+			.onConflict((oc) =>
+				oc.columns(["app_id", "case_type"]).doUpdateSet(values),
+			)
+			.execute();
+		return answerType;
+	}
+
 	/** The narrow store internals the envelope executor borrows — see
 	 * `SubmissionEnvelopeHost`. */
 	private submissionEnvelopeHost(
@@ -2934,6 +3091,8 @@ export class PostgresCaseStore implements CaseStore {
 			// create-time owner are what a device would record, and on a device
 			// that is whoever is logged in.
 			actingUserId: this.requireOwnerId(),
+			linkedPropertyType: (trx, write, effect) =>
+				this.linkedPropertyType(trx, write, effect),
 			validateProperties: (trx, a) =>
 				this.validateProperties({
 					appId: a.appId,
@@ -3187,6 +3346,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
+			preserveExistingProperties?: boolean;
 		},
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
@@ -3244,6 +3404,8 @@ export class PostgresCaseStore implements CaseStore {
 				caseType: existing.case_type,
 				properties: mergedProperties,
 			});
+			if (validator.linkedOnly || args.preserveExistingProperties)
+				mergedProperties = { ...existing.properties, ...mergedProperties };
 		}
 
 		const {
@@ -3787,7 +3949,13 @@ export class PostgresCaseStore implements CaseStore {
 		// cases, matching every ordinary row writer's schema→case order.
 		const priorSchemaRows = await tx
 			.selectFrom("case_type_schemas")
-			.select(["case_type", "schema", "synced_seq", "is_active"])
+			.select([
+				"case_type",
+				"schema",
+				"synced_seq",
+				"is_active",
+				"linked_properties",
+			])
 			.where("app_id", "=", args.appId)
 			.where("case_type", "in", caseTypes)
 			.orderBy("case_type")
@@ -3875,17 +4043,28 @@ export class PostgresCaseStore implements CaseStore {
 				throw new CaseTypeNotInBlueprintError(args.appId, caseType);
 			}
 			const schema = caseTypeToJsonSchema(declaration);
+			const prior = priorSchemaRows.find((row) => row.case_type === caseType);
+			const retained = retainLinkedProperties(
+				args.appId,
+				caseType,
+				schema,
+				prior,
+			);
 			await tx
 				.insertInto("case_type_schemas")
 				.values({
 					app_id: args.appId,
 					case_type: caseType,
 					schema: JSON.stringify(schema),
+					linked_only: false,
+					linked_properties: retained,
 					synced_seq: desiredSeq,
 				})
 				.onConflict((conflict) =>
 					conflict.columns(["app_id", "case_type"]).doUpdateSet({
 						schema: JSON.stringify(schema),
+						linked_only: false,
+						linked_properties: retained,
 						synced_seq: desiredSeq,
 					}),
 				)
@@ -4018,11 +4197,17 @@ export class PostgresCaseStore implements CaseStore {
 		// resurrect an INACTIVE row retired by that sequence.
 		const priorRow = await tx
 			.selectFrom("case_type_schemas")
-			.select(["schema", "synced_seq", "is_active"])
+			.select(["schema", "synced_seq", "is_active", "linked_properties"])
 			.where("app_id", "=", args.appId)
 			.where("case_type", "=", args.caseType)
 			.forUpdate()
 			.executeTakeFirst();
+		const retained = retainLinkedProperties(
+			args.appId,
+			args.caseType,
+			schema,
+			priorRow,
+		);
 		// The schema lock excludes every record writer. Keep the check and the
 		// new schema in the Blueprint transaction: a separate preflight races.
 		for (const property of args.removedProperties ?? []) {
@@ -4128,6 +4313,8 @@ export class PostgresCaseStore implements CaseStore {
 					app_id: args.appId,
 					case_type: args.caseType,
 					schema: JSON.stringify(schema),
+					linked_only: false,
+					linked_properties: retained,
 					...(incomingSeq !== undefined && { synced_seq: incomingSeq }),
 				})
 				.onConflict((oc) => {
@@ -4135,6 +4322,8 @@ export class PostgresCaseStore implements CaseStore {
 					if (incomingSeq === undefined) {
 						return conflict.doUpdateSet({
 							schema: JSON.stringify(schema),
+							linked_only: false,
+							linked_properties: retained,
 						});
 					}
 					// The fine half of the monotone gate — the UPSERT SET itself
@@ -4145,6 +4334,8 @@ export class PostgresCaseStore implements CaseStore {
 					return conflict
 						.doUpdateSet((eb) => ({
 							schema: JSON.stringify(schema),
+							linked_only: false,
+							linked_properties: retained,
 							synced_seq: eb.ref("excluded.synced_seq"),
 						}))
 						.where(
@@ -4163,7 +4354,7 @@ export class PostgresCaseStore implements CaseStore {
 			// semantics changed migrates in the SAME transaction as the
 			// schema write — so the schema row and the row population can
 			// never disagree, whichever caller synced (the guarded
-			// post-commit sweep, drain-end materialize, point-of-use heal,
+			// post-commit sweep, drain-end effect, point-of-use heal,
 			// or a drift script). Without it, a
 			// regenerated schema strands every pre-transition row:
 			// merged-document write validation rejects the old value on
@@ -5598,7 +5789,7 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<ValidatorCacheEntry> {
 		const row = await executor
 			.selectFrom("case_type_schemas")
-			.select("schema")
+			.select(["schema", "linked_only"])
 			.where("app_id", "=", appId)
 			.where("case_type", "=", caseType)
 			.where("is_active", "=", true)
@@ -5611,7 +5802,11 @@ export class PostgresCaseStore implements CaseStore {
 		const schemaJson = JSON.stringify(row.schema);
 		const cacheKey = `${appId}::${caseType}`;
 		const cached = this.validatorCache.get(cacheKey);
-		if (cached !== undefined && cached.schemaJson === schemaJson) {
+		if (
+			cached !== undefined &&
+			cached.schemaJson === schemaJson &&
+			cached.linkedOnly === row.linked_only
+		) {
 			return cached;
 		}
 
@@ -5619,6 +5814,7 @@ export class PostgresCaseStore implements CaseStore {
 		const validate = this.ajv.compile(decoded.schema);
 		const entry: ValidatorCacheEntry = {
 			schemaJson,
+			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
 		};
@@ -6348,6 +6544,28 @@ function decodeStoredCaseSchema(
 		schema: stored as CaseTypeJsonSchema,
 		dataTypes,
 	};
+}
+
+/** A linked property becomes blueprint-owned once explicitly declared. Until
+ * then it survives ordinary synchronization and unrelated property renames. */
+function retainLinkedProperties(
+	appId: string,
+	caseType: string,
+	next: CaseTypeJsonSchema,
+	prior: { schema: unknown; linked_properties: string[] } | undefined,
+): string[] {
+	if (!prior?.linked_properties.length) return [];
+	const previous = decodeStoredCaseSchema(appId, caseType, prior.schema);
+	const retained = prior.linked_properties.filter(
+		(key) => !Object.hasOwn(next.properties, key),
+	);
+	for (const key of retained) {
+		const entry = previous.schema.properties[key];
+		if (!entry)
+			throw new Error("The stored linked property has no declaration.");
+		next.properties[key] = entry;
+	}
+	return retained;
 }
 
 function strictStoredDataType(

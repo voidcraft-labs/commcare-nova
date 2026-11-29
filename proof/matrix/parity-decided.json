@@ -15,7 +15,9 @@
 		"hq-advanced/conditional-open-index-named-with-a-web-only-letter",
 		"hq-advanced/disabled-schedule-on-a-gone-question",
 		"hq-advanced/first-load-indexed",
+		"hq-advanced/first-load-writes-through-an-unbound-parent",
 		"hq-advanced/first-load-writes-through-parent",
+		"hq-advanced/first-load-writes-through-worker-index",
 		"hq-advanced/form-condition-reading-the-case-on-the-first-menu",
 		"hq-advanced/form-visit-schedule",
 		"hq-advanced/household-chosen-by-expression-from-an-earlier-choice",
@@ -312,6 +314,8 @@
 		"hq-case-management/worker-record-first-name",
 		"hq-case-management/worker-record-preload-alone",
 		"hq-case-management/write-through-a-typed-parent-user-index",
+		"hq-case-management/write-through-a-user-index",
+		"hq-case-management/write-through-an-unfixed-parent",
 		"hq-case-management/write-through-an-unknown-index"
 	],
 	"hq-connect-deliver": [

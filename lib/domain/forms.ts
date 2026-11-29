@@ -482,6 +482,8 @@ export const caseOperationWriteSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
 	value: valueSchema,
 	condition: conditionSchema.optional(),
+	/** Resolve this single link against the selected record when the worker submits. */
+	fromLinkedRecord: z.literal(true).optional(),
 	/** Saves to the case these indices reach rather than the operation's own. */
 	via: caseWriteViaSchema.optional(),
 	/** Saves only when the answer differs from the case's current value. */
@@ -491,6 +493,7 @@ export type CaseOperationWrite = {
 	property: string;
 	value: Expression;
 	condition?: Expression;
+	fromLinkedRecord?: true;
 	via?: CaseWriteVia;
 	onlyIfChanged?: true;
 };

@@ -805,15 +805,21 @@ export function CaseOperationDetailCanvas({
 								canEdit={operationCanEdit}
 								editorScope={editorScope}
 								removeRef={writeFocus.register(writeIndex)}
-								destinationType={view.writeValueType(
-									operation.uuid,
-									writeCaseType(write),
-									write.property,
-								)}
+								destinationType={
+									write.fromLinkedRecord
+										? undefined
+										: view.writeValueType(
+												operation.uuid,
+												writeCaseType(write),
+												write.property,
+											)
+								}
 								viaLine={
 									write.via === undefined
 										? undefined
-										: viaDestinationLine(writeCaseType(write), write.via)
+										: write.fromLinkedRecord
+											? `The record linked by ${write.via[0].identifier}`
+											: viaDestinationLine(writeCaseType(write), write.via)
 								}
 								menu={writeMenu(writeIndex)}
 								onReplace={commit}

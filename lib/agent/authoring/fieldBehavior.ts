@@ -48,6 +48,7 @@ export function queryRepeatRowsKept(field: Field): boolean {
 export interface FieldCaseWriteRead {
 	readonly caseType: string;
 	readonly property: string;
+	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
 	readonly link?: true;
@@ -69,6 +70,7 @@ export function caseWriteReads(
 	return views.map((view) => ({
 		caseType: view.caseType,
 		property: view.property,
+		...(view.fromLinkedRecord && { fromLinkedRecord: true as const }),
 		...(view.via !== undefined && { via: view.via }),
 		...(view.onlyIfChanged && { onlyIfChanged: true as const }),
 		...(view.link && { link: true as const }),

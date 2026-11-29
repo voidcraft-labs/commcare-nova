@@ -326,7 +326,10 @@ describe("identityDifferences", () => {
 			// A first reading of the export: a document whose first reading is an
 			// account (one that needs what only a re-read is told) is no case.
 			const source = await servedSource(doc);
-			const reader = readingInput(source, unsummarized(source));
+			// The corpus publishes edited-only writes in a project space that applies them.
+			const reader = readingInput(source, unsummarized(source), {
+				saveOnlyEditedApplied: true,
+			});
 			const outcome = readHqApp(reader);
 			if (outcome.kind !== "read") continue;
 			const emission = readingEmission({
@@ -343,6 +346,7 @@ describe("identityDifferences", () => {
 					emission,
 					draft: outcome.draft,
 					attachmentTarget: TARGET,
+					saveOnlyEditedApplied: reader.saveOnlyEditedApplied,
 				}).differences.map((one) => `${one.signature} ${one.detail}`),
 				document.id,
 			).toEqual([]);

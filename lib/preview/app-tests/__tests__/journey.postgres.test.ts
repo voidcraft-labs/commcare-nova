@@ -27,6 +27,10 @@ import {
 	noMatchesWireFixture,
 	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
+import {
+	linkedExamples,
+	readLinkedExample,
+} from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readAppTestSteps } from "@/lib/db/appTests";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -136,6 +140,139 @@ it("keeps the exact ID set when an App Test form opens after its answer changes"
 	expect(records.rows).toEqual([{ case_id: "opened-id" }]);
 	await step({ kind: "finish" });
 });
+
+it.each([
+	...linkedExamples.map((example) => ({ example, aliases: false })),
+	{ example: linkedExamples[0], aliases: true },
+])(
+	"saves an imported follow-up in App Test: $example.0 (aliased connections: $aliases)",
+	{ timeout: 25_000 },
+	async ({
+		example: [id, menu, formIndex, identifier, property, path, answer],
+		aliases,
+	}) => {
+		const imported = await readLinkedExample(id, scope.appId);
+		const advanced = id.startsWith("hq-advanced/");
+		const moduleUuid = imported.moduleOrder[menu];
+		const formUuid = imported.formOrder[moduleUuid][formIndex];
+		const doc = aliases
+			? produce(imported, (draft) => {
+					const field = Object.values(draft.fields).find(
+						(f) => f.id === "members" && draft.fieldParent[f.uuid] === formUuid,
+					);
+					const op = draft.forms[formUuid].caseOperations?.find((op) =>
+						op.writes?.some((w) => w.fromLinkedRecord),
+					);
+					const parent = op?.writes?.find((w) => w.fromLinkedRecord);
+					if (field?.kind !== "int" || !op?.writes || !parent)
+						throw new Error("Missing the imported linked answer");
+					const blank = testUuid("blank-members-answer");
+					draft.fields[blank] = { ...field, id: "blank_members", uuid: blank };
+					delete draft.fields[blank].default_value;
+					draft.fieldOrder[formUuid].push(blank);
+					draft.fieldParent[blank] = formUuid;
+					// Reverse authoring order: HQ processes parent first and user second.
+					op.writes.unshift({ ...parent, via: [{ identifier: "user" }] });
+					parent.value = term(formField(blank));
+				})
+			: imported;
+		const admission = mutationCommitVerdict(
+			doc,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!admission.ok) throw new Error(JSON.stringify(admission.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Save to the district linked to the household",
+				scenario: {
+					records: [
+						{ id: "home", caseType: "household" },
+						{ id: "member", caseType: "member" },
+					],
+				},
+			},
+		});
+		const namespace = appTestNamespace(current.testId);
+		const cases = sql.id(namespace, "cases");
+		const edges = sql.id(namespace, "case_indices");
+		// This connection and its target come from case data outside the imported app.
+		await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+		VALUES (${scope.appId}, ${scope.projectId}, 'district-one', 'district', 'District', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES (${!advanced && menu === 1 ? "member" : "home"}, 'district-one', 'district', ${identifier}, 'child', 1), ('member', 'home', 'household', 'parent', 'child', 1)`.execute(
+			h.db(),
+		);
+		if (aliases)
+			await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+		VALUES ('home', 'district-one', 'district', 'user', 'child', 1)`.execute(
+				h.db(),
+			);
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		await step({ kind: "sync" });
+		if (current.observation.screen === "device-home")
+			await step({ kind: "continue" });
+		await step({ kind: "menu", moduleUuid });
+		// Advanced forms ask for their first load and then the member.
+		for (let n = 0; n < 7 && current.observation.screen !== "form"; n++) {
+			if (
+				current.observation.screen === "menu" ||
+				current.observation.screen === "home"
+			)
+				await step({ kind: "form", formUuid });
+			else if (current.observation.screen === "details")
+				await step({ kind: "continue" });
+			else if (current.observation.screen === "browse") {
+				const results = z
+					.object({ rows: z.array(z.object({ case_id: z.string() })) })
+					.parse(current.observation.results);
+				expect(results.rows).toHaveLength(1);
+				await step({ kind: "select", caseIds: [results.rows[0].case_id] });
+			} else throw new Error(JSON.stringify(current.observation));
+		}
+		expect(current.observation.screen).toBe("form");
+		await step({
+			kind: "answer",
+			answers: [{ path: path.slice("/data/".length), value: String(answer) }],
+		});
+		for (
+			let page = 0;
+			page < doc.fieldOrder[formUuid].length && !current.observation.canSubmit;
+			page++
+		)
+			await step({ kind: "pageNext" });
+		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+		expect(
+			(
+				await sql<{
+					properties: unknown;
+				}>`SELECT properties FROM ${cases} WHERE case_id = 'district-one'`.execute(
+					h.db(),
+				)
+			).rows,
+		).toEqual([{ properties: { [property]: answer } }]);
+		await step({ kind: "finish" });
+	},
+);
 
 it.each(["guarded", "repeated"] as const)(
 	"submits a %s worker record update through an isolated App Test journey",

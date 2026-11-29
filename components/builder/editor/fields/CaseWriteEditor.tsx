@@ -324,7 +324,10 @@ function useRowModel(
 	const propertyLabel = usePropertyLabel();
 	const sentenceContext = useOperationSentenceContext(context?.form.uuid);
 	const operation = useCaseOperation(context?.form.uuid, view?.operationUuid);
-	const propertyType = usePropertyAgreedType(view?.caseType, view?.property);
+	const propertyType = usePropertyAgreedType(
+		view?.fromLinkedRecord ? undefined : view?.caseType,
+		view?.property,
+	);
 	return useMemo(() => {
 		if (view === undefined || context === null) return undefined;
 		return caseWriteRowModel({
@@ -381,7 +384,9 @@ function ReadOnlyRow({
 						{model.destination}
 					</span>
 					<span className="mt-0.5 block break-all font-mono text-xs text-nova-text-muted">
-						{destinationRef(view.caseType, view.property)}
+						{view.fromLinkedRecord
+							? `${view.via?.[0].identifier}/${view.property}`
+							: destinationRef(view.caseType, view.property)}
 					</span>
 				</span>
 			</p>
@@ -769,7 +774,9 @@ function DestinationRow({
 	const displayDetail =
 		view === undefined
 			? "Form answer only"
-			: destinationRef(view.caseType, view.property);
+			: view.fromLinkedRecord
+				? `${view.via?.[0].identifier}/${view.property}`
+				: destinationRef(view.caseType, view.property);
 	const guidance = model?.guidance;
 	const describedBy = [
 		...(guidance?.help === undefined ? [] : [guidanceId]),

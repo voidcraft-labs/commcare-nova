@@ -123,7 +123,7 @@ export function fieldKindMatchesPropertyType(
 				const field = doc.fields[fieldUuid];
 				if (field === undefined) continue;
 				for (const view of views) {
-					if (view.slot === "owner") continue;
+					if (view.slot === "owner" || view.fromLinkedRecord) continue;
 					const key = encodeTupleKey(view.caseType, view.property);
 					const bucket = writersByTuple.get(key) ?? [];
 					bucket.push({

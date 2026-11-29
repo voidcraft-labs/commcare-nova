@@ -64,6 +64,7 @@ export function fieldCaseWriteDestination(
 	return {
 		caseType: input.caseType,
 		property: input.property,
+		...(input.fromLinkedRecord && { fromLinkedRecord: true as const }),
 		...(input.via !== undefined && { via: toCaseWriteVia(input.via) }),
 		...(input.onlyIfChanged === true && { onlyIfChanged: true }),
 	};

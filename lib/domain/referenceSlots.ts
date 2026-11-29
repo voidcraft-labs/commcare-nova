@@ -2402,6 +2402,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].links[].target.shareKeyAcrossRows": "config",
 	"caseOperations[].links[].relationship": "config",
 	"caseOperations[].writes[].onlyIfChanged": "config",
+	"caseOperations[].writes[].fromLinkedRecord": "config",
 	"caseOperations[].nameOnlyIfChanged": "config",
 	"caseOperations[].keepNameText": "config",
 	"caseOperations[].ownerAfterCreate.keepOwnerTextAfterWrites": "config",

@@ -775,6 +775,34 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			).toEqual([{ identifier: "parent", throughCaseType: "household" }]);
 		});
 
+		it("keeps both the HQ writer and the retained destination on read-back", async () => {
+			const doc = produce(app([visit], [household]), (draft) => {
+				draft.caseTypes = [
+					{ name: "patient", properties: [], parent_type: "district" },
+					{ name: "district", properties: [] },
+					{ name: "household", properties: [] },
+				];
+			});
+			const reading = await readCases(doc, {
+				edit: (json) => {
+					withChild(json);
+					const update = actionsOf(json).update_case.update as Record<
+						string,
+						unknown
+					>;
+					update["parent/size"] = { question_path: "/data/other" };
+				},
+			});
+			expect(ownWrites(reading)).toContainEqual(
+				expect.objectContaining({
+					property: "size",
+					via: [{ identifier: "parent" }],
+					fromLinkedRecord: true,
+				}),
+			);
+			expect(reading.whole?.kind).toBe("read");
+		});
+
 		it("claims a key through the case above under that key's own row", async () => {
 			const reading = await readCases(app([visit], [household]), {
 				edit: (json) => {
@@ -861,6 +889,25 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			expect(
 				ownWrites(reading).find((write) => write.property === "size")?.via,
 			).toEqual([{ identifier: "user", throughCaseType: "household" }]);
+			const alternativeTypes = produce(doc, (draft) => {
+				draft.caseTypes?.[0].relations?.push({
+					identifier: "user",
+					targetType: "district",
+					relationship: "child",
+				});
+				draft.caseTypes?.push({ name: "district", properties: [] });
+			});
+			const alternatives = await readCases(alternativeTypes, {
+				edit: addUserWrite,
+			});
+			expect(codes(alternatives)).toEqual([]);
+			expect(ownWrites(alternatives)).toContainEqual(
+				expect.objectContaining({
+					property: "size",
+					via: [{ identifier: "user" }],
+					fromLinkedRecord: true,
+				}),
+			);
 			const outcome = await reading.whole;
 			if (outcome?.kind !== "read")
 				throw new Error("Expected a complete reading.");
@@ -884,10 +931,38 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 				),
 			).toContainEqual(expect.objectContaining({ id: "user_case" }));
 
-			const untyped = await readCases(base, { edit: addUserWrite });
-			expect(codes(untyped)).toContain(
-				`${F}/update-key-whose-index-segments-include-user-each-parent-host-or`,
-			);
+			for (const identifier of ["parent", "user"]) {
+				const untyped = await readCases(base, {
+					edit: (json) => {
+						const update = actionsOf(json).update_case.update as Record<
+							string,
+							unknown
+						>;
+						update[`${identifier}/size`] = { question_path: "/data/other" };
+					},
+				});
+				expect(codes(untyped)).toEqual([]);
+				expect(ownWrites(untyped)).toContainEqual(
+					expect.objectContaining({
+						property: "size",
+						via: [{ identifier }],
+						fromLinkedRecord: true,
+					}),
+				);
+				const whole = await untyped.whole;
+				if (whole?.kind !== "read")
+					throw new Error("Expected a complete reading.");
+				const linkedForm = Object.values(whole.draft.doc.forms).find(
+					(candidate) => candidate.name === visit.name,
+				);
+				if (!linkedForm) throw new Error("Expected the visiting form.");
+				const wire = planFormCaseWire(whole.draft.doc, linkedForm.uuid);
+				if (wire.kind !== "basic")
+					throw new Error("Expected basic Case Management.");
+				expect(
+					wire.actions.update_case.update[`${identifier}/size`],
+				).toMatchObject({ question_path: "/data/other" });
+			}
 		});
 
 		it("refuses a write through an index no link fixes", async () => {

@@ -111,6 +111,7 @@ import {
 	type QuestionValue,
 	questionValue,
 	repeatOfField,
+	unresolvedWriteLink,
 } from "./basicActions";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -341,6 +342,14 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	),
 	loadWorkerKey: refuse(
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	linkedParent: take(
+		`${F}/answer-through-the-selected-records-parent-link`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	linkedUser: take(
+		`${F}/answer-through-the-selected-records-user-link`,
 		"schema:LoadUpdateAction.case_properties",
 	),
 	loadViaUnknown: refuse(
@@ -712,6 +721,7 @@ interface AdvancedProposal {
 	readonly writes: readonly {
 		readonly property: string;
 		readonly value: ProposedValue;
+		readonly fromLinkedRecord?: true;
 		readonly via?: CaseWriteVia;
 		readonly onlyIfChanged?: true;
 	}[];
@@ -1009,6 +1019,7 @@ function readProperties(
 	writes: {
 		property: string;
 		value: ProposedValue;
+		fromLinkedRecord?: true;
 		via?: CaseWriteVia;
 		onlyIfChanged?: true;
 	}[];
@@ -1041,6 +1052,7 @@ function readProperties(
 		const segments = key.split("/");
 		const property = segments[segments.length - 1] as string;
 		let via: CaseWriteVia | undefined;
+		let fromLinkedRecord = false;
 		if (segments.length > 1) {
 			const refuseKey = (claim: Claim<"refuse">) => {
 				cursor.refuseMapEntry(claim, { name: key });
@@ -1072,22 +1084,44 @@ function readProperties(
 				continue;
 			}
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
-			if (
-				firstUserIndex &&
-				(steps === undefined ||
-					steps.types.some((type) => RESERVED_CASE_OPERATION_TYPES.has(type)) ||
-					steps.types[0] === steps.types[1])
-			) {
-				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
-				continue;
+			const identifier = indices[0];
+			fromLinkedRecord =
+				steps === undefined &&
+				property !== "location_id" &&
+				property !== "external_id" &&
+				property !== "hq_user_id" &&
+				unresolvedWriteLink(r.ctx, slashes.caseType, indices) &&
+				slashes.kind === "first" &&
+				property !== "name" &&
+				property !== "owner_id" &&
+				!namesAttachment(r.form, cursor.peek("question_path"));
+			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
+			else {
+				if (
+					firstUserIndex &&
+					(steps === undefined ||
+						steps.types.some((type) =>
+							RESERVED_CASE_OPERATION_TYPES.has(type),
+						) ||
+						steps.types[0] === steps.types[1])
+				) {
+					refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
+					continue;
+				}
+				if (steps === undefined) {
+					refuseKey(ADVANCED_CLAIMS.loadViaUnknown);
+					continue;
+				}
+				via = steps.steps as CaseWriteVia;
 			}
-			if (steps === undefined) {
-				refuseKey(ADVANCED_CLAIMS.loadViaUnknown);
-				continue;
-			}
-			via = steps.steps as CaseWriteVia;
 			if (slashes.kind === "first")
-				cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFirst);
+				cursor.holdMapEntry(
+					fromLinkedRecord
+						? identifier === "user"
+							? ADVANCED_CLAIMS.linkedUser
+							: ADVANCED_CLAIMS.linkedParent
+						: ADVANCED_CLAIMS.loadViaFirst,
+				);
 		}
 		// The case above's name and owner: HQ's build writes `name` as the
 		// block's `case_name` (`XFormCaseBlock.add_case_updates`) and `owner_id`
@@ -1262,6 +1296,7 @@ function readProperties(
 		if (viaFacet) cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFacet);
 		if (via !== undefined)
 			out.writes.push({
+				...(fromLinkedRecord && { fromLinkedRecord: true }),
 				property: viaFacet && property === "name" ? "case_name" : property,
 				value: read.value,
 				via,
@@ -3390,6 +3425,7 @@ export function writeAdvancedOperations(
 					property: write.property,
 					value,
 					...(write.via !== undefined && { via: write.via }),
+					...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 				});
 		}

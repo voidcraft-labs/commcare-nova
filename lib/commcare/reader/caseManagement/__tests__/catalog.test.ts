@@ -964,14 +964,20 @@ function districtVia(reading: Awaited<ReturnType<typeof readCases>>) {
 }
 
 describe("a parent Nova holds that no export carries", () => {
-	it("is the finding on a first reading, which is told no parent", async () => {
-		const doc = parentWrite();
-		const outcome = readHqApp(await inputFor(exportedBody(doc)));
-		expect(
-			(outcome.kind === "account" ? outcome.findings : []).map(
-				(finding) => finding.code,
-			),
-		).toContain(ANCESTOR_UNKNOWN);
+	it("keeps the unresolved parent as a linked record on first import", async () => {
+		const outcome = readHqApp(await inputFor(exportedBody(parentWrite())));
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const writes = Object.values(outcome.draft.doc.forms).flatMap((form) =>
+			(form.caseOperations ?? []).flatMap((op) => op.writes ?? []),
+		);
+		expect(writes).toContainEqual(
+			expect.objectContaining({
+				property: "district",
+				fromLinkedRecord: true,
+				via: [{ identifier: "parent" }],
+			}),
+		);
 	});
 
 	it("reads back the write through it when the reading is told the document's parents", async () => {

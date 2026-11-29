@@ -163,13 +163,14 @@ export async function computeSchemaDrift(
 ): Promise<CaseTypeDrift[]> {
 	const storedRows = await db
 		.selectFrom("case_type_schemas")
-		.select(["case_type", "schema"])
+		.select(["case_type", "schema", "linked_properties"])
 		.where("app_id", "=", appId)
 		.where("is_active", "=", true)
 		.execute();
 	return compareStoredSchemas(
 		blueprint,
 		new Map(storedRows.map((r) => [r.case_type, r.schema])),
+		new Map(storedRows.map((r) => [r.case_type, r.linked_properties])),
 	);
 }
 
@@ -182,6 +183,7 @@ export async function computeSchemaDrift(
 export function compareStoredSchemas(
 	blueprint: PersistableDoc,
 	storedByType: ReadonlyMap<string, unknown>,
+	linkedProperties: ReadonlyMap<string, readonly string[]>,
 ): CaseTypeDrift[] {
 	const drifts: CaseTypeDrift[] = [];
 	// The catalog the storage boundary writes rows from, so the worker's own
@@ -243,6 +245,7 @@ export function compareStoredSchemas(
 			retyped.push({ property: name, fromType, toType, fromSpec, toSpec });
 		}
 		for (const name of Object.keys(storedProps)) {
+			if (linkedProperties.get(ct.name)?.includes(name)) continue;
 			if (!Object.hasOwn(desired.properties, name)) removed.push(name);
 		}
 

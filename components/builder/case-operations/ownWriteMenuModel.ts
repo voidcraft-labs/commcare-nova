@@ -109,7 +109,7 @@ function writeVia(
 	write: CaseOperationWrite,
 	via: CaseWriteVia | undefined,
 ): CaseOperationWrite {
-	const { via: _drop, ...rest } = write;
+	const { via: _drop, fromLinkedRecord: _linked, ...rest } = write;
 	return via === undefined ? rest : { ...rest, via };
 }
 
@@ -136,7 +136,7 @@ export function ownWriteMenu(
 		via: CaseWriteVia | undefined,
 	): OwnWriteDestinationItem => {
 		const next = withWrite(own, writeIndex, writeVia(write, via));
-		const current = sameVia(write.via, via);
+		const current = !write.fromLinkedRecord && sameVia(write.via, via);
 		if (current) return { label, current, next };
 		const answer = verdict(next);
 		return answer.ok

@@ -245,7 +245,7 @@ export function planKindConversion(args: {
 	// kind decides, and a file link saves text whatever the capture's kind.
 	const properties = new Map<string, { caseType: string; property: string }>();
 	for (const view of views) {
-		if (view.slot !== "write" || view.link) continue;
+		if (view.slot !== "write" || view.link || view.fromLinkedRecord) continue;
 		properties.set(JSON.stringify([view.caseType, view.property]), {
 			caseType: view.caseType,
 			property: view.property,

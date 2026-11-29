@@ -35,6 +35,7 @@ export function writeCaseType(
 	operation: CaseOperation,
 	write: CaseOperationWrite,
 ): string | undefined {
+	if (write.fromLinkedRecord) return undefined;
 	const operationType =
 		operation.action === "own"
 			? operationCaseType(doc, formUuid, operation)

@@ -82,9 +82,17 @@ export async function freezeCompletionSettings(
 		});
 }
 
+const completionMigration = "20261209000000_hq_round_trip_complete";
+
 export const step7CompletionStorage: CompletionStorage = {
-	migrations: caseStoreMigrations,
-	completionMigration: "20261209000000_hq_round_trip_complete",
+	// The reviewed Step 7 conversion owns DDL only through its receipt.
+	// Subsequent releases apply their migrations through ordinary deployment.
+	migrations: Object.fromEntries(
+		Object.entries(caseStoreMigrations).filter(
+			([name]) => name <= completionMigration,
+		),
+	),
+	completionMigration,
 	readReleasedHead: readReleasedFoldSnapshot,
 	async checkSourceFacts(tx, migration) {
 		const frozen = completionSettingsSchema.parse(migration.conversionSettings);

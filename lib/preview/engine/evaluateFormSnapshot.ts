@@ -812,6 +812,7 @@ async function runFormSnapshot(
 			canSubmit,
 			...(submitting && valid && canSubmit
 				? {
+						...(context.submitEntry && { entryDatums: session.datumsByRef }),
 						submission: engine.computeSubmissionMutation({
 							caseIds: ids,
 							entryKey,

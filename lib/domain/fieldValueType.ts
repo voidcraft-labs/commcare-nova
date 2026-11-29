@@ -26,11 +26,15 @@ import type { Field } from "./fields";
 export function fieldValueType(
 	field: Field,
 	caseTypes: readonly CaseType[],
-	writes: readonly Pick<FieldCaseWriteView, "caseType" | "property">[],
+	writes: readonly Pick<
+		FieldCaseWriteView,
+		"caseType" | "property" | "fromLinkedRecord"
+	>[],
 ) {
 	if (field.kind !== "hidden") return caseDataTypeForFieldKind(field.kind);
 	if (field.answerType !== undefined) return field.answerType;
 	for (const write of writes) {
+		if (write.fromLinkedRecord) continue;
 		const written = caseTypes
 			.find((type) => type.name === write.caseType)
 			?.properties.find(
@@ -54,8 +58,11 @@ export function fieldValueType(
 export function writesMoment(
 	field: Field,
 	caseTypes: readonly CaseType[],
-	writes: readonly Pick<FieldCaseWriteView, "caseType" | "property">[],
-	write: Pick<FieldCaseWriteView, "caseType" | "property">,
+	writes: readonly Pick<
+		FieldCaseWriteView,
+		"caseType" | "property" | "fromLinkedRecord"
+	>[],
+	write: Pick<FieldCaseWriteView, "caseType" | "property" | "fromLinkedRecord">,
 ): boolean {
 	if (fieldValueType(field, caseTypes, writes) !== "datetime") return false;
 	const written = caseTypes

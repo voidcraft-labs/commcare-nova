@@ -201,6 +201,8 @@ export interface CasesTable {
  * blueprint commits a case-type change.
  */
 export interface CaseTypeSchemasTable {
+	linked_only: ColumnType<boolean, boolean | undefined, boolean>;
+	linked_properties: ColumnType<string[], string[] | undefined, string[]>;
 	app_id: string;
 	case_type: string;
 	/**

@@ -1,4 +1,5 @@
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
@@ -2307,6 +2308,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
 	readonly createIds?: Readonly<Record<string, string>>;
 }
@@ -2880,6 +2882,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 		)
 			return operation;
 		const writes = operation.writes.filter((write) => {
+			// HQ emits the linked case block even if its answer leaf is absent.
+			if (write.fromLinkedRecord) return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -2905,6 +2909,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			? operation
 			: { ...operation, writes };
 	};
+	let relationCatalog: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -3013,6 +3018,21 @@ export function buildCaseOperationProgramFromDoc(args: {
 			actualType,
 			blueprint.caseTypes ?? [],
 		);
+		const linkedRecordTypes = new Map<string, Set<string>>();
+		for (const write of operation.writes ?? []) {
+			if (!actualType || !write.fromLinkedRecord || !write.via) continue;
+			relationCatalog ??= appCaseRelationCatalog(doc);
+			const { identifier } = write.via[0];
+			linkedRecordTypes.set(
+				identifier,
+				new Set(
+					relationCatalog
+						.edges(actualType, identifier)
+						.map((edge) => edge.targetType),
+				),
+			);
+		}
+
 		return {
 			operation,
 			guardConditions,
@@ -3021,6 +3041,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
+			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
 			...(emptyTextWrites.size > 0 && { emptyTextWrites }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
@@ -3087,6 +3108,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
 	return {
@@ -3138,8 +3160,10 @@ export function buildCaseOperationProgramFromDoc(args: {
 							: [],
 				),
 			),
+			...(openingDatums && {
+				entryDatums: new Map(Object.entries(openingDatums)),
+			}),
 			...(args.opening && {
-				entryDatums: new Map(Object.entries(args.opening.datums)),
 				openingReads: {
 					currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
 					...(args.opening.submittedCaseIds?.length && {
@@ -3214,7 +3238,7 @@ function viaDestinationTypes(
 ): ReadonlyMap<number, string> {
 	const types = new Map<number, string>();
 	for (const [index, write] of (operation.writes ?? []).entries()) {
-		if (write.via === undefined) continue;
+		if (write.via === undefined || write.fromLinkedRecord) continue;
 		const reached = resolveRelationDestination(
 			{ kind: "ancestor", via: write.via },
 			originCaseType,

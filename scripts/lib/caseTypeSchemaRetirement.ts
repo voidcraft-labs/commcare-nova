@@ -38,12 +38,13 @@ export async function findCaseTypeSchemaRetirementFindings(
 	const currentTypes = new Set(buildCaseTypeMap(blueprint).keys());
 	const schemaRows = await db
 		.selectFrom("case_type_schemas")
-		.select(["case_type", "is_active", "synced_seq"])
+		.select(["case_type", "is_active", "synced_seq", "linked_only"])
 		.where("app_id", "=", appId)
 		.orderBy("case_type")
 		.execute();
 	const relevantRows = schemaRows.filter(
-		(row) => !row.is_active || !currentTypes.has(row.case_type),
+		(row) =>
+			!row.is_active || (!row.linked_only && !currentTypes.has(row.case_type)),
 	);
 	const relevantNames = relevantRows.map((row) => row.case_type);
 	if (relevantNames.length === 0) return [];

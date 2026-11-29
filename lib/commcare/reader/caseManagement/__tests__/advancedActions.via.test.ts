@@ -261,17 +261,30 @@ describe("a write through the own load's parent link", () => {
 		);
 	});
 
-	it("refuses an unknown parent type on the first manually chosen case", async () => {
-		// The household's load, first of the chain, chosen with no `case_index`.
-		const outcome = await reading(memberFollowup(), (loads) => {
-			const own = loads[loads.length - 1] as Load;
-			const household = loads[0] as Load;
-			const [value] = Object.values(own.case_properties);
-			household.case_properties = { "parent/remark": value };
-		});
-		expect(outcome.defects).toEqual([]);
-		const findings = outcome.kind === "account" ? outcome.findings : [];
-		expect(findings.map((one) => one.code)).toEqual([UNKNOWN]);
-		expect(findings[0]?.detail?.name).toBe("parent/remark");
-	});
+	it.each(["user", "parent"])(
+		"preserves the literal %s link on the first manually chosen case",
+		async (identifier) => {
+			// The household's load, first of the chain, chosen with no `case_index`.
+			const outcome = await reading(memberFollowup(), (loads) => {
+				const own = loads[loads.length - 1] as Load;
+				const household = loads[0] as Load;
+				const [value] = Object.values(own.case_properties);
+				household.case_properties = { [`${identifier}/remark`]: value };
+			});
+			expect(outcome.defects).toEqual([]);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("The first load did not read.");
+			const doc = outcome.draft.doc;
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			expect(
+				Object.keys(loadsOf(exportedBody(doc))[0]?.case_properties ?? {}),
+			).toContain(`${identifier}/remark`);
+		},
+	);
 });

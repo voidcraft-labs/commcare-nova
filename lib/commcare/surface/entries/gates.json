@@ -2900,6 +2900,7 @@
 			"menus-and-case-lists/case-type-commcare-user-on-an-advancedmodule",
 			"menus-and-case-lists/user-prop-usercase",
 			"menus-and-case-lists/user-steps-prop",
+			"forms-and-case-writes/answer-through-the-selected-records-user-link",
 			"forms-and-case-writes/update-key-through-a-typed-user-index",
 			"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
 			"forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform",
