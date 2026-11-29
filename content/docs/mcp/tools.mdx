@@ -1359,7 +1359,7 @@ child or sibling repeating section.
 
 ## Changing cases on submission
 
-Most forms save their answers onto their own case through their fields. A form's case changes run in order, and this form's own case is always the first: it comes with the form's type, which creates, updates or closes it. Save answers to it with a question's `caseWrite`, or edit it with `update_case_operation` and the `own` arm. It is never added, removed or moved. The other case changes cover additional ordered effects: create another case, update or close a known case or the worker's own record, connect cases, rename or retype one, assign an owner, or repeat an effect for every row in a repeating section.
+Most forms save their answers onto their own case through their fields. The own case appears first in the form's case changes and comes with the form's type, which creates, updates or closes it. Save answers to it with a question's `caseWrite`, or edit it with `update_case_operation` and the `own` arm. It is never added, removed or moved. The other case changes cover additional ordered effects: create another case, update or close a known case or the worker's own record, connect cases, rename or retype one, assign an owner, or repeat an effect for every row in a repeating section. Check the [case changes guide](/docs/case-changes) for the order in which CommCare saves changes from a form brought in from HQ.
 
 Each tool names the form by `moduleUuid` and `formUuid`, both returned by read
 tools. An operation has an immutable `operationUuid` and a separate editable
@@ -1434,7 +1434,7 @@ case change can save attachments.
 
 | Tool | What it does |
 |---|---|
-| `get_case_operations` | Read a form's case changes in the order they run, this form's own case first, each with its `operationUuid`, readable metadata, authored conditions and values, and its `placement`. |
+| `get_case_operations` | Read a form's case changes, with its own case listed first. Each change has its `operationUuid`, readable metadata, authored conditions and values, and its `placement`. |
 | `add_case_operations` | Add one or more complete create, update, or close changes, in the order they run after this form's own case. Never add a create for this form's own case. Predeclare `operationUuid` for same-call references; `afterOperationUuid` is the existing anchor, the own case's included; `null` means first, which only a form with no own case, such as a survey, accepts, and omission appends. |
 | `update_case_operation` | Replace one case change by `operationUuid`, keeping its identity, including this form's own case through the `own` arm. Read it with `get_case_operations` first. Only changed identity-keyed slots are written, so unrelated concurrent edits compose. |
 | `move_case_operation` | Move `operationUuid` after `afterOperationUuid`, or pass `null` to make it first. This form's own case stays first, so it never moves and `null` is refused where the form has one, and a change stays after every change it depends on. |
