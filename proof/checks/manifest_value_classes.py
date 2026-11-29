@@ -6733,6 +6733,10 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
     endpoint = column["endpoint_action_id"]
     grouping = detail.get("case_tile_group")
     if isinstance(grouping, dict):
+        identifier = grouping.get("index_identifier")
+        if (_case_list_tile(detail, kind) and isinstance(identifier, str)
+                and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None):
+            return True
         row, header = column.get("grid_y"), grouping.get("header_rows")
         if isinstance(row, int) and isinstance(header, int) and row >= header:
             return True
@@ -7198,7 +7202,10 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
     if not isinstance(group, dict):
         return False
     identifier, header_rows = group.get("index_identifier"), group.get("header_rows", 2)
-    if not isinstance(identifier, str) or CASE_OPERATION_LINK_IDENTIFIER.fullmatch(identifier) is None:
+    if not isinstance(identifier, str) or (
+        TILE_GROUP_CONNECTION.fullmatch(identifier) is None
+        and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
+    ):
         return False
     if type(header_rows) is not int or header_rows < 1:
         return False
@@ -14949,7 +14956,7 @@ def _tile_header_covers_all_cells(group, detail):
     boxes = [
         box for column in _columns(detail)
         if _format(column) != "filter" and (box := _tile_box(column)) is not None
-        and _grid_fit(box, _offered_rows(detail, "short")) in ("fits", "below-the-twelfth-row")
+        and _grid_fit(box, _offered_rows(detail, "short")) == "fits"
     ]
     return bool(boxes) and header_rows >= max(y + height for _, y, _, height in boxes)
 

@@ -3894,14 +3894,25 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case"):
+    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
-        return _with_forms(
-            columns_app(
-                _column(fmt="clickable-icon", endpoint_action_id=endpoint),
+        icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
+        if grouping is None:
+            app = columns_app(icon, forms=[target])
+        else:
+            icon.update(grid_x=0, grid_y=0, width=12, height=1)
+            app = columns_app(
+                icon,
+                _column("notes", grid_x=0, grid_y=1, width=12, height=1),
                 forms=[target],
-            ),
+                short={
+                    "case_tile_template": "custom",
+                    "case_tile_group": {"index_identifier": grouping, "header_rows": 1},
+                },
+            )
+        return _with_forms(
+            app,
             f=_form(
                 data="<done />",
                 body=f'<trigger ref="/data/done"><label ref="jr:itext(&apos;{label}&apos;)" /></trigger>',
@@ -5083,6 +5094,9 @@ def _search_and_menus():
             ),
         ),
         "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": (
+            refused(
+                "app", icon_action(grouping="parent/@case_type"), "format:clickable-icon", f"{short}/columns/0/format",
+            ),
             refused("app", icon_action("missing"), "format:clickable-icon", f"{short}/columns/0/format"),
             refused(
                 "app", icon_action(automatic=False), "format:clickable-icon", f"{short}/columns/0/format"
@@ -8125,11 +8139,11 @@ def _held_new():
     def columns(*listed, **short_fields):
         return _app([_detail_module(listed, short=short_fields)])
 
-    def width_zero_tile(y=1, web_apps=True, grouped=True, fmt="invisible"):
+    def width_zero_tile(y=1, web_apps=True, grouped=True, fmt="invisible", identifier="parent"):
         short = {"case_tile_template": "custom"}
         if grouped:
             short["case_tile_group"] = {
-                "doc_type": "CaseTileGroupConfig", "index_identifier": "parent", "header_rows": 1,
+                "doc_type": "CaseTileGroupConfig", "index_identifier": identifier, "header_rows": 1,
             }
         return _app([_detail_module(
             columns=[
@@ -8409,6 +8423,7 @@ def _held_new():
         ),
         "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            refused("app", width_zero_tile(identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
@@ -8416,6 +8431,7 @@ def _held_new():
         ),
         "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            refused("app", width_zero_tile(fmt="address", identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
@@ -8485,6 +8501,12 @@ def _held_new():
         ),
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
+                "app",
+                tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier",
+                f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
                 "app",
                 tile("parent/@case_type"),
                 "schema:CaseTileGroupConfig.index_identifier",
