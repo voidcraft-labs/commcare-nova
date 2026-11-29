@@ -742,16 +742,16 @@ function validateOperation(
 		validateCreateTypeChoice(ctx, operation, errors);
 	if (operation.action === "create" && operation.keepNameText) {
 		const calculation = operation.name;
-		const suffix =
-			calculation?.kind === "concat" ? calculation.parts[1] : undefined;
-		const answer =
-			calculation?.kind === "concat" &&
-			calculation.parts.length === 2 &&
-			suffix?.kind === "term" &&
-			suffix.term.kind === "literal" &&
-			typeof suffix.term.value === "string"
-				? calculation.parts[0]
-				: calculation;
+		const nameParts =
+			calculation?.kind === "concat" && calculation.parts.length === 2
+				? calculation.parts.filter(
+						(part) =>
+							part.kind !== "term" ||
+							part.term.kind !== "literal" ||
+							typeof part.term.value !== "string",
+					)
+				: undefined;
+		const answer = nameParts?.length === 1 ? nameParts[0] : calculation;
 		const name = answer?.kind === "term" ? answer.term : undefined;
 		if (
 			ctx.form.type !== "survey" ||
@@ -775,7 +775,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"An unchanged case name needs a root Text question in a standalone Survey. It can append literal text.",
+					"An unchanged case name needs a root Text question in a standalone Survey. It can add fixed text before or after the answer.",
 				),
 			);
 	}

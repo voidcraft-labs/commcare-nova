@@ -1907,7 +1907,7 @@ def save_to_case_bare_calculated_name(authoring, app_id):
 
 
 def save_to_case_bare_name_with_literal_prefix(authoring, app_id):
-    """A literal prefix falls outside the admitted answer-leading bare name."""
+    """A fixed prefix precedes the root Text answer in the native case name."""
     _save_to_case(
         authoring, app_id, "save-to-case-bare-name-with-literal-prefix",
         (STC_NAME_BIND, f'<bind nodeset="{MAKE}/create/case_name" '

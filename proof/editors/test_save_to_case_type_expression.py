@@ -1,5 +1,6 @@
 """HQ's Form Designer, Core and HQ processing observe the same calculated create."""
 
+import pytest
 from lxml import etree
 
 from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
@@ -183,16 +184,18 @@ def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
                 assert observed[:3] == (expected,) * 3
 
 
+@pytest.mark.parametrize("prefix", ["", "Mrs "], ids=["answer-only", "literal-prefix"])
 def test_bare_create_name_and_guard_match_the_native_case_writes(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, prefix,
 ):
     """Observe the text on the wire and in both native case stores."""
     with hq_check(CONFIGURATION) as (state, record):
         app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
         form = operations.held_app(state, app_id).modules[0].forms[0]
         source = _source(form.xmlns, "'visit'", guard=True)
+        expression = f"concat('{prefix}', /data/selection)" if prefix else "/data/selection"
         source = source.replace(
-            'calculate="\'Case from calculation\'"', 'calculate="/data/selection"',
+            'calculate="\'Case from calculation\'"', f'calculate="{expression}"',
         ).replace(
             'calculate="current()/../../../make_case/case/@case_id"',
             'calculate="if(string-length(current()/../../../make_case/case/create/case_name) &gt; 0 '
@@ -204,7 +207,7 @@ def test_bare_create_name_and_guard_match_the_native_case_writes(
         assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
         opened = etree.fromstring(saved.stored_source.encode())
         name, = opened.xpath("//*[local-name()='bind' and @nodeset='/data/make_case/case/create/case_name']")
-        assert name.get("calculate") == "/data/selection"
+        assert name.get("calculate") == expression
         with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
             assert admission["admitted"], admission["problems"]
             outcomes = {}
@@ -236,10 +239,9 @@ def test_bare_create_name_and_guard_match_the_native_case_writes(
                     "refusal": str(result.refusal) if result.refusal else None,
                     "server": result.touched.get(generated.get(case_id, case_id)).case.name if result.refusal is None else None,
                 }
-            assert outcomes == {
-                "North": {"wire": "North", "device": "North", "refusal": None, "server": "North"},
-                "  East  ": {"wire": "  East  ", "device": "East", "refusal": None, "server": "  East  "},
-                "   ": {"wire": "   ", "device": "", "refusal": None, "server": "   "},
-                "\u00a0West\u00a0": {"wire": "\u00a0West\u00a0", "device": "\u00a0West\u00a0", "refusal": None, "server": "\u00a0West\u00a0"},
-                " " + "N" * 254 + " ": {"end": "submission-refused"},
-            }, outcomes
+            for answer in ("North", "  East  ", "\u00a0West\u00a0", "   "):
+                submitted = prefix + answer
+                assert outcomes[answer] == {
+                    "wire": submitted, "device": submitted.strip(" "), "refusal": None, "server": submitted,
+                }, outcomes
+            assert outcomes[" " + "N" * 254 + " "] == {"end": "submission-refused"}, outcomes

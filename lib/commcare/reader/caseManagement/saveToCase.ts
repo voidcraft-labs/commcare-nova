@@ -1930,15 +1930,15 @@ function readBlock(
 					);
 		const nameField =
 			namePath === undefined ? undefined : fieldAt(xform, namePath);
-		// The bare case name may append literal text to a root Text answer.
+		// A raw case name can join a root Text answer with fixed wording on either side.
 		// Keeping the calculation preserves HQ's submitted text byte for byte.
-		const bareNameAnswer =
+		const nameParts =
 			nameNode?.kind === "call" &&
 			nameNode.name === "concat" &&
-			nameNode.args.length === 2 &&
-			nameNode.args[1].kind === "string"
-				? nameNode.args[0]
-				: nameNode;
+			nameNode.args.length === 2
+				? nameNode.args.filter((part) => part.kind !== "string")
+				: undefined;
+		const bareNameAnswer = nameParts?.length === 1 ? nameParts[0] : nameNode;
 		const bareNamePath =
 			bareNameAnswer === undefined
 				? undefined

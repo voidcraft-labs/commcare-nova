@@ -33,6 +33,7 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
+	concat,
 	eq,
 	fixedLocation,
 	formField,
@@ -3436,43 +3437,57 @@ describe("resolved sequence proof", () => {
 // ---------------------------------------------------------------
 
 describe("text facets", () => {
-	it("checks the raw submitted length and stores the device case name", async () => {
-		const store = makeStore();
-		const run = (answer: string) =>
-			submit(store, {
-				appId: APP_ID,
-				ordinary: { kind: "none" },
-				operations: rootProgram(
-					[
-						envOp(
-							operation({
-								action: "create",
-								caseType: "visit",
-								target: { kind: "new" },
-								keepNameText: true,
-								name: term(formField(KEY_FIELD)),
-							}),
-						),
-					],
-					{ sessionCaseId: null, formFields: [[KEY_FIELD, answer]] },
-				),
+	it.each([
+		{ name: "from an answer", prefix: "", expected: ["", "\u00a0East\u00a0"] },
+		{
+			name: "with a fixed prefix",
+			prefix: "Mrs ",
+			expected: ["Mrs", "Mrs   \u00a0East\u00a0"],
+		},
+	])(
+		"checks raw submitted length and stores the device case name $name",
+		async ({ prefix, expected }) => {
+			const store = makeStore();
+			const rootAnswer = term(formField(KEY_FIELD));
+			const run = (answer: string) =>
+				submit(store, {
+					appId: APP_ID,
+					ordinary: { kind: "none" },
+					operations: rootProgram(
+						[
+							envOp(
+								operation({
+									action: "create",
+									caseType: "visit",
+									target: { kind: "new" },
+									keepNameText: true,
+									name: prefix
+										? concat(term(literal(prefix)), rootAnswer)
+										: rootAnswer,
+								}),
+							),
+						],
+						{ sessionCaseId: null, formFields: [[KEY_FIELD, answer]] },
+					),
+				});
+			const answer = "  \u00a0East\u00a0  ";
+			await run(answer);
+			await run("   ");
+			expect(
+				(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
+			).toMatchObject({
+				kind: "text-value",
+				facet: "name",
+				reason: "too-long",
 			});
-		const answer = "  \u00a0East\u00a0  ";
-		await run(answer);
-		await run("   ");
-		expect(
-			(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
-		).toMatchObject({ kind: "text-value", facet: "name", reason: "too-long" });
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: "visit",
-		});
-		expect(rows.map((row) => row.case_name).sort()).toEqual([
-			"",
-			"\u00a0East\u00a0",
-		]);
-	});
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+			});
+			expect(rows.map((row) => row.case_name).sort()).toEqual(expected);
+		},
+	);
 
 	it("rejects a whitespace-only create name without committing effects", async () => {
 		const store = makeStore();
