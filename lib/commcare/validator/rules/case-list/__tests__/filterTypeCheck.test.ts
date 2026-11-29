@@ -4,6 +4,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import { blueprintDocSchema } from "@/lib/domain";
 import {
+	arith,
 	count,
 	datetimeCoerce,
 	type Expression,
@@ -66,6 +67,18 @@ describe("case-list filter type admission", () => {
 		});
 		expect(findings(candidate(gt(restored, literal(1))))).toEqual([]);
 		expect(findings(candidate(gt(restored, literal(2))))).toEqual([]);
+		expect(
+			findings(
+				candidate(gt(restored, arith("div", term(literal(2)), restored))),
+			),
+		).toEqual([]);
+		expect(
+			findings(
+				candidate(
+					gt(restored, arith("div", term(literal(2)), filteredRestored)),
+				),
+			),
+		).toMatchObject([{ code: "CASE_LIST_FILTER_TYPE_ERROR" }]);
 		expect(findings(candidate(gt(restored, literal(2.5))))).toMatchObject([
 			{
 				code: "CASE_LIST_FILTER_TYPE_ERROR",

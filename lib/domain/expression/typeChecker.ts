@@ -829,7 +829,7 @@ export function checkExpression(
 			errors.push(
 				refusal(
 					"arm-unavailable",
-					"A case list can compare its restored case count with a nonnegative whole number or with a multiple of the same count.",
+					"A case list can compare its restored case count with a nonnegative whole number, a multiple of the same count, or a nonnegative whole number divided by that count.",
 					"device-list-restored-type-presence",
 				),
 			);

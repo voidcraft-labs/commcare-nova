@@ -9693,6 +9693,23 @@
 	{
 		"id": "hq-case-lists/filter-divides-one-restored-case-count",
 		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(instance('casedb')/casedb/case[@case_type = 'patient']) > 2 div count(instance('casedb')/casedb/case[@case_type = 'patient'])"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/right/op",
+				"value": "div"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/filter-divides-by-the-count-of-a-different-case-type",
+		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
 		"standing": "not-yet",
 		"place": {
@@ -9703,7 +9720,7 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
-			"value": "count(instance('casedb')/casedb/case[@case_type = 'patient']) > 2 div count(instance('casedb')/casedb/case[@case_type = 'patient'])"
+			"value": "count(instance('casedb')/casedb/case[@case_type = 'patient']) > 2 div count(instance('casedb')/casedb/case[@case_type = 'visit'])"
 		}
 	},
 	{

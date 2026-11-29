@@ -318,6 +318,10 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
         assert visible_ids("another-case-required", COUNT_CASES, one) == set()
         two = restore_of(("one", "two"))
         assert visible_ids("another-case-witnesses-type", COUNT_CASES, two) == {"one", "two"}
+        divide = COUNT_CASES.replace(" > 1", " > 2 div " + COUNT_CASES.removesuffix(" > 1"))
+        assert visible_ids("divide-one-restored-case", divide, one) == set()
+        assert visible_ids("divide-two-restored-cases", divide, two) == {"one", "two"}
+        assert visible_ids("divide-without-a-restored-case", divide, restore_of((), "other")) == set()
         higher_threshold = COUNT_CASES.replace("> 1", "> 2")
         assert visible_ids("two-with-another-type", higher_threshold, restore_of(("one", "two"), "other")) == set()
         three = restore_of(("one", "two", "three"))

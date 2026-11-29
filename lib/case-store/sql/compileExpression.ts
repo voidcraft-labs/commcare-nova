@@ -628,8 +628,16 @@ function compileArith(
 	// int8 range on admitted integral literals and intermediate expressions.
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
+	// A restored candidate witnesses its own type count. The planner can
+	// still reach the expression before filtering out unrestored candidates.
+	const divisor =
+		op === "div" &&
+		ctx.reading === "casedb" &&
+		countsOwnRestoredType(right, ctx.currentCaseType)
+			? eb.fn("nullif", [rightExpr, eb.lit(0)])
+			: rightExpr;
 	const opToken = ARITH_OP_TO_SQL[op];
-	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
+	const result = eb.parens(eb(leftExpr, opToken, divisor));
 	return op === "quotient" ? eb.fn("trunc", [result]) : result;
 }
 

@@ -15,6 +15,7 @@ import {
 	ancestorPath,
 	and,
 	anyRelationPath,
+	arith,
 	count as countOf,
 	eq,
 	exists,
@@ -23,6 +24,7 @@ import {
 	prop,
 	relationStep,
 	subcasePath,
+	term,
 } from "@/lib/domain/expression/builders";
 import {
 	CASEDB_READING,
@@ -158,10 +160,24 @@ describe("the outer scan", () => {
 		).resolves.toBe(2);
 	});
 
-	it.each([1, 2])(
-		"counts past a threshold of %i visible cases across pages",
-		async (threshold) => {
+	it.each([
+		{ threshold: 1, divide: false },
+		{ threshold: 2, divide: false },
+		{ threshold: 1, divide: true },
+	])(
+		"counts past a threshold of $threshold visible cases across pages (division $divide)",
+		async ({ threshold, divide }) => {
 			const records = store();
+			const restored = countOf({
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq(
+						{ kind: "case-row-type" },
+						{ kind: "case-type", caseType: "patient" },
+					),
+				],
+			});
 			const args = {
 				reading: CASEDB_READING,
 				appId: APP_ID,
@@ -169,22 +185,16 @@ describe("the outer scan", () => {
 				caseTypeSchemas: schemas,
 				restoreScope: RESTORE,
 				predicate: gt(
-					countOf({
-						kind: "cases",
-						source: "casedb",
-						where: [
-							eq(
-								{ kind: "case-row-type" },
-								{ kind: "case-type", caseType: "patient" },
-							),
-						],
-					}),
-					literal(threshold),
+					restored,
+					divide
+						? arith("div", term(literal(2)), restored)
+						: literal(threshold),
 				),
 			} as const;
-			await addCase({ id: "mine-first", caseType: "patient", owner: WORKER });
 			await addCase({ id: "other-worker", caseType: "patient", owner: OTHER });
 			await addCase({ id: "other-type", caseType: "household", owner: WORKER });
+			await expect(records.count(args)).resolves.toBe(0);
+			await addCase({ id: "mine-first", caseType: "patient", owner: WORKER });
 			if (threshold === 2)
 				await addCase({ id: "mine-third", caseType: "patient", owner: WORKER });
 			await expect(records.query(args)).resolves.toEqual([]);

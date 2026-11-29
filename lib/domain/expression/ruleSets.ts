@@ -392,7 +392,9 @@ export function sameTypeRestoredThreshold(
 		: undefined;
 }
 
-/** A device-list rule can compare its own restored population with a scaled copy of that count. */
+/** A device-list rule can compare its restored population with a multiple
+ * or a whole number divided by the same count. The candidate row is in the
+ * restored population, so the denominator cannot be zero. */
 export function sameTypeRestoredScaledComparison(
 	expression: Expression,
 	caseType: string | undefined,
@@ -401,7 +403,7 @@ export function sameTypeRestoredScaledComparison(
 		expression.kind !== "gt" ||
 		!countsOwnRestoredType(expression.left, caseType) ||
 		expression.right.kind !== "arith" ||
-		expression.right.op !== "*" ||
+		(expression.right.op !== "*" && expression.right.op !== "div") ||
 		!countsOwnRestoredType(expression.right.right, caseType)
 	)
 		return false;
