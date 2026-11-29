@@ -651,7 +651,7 @@ UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-reco
 
 def _unbound_write_uses(use, wanted, by_id):
     at = use.at
-    if not isinstance(at.value, dict):
+    if not isinstance(at, manifest_usage.JsonAt) or not isinstance(at.value, dict):
         return
     if use.key == "schema:UpdateCaseAction.update":
         form = at.nearest("Form")
@@ -1040,7 +1040,7 @@ def _forms_variant_uses(found, held, entries):
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[HELD_AVAILABLE_CASES],))
-        if wanted.intersection(UNBOUND_WRITES.values()):
+        if use.key in {"schema:UpdateCaseAction.update", "schema:LoadUpdateAction.case_properties"} and wanted.intersection(UNBOUND_WRITES.values()):
             yield from _unbound_write_uses(use, wanted, by_id)
         if FIRST_ADVANCED_PARENT_WRITE in wanted and use.key == "schema:LoadUpdateAction.case_properties":
             yield from _first_advanced_parent_write_uses(use, by_id[FIRST_ADVANCED_PARENT_WRITE])
