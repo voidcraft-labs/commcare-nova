@@ -1130,7 +1130,9 @@ export function planPlacements(
 /**
  * HQ appends a basic form's Case Management update after its authored blocks.
  * Keep this overlap only when both sides write one ordinary Text property of
- * the same selected case. Other blocks may create fresh child cases but
+ * the same selected case. The authored update can supply a fixed value or
+ * read an answer. The later update reads an optional Text answer. Other
+ * blocks may create fresh child cases but
  * cannot change the selected case's identity, type or lifecycle.
  */
 export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
@@ -1165,6 +1167,14 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 			write.onlyIfChanged
 		)
 			return false;
+		if (
+			!optional &&
+			write.value.kind === "term" &&
+			write.value.term.kind === "literal" &&
+			typeof write.value.term.value === "string" &&
+			write.value.term.value !== ""
+		)
+			return true;
 		const answer = bareRead(write.value);
 		const field = answer === undefined ? undefined : doc.fields[answer];
 		return (

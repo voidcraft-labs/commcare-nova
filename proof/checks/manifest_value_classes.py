@@ -12522,7 +12522,7 @@ def reserved_save_to_case_type(use, manifest):
     return any(case.find(f".//{{{CASE}}}{action}") is not None for action in ("create", "close", "index"))
 
 
-def _one_save_to_case_write(form, block, case):
+def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
     names = [_local(node) for node in _children(update) if _local(node) != "case_type"] if update is not None else []
     if len(names) != 1:
@@ -12531,6 +12531,8 @@ def _one_save_to_case_write(form, block, case):
     writer = form.bind(f"{form.paths[block]}/case/update/{name}")
     text = writer.get("calculate") if writer is not None else None
     path = expression_tree(text) if text else None
+    if permit_fixed_text and path and path[0] == "text" and path[1] and not writer.get("relevant"):
+        return name, "string"
     if not path or path[:2] != ["path", "absolute"] or len(path[4]) != 2:
         return None
     if not all(step[0] == "child" and step[2] == 0 for step in path[4]):
@@ -12608,7 +12610,7 @@ def save_to_case_before_optional_own_update(use):
     case = block.find(f"{{{CASE}}}case")
     if case is None or [_local(node) for node in _children(case)] != ["update"]:
         return False
-    authored = _one_save_to_case_write(form, block, case)
+    authored = _one_save_to_case_write(form, block, case, permit_fixed_text=True)
     if authored is None:
         return False
     property_name, authored_type = authored

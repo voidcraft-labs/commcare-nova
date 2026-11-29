@@ -21060,6 +21060,16 @@
 	{
 		"id": "hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"base": "hq-case-management",
+		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
+		"holds": [],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_own_case_beside_a_fixed_write"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-computed-write-beside-own",
+		"base": "hq-case-management",
 		"entry": "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
 		"standing": "not-yet",
 		"place": {
@@ -21071,7 +21081,7 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "save_to_case_own_case_beside_a_fixed_write"
+			"name": "save_to_case_computed_write_beside_own"
 		}
 	},
 	{
@@ -21087,6 +21097,16 @@
 	{
 		"id": "hq-case-management/save-to-case-positioned-fixed-write-beside-own",
 		"base": "hq-case-management",
+		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
+		"holds": [],
+		"change": {
+			"op": "named",
+			"name": "save_to_case_positioned_fixed_write_beside_own"
+		}
+	},
+	{
+		"id": "hq-case-management/save-to-case-positioned-computed-write-beside-own",
+		"base": "hq-case-management",
 		"entry": "questions/a-positioned-case-change-coupled-to-an-hq-case-action",
 		"standing": "not-yet",
 		"place": {
@@ -21099,7 +21119,7 @@
 		},
 		"change": {
 			"op": "named",
-			"name": "save_to_case_positioned_fixed_write_beside_own"
+			"name": "save_to_case_positioned_computed_write_beside_own"
 		}
 	},
 	{

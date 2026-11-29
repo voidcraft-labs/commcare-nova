@@ -66,7 +66,7 @@ import type {
 	CaseTypeCalculation,
 	Uuid,
 } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { concat, eq, formField, literal, term } from "@/lib/domain/expression";
 import { expandDoc } from "../../../expander";
 
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -236,6 +236,7 @@ async function readBack(doc: BlueprintDoc, edits: ExportEdits = {}) {
 			),
 			knownCaseTypes: knownCaseTypesOf(doc),
 		}),
+		{ claims: "full" },
 	);
 }
 
@@ -846,6 +847,64 @@ it("accounts for a positioned block whose write may race the managed action on t
 		"questions/a-positioned-case-change-coupled-to-an-hq-case-action",
 	]);
 });
+
+it.each([false, true])(
+	"keeps fixed Text before the managed answer (positioned: %s)",
+	async (positioned) => {
+		const change = update({
+			writes: [{ property: "outcome", value: term(literal("fixed")) }],
+		});
+		const position = testUuid("authored-case-fixed-text");
+		const managed = {
+			...own,
+			placement: { kind: "basic", slot: "own" },
+		} as const;
+		const candidate = produce(app("followup", [managed, change]), (draft) => {
+			if (!positioned) return;
+			draft.fields[position] = {
+				kind: "case_change",
+				id: "again",
+				uuid: position,
+				operationUuid: change.uuid,
+			};
+			draft.fieldParent[position] = FORM;
+			draft.fieldOrder[FORM].splice(1, 0, position);
+		});
+		expect(gateCodes(candidate)).toEqual([]);
+		const outcome = await readBack(candidate);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(operation) => operation.action === "update",
+			)?.writes,
+		).toEqual([{ property: "outcome", value: term(literal("fixed")) }]);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry: "questions/a-basic-own-text-write-after-an-authored-update",
+				standing: "held",
+			}),
+		);
+
+		const computed = produce(candidate, (draft) => {
+			const matched = draft.forms[FORM].caseOperations?.find(
+				(operation) => operation.uuid === change.uuid,
+			);
+			if (matched === undefined) throw Error("Missing authored update");
+			matched.writes = [
+				{ property: "outcome", value: concat(term(literal("Note: ")), answer) },
+			];
+		});
+		const held = await readBack(computed);
+		if (held.kind !== "account") throw Error("Expected the overlap finding");
+		expect(held.findings.map(({ code }) => code)).toEqual([
+			positioned
+				? "questions/a-positioned-case-change-coupled-to-an-hq-case-action"
+				: "questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
+		]);
+	},
+);
 
 it("keeps a positioned create and its text guard together in submission order", async () => {
 	const change = visitCreate({});

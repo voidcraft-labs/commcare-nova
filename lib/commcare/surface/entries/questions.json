@@ -3639,7 +3639,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "basic-own-optional-text-after-authored-update",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a basic single-case follow-up keeps one root authored update and the later Case Management update. Both read root Text answers. A blank optional answer still clears the earlier value.",
+		"dispositionCell": "**HELD**: a basic single-case follow-up keeps one root authored update from fixed text or a root Text answer, and the later Case Management update from an optional root Text answer. A blank optional answer still clears the earlier value.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

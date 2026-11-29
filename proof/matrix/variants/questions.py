@@ -3539,6 +3539,14 @@ def save_to_case_positioned_fixed_write_beside_own(authoring, app_id):
     save_to_case_positioned_beside_own(authoring, app_id, first_value="'fixed'")
 
 
+def save_to_case_computed_write_beside_own(authoring, app_id):
+    save_to_case_own_case_beside(authoring, app_id, first_value="concat('Member: ', /data/new_member)")
+
+
+def save_to_case_positioned_computed_write_beside_own(authoring, app_id):
+    save_to_case_positioned_beside_own(authoring, app_id, first_value="concat('Member: ', /data/new_member)")
+
+
 # More questions ------------------------------------------------------------------------------------------------------
 
 
