@@ -2614,10 +2614,10 @@ function readOrdinaryAdvancedActions(
 				if (nameProblem) {
 					// Formplayer skips templates at opening, but serializes a new row
 					// as ASCII as soon as it saves the session after adding that row.
+					const openCondition = conditionType(openStored);
 					const unavailableWriter =
 						nameProblem === "one-platform" &&
 						form.docType === "AdvancedForm" &&
-						conditionType(openStored) === "always" &&
 						(index.relationship === undefined ||
 							index.relationship === "child") &&
 						indexTag !== "" &&
@@ -2625,9 +2625,18 @@ function readOrdinaryAdvancedActions(
 						submittedElementNameNeedsAndroid(identifier) &&
 						isPortableName(identifier, ["web-apps"]);
 					let onePlatform = ADVANCED_CLAIMS.openIndexName;
-					if (unavailableWriter && context === "")
+					if (
+						unavailableWriter &&
+						context === "" &&
+						(openCondition === "always" || openCondition === "if")
+					)
 						onePlatform = ADVANCED_CLAIMS.rootOpenIndexWebOnly;
-					else if (unavailableWriter && repeat !== undefined && !closes)
+					else if (
+						unavailableWriter &&
+						openCondition === "always" &&
+						repeat !== undefined &&
+						!closes
+					)
 						onePlatform = ADVANCED_CLAIMS.repeatOpenIndexWebOnly;
 					const claim = {
 						"invalid-xml": ADVANCED_CLAIMS.openIndexInvalidXml,

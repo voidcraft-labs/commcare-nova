@@ -7044,7 +7044,7 @@
 		"id": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "a child connection from an Advanced form's top-level open action that always runs to an existing load, with a non-ASCII XML name only the Web Apps lexer can address",
+		"item": "a child connection to an existing load from an Advanced form's active top-level open action, with a non-ASCII XML name only the Web Apps lexer can address",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.tag",
@@ -7053,7 +7053,7 @@
 		],
 		"valueClass": "root-open-action-index-writer-unavailable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII. Android cannot read the name in the generated XPath.",
+		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII, before any open condition can take effect. Android cannot read the name in the generated XPath.",
 		"subject": "advanced-forms",
 		"reasons": [
 			{

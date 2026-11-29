@@ -14849,7 +14849,8 @@ def _writer_unavailable_source(at, index, *, repeat=False, verify_repeat_source=
     elif context not in (None, ""):
         return False
     condition = action.get("open_condition")
-    if not isinstance(condition, dict) or condition.get("type") != "always":
+    accepted_conditions = ("always",) if repeat else ("always", "if")
+    if not isinstance(condition, dict) or condition.get("type") not in accepted_conditions:
         return False
     name = _index_identifier(index)
     if name.isascii() or not _index_is_xml_name(name) or _worker_name_acceptance(name) != (True, False):

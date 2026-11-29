@@ -8316,7 +8316,7 @@ def _held_new():
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("me\u0301trique"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", index_tag="open_other"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", load_indexed("აprobe"), reference, f"{loads}/1/case_index/reference_id"),
@@ -8328,7 +8328,8 @@ def _held_new():
         ),
         "forms-and-case-writes/index-identifier-outside-an-xml-element-name": (
             accepted("app", opened("აprobe", repeat_context="/data/rep"), reference, f"{opens}/0/case_indices/0/reference_id"),
-            refused("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            accepted("app", opened("აprobe", condition="if"), reference, f"{opens}/0/case_indices/0/reference_id"),
+            refused("app", opened("აprobe", relationship="extension"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("აprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Ωprobe"), reference, f"{opens}/0/case_indices/0/reference_id"),
             accepted("app", opened("Équipe"), reference, f"{opens}/0/case_indices/0/reference_id"),

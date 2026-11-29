@@ -2609,8 +2609,8 @@
 	{
 		"id": "hq-advanced/conditional-open-index-named-with-a-web-only-letter",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/index-identifier-outside-an-xml-element-name",
-		"standing": "not-yet",
+		"entry": "forms-and-case-writes/root-open-index-unavailable-on-either-worker",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
 			"menu": 1,
