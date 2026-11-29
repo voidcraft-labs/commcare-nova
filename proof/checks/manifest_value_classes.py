@@ -14215,10 +14215,25 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
 
 
+def _ordinary_editor_path(element, attribute, root):
+    shadow = element.get(f"{{{VELLUM}}}{attribute}")
+    if not shadow:
+        return True
+    raw = element.get(attribute)
+    return shadow == raw or (
+        raw is not None and raw.startswith(f"/{root}/")
+        and shadow == f"#form/{raw[len(root) + 2:]}"
+    )
+
+
 def _ordinary_editor_controls(xform):
     """The measured Vellum case uses only direct absolute control references."""
     root = _local(xform.data_root)
     if xform.body is None:
+        return False
+    if xform.model is not None and not all(
+        _ordinary_editor_path(bind, "nodeset", root) for bind in xform.model.iterfind(f"{{{XFORMS}}}bind")
+    ):
         return False
     for control in xform.body.iter():
         if not isinstance(control.tag, str) or _local(control) not in QUESTION_CONTROLS:
@@ -14226,13 +14241,15 @@ def _ordinary_editor_controls(xform):
         ref, nodeset = control.get("ref"), control.get("nodeset")
         if "bind" in control.attrib or (ref is not None and nodeset is not None):
             return False
+        if not all(_ordinary_editor_path(control, attribute, root) for attribute in ("ref", "nodeset", "bind")):
+            return False
         raw = ref if ref is not None else nodeset
         if raw is None:
             continue
         if not raw.startswith(f"/{root}/") or raw.strip() != raw or "::" in raw:
             return False
         path = expression_tree(raw)
-        if not path or path[:2] != ("path", "absolute") or not all(
+        if not path or path[0] != "path" or path[1] != "absolute" or not all(
             step[0] == "child" and step[1] != "*" and not step[2] for step in path[4]
         ):
             return False

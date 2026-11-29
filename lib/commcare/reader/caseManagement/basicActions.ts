@@ -57,8 +57,10 @@ import { chargeWork } from "../../workMeter";
 import {
 	isElement,
 	type NamespaceScope,
+	namespacedAttribute,
 	scopeOf,
 	splitName,
+	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
 import type { Admitted } from "../accounting";
@@ -1726,9 +1728,29 @@ function cyrillicEditorInput(
 
 	const root = xform.parsed.dataRoot.name;
 	const rootPrefix = `/${root}/`;
+	const ordinaryPath = (element: Element, attribute: string): boolean => {
+		const shadow =
+			element.attribs[`vellum:${attribute}`] ??
+			namespacedAttribute(
+				element,
+				xform.parsed.scope(element),
+				VELLUM_NS,
+				attribute,
+			);
+		if (shadow === undefined || shadow === "") return true;
+		const raw = element.attribs[attribute];
+		chargeWork("visit", shadow.length + (raw?.length ?? 0));
+		return (
+			raw === shadow ||
+			(raw?.startsWith(rootPrefix) === true &&
+				shadow.startsWith("#form/") &&
+				shadow.slice("#form/".length) === raw.slice(rootPrefix.length))
+		);
+	};
 	const binds = new Map<string, boolean>();
 	for (const bind of xform.parsed.binds) {
 		chargeWork("visit", 1);
+		if (!ordinaryPath(bind, "nodeset")) return () => false;
 		const raw = bind.attribs.nodeset;
 		if (raw === undefined) continue;
 		const steps = pathSteps(raw);
@@ -1770,7 +1792,13 @@ function cyrillicEditorInput(
 			const { local } = splitName(child.name);
 			if (controlTags.has(local)) {
 				const { bind, ref, nodeset } = child.attribs;
-				if (bind !== undefined || (ref !== undefined && nodeset !== undefined))
+				if (
+					bind !== undefined ||
+					(ref !== undefined && nodeset !== undefined) ||
+					!ordinaryPath(child, "ref") ||
+					!ordinaryPath(child, "nodeset") ||
+					!ordinaryPath(child, "bind")
+				)
 					return false;
 				const raw = ref ?? nodeset;
 				if (raw !== undefined) {

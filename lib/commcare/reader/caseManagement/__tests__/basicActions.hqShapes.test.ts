@@ -1547,6 +1547,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		"competing absolute trigger",
 		"competing relative trigger",
 		"competing trigger with a bind alias",
+		"competing trigger with a Vellum path",
 	] as const)(
 		"keeps the general Cyrillic finding with a %s",
 		async (control) => {
@@ -1577,7 +1578,9 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 								? '<trigger ref="other"/></h:body>'
 								: control === "competing trigger with a bind alias"
 									? '<trigger bind="notes" ref="/data/other"/></h:body>'
-									: '<trigger ref="/data/other"/></h:body>',
+									: control === "competing trigger with a Vellum path"
+										? '<trigger ref="/data/notes" vellum:ref="/data/other"/></h:body>'
+										: '<trigger ref="/data/other"/></h:body>',
 						);
 					}
 				}

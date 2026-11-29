@@ -8053,6 +8053,13 @@ def _held_new():
     aliased_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b'<input ref="/data/q"/>', b'<input ref="/data/q"/><trigger ref="q"/>',
     ))
+    shadowed_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>',
+        b'<input ref="/data/q"/><trigger ref="/data/s" vellum:ref="/data/q"/>',
+    ))
+    matching_shadow = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q" vellum:ref="#form/q"/>',
+    ))
     duplicate_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b"</model>", b'<bind nodeset="/data/q" type="int"/><bind nodeset="/data/q" type="string"/></model>',
     ))
@@ -8218,6 +8225,8 @@ def _held_new():
             accepted("app", readonly_input, update_map, updates),
             accepted("app", competing_trigger, update_map, updates),
             accepted("app", aliased_trigger, update_map, updates),
+            accepted("app", shadowed_trigger, update_map, updates),
+            refused("app", matching_shadow, update_map, updates),
             accepted("app", duplicate_bind, update_map, updates),
             accepted("app", aliased_bind, update_map, updates),
             accepted("app", no_case_type, update_map, updates),
@@ -8240,6 +8249,8 @@ def _held_new():
             refused("app", readonly_input, update_map, updates),
             refused("app", competing_trigger, update_map, updates),
             refused("app", aliased_trigger, update_map, updates),
+            refused("app", shadowed_trigger, update_map, updates),
+            accepted("app", matching_shadow, update_map, updates),
             refused("app", duplicate_bind, update_map, updates),
             refused("app", aliased_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
