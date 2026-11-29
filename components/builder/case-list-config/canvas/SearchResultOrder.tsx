@@ -160,7 +160,7 @@ export function SearchResultOrder({
 									change({
 										property: item.property,
 										comparison: value,
-										direction: "ascending",
+										direction: item.direction,
 									});
 									return;
 								}
@@ -175,12 +175,7 @@ export function SearchResultOrder({
 									});
 							}}
 						/>
-						{fallback ? (
-							<p className="text-xs text-nova-text-secondary">
-								Ascending, with missing values last. Replaces earlier order
-								filters.
-							</p>
-						) : (
+						{(!fallback || order.length === 1) && (
 							<Choice
 								label={`Direction for property ${index + 1}`}
 								value={item.direction}
@@ -190,13 +185,22 @@ export function SearchResultOrder({
 										(option) => option.value === value,
 									);
 									if (choice)
-										change({
-											...item,
-											direction: choice.value,
-											implicitDirection: undefined,
-										});
+										change(
+											fallback
+												? { ...item, direction: choice.value }
+												: {
+														...item,
+														direction: choice.value,
+														implicitDirection: undefined,
+													},
+										);
 								}}
 							/>
+						)}
+						{fallback && (
+							<p className="text-xs text-nova-text-secondary">
+								Missing values go last. Replaces earlier order filters.
+							</p>
 						)}
 						{index > 0 && (
 							<Button

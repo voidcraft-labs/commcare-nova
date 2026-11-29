@@ -159,7 +159,7 @@ it("authors one index fallback as an order filter and refuses a second without a
 	const reset = {
 		property: "last_visit",
 		comparison: "indexed-fallback",
-		direction: "ascending",
+		direction: "descending",
 	} as const;
 	const uuid = testUuid("search-fallback-filter");
 	expect(

@@ -1466,7 +1466,7 @@ it("preserves the retained default Search reset at the real server cap", async (
 	const cases = [
 		...Array.from({ length: SEARCH_RESULTS_CAP - 2 }, (_, index) => ({
 			id: `qualifying-${index}`,
-			priority: "1",
+			priority: ((index + 1) / SEARCH_RESULTS_CAP).toFixed(6),
 			visit: "2020-01-01",
 		})),
 		{ id: "two-earlier", priority: "2", visit: "2024-01-01" },
@@ -1521,4 +1521,26 @@ it("preserves the retained default Search reset at the real server cap", async (
 	expect(
 		await ids(request.order?.map(({ missing: _missing, ...term }) => term)),
 	).toEqual(["letter", "two-later"]);
+
+	config.searchFilters = [
+		{
+			uuid: testUuid("search-order-descending-reset"),
+			kind: "order",
+			order: [{ ...reset, direction: "descending" }],
+		},
+	];
+	const descending = completedSearchRequest({
+		caseListConfig: config,
+		caseSearchConfig: { workflow: "skipToResults" },
+	});
+	expect(descending.order).toEqual([
+		{ key: "priority", type: "number", direction: "desc", missing: "last" },
+		{ key: "priority", type: "date", direction: "desc", missing: "last" },
+		{ key: "priority", type: "text", direction: "desc", missing: "last" },
+	]);
+	expect(await ids(descending.order)).toEqual([
+		"ten",
+		"two-earlier",
+		"two-later",
+	]);
 });

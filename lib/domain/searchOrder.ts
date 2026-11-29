@@ -56,7 +56,7 @@ export function effectiveSearchOrder(
 				term.comparison === "indexed-fallback"
 					? (["number", "date", "text"] as const).map((comparison) => ({
 							property: term.property,
-							direction: "ascending",
+							direction: term.direction,
 							comparison,
 							missing: "last",
 						}))

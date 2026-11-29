@@ -641,9 +641,13 @@ it.each(["default filter", "dedicated setting"] as const)(
 	},
 );
 
-it.each(["-visit:date", "++priority:unknown"])(
-	"keeps an index fallback after %s in its exact place",
-	async (earlierText) => {
+it.each([
+	["-visit:date", "ascending"],
+	["++priority:unknown", "ascending"],
+	["-visit:date", "descending"],
+] as const)(
+	"keeps an index fallback after %s in its exact place (%s)",
+	async (earlierText, direction) => {
 		const earlier = {
 			property: "visit",
 			comparison: "date",
@@ -661,11 +665,14 @@ it.each(["-visit:date", "++priority:unknown"])(
 		const reset = {
 			property: "priority",
 			comparison: "indexed-fallback",
-			direction: "ascending",
+			direction,
 		} as const;
 		const nativeDefaults = [
 			{ property: "commcare_sort", defaultValue: `'${earlierText}'` },
-			{ property: "commcare_sort", defaultValue: "'+priority::ignored'" },
+			{
+				property: "commcare_sort",
+				defaultValue: `'${direction === "ascending" ? "+" : "-"}priority::ignored'`,
+			},
 			{ property: "commcare_sort", defaultValue: "'-visit:date'" },
 		];
 		const input = patients([], { search: { workflow: "skipToResults" } });

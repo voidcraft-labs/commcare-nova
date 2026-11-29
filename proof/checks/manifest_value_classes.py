@@ -5603,7 +5603,8 @@ def _index_fallback_text(text):
         first_suffix = "ignored"
     for index, term in enumerate(terms):
         suffix = first_suffix if index == 0 else "ignored"
-        match = re.fullmatch(rf"\+([A-Za-z][A-Za-z0-9_-]*)::{suffix}", term)
+        sign = "[+-]" if len(terms) == 1 and first_suffix == "ignored" else r"\+"
+        match = re.fullmatch(rf"{sign}([A-Za-z][A-Za-z0-9_-]*)::{suffix}", term)
         if match is None or match.group(1) in SERVER_ORDER_RECORD_KEYS or not searchable_order_key(match.group(1)):
             return False
     return True
@@ -5636,7 +5637,7 @@ def _orders_held_by_index_fallback(values):
 
 
 def default_filter_index_fallback(use, manifest):
-    """The ascending reset and any literal order on a missing index field that it discards."""
+    """The index reset and any literal order on a missing index field that it discards."""
     at, config = _search(use)
     if config is not None:
         row = at.nearest("DefaultCaseSearchProperty")
