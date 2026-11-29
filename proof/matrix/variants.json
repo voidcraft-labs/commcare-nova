@@ -21061,7 +21061,34 @@
 		"id": "hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
-		"holds": [],
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "fixed"
+					}
+				}
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": ["nova_operations", "again"]
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_own_case_beside_a_fixed_write"
@@ -21098,7 +21125,45 @@
 		"id": "hq-case-management/save-to-case-positioned-fixed-write-beside-own",
 		"base": "hq-case-management",
 		"entry": "questions/a-basic-own-text-write-after-an-authored-update",
-		"holds": [],
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/writes/0/value",
+				"value": {
+					"kind": "term",
+					"term": {
+						"kind": "literal",
+						"value": "fixed"
+					}
+				}
+			},
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 2]
+					}
+				],
+				"pointer": "/caseOperations/3/placement/path",
+				"value": ["again"]
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 2]
+					},
+					["again"]
+				],
+				"pointer": "/kind",
+				"value": "case_change"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_positioned_fixed_write_beside_own"

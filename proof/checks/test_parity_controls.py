@@ -652,12 +652,23 @@ def test_saved_search_group_heading_uses_only_a_valid_grouped_layout():
 def test_retained_variants_decide_the_specific_source_fact(
     monkeypatch, entry, variant_id, key, artifact, where, standing, member
 ):
+    root = Path(__file__).resolve().parents[1]
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+
+    assert row["entry"] == entry
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
+    assert [(one.use.key, one.use.artifact, one.use.where, one.standing, one.at) for one in uses] == [
+        (key, artifact, where, standing, f"{where}/{member}" if member else None),
+    ]
+    assert [difference.path for difference in differences] == [f"/{parity.pointer_token(key)}/unclaimed"]
+
+
+def _retained_variant_sources(root, row, monkeypatch):
     from types import SimpleNamespace
 
     from proof.matrix import ops, registry
 
-    root = Path(__file__).resolve().parents[1]
-    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
     source = root / "hq-apps" / row["base"] / "app-source.json"
     base = json.loads(json.loads(source.read_text())["body"])
     variant = copy.deepcopy(base)
@@ -680,9 +691,31 @@ def test_retained_variants_decide_the_specific_source_fact(
     else:
         set_json(None, "fixture", change["pointer"], change["value"])
 
-    assert row["entry"] == entry
-    uses, differences = parity.variant_differences(base, variant, [], [entry])
-    assert [(one.use.key, one.use.artifact, one.use.where, one.standing, one.at) for one in uses] == [
-        (key, artifact, where, standing, f"{where}/{member}" if member else None),
-    ]
-    assert [difference.path for difference in differences] == [f"/{parity.pointer_token(key)}/unclaimed"]
+    return base, variant
+
+
+@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype"])
+def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text_row(monkeypatch, control):
+    root = Path(__file__).resolve().parents[1]
+    variant_id = "hq-case-management/save-to-case-positioned-fixed-write-beside-own"
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+
+    if control:
+        filename = variant["modules"][0]["forms"][2]["unique_id"] + ".xml"
+        xml = etree.fromstring(variant["_attachments"][filename].encode())
+        if control == "retype":
+            update, = xml.xpath("//*[local-name()='again']//*[local-name()='update']")
+            etree.SubElement(update, "{http://commcarehq.org/case/transaction/v2}case_type").text = "member"
+        else:
+            binds = xml.xpath("//*[@nodeset='/data/again/case/update/note']")
+            bind, = binds
+            bind.set(control, "xsd:string" if control == "type" else "true()")
+        variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+
+    uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
+    if control:
+        assert uses == differences == []
+    else:
+        assert [(one.use.key, one.standing) for one in uses] == [("mug:SaveToCase", HELD)]
+        assert [difference.path for difference in differences] == ["/mug:SaveToCase/unclaimed"]

@@ -12524,14 +12524,16 @@ def reserved_save_to_case_type(use, manifest):
 
 def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     update = case.find(f"{{{CASE}}}update")
-    names = [_local(node) for node in _children(update) if _local(node) != "case_type"] if update is not None else []
+    rows = _children(update) if update is not None else []
+    names = [_local(node) for node in rows if _local(node) != "case_type"]
     if len(names) != 1:
         return None
     name, = names
     writer = form.bind(f"{form.paths[block]}/case/update/{name}")
     text = writer.get("calculate") if writer is not None else None
     path = expression_tree(text) if text else None
-    if permit_fixed_text and path and path[0] == "text" and path[1] and not writer.get("relevant"):
+    if (permit_fixed_text and path and path[0] == "text" and path[1] and len(rows) == 1
+            and not {"type", "constraint", "relevant"}.intersection(writer.attrib)):
         return name, "string"
     if not path or path[:2] != ["path", "absolute"] or len(path[4]) != 2:
         return None

@@ -152,6 +152,11 @@ remain the better way for workers to choose records.
 These calculations use a record view from before their effects, even when an
 earlier change updates the record. The changes themselves run in the order shown.
 
+A basic follow-up brought in from CommCare HQ can update a Text property in
+the form and then save an optional answer to the same property through Case
+Management. The optional answer supplies the final value. On submit, a blank
+answer clears the earlier value, including fixed text.
+
 An open CommCare form can keep the record values it initialized with while
 another form changes the same record. A condition on an old value cannot promise
 to protect the record's current value when the open form is submitted. Preview
