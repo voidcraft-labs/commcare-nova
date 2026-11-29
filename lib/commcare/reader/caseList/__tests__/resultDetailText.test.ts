@@ -87,8 +87,10 @@ describe("standalone Search result-detail text", () => {
 		if (!recovered)
 			throw new Error("The native Results expression was not read.");
 		expect(
-			serializeWire(resultDetailTextWire(recovered), { target: "hq-json" })
-				.text,
+			serializeWire(resultDetailTextWire(recovered), {
+				target: "hq-json",
+				interpolation: "none",
+			}).text,
 		).toBe(wrapped);
 		expect(readResultDetailText(wrapped)).toBeUndefined();
 		const withAffix = `concat('Answer: ', ${wrapped})`;
@@ -101,6 +103,7 @@ describe("standalone Search result-detail text", () => {
 				resultDetailTextWire({ ...recovered, prefix: "Answer: " }),
 				{
 					target: "hq-json",
+					interpolation: "none",
 				},
 			).text,
 		).toBe(withAffix);
