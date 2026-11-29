@@ -7216,7 +7216,7 @@
 		],
 		"valueClass": "open-relationship-from-constrained-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the case name allows only child or extension, the link names the first selected case, and the app uses worker ownership. The first-publish case-name guard makes the answer required when the source leaves it optional.",
+		"dispositionCell": "**HELD**: the case name allows only child or extension, the link names the first selected case, and the app uses worker ownership. HQ's Advanced build requires the name even when the stored question has no required bind.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

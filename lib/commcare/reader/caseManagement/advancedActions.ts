@@ -2666,8 +2666,8 @@ function readOrdinaryAdvancedActions(
 						field === name?.field &&
 						field.parent === null &&
 						field.dataParent === null &&
-						// The first-publish case-name guard requires this answer even
-						// when HQ did not mark it required in the source.
+						// HQ's Advanced build already requires the case name even
+						// when the stored question has no required bind.
 						(sourceLogic?.required === undefined ||
 							sameXPathText(sourceLogic.required, "true()")) &&
 						sourceLogic?.relevant === undefined &&

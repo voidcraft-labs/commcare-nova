@@ -60,7 +60,7 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
         })
 
 
-def test_an_optional_relationship_answer_can_default_to_child_in_hq(
+def test_hq_build_requires_the_optional_relationship_answer_when_it_names_the_case(
     hq, webapps_documents,
 ):
     document = webapps_documents["hq-advanced"]
@@ -68,22 +68,16 @@ def test_an_optional_relationship_answer_can_default_to_child_in_hq(
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         registry.named_change("open_relationship_from_optional_constrained_text")(author, project.app_id)
         form = operations.held_app(project.unit, project.app_id).modules[1].forms[0]
+        stored_note, = etree.fromstring(form.source.encode()).xpath(
+            "//*[local-name()='bind'][@nodeset='/data/notes']"
+        )
+        assert stored_note.get("required") is None
+
         source = form.render_xform()
         root = etree.fromstring(source.encode() if isinstance(source, str) else source)
         note, = root.xpath("//*[local-name()='bind'][@nodeset='/data/notes']")
-        assert note.get("required") is None
+        assert note.get("required") == "true()"
         assert note.get("constraint") == ". = 'child' or . = 'extension'"
         assert root.xpath(
             "//*[local-name()='bind'][contains(@nodeset, '/parent/@relationship')]/@calculate"
         ) == ["/data/notes"]
-
-        parent = operations.process_case_blocks(project.unit, _submission(_person("loaded-parent")))
-        assert parent.refusal is None
-        body = _create("member", "") + '<index><parent case_type="person" relationship="">loaded-parent</parent></index>'
-        result = operations.process_case_blocks(
-            project.unit, _submission(_case("blank-relationship-child", body)), cases=[parent.touched["loaded-parent"].case],
-        )
-        assert result.refusal is None
-        created = result.touched["blank-relationship-child"].case
-        link, = created.indices
-        assert (link.relationship, link.referenced_id) == ("child", "loaded-parent")
