@@ -14190,13 +14190,10 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     xform = at.own_xform
     if xform is None:
         return False
-    path = _absolute(xform, _held(mapping, "question_path"))
-    if cyrillic and any(
-        other != key and isinstance(other_mapping, dict)
-        and _absolute(xform, _held(other_mapping, "question_path")) == path
-        for other, other_mapping in mappings.items()
-    ):
+    question = _held(mapping, "question_path")
+    if cyrillic and not _sole_cyrillic_editor_mapping(actions, mappings, key, question):
         return False
+    path = _absolute(xform, question)
     node = xform.node(path) if path else None
     if node is None or isinstance(node, tuple) or node.getparent() is not xform.data_root:
         return False
@@ -14204,6 +14201,26 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     bind = xform.bind(path)
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
+
+
+def _sole_cyrillic_editor_mapping(actions, mappings, key, question):
+    """HQ passes raw question paths and conflicts to Vellum, which shows the first mapping."""
+    if not isinstance(question, str) or not question.startswith("/"):
+        return False
+
+    def maps_question(mapping):
+        return _held(mapping, "question_path") == question
+
+    def has_mapping(rows):
+        return isinstance(rows, list) and any(map(maps_question, rows))
+
+    if any(other != key and maps_question(mapping) for other, mapping in mappings.items()):
+        return False
+    opened = actions.get("open_case")
+    if maps_question(_held(opened, "name_update")) or has_mapping(_held(opened, "conflicts")):
+        return False
+    conflicts = _held(actions.get("update_case"), "conflicts")
+    return not isinstance(conflicts, dict) or not any(map(has_mapping, conflicts.values()))
 
 
 def basic_accented_update_editor_refusal(use, manifest):

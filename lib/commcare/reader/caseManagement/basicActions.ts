@@ -1648,7 +1648,6 @@ function isBasicCyrillicEditorKey(name: string): boolean {
 function hasBasicAccentedEditorWrite(
 	r: FormReading,
 	cursor: JsonCursor,
-	singleMapping?: { readonly key: string; readonly update: unknown },
 ): boolean {
 	const question = cursor.peek("question_path");
 	const mode = cursor.peek("update_mode");
@@ -1660,21 +1659,6 @@ function hasBasicAccentedEditorWrite(
 	)
 		return false;
 	const path = conditionQuestionPath(r.form, question);
-	// Vellum puts only the first mapping on the question's property editor.
-	// The Cyrillic failure is proved for a single mapping.
-	if (
-		singleMapping !== undefined &&
-		(!isJsonObject(singleMapping.update) ||
-			Object.entries(singleMapping.update).some(
-				([key, mapping]) =>
-					key !== singleMapping.key &&
-					isJsonObject(mapping) &&
-					typeof mapping.question_path === "string" &&
-					conditionQuestionPath(r.form, mapping.question_path) === path,
-			))
-	) {
-		return false;
-	}
 	const node = path === undefined ? undefined : r.form.xform.nodes.get(path);
 	const field =
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
@@ -1685,6 +1669,42 @@ function hasBasicAccentedEditorWrite(
 			case_details: r.module.json.peek("case_details"),
 			search_config: r.module.json.peek("search_config"),
 		})
+	);
+}
+
+/** Vellum looks up the absolute path and puts only its first mapping on the
+ * question's property editor. HQ includes inactive open-case name mappings
+ * and unresolved conflicts in that editor data. */
+function hasSoleCyrillicEditorMapping(
+	r: FormReading,
+	cursor: JsonCursor,
+	parent: JsonCursor,
+	key: string,
+	update: unknown,
+): boolean {
+	const question = cursor.peek("question_path");
+	if (
+		typeof question !== "string" ||
+		!question.startsWith("/") ||
+		!isJsonObject(update)
+	)
+		return false;
+	const mapsQuestion = (mapping: unknown) =>
+		isJsonObject(mapping) && mapping.question_path === question;
+	const hasMapping = (values: unknown) =>
+		Array.isArray(values) && values.some(mapsQuestion);
+	const actions = r.form.json.peek("actions");
+	const open = isJsonObject(actions) ? actions.open_case : undefined;
+	const conflicts = parent.peek("conflicts");
+	return (
+		!Object.entries(update).some(
+			([other, mapping]) => other !== key && mapsQuestion(mapping),
+		) &&
+		!(
+			isJsonObject(open) &&
+			(mapsQuestion(open.name_update) || hasMapping(open.conflicts))
+		) &&
+		!(isJsonObject(conflicts) && Object.values(conflicts).some(hasMapping))
 	);
 }
 
@@ -1850,18 +1870,13 @@ function readUpdateMap(
 							/[Ⅰ-ⅿ]/u.test(property) &&
 							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
 						? BASIC_CLAIMS.romanNumeralEditorKey
-						: isBasicCyrillicEditorKey(property)
+						: isBasicCyrillicEditorKey(property) &&
+								hasSoleCyrillicEditorMapping(r, cursor, parent, key, stored)
 							? BASIC_CLAIMS.cyrillicEditorKey
 							: undefined;
 				if (
 					editorRefusal !== undefined &&
-					hasBasicAccentedEditorWrite(
-						r,
-						cursor,
-						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey
-							? { key, update: stored }
-							: undefined,
-					)
+					hasBasicAccentedEditorWrite(r, cursor)
 				) {
 					refuseEntry(cursor, editorRefusal, key);
 					continue;

@@ -170,7 +170,11 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
     from proof.webapps.hq import WEB_APPS_PRIVILEGE
     from proof.webapps.session import Session
 
-    config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {WEB_APPS_PRIVILEGE})
+    config = replace(
+        CONFIGURATION,
+        privileges=CONFIGURATION.privileges | {WEB_APPS_PRIVILEGE},
+        flags=CONFIGURATION.flags | ({"SAVE_ONLY_EDITED_FORM_FIELDS"} if key == "aЖ" else set()),
+    )
     with hq_check(config) as (state, _):
         app_id, _ = _author_basic_mapping(state, key=key, web_apps=True, mode="edit" if key == "aЖ" else "always")
         database = casedata.database_of_restore(person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED]))

@@ -8032,9 +8032,14 @@ def _held_new():
         }
         return app
 
-    secondary_cyrillic = own_update("aЖ", mode="edit", question="q")
+    relative_cyrillic = own_update("aЖ", mode="edit", question="q")
+    secondary_cyrillic = own_update("aЖ", mode="edit")
     secondary_mappings = secondary_cyrillic["modules"][0]["forms"][0]["actions"]["update_case"]
     secondary_mappings["update"] = {"az": _update("/data/q"), **secondary_mappings["update"]}
+    previous_open_mapping = own_update("aЖ", mode="edit")
+    previous_open_mapping["modules"][0]["forms"][0]["actions"]["open_case"] = {
+        "doc_type": "OpenCaseAction", "condition": {"type": "never"}, "name_update": _update("/data/q"),
+    }
 
     def child_update(key):
         subcase = _subcase(case_properties={key: _update("/data/q")})
@@ -8185,6 +8190,8 @@ def _held_new():
             accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates),
             accepted("app", registry_update("aЖ"), update_map, updates),
             accepted("app", secondary_cyrillic, update_map, updates),
+            accepted("app", relative_cyrillic, update_map, updates),
+            accepted("app", previous_open_mapping, update_map, updates),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
@@ -8197,6 +8204,8 @@ def _held_new():
             accepted("app", own_update("aЖ"), update_map, updates),
             refused("app", own_update("aΩ"), update_map, updates),
             refused("app", secondary_cyrillic, update_map, updates),
+            refused("app", relative_cyrillic, update_map, updates),
+            refused("app", previous_open_mapping, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),

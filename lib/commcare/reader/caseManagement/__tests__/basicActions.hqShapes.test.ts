@@ -1539,19 +1539,27 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it("keeps the general finding when another mapping owns the same question's property editor", async () => {
-		const reading = await readMenusOf(app([visit]), (json) => {
-			const update = actionsOf(json as AppJson).update_case.update as Record<
-				string,
-				unknown
-			>;
-			update.az = { question_path: "/data/other", update_mode: "always" };
-			update.aЖ = { question_path: "other", update_mode: "edit" };
-		});
-		expect(atActions(reading)).toEqual([
-			`${F}/update-key-holding-a-non-ascii-core-name-character`,
-		]);
-	});
+	it.each(["second property", "relative path", "inactive open case"] as const)(
+		"keeps the general Cyrillic finding with a %s",
+		async (control) => {
+			const reading = await readMenusOf(app([visit]), (json) => {
+				const actions = actionsOf(json as AppJson);
+				const updates = actions.update_case.update as Record<string, unknown>;
+				const mapping = { question_path: "/data/other", update_mode: "always" };
+				if (control === "second property") updates.az = mapping;
+				if (control === "inactive open case") {
+					Object.assign(actions.open_case, { name_update: mapping });
+				}
+				updates.aЖ = {
+					question_path: control === "relative path" ? "other" : "/data/other",
+					update_mode: "edit",
+				};
+			});
+			expect(atActions(reading)).toEqual([
+				`${F}/update-key-holding-a-non-ascii-core-name-character`,
+			]);
+		},
+	);
 
 	it("refuses a child case's key outside Nova's grammar under the row HQ's build gives it, once", async () => {
 		// A child's keys pass the same grammar (`check_case_properties`' subcase names, a

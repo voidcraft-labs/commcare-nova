@@ -19604,11 +19604,13 @@
 		},
 		"change": {
 			"op": "set-json",
-			"pointer": "/modules/1/forms/0/actions/update_case/update/aЖ",
+			"pointer": "/modules/1/forms/0/actions/update_case/update",
 			"value": {
-				"question_path": "/data/status_note",
-				"update_mode": "edit",
-				"doc_type": "ConditionalCaseUpdate"
+				"aЖ": {
+					"question_path": "/data/status_note",
+					"update_mode": "edit",
+					"doc_type": "ConditionalCaseUpdate"
+				}
 			}
 		}
 	},
