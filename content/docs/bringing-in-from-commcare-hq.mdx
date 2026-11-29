@@ -131,8 +131,9 @@ that use `int()` or `substr()`.
 A Basic follow-up or the first manually selected case in an Advanced form can
 save an answer through the selected record’s `parent` or `user` link. You can
 bring in the app with the link as written. Different records can link to
-different types of cases. A `user` link follows the case named by that
-connection, even when it belongs to a different worker.
+different types of cases. If the app declares several possible case types,
+Nova checks the reached type against those declarations. A `user` link
+follows the case named by that connection.
 
 In Preview, Nova checks the link the worker opened against the current record
 before saving. The reached record must still be available and its property must

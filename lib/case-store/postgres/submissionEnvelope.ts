@@ -56,6 +56,7 @@ import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
 	type CasePropertyDataType,
+	type CaseType,
 	type CaseWriteVia,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
@@ -144,18 +145,22 @@ import { replaceCaseIndex } from "./caseIndexWrites";
  * core stay private to `store.ts` while the envelope reuses them
  * verbatim (one merge semantic, one lifecycle write, whoever calls).
  */
+export interface LinkedPropertyWrite {
+	readonly appId: string;
+	readonly caseType: string;
+	readonly caseId: string;
+	readonly property: string;
+	readonly answerType: CasePropertyDataType;
+	readonly catalog: CaseType | undefined;
+}
+
 export interface SubmissionEnvelopeHost {
 	readonly projectId: string;
 	/** CommCare worker the submission runs as; authorization happened earlier. */
 	readonly actingUserId: string;
 	linkedPropertyType(
 		trx: Transaction<Database>,
-		appId: string,
-		caseType: string,
-		caseId: string,
-		property: string,
-		answerType: CasePropertyDataType,
-		catalogued: boolean,
+		write: LinkedPropertyWrite,
 		effect: "lookup" | "save" | "clear",
 	): Promise<CasePropertyDataType>;
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
@@ -1277,7 +1282,8 @@ interface ResolvedInstance {
 		value: JsonValue | undefined;
 	}>;
 	/** A fully authorized routed update whose case block has no relevant property. */
-	readonly emptyParentUserCaseId?: string;
+	readonly emptyLinkedCaseIds?: readonly string[];
+	readonly linkedTargetTypes?: ReadonlyMap<string, string>;
 	/** The case closes after its writes: a close operation, or the own arm
 	 * whose close condition held. */
 	readonly closes: boolean;
@@ -1581,8 +1587,8 @@ export async function executeSubmissionEnvelope(
 		for (const entry of program.resolved) {
 			for (const write of entry.viaWrites)
 				reachedWriteCaseIds.add(write.caseId);
-			if (entry.emptyParentUserCaseId !== undefined)
-				reachedWriteCaseIds.add(entry.emptyParentUserCaseId);
+			for (const id of entry.emptyLinkedCaseIds ?? [])
+				reachedWriteCaseIds.add(id);
 			operationRecords.push({
 				operationUuid: entry.instance.envelope.operation.uuid,
 				iteration: entry.instance.iteration,
@@ -1970,8 +1976,9 @@ async function resolveOperationProgram(
 			// The repeated worker block's direct-answer write has a wire
 			// presence guard. A relevant blank still participates.
 			if (
-				operation.target.kind === "worker-record" &&
-				operation.forEach !== undefined &&
+				(write.fromLinkedRecord ||
+					(operation.target.kind === "worker-record" &&
+						operation.forEach !== undefined)) &&
 				instance.absentFields !== undefined
 			) {
 				const answer = caseWriteValueField(write.value);
@@ -2093,7 +2100,8 @@ async function resolveOperationProgram(
 				{ write: writeIndex },
 				{
 					expression: write.value,
-					...(!isScalarColumnWrite(write.property) &&
+					...(!write.fromLinkedRecord &&
+						!isScalarColumnWrite(write.property) &&
 						writeDataType(program, instance.envelope, writeIndex) ===
 							"text" && { savedAsText: true as const }),
 				},
@@ -2779,13 +2787,18 @@ async function resolveOperationProgram(
 			(await storedValuesOf(target.caseId))?.caseName === preparedRename
 		)
 			preparedRename = undefined;
+		const linkedTargets = new Map<
+			string,
+			{ caseId: string; caseType: string }
+		>();
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
-			if (skippedWrites.get(index)?.has(writeIndex)) continue;
+			const skipped = skippedWrites.get(index)?.has(writeIndex);
+			if (skipped && !write.fromLinkedRecord) continue;
 			// HQ calculates the linked case ID from the entry snapshot. A
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
 			let linkedType: CasePropertyDataType | undefined;
-			let linkedAnswerType: CasePropertyDataType | undefined;
+			let linkedWrite: LinkedPropertyWrite | undefined;
 			let destinationCaseId = target.caseId;
 			let actualType = target.snapshotCaseType;
 			if (write.fromLinkedRecord) {
@@ -2798,17 +2811,31 @@ async function resolveOperationProgram(
 					throw new CaptureSubmissionRejectedError(
 						"This case change needs one named link.",
 					);
-				const linked = await lockLinkedRecord(
-					trx,
-					host,
-					appId,
-					operation.uuid,
-					writeIndex,
-					target.caseId,
+				const linked =
+					linkedTargets.get(step.identifier) ??
+					(await lockLinkedRecord(
+						trx,
+						host,
+						appId,
+						operation.uuid,
+						writeIndex,
+						target.caseId,
+						step.identifier,
+						opening,
+						currentAccess,
+					));
+				const allowed = instance.envelope.linkedRecordTypes?.get(
 					step.identifier,
-					opening,
-					currentAccess,
 				);
+				if (allowed?.size && !allowed.has(linked.caseType))
+					throw new SubmissionRejectedError({
+						kind: "target",
+						operationUuid: operation.uuid,
+						slot: `write:${writeIndex}`,
+						reason: "case-type-mismatch",
+					});
+				linkedTargets.set(step.identifier, linked);
+				if (skipped) continue;
 				destinationCaseId = linked.caseId;
 				actualType = linked.caseType;
 				const answer = caseWriteValueField(write.value);
@@ -2818,17 +2845,15 @@ async function resolveOperationProgram(
 					throw new CaptureSubmissionRejectedError(
 						"The answer type could not be verified. Reopen the form.",
 					);
-				linkedAnswerType = answerType;
-				linkedType = await host.linkedPropertyType(
-					trx,
+				linkedWrite = {
 					appId,
-					actualType,
-					destinationCaseId,
-					write.property,
+					caseType: actualType,
+					caseId: destinationCaseId,
+					property: write.property,
 					answerType,
-					program.caseTypeSchemas.has(actualType),
-					"lookup",
-				);
+					catalog: program.caseTypeSchemas.get(actualType),
+				};
+				linkedType = await host.linkedPropertyType(trx, linkedWrite, "lookup");
 			} else if (
 				isParentUserWritePath(write.via) &&
 				parentUserCaseId !== undefined &&
@@ -2998,15 +3023,10 @@ async function resolveOperationProgram(
 					continue;
 				}
 			}
-			if (linkedAnswerType && actualType !== undefined)
+			if (linkedWrite)
 				await host.linkedPropertyType(
 					trx,
-					appId,
-					actualType,
-					destinationCaseId,
-					write.property,
-					linkedAnswerType,
-					program.caseTypeSchemas.has(actualType),
+					linkedWrite,
 					value === undefined ? "clear" : "save",
 				);
 			if (write.via !== undefined) {
@@ -3020,6 +3040,13 @@ async function resolveOperationProgram(
 				writes.push({ property: write.property, value });
 			}
 		}
+
+		const targetTypes = new Map<string, string>();
+		for (const linked of linkedTargets.values())
+			targetTypes.set(linked.caseId, linked.caseType);
+		const emptyBlocks = new Set(targetTypes.keys());
+		if (parentUserCaseId !== undefined) emptyBlocks.add(parentUserCaseId);
+		for (const write of viaWrites) emptyBlocks.delete(write.caseId);
 
 		resolvedInstances.push({
 			instance,
@@ -3043,10 +3070,8 @@ async function resolveOperationProgram(
 			writes,
 			links,
 			viaWrites,
-			...(parentUserCaseId !== undefined &&
-				viaWrites.length === 0 && {
-					emptyParentUserCaseId: parentUserCaseId,
-				}),
+			...(targetTypes.size && { linkedTargetTypes: targetTypes }),
+			...(emptyBlocks.size && { emptyLinkedCaseIds: [...emptyBlocks] }),
 			closes,
 		});
 	}
@@ -3089,16 +3114,15 @@ async function resolveOperationProgram(
 						],
 			),
 		});
-		for (const write of entry.viaWrites) {
-			if (write.linkedCaseType === undefined) continue;
+		for (const [caseId, caseType] of entry.linkedTargetTypes ?? []) {
 			typeSteps.push({
 				operationUuid: operation.uuid,
 				action: "update",
 				target: {
-					caseId: write.caseId,
-					snapshotCaseType: write.linkedCaseType,
+					caseId,
+					snapshotCaseType: caseType,
 				},
-				expectedCaseType: write.linkedCaseType,
+				expectedCaseType: caseType,
 			});
 		}
 	}
@@ -3384,8 +3408,8 @@ async function applyOperationEffects(
 		// one block (`xform.py::_add_case_updates`), whose known keys it
 		// applies before its other keys, so each reached case takes its writes
 		// as one partition, whatever their authored order.
-		if (entry.emptyParentUserCaseId !== undefined)
-			await stampModified(trx, host, appId, entry.emptyParentUserCaseId);
+		for (const id of entry.emptyLinkedCaseIds ?? [])
+			await stampModified(trx, host, appId, id);
 		const byCase = new Map<string, (typeof entry.viaWrites)[number][]>();
 		for (const write of entry.viaWrites) {
 			const writes = byCase.get(write.caseId);

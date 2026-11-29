@@ -162,6 +162,7 @@ import {
 import {
 	applyLinkEffect,
 	executeSubmissionEnvelope,
+	type LinkedPropertyWrite,
 	prepareSubmissionEnvelope,
 	type SubmissionEnvelopeHost,
 } from "./submissionEnvelope";
@@ -2860,50 +2861,10 @@ export class PostgresCaseStore implements CaseStore {
 			if (prepared.flatClose)
 				await this.checkFlatCloseSelection(trx, prepared.flatClose);
 			await this.lockRelationshipWrites(trx, args.appId);
-			// A signed opening can name a destination absent from the blueprint.
-			// Reserve possible destination schemas before locking any case rows;
-			// admission of a property still requires the exact live connection.
-			const linkedNames = new Set(
-				args.operations?.operations.flatMap(({ operation }) =>
-					(operation.writes ?? []).flatMap((write) =>
-						write.fromLinkedRecord && write.via
-							? [write.via[0].identifier]
-							: [],
-					),
-				),
-			);
-			if (linkedNames.size) {
-				const origins = new Set([
-					...(args.operations?.sessionCaseIds ?? []),
-					...(args.operations?.entryDatums?.values() ?? []),
-				]);
-				const types = new Set(
-					(args.operations?.openingReads?.cases.indices ?? [])
-						.filter(
-							(edge) =>
-								edge.depth === 1 &&
-								origins.has(edge.case_id) &&
-								linkedNames.has(edge.identifier),
-						)
-						.map((edge) => edge.target_case_type),
-				);
-				for (const type of [...types].sort()) {
-					await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
-						trx,
-					);
-					await trx
-						.selectFrom("case_type_schemas")
-						.select("case_type")
-						.where("app_id", "=", args.appId)
-						.where("case_type", "=", type)
-						.forUpdate()
-						.execute();
-				}
-			}
 			const flatCloseCaseType = prepared.flatClose?.caseType;
-			if (flatCloseCaseType === undefined)
-				await this.lockValidators(trx, args.appId, submissionCaseTypes(args));
-			else await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
+			if (flatCloseCaseType !== undefined)
+				await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
+			else await this.lockSubmissionSchemas(trx, args);
 			const { deviceExternalIds, reachedWriteCaseIds, ...effects } =
 				await executeSubmissionEnvelope(
 					trx,
@@ -2965,18 +2926,65 @@ export class PostgresCaseStore implements CaseStore {
 		});
 	}
 
+	/** Dynamic destinations can need a first schema. Take the lifecycle advisory
+	 * locks before any schema row locks, then lock the union of read and write
+	 * types in the same order as schema maintenance. */
+	private async lockSubmissionSchemas(
+		trx: Transaction<Database>,
+		args: ApplySubmissionArgs,
+	) {
+		const program = args.operations;
+		const required = new Set(submissionCaseTypes(args));
+		const identifiers = new Set(
+			program?.operations.flatMap(({ operation }) =>
+				(operation.writes ?? []).flatMap((write) =>
+					write.fromLinkedRecord && write.via ? [write.via[0].identifier] : [],
+				),
+			),
+		);
+		if (!identifiers.size) {
+			await this.lockValidators(trx, args.appId, required);
+			return;
+		}
+		const origins = new Set([
+			...(program?.sessionCaseIds ?? []),
+			...(program?.entryDatums?.values() ?? []),
+		]);
+		const destinations = new Set(
+			(program?.openingReads?.cases.indices ?? [])
+				.filter(
+					(edge) =>
+						edge.depth === 1 &&
+						origins.has(edge.case_id) &&
+						identifiers.has(edge.identifier),
+				)
+				.map((edge) => edge.target_case_type),
+		);
+		for (const type of [...destinations].sort())
+			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
+				trx,
+			);
+		for (const type of [...new Set([...required, ...destinations])].sort()) {
+			if (destinations.has(type))
+				await trx
+					.selectFrom("case_type_schemas")
+					.select("case_type")
+					.where("app_id", "=", args.appId)
+					.where("case_type", "=", type)
+					.forUpdate()
+					.execute();
+			if (required.has(type)) await this.getValidator(args.appId, type, trx);
+		}
+	}
+
 	/** Establish a property only after the executor has verified a signed link.
 	 * The relationship and destination schema locks live to the end of the submission. */
 	private async linkedPropertyType(
 		trx: Transaction<Database>,
-		appId: string,
-		caseType: string,
-		caseId: string,
-		property: string,
-		answerType: CasePropertyDataType,
-		catalogued: boolean,
+		write: LinkedPropertyWrite,
 		effect: "lookup" | "save" | "clear",
 	): Promise<CasePropertyDataType> {
+		const { appId, caseType, caseId, property, answerType, catalog } = write;
 		const row = await trx
 			.selectFrom("case_type_schemas")
 			.select(["schema", "is_active", "linked_properties"])
@@ -2984,10 +2992,19 @@ export class PostgresCaseStore implements CaseStore {
 			.where("case_type", "=", caseType)
 			.forUpdate()
 			.executeTakeFirst();
-		if ((row && !row.is_active) || (!row && catalogued))
+		if ((row && !row.is_active) || (!row && catalog))
 			throw new SchemaNotSyncedError(appId, caseType);
 		const decoded = row && decodeStoredCaseSchema(appId, caseType, row.schema);
 		const existing = decoded?.dataTypes.get(property);
+		const declared = catalog?.properties.find(
+			(entry) => entry.name === property,
+		);
+		if (
+			declared
+				? (declared.data_type ?? "text") !== existing
+				: existing && !row?.linked_properties.includes(property)
+		)
+			throw new SchemaNotSyncedError(appId, caseType);
 		if (existing) {
 			if (!isWriteAssignable(answerType, existing, false))
 				throw new CaptureSubmissionRejectedError(
@@ -3074,26 +3091,8 @@ export class PostgresCaseStore implements CaseStore {
 			// create-time owner are what a device would record, and on a device
 			// that is whoever is logged in.
 			actingUserId: this.requireOwnerId(),
-			linkedPropertyType: (
-				trx,
-				appId,
-				caseType,
-				caseId,
-				property,
-				answerType,
-				catalogued,
-				effect,
-			) =>
-				this.linkedPropertyType(
-					trx,
-					appId,
-					caseType,
-					caseId,
-					property,
-					answerType,
-					catalogued,
-					effect,
-				),
+			linkedPropertyType: (trx, write, effect) =>
+				this.linkedPropertyType(trx, write, effect),
 			validateProperties: (trx, a) =>
 				this.validateProperties({
 					appId: a.appId,

@@ -861,6 +861,25 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			expect(
 				ownWrites(reading).find((write) => write.property === "size")?.via,
 			).toEqual([{ identifier: "user", throughCaseType: "household" }]);
+			const alternativeTypes = produce(doc, (draft) => {
+				draft.caseTypes?.[0].relations?.push({
+					identifier: "user",
+					targetType: "district",
+					relationship: "child",
+				});
+				draft.caseTypes?.push({ name: "district", properties: [] });
+			});
+			const alternatives = await readCases(alternativeTypes, {
+				edit: addUserWrite,
+			});
+			expect(codes(alternatives)).toEqual([]);
+			expect(ownWrites(alternatives)).toContainEqual(
+				expect.objectContaining({
+					property: "size",
+					via: [{ identifier: "user" }],
+					fromLinkedRecord: true,
+				}),
+			);
 			const outcome = await reading.whole;
 			if (outcome?.kind !== "read")
 				throw new Error("Expected a complete reading.");

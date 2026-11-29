@@ -1041,13 +1041,25 @@ export function planFieldCaseWrite(
 		const linkedOperation = original
 			? operationIn(draft, original.operationUuid)
 			: undefined;
-		const resolved =
-			linkedOperation ||
-			(destination.fromLinkedRecord &&
-				destination.caseType === ctx.moduleCaseType &&
-				ctx.own)
-				? { kind: "own" as const }
-				: resolveDestination(ctx, field, destination);
+		if (destination.fromLinkedRecord) {
+			const step = destination.via?.[0];
+			if (
+				destination.via?.length !== 1 ||
+				!step ||
+				(step.identifier !== "parent" && step.identifier !== "user") ||
+				step.throughCaseType !== undefined ||
+				(!linkedOperation &&
+					(!ctx.own || ctx.moduleCaseType !== destination.caseType))
+			)
+				return {
+					ok: false,
+					message:
+						"This save needs the selected record and its parent or user connection.",
+				};
+		}
+		const resolved = destination.fromLinkedRecord
+			? { kind: "own" as const }
+			: resolveDestination(ctx, field, destination);
 		const value = fieldAnswerValue(field);
 		let refusal: string | undefined;
 		switch (resolved.kind) {

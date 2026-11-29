@@ -625,6 +625,10 @@ def _first_advanced_parent_write_uses(use, entry):
 def _declared_write_links(app):
     edges = {}
     for menu in app.modules:
+        parent = menu.get("parent_select") or {}
+        selected = app.modules_by_id.get(parent.get("module_id")) if parent.get("active") else None
+        if selected and selected.get("case_type"):
+            edges.setdefault((menu.get("case_type"), "parent"), set()).add(selected["case_type"])
         for item in menu.get("forms") or ():
             authored = item.get("actions") or {}
             for subcase in authored.get("subcases") or ():
@@ -670,7 +674,7 @@ def _unbound_write_uses(use, wanted, by_id):
         identifier, _, prop = key.partition("/")
         entry = UNBOUND_WRITES.get(identifier)
         if (entry in wanted and prop and "/" not in prop and prop not in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} and
-                isinstance(update, dict) and update.get("question_path") and not edges.get((origin, identifier))):
+                isinstance(update, dict) and update.get("question_path") and len(edges.get((origin, identifier), ())) != 1):
             yield Decided(use, manifest_usage.HELD, (by_id[entry],), f"{use.where}/{pointer_token(key)}")
 
 

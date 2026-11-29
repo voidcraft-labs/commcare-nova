@@ -3,7 +3,7 @@
  * `case_type_schemas` row does not declare (the `additionalProperties`
  * stranding bucket — a rename or removal whose rows never migrated).
  *
- * Such a key is provably orphaned: every row write validates against
+ * Schemas learned from links to external records cover only the properties Nova has written, so the scan skips them. In a Blueprint-owned schema, every row write validates against
  * the then-stored schema, so a key can outlive its declaration but
  * never precede it. The store sheds orphans lazily on each row's next
  * properties write (`PostgresCaseStore.update`'s merged-write strip),
@@ -39,6 +39,7 @@ runMain(async () => {
 			.selectFrom("case_type_schemas")
 			.select(["app_id", "case_type", "schema"])
 			.where("is_active", "=", true)
+			.where("linked_only", "=", false)
 			.execute();
 		let schemasScanned = 0;
 		let rowsScanned = 0;

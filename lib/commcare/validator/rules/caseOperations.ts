@@ -95,6 +95,7 @@ import {
 	formCaseSelections,
 	menuEmittedAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import {
 	basicOwnExternalIdDayValue,
 	caseSlotFacts,
@@ -107,6 +108,7 @@ import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
 	type ExpressionContext,
+	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
@@ -163,6 +165,7 @@ interface OperationRuleContext {
 	readonly moduleUuid: Uuid;
 	readonly fields: ReadonlyMap<Uuid, OperationFieldContext>;
 	readonly caseTypes: ReturnType<typeof effectiveCaseTypes>;
+	readonly relations: () => ReturnType<typeof appCaseRelationCatalog>;
 	readonly caseTypesByName: ReadonlyMap<
 		string,
 		ReturnType<typeof effectiveCaseTypes>[number]
@@ -230,6 +233,7 @@ function operationRuleContext(
 	moduleUuid: Uuid,
 	lookupTables?: LookupTypeIndex,
 ): OperationRuleContext {
+	let relations: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const caseTypes = effectiveCaseTypes(doc);
 	const fields = collectFormFields(doc, formUuid);
 	return {
@@ -239,6 +243,7 @@ function operationRuleContext(
 		formUuid,
 		moduleUuid,
 		fields,
+		relations: () => (relations ??= appCaseRelationCatalog(doc)),
 		caseTypes,
 		caseTypesByName: new Map(
 			caseTypes.map((caseType) => [caseType.name, caseType]),
@@ -1869,6 +1874,16 @@ function validateVia(
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
+		const declared = ctx.relations().reached(origin, via);
+		const answerType =
+			answer &&
+			formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
+				?.type;
+		if (declared.types.length === 1)
+			return refuse(
+				"step",
+				`This connection reaches ${declared.types[0]} in the app. You can save to its property through the declared connection.`,
+			);
 		const basic =
 			operation.action === "own" &&
 			ctx.form.type === "followup" &&
@@ -1885,7 +1900,8 @@ function validateVia(
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
 			!isCaseOperationProperty(write.property) ||
 			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
-			ctx.fields.get(answer.field)?.kind === "datetime" ||
+			!answerType ||
+			answerType === "datetime" ||
 			isStandardCaseListProperty(write.property) ||
 			write.property === "location_id" ||
 			write.property === "hq_user_id"

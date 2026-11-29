@@ -1374,6 +1374,11 @@ function indexTargets(
 		const types = seen.get(`${caseType}\u0000${identifier}`);
 		// Where the app fixes no type for the index, the one Nova holds for it.
 		if (types !== undefined) return types;
+		const retained = known
+			?.relationsOf?.(caseType)
+			.filter((edge) => edge.identifier === identifier);
+		if (retained?.length)
+			return new Set(retained.map((edge) => edge.targetType));
 		const saved = known?.targetOf(caseType, identifier)?.caseType;
 		return new Set(saved ? [saved] : []);
 	};
@@ -1416,7 +1421,7 @@ export function unresolvedWriteLink(
 	return (
 		indices.length === 1 &&
 		(identifier === "parent" || identifier === "user") &&
-		targetsOfIndex(ctx, origin, identifier).size === 0 &&
+		targetsOfIndex(ctx, origin, identifier).size !== 1 &&
 		!RESERVED_CASE_OPERATION_TYPES.has(origin)
 	);
 }

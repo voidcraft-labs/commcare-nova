@@ -23,7 +23,10 @@ import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
-import { SubmissionRejectedError } from "@/lib/case-store/errors";
+import {
+	SchemaNotSyncedError,
+	SubmissionRejectedError,
+} from "@/lib/case-store/errors";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
@@ -1053,7 +1056,56 @@ describe("engine → builder → executor acceptance", () => {
 					})
 					.execute();
 			};
-			const submit = async (label: string, change?: () => Promise<void>) => {
+			const submit = async (
+				label: string,
+				change?: () => Promise<void>,
+				options: {
+					omit?: boolean;
+					types?: string[];
+					declaredType?: string;
+				} = {},
+			) => {
+				const sourceField = Object.values(doc.fields).find(
+					(field) =>
+						field.id === path.split("/").at(-1) &&
+						doc.fieldParent[field.uuid] === form,
+				);
+				if (!sourceField) throw new Error("Missing source field");
+				const { types } = options;
+				const scopedDoc = {
+					...doc,
+					...(options.omit && {
+						fields: {
+							...doc.fields,
+							[sourceField.uuid]: { ...sourceField, relevant: matchNone() },
+						},
+					}),
+					...(types && {
+						caseTypes: doc.caseTypes?.map((type) =>
+							type.name !==
+							(advanced ? "household" : doc.modules[moduleUuid].caseType)
+								? type
+								: {
+										...type,
+										relations: [
+											...(type.relations ?? []),
+											...types.map((targetType) => ({
+												identifier,
+												targetType,
+											})),
+										],
+									},
+						),
+					}),
+				};
+				if (options.declaredType)
+					scopedDoc.caseTypes = [
+						...(scopedDoc.caseTypes ?? []),
+						{
+							name: options.declaredType,
+							properties: [{ name: property, data_type: "time" }],
+						},
+					];
 				const entry = testUuid(id + label);
 				const snapshot = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
@@ -1103,7 +1155,7 @@ describe("engine → builder → executor acceptance", () => {
 					complete: true,
 				});
 				if (change) await change();
-				const input = buildEngineInput(doc, form, null);
+				const input = buildEngineInput(scopedDoc, form, null);
 				if (!input) throw new Error("Missing imported form");
 				const engine = new FormEngine(
 					input,
@@ -1114,7 +1166,7 @@ describe("engine → builder → executor acceptance", () => {
 					snapshot,
 					{ device, sessionData: ready.data },
 				);
-				engine.setValue(path, String(answer));
+				if (!options.omit) engine.setValue(path, String(answer));
 				const mutation = engine.computeSubmissionMutation({
 					caseIds: [selected],
 					entryKey: entry,
@@ -1122,7 +1174,7 @@ describe("engine → builder → executor acceptance", () => {
 				const projection = validateCaptureSubmissionProjection(mutation);
 				const built = buildCaseOperationProgramFromDoc({
 					device,
-					blueprint: doc,
+					blueprint: scopedDoc,
 					mutation,
 					projection,
 					identity: IDENTITY,
@@ -1147,7 +1199,29 @@ describe("engine → builder → executor acceptance", () => {
 			await expect(submit("missing")).rejects.toBeInstanceOf(
 				SubmissionRejectedError,
 			);
+			await expect(
+				submit("missing-omitted", undefined, { omit: true }),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			await connect("district-a", "district");
+			await expect(
+				submit("different-declared-type", undefined, {
+					types: ["household", "outreach"],
+				}),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			const omitted = await submit("omitted", undefined, { omit: true });
+			expect(
+				omitted.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === "district-a",
+				)?.properties,
+			).toEqual({ contact: "keep" });
+			expect(
+				await db
+					.selectFrom("case_type_schemas")
+					.select("case_type")
+					.where("case_type", "=", "district")
+					.execute(),
+			).toEqual([]);
+
 			await expect(
 				submit("repoint", () => connect("district-b", "district")),
 			).rejects.toBeInstanceOf(SubmissionRejectedError);
@@ -1222,6 +1296,9 @@ describe("engine → builder → executor acceptance", () => {
 					caseType: type,
 					caseTypeSchemas: new Map([...catalog, [type, adopted]]),
 				});
+				await expect(
+					submit(`${caseId}schema-drift`, undefined, { declaredType: type }),
+				).rejects.toBeInstanceOf(SchemaNotSyncedError);
 				const synced = await db
 					.selectFrom("case_type_schemas")
 					.select(["linked_properties", "linked_only"])
@@ -1253,7 +1330,7 @@ describe("engine → builder → executor acceptance", () => {
 					})
 					.where("case_id", "=", caseId)
 					.execute();
-				await expect(submit(caseId + "invalid-declared")).rejects.toThrow(
+				await expect(submit(`${caseId}invalid-declared`)).rejects.toThrow(
 					"different kind",
 				);
 				const decoy = await db

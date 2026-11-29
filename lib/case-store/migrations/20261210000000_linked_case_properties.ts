@@ -4,6 +4,7 @@ import { type Kysely, sql } from "kysely";
 export async function up(db: Kysely<unknown>): Promise<void> {
 	await sql`ALTER TABLE case_type_schemas ADD COLUMN linked_properties text[] NOT NULL DEFAULT '{}',
 		ADD COLUMN linked_only boolean NOT NULL DEFAULT false,
+		ADD CONSTRAINT linked_case_schema_active CHECK (NOT linked_only OR is_active),
 		ADD CONSTRAINT linked_case_properties_declared CHECK ((schema->'properties') ?& linked_properties)`.execute(
 		db,
 	);

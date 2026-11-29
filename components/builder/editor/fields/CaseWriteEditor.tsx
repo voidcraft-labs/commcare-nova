@@ -324,7 +324,10 @@ function useRowModel(
 	const propertyLabel = usePropertyLabel();
 	const sentenceContext = useOperationSentenceContext(context?.form.uuid);
 	const operation = useCaseOperation(context?.form.uuid, view?.operationUuid);
-	const propertyType = usePropertyAgreedType(view?.caseType, view?.property);
+	const propertyType = usePropertyAgreedType(
+		view?.fromLinkedRecord ? undefined : view?.caseType,
+		view?.property,
+	);
 	return useMemo(() => {
 		if (view === undefined || context === null) return undefined;
 		return caseWriteRowModel({

@@ -45,6 +45,14 @@ it.each(linkedExamples)(
 		expect(pointer).toBe(
 			`/caseOperations/${opIndex}/writes/${writeIndex}/fromLinkedRecord`,
 		);
+		expect(
+			planFieldCaseWrite(
+				doc,
+				field,
+				{ caseType: "commcare-user", property: "note", fromLinkedRecord: true },
+				{ replace: fieldCaseWriteViewKey(view) },
+			).ok,
+		).toBe(false);
 		const edited = planFieldCaseWrite(
 			doc,
 			field,
