@@ -8023,6 +8023,15 @@ def _held_new():
         update = {"doc_type": "UpdateCaseAction", "condition": condition, "update": {key: row}}
         return _with_forms(_app([_module([_form_json("case", update_case=update)])]), f=QUESTIONS)
 
+    def registry_update(key):
+        app = own_update(key, mode="edit")
+        app["modules"][0]["search_config"] = {
+            "doc_type": "CaseSearch", "data_registry": "sample-registry",
+            "data_registry_workflow": "load_case",
+            "properties": [{"doc_type": "CaseSearchProperty", "name": "name"}],
+        }
+        return app
+
     def child_update(key):
         subcase = _subcase(case_properties={key: _update("/data/q")})
         return _with_forms(_app([_module([_form_json("none", subcases=[subcase])])]), f=QUESTIONS)
@@ -8170,6 +8179,7 @@ def _held_new():
             refused("app", own_update("aЖ"), update_map, updates),
             accepted("app", own_update("aZ", mode="edit"), update_map, updates),
             accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates),
+            accepted("app", registry_update("aЖ"), update_map, updates),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),

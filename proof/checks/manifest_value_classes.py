@@ -14176,6 +14176,9 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     module = at.nearest("Module")
     if module is None or _multi_select(module):
         return False
+    search = module.get("search_config") or {}
+    if _offers_search(module) and search.get("data_registry") and search.get("data_registry_workflow") == "load_case":
+        return False
     actions = _actions(form)
     update = actions.get("update_case") or {}
     if _condition(update) != "always" or _active(actions.get("close_case")):
