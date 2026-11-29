@@ -1070,7 +1070,15 @@ describe("engine → builder → executor acceptance", () => {
 						field.id === path.split("/").at(-1) &&
 						doc.fieldParent[field.uuid] === form,
 				);
-				if (!sourceField) throw new Error("Missing source field");
+				if (
+					!sourceField ||
+					(sourceField.kind !== "text" &&
+						sourceField.kind !== "int" &&
+						sourceField.kind !== "date")
+				)
+					throw new Error(
+						"Expected the retained text, integer or date question",
+					);
 				const { types } = options;
 				const scopedDoc: BlueprintDoc = {
 					...doc,
