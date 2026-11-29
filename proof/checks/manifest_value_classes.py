@@ -15828,8 +15828,6 @@ VALUE_CLASSES = {
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
-    "case-search/itemset-reads-closed-record-names-with-an-editor-table": case_search_closed_case_names,
-    "case-search/search-value-from-later-restored-case": case_search_later_restored_position,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
