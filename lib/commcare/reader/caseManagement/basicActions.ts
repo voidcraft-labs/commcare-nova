@@ -1371,16 +1371,15 @@ function indexTargets(
 	}
 	const known = ctx.input.knownCaseTypes;
 	return (caseType, identifier) => {
-		const types = seen.get(`${caseType}\u0000${identifier}`);
-		// Where the app fixes no type for the index, the one Nova holds for it.
-		if (types !== undefined) return types;
-		const retained = known
-			?.relationsOf?.(caseType)
-			.filter((edge) => edge.identifier === identifier);
-		if (retained?.length)
-			return new Set(retained.map((edge) => edge.targetType));
-		const saved = known?.targetOf(caseType, identifier)?.caseType;
-		return new Set(saved ? [saved] : []);
+		const types = new Set(seen.get(`${caseType}\u0000${identifier}`));
+		if (known?.relationsOf) {
+			for (const edge of known.relationsOf(caseType))
+				if (edge.identifier === identifier) types.add(edge.targetType);
+		} else if (types.size === 0) {
+			const saved = known?.targetOf(caseType, identifier)?.caseType;
+			if (saved) types.add(saved);
+		}
+		return types;
 	};
 }
 

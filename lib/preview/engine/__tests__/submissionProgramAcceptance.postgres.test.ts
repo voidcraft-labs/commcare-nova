@@ -1063,6 +1063,8 @@ describe("engine → builder → executor acceptance", () => {
 					omit?: boolean;
 					types?: string[];
 					declaredType?: string;
+					propertyType?: "time" | "text";
+					edited?: boolean;
 				} = {},
 			) => {
 				const sourceField = Object.values(doc.fields).find(
@@ -1106,6 +1108,21 @@ describe("engine → builder → executor acceptance", () => {
 						),
 					}),
 				};
+				if (options.edited)
+					scopedDoc.forms = {
+						...doc.forms,
+						[form]: {
+							...doc.forms[form],
+							caseOperations: doc.forms[form].caseOperations?.map((op) => ({
+								...op,
+								writes: op.writes?.map((write) =>
+									write.fromLinkedRecord
+										? { ...write, onlyIfChanged: true as const }
+										: write,
+								),
+							})),
+						},
+					};
 				if (options.declaredType)
 					scopedDoc.caseTypes = [
 						...(scopedDoc.caseTypes ?? []),
@@ -1115,7 +1132,7 @@ describe("engine → builder → executor acceptance", () => {
 								{
 									name: property,
 									label: proseText(property),
-									data_type: "time",
+									data_type: options.propertyType ?? "time",
 								},
 							],
 						},
@@ -1353,6 +1370,46 @@ describe("engine → builder → executor acceptance", () => {
 					.where("case_id", "=", "district-a")
 					.executeTakeFirstOrThrow();
 				expect(decoy.properties).not.toHaveProperty(property);
+			}
+			if (typeof answer === "number") {
+				const type = {
+					name: "district-text",
+					properties: [
+						{
+							name: property,
+							label: proseText(property),
+							data_type: "text" as const,
+						},
+					],
+				};
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: type.name,
+					caseTypeSchemas: new Map([[type.name, type]]),
+				});
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: "text-row",
+						case_type: type.name,
+						case_name: "District",
+						status: "open",
+						properties: { [property]: "07" },
+					},
+				});
+				await connect("text-row", type.name);
+				for (const edited of [true, false]) {
+					const applied = await submit(`text-number-${edited}`, undefined, {
+						declaredType: type.name,
+						propertyType: "text",
+						edited,
+					});
+					expect(
+						applied.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === "text-row",
+						)?.properties[property],
+					).toBe(edited ? "07" : "7");
+				}
 			}
 		},
 	);

@@ -2916,6 +2916,18 @@ async function resolveOperationProgram(
 					reason: "managed-worker-record",
 				});
 			}
+			// Bound form answers can arrive as lexical strings. Core holds a numeric
+			// question as a number before comparing it with the case's text or
+			// printing its value into the untyped update leaf.
+			const evaluated = bag?.writes.get(writeIndex);
+			const numericAnswer =
+				linkedType === "text" &&
+				(linkedWrite?.answerType === "int" ||
+					linkedWrite?.answerType === "decimal") &&
+				typeof evaluated === "string" &&
+				evaluated.trim() !== ""
+					? Number(evaluated)
+					: evaluated;
 			let value: JsonValue | undefined;
 			if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
@@ -2949,7 +2961,7 @@ async function resolveOperationProgram(
 				const dataType =
 					linkedType ?? writeDataType(program, instance.envelope, writeIndex);
 				value = storageValueFromEvaluation(
-					bag?.writes.get(writeIndex),
+					numericAnswer,
 					dataType,
 					program.viewerTimeZone ?? "UTC",
 				);
@@ -2998,7 +3010,7 @@ async function resolveOperationProgram(
 								? (stored?.locationId ?? "")
 								: storedText(stored?.properties[write.property]);
 				const source = caseWriteValueField(write.value);
-				const evaluated = bag?.writes.get(writeIndex);
+
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
 				const numericTextWrite =
@@ -3008,14 +3020,18 @@ async function resolveOperationProgram(
 						writeDataType(program, instance.envelope, writeIndex)) === "text" &&
 					source?.link === false &&
 					program.formFieldHeld?.get(source.field) === "number" &&
-					typeof evaluated === "number";
+					typeof numericAnswer === "number";
 				if (numericTextWrite) {
 					numericComparisonZone ??= resolveViewerTimeZone(
 						program.viewerTimeZone,
 					);
 					if (
 						evaluateInDeviceZone(numericComparisonZone, () =>
-							compareEqual(before, evaluated, program.dayNumberEpoch ?? "utc"),
+							compareEqual(
+								before,
+								numericAnswer,
+								program.dayNumberEpoch ?? "utc",
+							),
 						)
 					)
 						continue;

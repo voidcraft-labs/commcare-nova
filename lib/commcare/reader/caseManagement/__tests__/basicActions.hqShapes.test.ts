@@ -775,6 +775,34 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			).toEqual([{ identifier: "parent", throughCaseType: "household" }]);
 		});
 
+		it("keeps both the HQ writer and the retained destination on read-back", async () => {
+			const doc = produce(app([visit], [household]), (draft) => {
+				draft.caseTypes = [
+					{ name: "patient", properties: [], parent_type: "district" },
+					{ name: "district", properties: [] },
+					{ name: "household", properties: [] },
+				];
+			});
+			const reading = await readCases(doc, {
+				edit: (json) => {
+					withChild(json);
+					const update = actionsOf(json).update_case.update as Record<
+						string,
+						unknown
+					>;
+					update["parent/size"] = { question_path: "/data/other" };
+				},
+			});
+			expect(ownWrites(reading)).toContainEqual(
+				expect.objectContaining({
+					property: "size",
+					via: [{ identifier: "parent" }],
+					fromLinkedRecord: true,
+				}),
+			);
+			expect(reading.whole?.kind).toBe("read");
+		});
+
 		it("claims a key through the case above under that key's own row", async () => {
 			const reading = await readCases(app([visit], [household]), {
 				edit: (json) => {
