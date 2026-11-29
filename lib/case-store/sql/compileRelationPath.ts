@@ -320,7 +320,11 @@ export function restoredTypeRows(
 			: match.match.value;
 	return whereVisible(
 		ctx,
-		rows.where(property(match.property), "=", comparand),
+		rows.where(
+			property(match.property),
+			match.comparison === "eq" ? "=" : "!=",
+			comparand,
+		),
 		alias,
 	);
 }

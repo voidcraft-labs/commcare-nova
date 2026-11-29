@@ -271,15 +271,14 @@ type RestoredCaseMatchValue =
 
 export function restoredCasePropertyMatch(
 	expression: Expression,
-):
-	| { caseType: string; property: string; match: RestoredCaseMatchValue }
-	| undefined {
+	allowInequality = false,
+): (RestoredColumnCountMatch & { caseType: string }) | undefined {
 	if (expression.kind !== "cases" || expression.where.length !== 2) return;
 	const caseType = restoredCaseType(expression);
 	const check = expression.where[1];
 	if (
 		caseType === undefined ||
-		check?.kind !== "eq" ||
+		(check?.kind !== "eq" && (!allowInequality || check?.kind !== "neq")) ||
 		check.left.kind !== "term" ||
 		check.left.term.kind !== "prop" ||
 		check.left.term.caseType !== caseType ||
@@ -291,12 +290,18 @@ export function restoredCasePropertyMatch(
 
 	const right = check.right.term;
 	const property = check.left.term.property;
+	const comparison = check.kind;
 	if (
 		right.kind === "literal" &&
 		right.data_type === undefined &&
 		typeof right.value === "string"
 	)
-		return { caseType, property, match: { kind: "text", value: right.value } };
+		return {
+			caseType,
+			property,
+			comparison,
+			match: { kind: "text", value: right.value },
+		};
 	if (
 		right.kind === "prop" &&
 		right.caseType === caseType &&
@@ -306,6 +311,7 @@ export function restoredCasePropertyMatch(
 		return {
 			caseType,
 			property,
+			comparison,
 			match: { kind: "property", value: right.property },
 		};
 }
@@ -344,6 +350,7 @@ export function countsOwnRestoredType(
 
 export type RestoredColumnCountMatch = {
 	property: string;
+	comparison: "eq" | "neq";
 	match: RestoredCaseMatchValue;
 };
 
@@ -358,15 +365,19 @@ export function restoredColumnCountMatch(
 		isRelationPath(expression.via)
 	)
 		return;
-	const match = restoredCasePropertyMatch(expression.via);
+	const match = restoredCasePropertyMatch(expression.via, true);
 	if (match?.caseType === caseType && match !== undefined)
-		return { property: match.property, match: match.match };
+		return {
+			property: match.property,
+			comparison: match.comparison,
+			match: match.match,
+		};
 }
 
 export function isRestoredColumnCaseQuery(expression: Expression): boolean {
 	return (
 		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression) !== undefined
+		restoredCasePropertyMatch(expression, true) !== undefined
 	);
 }
 

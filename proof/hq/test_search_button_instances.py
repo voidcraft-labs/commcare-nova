@@ -267,17 +267,19 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
     from proof.observe.build import arrange
 
     case_ns = f"{{{CASE_XMLNS}}}"
-    def restore_of(clients, *other, north=()):
+    def restore_of(clients, *other, north=(), phone=()):
         names = (*clients, *other)
         restored = etree.fromstring(person_cases(SESSION_RESTORE.read_bytes(), names))
         for case in restored.iter(f"{case_ns}case"):
             if case.get("case_id") in clients:
                 case.find(f"{case_ns}create/{case_ns}case_type").text = "client"
-            if case.get("case_id") in north:
+            props = [key for key, selected in (("village", north), ("phone", phone)) if case.get("case_id") in selected]
+            if props:
                 update = case.find(f"{case_ns}update")
                 if update is None:
                     update = etree.SubElement(case, f"{case_ns}update")
-                etree.SubElement(update, f"{case_ns}village").text = "north"
+                for key in props:
+                    etree.SubElement(update, f"{case_ns}{key}").text = "north"
         return etree.tostring(restored)
 
     def visible_rows(name, list_filter, restore, *, count_column=False, property_filter=""):
@@ -331,6 +333,12 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
         assert {key: fields[-1] for key, fields in one_with_neighbor.items()} == {"one": "1"}
         two_clients = visible_rows("case-count-two", None, two, count_column=True)
         assert {key: fields[-1] for key, fields in two_clients.items()} == {"one": "2", "two": "2"}
+        unequal = visible_rows(
+            "case-count-with-different-text", None,
+            restore_of(("one", "two", "three"), north=("one", "two"), phone=("two",)),
+            count_column=True, property_filter="[village != phone]",
+        )
+        assert {key: fields[-1] for key, fields in unequal.items()} == {"one": "1", "two": "1", "three": "1"}
 
         for north, expected in [(("one", "other"), "1"), (("one", "two", "other"), "2"), (("other",), "0")]:
             matched = visible_rows(

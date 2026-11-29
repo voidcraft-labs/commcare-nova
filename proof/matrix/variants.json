@@ -6201,13 +6201,7 @@
 	{
 		"id": "hq-case-lists/calculated-column-counts-nonmatching-case-properties",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Patients"
-		},
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/columns",
@@ -6368,6 +6362,43 @@
 					"useXpathExpression": true
 				}
 			]
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/via/where/1/kind",
+				"value": "neq"
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/calculated-column-counts-against-computed-text",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "count(instance('casedb')/casedb/case[@case_type = 'patient'][notes != concat(phone, 'x')])",
+				"header": {
+					"en": "Different from the decorated phone"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
 		}
 	},
 	{
