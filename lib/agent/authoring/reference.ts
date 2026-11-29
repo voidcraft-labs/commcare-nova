@@ -171,6 +171,8 @@ export function expressionFunctionReference(name: string): string | undefined {
 	const forms = FUNCTION_REGISTRY.get(name);
 	const records = QUERY_FUNCTIONS.get(name);
 	if (!forms && !records) return;
+	if (name === "numeric")
+		return "numeric(value). Available in the starting value of a simple text Search field. Give it fixed text, the user name, the worker ID, or the device ID. Text that cannot be read as a number does not satisfy an ordering comparison.";
 	if (forms && records && forms === records)
 		return `${name}(): ${functionArgumentCount(forms)}. Available in forms and record expressions.`;
 	return [
