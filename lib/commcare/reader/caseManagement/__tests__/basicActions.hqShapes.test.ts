@@ -109,7 +109,7 @@ function app(
 	});
 }
 
-const visit: FormSpec = {
+const visit = {
 	name: "Visit",
 	type: "followup",
 	fields: [
@@ -120,7 +120,7 @@ const visit: FormSpec = {
 		}),
 		f({ kind: "text", id: "other" }),
 	],
-};
+} satisfies FormSpec;
 
 const registration: FormSpec = {
 	name: "Register",

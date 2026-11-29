@@ -1665,12 +1665,21 @@ function hasBasicAccentedEditorWrite(
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
 	const bindType =
 		node === undefined ? undefined : r.form.xform.binds.get(node)?.type;
+	const inputBinds = ordinaryInputOnly
+		? r.form.xform.parsed.binds.filter((bind) => {
+				const target = bind.attribs.nodeset?.trim();
+				return target !== undefined && (target === question || target === path);
+			})
+		: [];
 	return (
 		field?.kind === "text" &&
 		field.dataParent === null &&
 		(!ordinaryInputOnly ||
 			(field.control?.tag === "input" &&
+				field.control.element.attribs.ref === question &&
 				field.control.appearance === undefined &&
+				field.control.element.attribs.readonly === undefined &&
+				inputBinds.length <= 1 &&
 				(bindType === undefined ||
 					bindType === "string" ||
 					bindType === "xsd:string"))) &&

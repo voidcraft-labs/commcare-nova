@@ -14202,9 +14202,15 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
         return False
     controls = xform.question_controls(path)
     bind = xform.bind(path)
+    if cyrillic and bind is None:
+        bind = xform.bind(_local(node))
     if cyrillic and (
-        (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
-        or (len(controls) == 1 and controls[0].get("appearance") is not None)
+        question != xform.paths[node]
+        or len(controls) != 1
+        or controls[0].get("ref") != question
+        or len(xform.binds.get(question, ())) + len(xform.binds.get(_local(node), ())) > 1
+        or (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
+        or (len(controls) == 1 and {"appearance", "readonly"}.intersection(controls[0].attrib))
     ):
         return False
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"

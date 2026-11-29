@@ -8033,6 +8033,7 @@ def _held_new():
         return app
 
     relative_cyrillic = own_update("aЖ", mode="edit", question="q")
+    spaced_cyrillic = own_update("aЖ", mode="edit", question="/data/q ")
     secondary_cyrillic = own_update("aЖ", mode="edit")
     secondary_mappings = secondary_cyrillic["modules"][0]["forms"][0]["actions"]["update_case"]
     secondary_mappings["update"] = {"az": _update("/data/q"), **secondary_mappings["update"]}
@@ -8042,6 +8043,12 @@ def _held_new():
     }
     phone_input = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b'<input ref="/data/q"/>', b'<input ref="/data/q" appearance="numeric"/>',
+    ))
+    readonly_input = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q" readonly="true()"/>',
+    ))
+    duplicate_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b"</model>", b'<bind nodeset="/data/q" type="int"/><bind nodeset="/data/q" type="string"/></model>',
     ))
     no_case_type = own_update("aЖ", mode="edit")
     no_case_type["modules"][0]["case_type"] = ""
@@ -8196,8 +8203,11 @@ def _held_new():
             accepted("app", registry_update("aЖ"), update_map, updates),
             accepted("app", secondary_cyrillic, update_map, updates),
             accepted("app", relative_cyrillic, update_map, updates),
+            accepted("app", spaced_cyrillic, update_map, updates),
             accepted("app", previous_open_mapping, update_map, updates),
             accepted("app", phone_input, update_map, updates),
+            accepted("app", readonly_input, update_map, updates),
+            accepted("app", duplicate_bind, update_map, updates),
             accepted("app", no_case_type, update_map, updates),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
@@ -8212,8 +8222,11 @@ def _held_new():
             refused("app", own_update("aΩ"), update_map, updates),
             refused("app", secondary_cyrillic, update_map, updates),
             refused("app", relative_cyrillic, update_map, updates),
+            refused("app", spaced_cyrillic, update_map, updates),
             refused("app", previous_open_mapping, update_map, updates),
             refused("app", phone_input, update_map, updates),
+            refused("app", readonly_input, update_map, updates),
+            refused("app", duplicate_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),
