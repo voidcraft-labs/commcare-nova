@@ -2666,9 +2666,11 @@ function readOrdinaryAdvancedActions(
 						field === name?.field &&
 						field.parent === null &&
 						field.dataParent === null &&
-						sourceLogic?.required !== undefined &&
-						sameXPathText(sourceLogic.required, "true()") &&
-						sourceLogic.relevant === undefined &&
+						// The first-publish case-name guard requires this answer even
+						// when HQ did not mark it required in the source.
+						(sourceLogic?.required === undefined ||
+							sameXPathText(sourceLogic.required, "true()")) &&
+						sourceLogic?.relevant === undefined &&
 						validation !== undefined &&
 						sameXPathText(validation, ". = 'child' or . = 'extension'") &&
 						!field.expressions.some((slot) => slot.slot === "default_value") &&

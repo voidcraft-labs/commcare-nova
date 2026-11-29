@@ -3882,7 +3882,7 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
         bind is not None
         and node is not None and not (node.text or "").strip()
         and not bind.get("relevant")
-        and expression_tree(bind.get("required") or "") == expression_tree("true()")
+        and (bind.get("required") is None or expression_tree(bind.get("required")) == expression_tree("true()"))
         and expression_tree(bind.get("constraint") or "") == expression_tree(". = 'child' or . = 'extension'")
         and _vellum_type(bind.get("type") or "string") == "string"
         and len(controls) == 1 and _local(controls[0]) == "input"
