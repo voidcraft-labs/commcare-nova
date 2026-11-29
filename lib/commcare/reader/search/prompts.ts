@@ -23,6 +23,7 @@ import {
 	DEFAULT_SEARCH_MODE_KIND,
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
+	MAX_PARENT_PATH_SEARCH_DATE_LINKS,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
 	type SavedSearchAddressDefault,
@@ -1144,14 +1145,16 @@ function parentPathPromptBinding(prompt: JsonCursor):
 	const widget = prompt.peek("input_");
 	const nameClaim =
 		widget === "date"
-			? [
-					P.parentDateName,
-					P.nestedParentDateName,
-					P.thirdParentDateName,
-					P.fourthParentDateName,
-					P.fifthParentDateName,
-					P.fifthParentDateName,
-				][parts.length - 1]
+			? parts.length < 5
+				? [
+						P.parentDateName,
+						P.nestedParentDateName,
+						P.thirdParentDateName,
+						P.fourthParentDateName,
+					][parts.length - 1]
+				: parts.length <= MAX_PARENT_PATH_SEARCH_DATE_LINKS
+					? P.fifthParentDateName
+					: undefined
 			: !widget
 				? PARENT_PROMPT_CLAIMS[parts.length - 1]
 				: undefined;
