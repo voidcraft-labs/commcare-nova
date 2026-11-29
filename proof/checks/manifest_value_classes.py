@@ -46,6 +46,7 @@ from proof.checks.case_property_names import (
 from proof.checks.compare.app_strings import is_locale_file_key
 from proof.checks.compare.names import nova_name
 from proof.observe.manifest import CSQL_HOLES, expression_tree, form_language_profiles, hashtag_tree
+from proof.rules._xpath import spans as xpath_spans
 from proof.rules._xpath import tokens as xpath_tokens
 
 XFORMS = "http://www.w3.org/2002/xforms"
@@ -7632,6 +7633,30 @@ def standalone_result_detail_text(use, manifest):
     )
 
 
+def _lexical_results_instance(text):
+    tokens = xpath_spans(text) or ()
+    for index, (token, start) in enumerate(tokens[:-3]):
+        tail = tokens[index + 1:index + 4]
+        if token.text != "instance" or tuple(item.kind for item, _ in tail) != ("LPAREN", "STR", "RPAREN"):
+            continue
+        if "search-input:results" in scanned_instance_names(text[start:tail[-1][1] + 1]):
+            return True
+    return False
+
+
+def _result_list_affix(parts):
+    """Canonical consecutive literal pieces around a wrapped Search value."""
+    if any(not isinstance(part, list) or part[0] != "text" or not part[1] for part in parts):
+        return False
+    text = "".join(part[1] for part in parts)
+    head = re.compile(r"""instance\(\s*['"]""")
+    cuts = {match.start() + len("instance") for match in head.finditer(text)}
+    if head.search(html.unescape(text)):
+        cuts.update(i + 1 for i, value in enumerate(text) if value == "&")
+    edges = [0, *sorted(cuts), len(text)]
+    return [part[1] for part in parts] == [text[left:right] for left, right in zip(edges, edges[1:]) if left != right]
+
+
 def _standalone_result_list_text(use, *, web_apps):
     at, detail, kind, module = _detail_of(use)
     if kind != "short" or at.key != "field" or not at.owner.get("useXpathExpression"):
@@ -7652,6 +7677,7 @@ def _standalone_result_list_text(use, *, web_apps):
     ):
         return False
     source = expression_tree(at.value)
+    declared = _lexical_results_instance(at.value)
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
         if (
@@ -7661,20 +7687,22 @@ def _standalone_result_list_text(use, *, web_apps):
         ):
             path = expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
             wrapped = ["call", "string", [path]]
-            answers = (path, wrapped) if "search-input:results" in scanned_instance_names(at.value) else (path,)
-            if source in answers:
+            if source == path or (declared and source == wrapped):
                 return True
             for length in (2, 3):
                 args = _call_of(source, "concat", length)
-                if args is None:
-                    continue
-                for answer in answers:
-                    if args.count(answer) == 1 and all(
-                        arg == answer or (isinstance(arg, list) and arg[0] == "text" and arg[1])
-                        for arg in args
-                    ):
-                        if length == 2 or args[1] == answer:
-                            return True
+                if args is not None and args.count(path) == 1 and all(
+                    arg == path or (isinstance(arg, list) and arg[0] == "text" and arg[1])
+                    for arg in args
+                ):
+                    if length == 2 or args[1] == path:
+                        return True
+            if declared and isinstance(source, list) and source[:2] == ["call", "concat"]:
+                args = source[2]
+                if len(args) >= 2 and args.count(wrapped) == 1:
+                    index = args.index(wrapped)
+                    if _result_list_affix(args[:index]) and _result_list_affix(args[index + 1:]):
+                        return True
     return False
 
 

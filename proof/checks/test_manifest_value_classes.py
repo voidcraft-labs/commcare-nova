@@ -9478,6 +9478,26 @@ def _standalone_result_detail_app(prompt, guarded=True):
     return {**_app([module]), "cloudcare_enabled": True}
 
 
+@pytest.mark.parametrize(("expression", "expected"), [
+    ("string({path})", True),
+    ("concat('Answer: ', string({path}), ' END')", True),
+    ('''concat('instance', "('hidden')", string({path}), ' END')''', True),
+    ('''concat("instance('search-input:results')", string({spaced}))''', False),
+    ('''concat("instance('search-input:results')", string({path}))''', False),
+    ("concat('A', 'B', string({path}))", False),
+])
+def test_wrapped_search_result_list_has_the_actual_instance_and_canonical_affixes(manifest, expression, expected):
+    path = "instance('search-input:results')/input/field[@name = 'village']"
+    source = expression.format(path=path, spaced=path.replace("instance(", "instance ("))
+    module = _search_module(auto_launch=True, properties=[_prompt("village")])
+    module["case_details"] = {
+        "doc_type": "DetailPair",
+        "short": {"doc_type": "Detail", "columns": [_column(source, useXpathExpression=True)]},
+    }
+    field, = _app_uses(_app([module], cloudcare_enabled=True), manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_list_text(field, manifest) is expected
+
+
 @pytest.mark.parametrize(
     ("translation", "mapped", "form_source", "expected"),
     [
