@@ -1072,7 +1072,7 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				if (!sourceField) throw new Error("Missing source field");
 				const { types } = options;
-				const scopedDoc = {
+				const scopedDoc: BlueprintDoc = {
 					...doc,
 					...(options.omit && {
 						fields: {
@@ -1103,7 +1103,13 @@ describe("engine → builder → executor acceptance", () => {
 						...(scopedDoc.caseTypes ?? []),
 						{
 							name: options.declaredType,
-							properties: [{ name: property, data_type: "time" }],
+							properties: [
+								{
+									name: property,
+									label: proseText(property),
+									data_type: "time",
+								},
+							],
 						},
 					];
 				const entry = testUuid(id + label);

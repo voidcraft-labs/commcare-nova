@@ -3286,7 +3286,7 @@
 		],
 		"valueClass": "user-index-key-on-loaded-case",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a path containing a user index outside the typed direct and basic parent/user shapes, including undeclared, platform-owned, ambiguous or competing destinations.",
+		"dispositionCell": "**HELD-NEW**: a path containing a user index outside the direct answer writes on ordinary loaded cases and the typed basic parent/user shape, including platform-owned destinations and longer mixed paths.",
 		"subject": "worker-record",
 		"owner": "forms-and-case-management",
 		"platforms": {
@@ -6013,7 +6013,7 @@
 		"id": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "`LoadUpdateAction.case_properties` key with `/`, on an automatically selected load or the worker’s record, or through an index segment outside the typed first-load paths",
+		"item": "`LoadUpdateAction.case_properties` key with `/`, on an automatically selected load or the worker’s record, or through an index segment outside the supported first-load paths",
 		"surfaceKeys": ["schema:LoadUpdateAction.case_properties"],
 		"valueClass": "index-key-on-another-load",
 		"disposition": "HELD-NEW",
