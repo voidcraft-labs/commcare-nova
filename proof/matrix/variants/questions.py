@@ -3368,7 +3368,7 @@ def save_to_case_retype_converts(authoring, app_id):
 
 
 def save_to_case_retype_converts_with_hidden_date(authoring, app_id):
-    """The replacement field can disappear, so the retype may keep the earlier text."""
+    """The Date becomes irrelevant, but its unconditional case write still stores a blank value."""
     save_to_case_retype_converts(authoring, app_id)
     bind = 'nodeset="/data/visit_date" type="xsd:date"'
     _change(

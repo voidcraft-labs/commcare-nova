@@ -12939,10 +12939,10 @@ def _retype_property_types(form, block, *, required_date=False, optional_date=Fa
                 return None
             if action == "update":
                 question = form.bind(writer.get("calculate"))
-                if question is None or question.get("relevant"):
+                if question is None:
                     return None
                 required = question.get("required")
-                if required_date and required != "true()":
+                if required_date and (required != "true()" or question.get("relevant")):
                     return None
                 if optional_date and required not in (None, "false()"):
                     return None

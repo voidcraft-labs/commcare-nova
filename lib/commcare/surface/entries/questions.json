@@ -3855,7 +3855,7 @@
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "fresh-retype-overwrites-with-optional-date",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a form creates a case without links and writes text from a root question. The form writes the case type and the replacement from a visible root Date question together. An unanswered Date saves a present empty value. A selected day saves the date normally.",
+		"dispositionCell": "**HELD**: a form creates a case without links and writes text from a root question. The form writes the case type and the replacement from a root Date question together. An unanswered or irrelevant Date saves a present empty value. A selected day saves the date normally.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
