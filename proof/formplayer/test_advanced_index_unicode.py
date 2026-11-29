@@ -153,10 +153,13 @@ def test_formplayer_refuses_conditional_georgian_index_before_the_answer(
                             continue
 
                         assert screen_kind(form) == "form", form
-                        inputs = {question["caption"]: question["ix"] for question in _questions(form["tree"])}
-                        expected = {"Visited on": "2026-01-30", "Notes": "New visitor", "Outcome": "new"}
-                        assert expected.keys() <= inputs.keys(), form["tree"]
-                        reply = web.submit(form["session_id"], {inputs[caption]: value for caption, value in expected.items()})
+                        inputs = {question["caption"]: question for question in _questions(form["tree"])}
+                        outcome = inputs["Outcome"]
+                        reply = web.submit(form["session_id"], {
+                            inputs["Visited on"]["ix"]: "2026-01-30",
+                            inputs["Notes"]["ix"]: "New visitor",
+                            outcome["ix"]: str(outcome["choices"].index("New member") + 1),
+                        })
                         assert reply["status"] == "success", reply
                         submission, = served.hq.submissions
                         produced, = etree.fromstring(submission.instance).xpath(
