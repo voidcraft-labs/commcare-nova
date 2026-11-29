@@ -18,6 +18,10 @@ candidate under manual zero scaling, then resumes using the verified service eta
 Manual scaling has no automatic service bounds. The runner omits service min/max
 flags while disabled and restores both bounds in the same PATCH that resumes
 automatic scaling; callers cannot override those flags.
+After that PATCH, the runner allows two minutes for minimum-instance
+provisioning plus the verified revision's startup probe budget. It stops on
+terminal reconciliation failure and requires the same Ready revision, image,
+untagged traffic, and restored scaling bounds.
 It does not run maintenance or select that mode automatically.
 
 The required PR check named `Production build` and Cloud Build both invoke

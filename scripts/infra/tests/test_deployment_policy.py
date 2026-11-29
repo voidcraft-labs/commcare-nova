@@ -566,6 +566,98 @@ class ServicePolicyTests(unittest.TestCase):
                 process.assert_not_called()
                 self.assertEqual([request.get_method() for request in requests(http)], ["GET"])
 
+    def test_post_resume_wait_covers_provisioning_and_startup_probe(self):
+        for outcome in ("ready", "failed", "timeout"):
+            with self.subTest(outcome=outcome):
+                self.check_resume_warmup(outcome)
+
+    def check_resume_warmup(self, outcome):
+        import subprocess
+
+        before = service_fixture()
+        installed = service_fixture(CANDIDATE)
+        for service in (before, installed):
+            service["scaling"] = {"scalingMode": "MANUAL", "manualInstanceCount": 0}
+            service["etag"] = "disabled-candidate"
+        ready = service_fixture(CANDIDATE)
+        warming = {
+            **ready,
+            "reconciling": True,
+            "terminalCondition": {"state": "CONDITION_RECONCILING"},
+        }
+        failed = {
+            **ready,
+            "terminalCondition": {"state": "CONDITION_FAILED", "message": "Startup probe failed"},
+        }
+        revision_list = {"revisions": [{"name": OLD}, {"name": CANDIDATE}]}
+        revision = {
+            "spec": {"containers": [{"image": IMAGE, "startupProbe": {
+                "initialDelaySeconds": 5,
+                "periodSeconds": 10,
+                "failureThreshold": 24 if outcome != "timeout" else 18,
+            }}]},
+            "status": {"imageDigest": IMAGE, "conditions": [{"type": "Ready", "status": "True"}]},
+        }
+        initial = iter(http_responses(
+            before, {"revisions": [{"name": OLD}]}, installed, revision_list, {"name": OPERATION},
+        ))
+        now = 0
+        service_reads = []
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def gcloud(command, **kwargs):
+            output = "synthetic" if command[1:3] == ["auth", "print-access-token"] else json.dumps(revision)
+            return subprocess.CompletedProcess(command, 0, stdout=output)
+
+        def respond(request, **kwargs):
+            response = next(initial, None)
+            if response is not None:
+                return response
+            if request.full_url.endswith("/revisions?pageSize=1000"):
+                return http_responses(revision_list)[0]
+            self.assertEqual(request.full_url, "https://run.googleapis.com/v2/" + SERVICE)
+            self.assertEqual(request.get_method(), "GET")
+            service_reads.append(now)
+            if now >= 270 and outcome != "timeout":
+                return http_responses(ready if outcome == "ready" else failed)[0]
+            return http_responses(warming)[0]
+
+        with patch("subprocess.run", side_effect=gcloud) as process, patch(
+            "urllib.request.urlopen", side_effect=respond,
+        ) as http, patch.object(deploy.time, "monotonic", side_effect=lambda: now), patch.object(
+            deploy.time, "sleep", side_effect=sleep,
+        ), redirect_stdout(io.StringIO()) as output:
+            arguments = ["--project=commcare-nova", "--region=us-central1", "--service=commcare-nova",
+                         "--expected-min=1", "--expected-max=4", "--expected-scaling=disabled", "--image=" + IMAGE]
+            if outcome == "ready":
+                deploy.main(arguments)
+            elif outcome == "failed":
+                with self.assertRaisesRegex(deploy.TerminalDeploymentPolicyError, "Startup probe failed"):
+                    deploy.main(arguments)
+            else:
+                with self.assertRaisesRegex(deploy.DeploymentPolicyError, "resumed candidate:.*still reconciling"):
+                    deploy.main(arguments)
+
+        self.assertEqual([request.get_method() for request in requests(http)].count("PATCH"), 1)
+        revision_checks = [call.args[0][4] for call in process.call_args_list
+                           if call.args[0][1:3] == ["run", "revisions"]]
+        if outcome == "ready":
+            report = json.loads(output.getvalue().split("NOVA_DEPLOY_RESULT=")[1])
+            self.assertEqual(report, {"candidateRevision": CANDIDATE, "image": IMAGE, "finalScaling": "automatic"})
+            self.assertEqual(revision_checks, ["new", "new"])
+        else:
+            self.assertNotIn("NOVA_DEPLOY_RESULT=", output.getvalue())
+            self.assertEqual(revision_checks, ["new"])
+        if outcome == "timeout":
+            self.assertEqual(now, 305)
+            self.assertLess(service_reads[-1], now)
+        else:
+            self.assertEqual(now, 270)
+            self.assertEqual(service_reads[-1], now)
+
     def test_candidate_proof_rejects_a_wrong_digest_repository_or_readiness(self):
         import subprocess
         for change in ("digest", "repository", "ready"):
