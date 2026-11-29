@@ -13073,10 +13073,16 @@ def keyed_repeat_beside_root_close(use):
     created_type = form.bind(f"{form.paths[block]}/case/create/case_type")
     if created_type is None or _quoted(created_type.get("calculate") or "") != case_type:
         return False
+    create_branch = block
+    while create_branch.getparent() is not form.data_root:
+        create_branch = create_branch.getparent()
     for root_group in _children(form.data_root):
+        if root_group is create_branch:
+            break
         for close in _children(root_group):
             if (close.get(f"{{{VELLUM}}}role") != "SaveToCase"
-                    or close.get(f"{{{VELLUM}}}case_type") != case_type):
+                    or close.get(f"{{{VELLUM}}}case_type") != case_type
+                    or form.in_repeat(form.paths[close])):
                 continue
             closed_case = close.find(f"{{{CASE}}}case")
             if closed_case is None or [_local(child) for child in _children(closed_case)] != ["close"]:

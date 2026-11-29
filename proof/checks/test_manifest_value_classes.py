@@ -525,6 +525,33 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
     return [use for use in found.uses if use.key == key]
 
 
+
+def test_keyed_repeat_requires_an_earlier_root_close(manifest):
+    case = "http://commcarehq.org/case/transaction/v2"
+    close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
+             f'<case xmlns="{case}" case_id=""><close/></case></shut></actions>')
+    repeat = (f'<members><name/><actions><make vellum:role="SaveToCase" vellum:case_type="visit">'
+              f'<case xmlns="{case}" case_id=""><create><case_type/></create></case></make></actions></members>')
+    key = "current()/../../../../name"
+    prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
+    expr = f"if(string-length({key}) > 0 and string-length({key}) <= 205, concat('{prefix}', {key}), '')"
+    target = "instance('casedb')/casedb/case[@case_id = /data/selected and @case_type = 'visit']/@case_id"
+    model = (
+        '<bind nodeset="/data/selected" type="xsd:string"/>'
+        '<bind nodeset="/data/actions/shut/case/@case_id" '
+        f'calculate={quoteattr(target)}/>'
+        f'<bind nodeset="/data/members/actions/make/case/@case_id" calculate={quoteattr(expr)}/>'
+        '<bind nodeset="/data/members/actions/make/case/create/case_type" calculate="\'visit\'"/>'
+    )
+
+    def held(data):
+        form = _form(data=f"<selected/>{data}", model=model, body='<repeat nodeset="/data/members"/>')
+        return any(classes.keyed_repeat_beside_root_close(use) for use in
+                   _uses(form, manifest, "vellum-markup:model/instance//*@vellum:role"))
+
+    assert held(close + repeat)
+    assert not held(repeat + close)
+
 def _android_callout_payload(mutation=None):
     appearance = "intent:other" if mutation == "orphan" else "intent:meter"
     ref = "/data/missing" if mutation == "missing-destination" else "/data/reading"
