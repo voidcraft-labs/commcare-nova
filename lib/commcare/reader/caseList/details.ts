@@ -687,6 +687,7 @@ type LookupResultKey = Pick<
 function directLookupResultKey(
 	node: FormSyntax | undefined,
 ): LookupResultKey | undefined {
+	while (node?.kind === "group") node = node.value;
 	if (
 		node?.kind === "axis" &&
 		node.axis === "attribute" &&

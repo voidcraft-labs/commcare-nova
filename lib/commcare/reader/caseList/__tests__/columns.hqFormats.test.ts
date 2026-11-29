@@ -1333,6 +1333,8 @@ describe("a detail's callout and tabs", () => {
 			{ prefix: "Key: ", suffix: "-v1" },
 		],
 		["concat(@case_id, '-v1')", undefined, { suffix: "-v1" }],
+		["concat('Key: ', (@case_id))", undefined, { prefix: "Key: " }],
+		["concat(('Key: '), scan_id)", "scan_id", { prefix: "Key: " }],
 		[
 			`concat(concat("Worker's ", '"key"'), scan_id)`,
 			"scan_id",
