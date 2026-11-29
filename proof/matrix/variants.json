@@ -26389,6 +26389,19 @@
 		}
 	},
 	{
+		"id": "hq-media/translation-overrides-menu-audio-with-a-nonfile-value",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "named",
+			"name": "menu_audio_override_with_a_nonfile_value"
+		}
+	},
+	{
 		"id": "hq-media/translation-overrides-a-menu-icon-with-only-a-map-entry",
 		"base": "hq-media",
 		"entry": "application-and-settings/translations-generated-menu-icon-only-in-media-map",
@@ -26694,6 +26707,19 @@
 				"value": "Local details"
 			}
 		]
+	},
+	{
+		"id": "hq-search/legacy-search-heading-override-without-a-second-language-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-anything-else",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "named",
+			"name": "legacy_search_heading_override_without_a_second_language_label"
+		}
 	},
 	{
 		"id": "hq-menus/badge-future-form-answer",
