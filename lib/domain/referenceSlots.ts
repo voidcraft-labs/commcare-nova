@@ -2516,6 +2516,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 		"data-literal",
 	"caseListConfig.deviceLookup.extras[].expression.term.kind": "discriminator",
 	"caseListConfig.deviceLookup.extras[].expression.term.field": "wire-token",
+	"caseListConfig.deviceLookup.extras[].compactSum": "wire-token",
 	"caseListConfig.deviceLookup.extras[].name": "wire-token",
 	"caseListConfig.deviceLookup.extras[].value": "data-literal",
 	"caseListConfig.deviceLookup.icon": "media",

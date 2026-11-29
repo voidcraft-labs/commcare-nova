@@ -3801,6 +3801,7 @@ const deviceLookupExtraSchema = z.union([
 	}),
 	z.strictObject({
 		name: deviceLookupExtraName,
+		compactSum: z.literal(true).optional(),
 		expression: z
 			.strictObject({
 				kind: z.literal("arith"),

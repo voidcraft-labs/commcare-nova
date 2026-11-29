@@ -36,6 +36,12 @@ export function caseListDeviceLookup(
 ) {
 	const count = mode === "count";
 	const property = mode === "property";
+	const sum = {
+		kind: "arith",
+		op: "+",
+		left: { kind: "term", term: { kind: "literal", value: 1 } },
+		right: { kind: "term", term: { kind: "literal", value: 2 } },
+	} as const;
 	const heading = "Confidence";
 	const id =
 		mode === "ordinary"
@@ -90,23 +96,16 @@ export function caseListDeviceLookup(
 								...(!count && { automatic: true }),
 								extras: [
 									{ name: "visit_mode", value: "followup" },
-									mode === "sum"
-										? {
-												name: "visit_limit",
-												expression: {
-													kind: "arith",
-													op: "+",
-													left: {
-														kind: "term",
-														term: { kind: "literal", value: 1 },
-													},
-													right: {
-														kind: "term",
-														term: { kind: "literal", value: 2 },
-													},
+									...(mode === "sum"
+										? [
+												{ name: "visit_limit", expression: sum },
+												{
+													name: "compact_limit",
+													expression: sum,
+													compactSum: true as const,
 												},
-											}
-										: { name: "visit_limit", value: "3" },
+											]
+										: [{ name: "visit_limit", value: "3" }]),
 									{
 										name: "worker_name",
 										expression: {

@@ -9565,7 +9565,7 @@
 		"surfaceKeys": ["schema:Detail.lookup_extras"],
 		"valueClass": "enabled-lookup-with-native-mode-dependent-fixed-integer-sum",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the two whole numbers remain a calculation in the lookup argument. Android sends the calculated text or the canonical spelling according to the worker’s mode.",
+		"dispositionCell": "**HELD**: the two whole numbers remain a calculation in the lookup argument. Android sends the calculated text or the retained spelling according to the worker’s mode. Nova preserves a sum with or without spaces around the plus sign.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

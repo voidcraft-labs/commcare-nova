@@ -1316,7 +1316,8 @@ describe("a detail's callout and tabs", () => {
 		["2147483646 + 1", undefined],
 		["2147483647 + 1", "lookup-enabled-lookup-action"],
 		["1.0 + 2", "lookup-enabled-lookup-action"],
-		["1+2", "lookup-enabled-lookup-action"],
+		["1+2", undefined],
+		["1+ 2", "lookup-enabled-lookup-action"],
 		["properties/mode", "lookup-extra-relative-without-case-context"],
 		["'properties/mode'", undefined],
 		["'3'", undefined],
@@ -1331,17 +1332,22 @@ describe("a detail's callout and tabs", () => {
 					lookup_extras: [{ key: "mode", value }],
 					lookup_responses: [{ key: "patient_id" }],
 				});
-			});
+			}, finding !== undefined);
 			expect(closedCodes(reading)).toEqual(finding ? [`${M}${finding}`] : []);
+			if (finding === undefined)
+				expect(reading.app.modules[0].case_details.short.lookup_extras).toEqual(
+					[{ key: "mode", value }],
+				);
 			if (value.startsWith("'")) {
 				expect(listOf(reading).deviceLookup?.extras).toEqual([
 					{ name: "mode", value: value.slice(1, -1) },
 				]);
 			} else if (finding === undefined) {
-				const [left, right] = value.split(" + ").map(Number);
+				const [left, right] = value.split("+").map(Number);
 				expect(listOf(reading).deviceLookup?.extras).toEqual([
 					{
 						name: "mode",
+						...(!value.includes(" ") && { compactSum: true }),
 						expression: {
 							kind: "arith",
 							op: "+",

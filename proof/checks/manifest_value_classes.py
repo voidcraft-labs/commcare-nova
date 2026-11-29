@@ -7878,7 +7878,7 @@ def _native_lookup_integer_sum(value):
     return (
         left[0] == right[0] == "number" and type(left[1]) is type(right[1]) is int
         and 0 <= left[1] and 0 <= right[1] and left[1] + right[1] <= 2_147_483_647
-        and value == f"{left[1]} + {right[1]}"
+        and value in (f"{left[1]} + {right[1]}", f"{left[1]}+{right[1]}")
     )
 
 

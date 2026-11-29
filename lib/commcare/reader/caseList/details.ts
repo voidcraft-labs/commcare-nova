@@ -616,11 +616,11 @@ const LOOKUP_PROPERTY_CONFIDENCE_KEYS = defineClaims(
 const lookupCaseKey = hqXPathText(hqXPath(lookupCaseKeyWire()));
 
 /** The installed case list can send this calculation as a number's text or
- * as the exact saved spelling. Count only the canonical two-literal sum. */
+ * as the exact saved spelling. Keep the spacing of the two proved spellings. */
 function nativeLookupIntegerSum(
 	source: string,
 	node: FormSyntax | undefined,
-): [number, number] | undefined {
+): { left: number; right: number; compact: boolean } | undefined {
 	if (
 		node?.kind === "binary" &&
 		node.op === "+" &&
@@ -630,10 +630,14 @@ function nativeLookupIntegerSum(
 		Number.isInteger(node.right.value) &&
 		node.left.value >= 0 &&
 		node.right.value >= 0 &&
-		node.left.value + node.right.value <= 2_147_483_647 &&
-		source === `${node.left.value} + ${node.right.value}`
-	)
-		return [node.left.value, node.right.value];
+		node.left.value + node.right.value <= 2_147_483_647
+	) {
+		const left = node.left.value;
+		const right = node.right.value;
+		const compact = source === `${left}+${right}`;
+		if (compact || source === `${left} + ${right}`)
+			return { left, right, compact };
+	}
 	return undefined;
 }
 
@@ -713,9 +717,10 @@ function textDeviceLookup(
 			? nativeLookupIntegerSum(source, parsed.node)
 			: undefined;
 		if (sum !== undefined) {
-			const [left, right] = sum;
+			const { left, right, compact } = sum;
 			extras.push({
 				name: entry.key,
+				...(compact && { compactSum: true }),
 				expression: {
 					kind: "arith",
 					op: "+",

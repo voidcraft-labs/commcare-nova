@@ -33,7 +33,9 @@ export function deviceLookupExtraWire(extra: DeviceLookupExtra): WireExpr {
 	const expression = extra.expression;
 	if (expression.kind === "term")
 		return sessionContextPath(expression.term.field);
-	return w.add(
+	const addition =
+		"compactSum" in extra && extra.compactSum ? w.compactAddition : w.add;
+	return addition(
 		w.num(expression.left.term.value),
 		w.num(expression.right.term.value),
 	);
