@@ -7053,12 +7053,12 @@
 		],
 		"valueClass": "root-open-action-index-writer-unavailable",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII, before any open condition can take effect. Android cannot read the name in the generated XPath.",
+		"dispositionCell": "**REFUSED**: Web Apps cannot open the form because Formplayer decodes the primary instance as ASCII, before any open condition can take effect. Android at the supported platform floor cannot read the name in the generated XPath.",
 		"subject": "advanced-forms",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps cannot open this form. Android cannot read this connection name. Use an ASCII connection name in CommCare HQ."
+				"named": "Web Apps cannot open this form. The oldest supported Android version cannot read this connection name. Use a connection name made of ASCII letters, digits or underscores and starting with a letter or underscore."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
