@@ -69,8 +69,9 @@ test("a case list offers another menu's registration form and returns to the lis
 		const register = main.locator("[data-case-list-register]");
 		await expect(register).toHaveText(seed.formName);
 		await register.click();
-		const name = main.getByRole("textbox", { name: /Name$/ });
+		const name = main.getByRole("textbox", { name: /\bName\b/ });
 		await expect(name).toBeVisible({ timeout: 20_000 });
+		await expect(name).toHaveAccessibleName(/Required\.$/);
 		await name.fill(seed.registered);
 		await main.getByRole("button", { name: "Submit", exact: true }).click();
 		await expect(main.getByText(seed.registered).first()).toBeVisible({
