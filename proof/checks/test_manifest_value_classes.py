@@ -8050,6 +8050,9 @@ def _held_new():
     duplicate_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b"</model>", b'<bind nodeset="/data/q" type="int"/><bind nodeset="/data/q" type="string"/></model>',
     ))
+    aliased_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b"</model>", b'<bind nodeset="./q" type="int"/></model>',
+    ))
     no_case_type = own_update("aЖ", mode="edit")
     no_case_type["modules"][0]["case_type"] = ""
 
@@ -8208,6 +8211,7 @@ def _held_new():
             accepted("app", phone_input, update_map, updates),
             accepted("app", readonly_input, update_map, updates),
             accepted("app", duplicate_bind, update_map, updates),
+            accepted("app", aliased_bind, update_map, updates),
             accepted("app", no_case_type, update_map, updates),
         ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
@@ -8227,6 +8231,7 @@ def _held_new():
             refused("app", phone_input, update_map, updates),
             refused("app", readonly_input, update_map, updates),
             refused("app", duplicate_bind, update_map, updates),
+            refused("app", aliased_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),

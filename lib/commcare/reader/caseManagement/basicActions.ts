@@ -80,7 +80,7 @@ import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
 import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import type { DataNode } from "../xform/model";
+import { type DataNode, pathSteps } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -1667,8 +1667,17 @@ function hasBasicAccentedEditorWrite(
 		node === undefined ? undefined : r.form.xform.binds.get(node)?.type;
 	const inputBinds = ordinaryInputOnly
 		? r.form.xform.parsed.binds.filter((bind) => {
-				const target = bind.attribs.nodeset?.trim();
-				return target !== undefined && (target === question || target === path);
+				const raw = bind.attribs.nodeset;
+				const steps = raw === undefined ? undefined : pathSteps(raw);
+				if (steps === undefined) return false;
+				const relative =
+					steps[0] === "/"
+						? steps[1] === r.form.xform?.parsed.dataRoot.name
+							? steps.slice(2)
+							: []
+						: steps;
+				const names = relative.filter((step) => step !== ".");
+				return names.length === 1 && names[0] === path;
 			})
 		: [];
 	return (
@@ -1680,6 +1689,7 @@ function hasBasicAccentedEditorWrite(
 				field.control.appearance === undefined &&
 				field.control.element.attribs.readonly === undefined &&
 				inputBinds.length <= 1 &&
+				inputBinds.every((bind) => bind.attribs.nodeset === question) &&
 				(bindType === undefined ||
 					bindType === "string" ||
 					bindType === "xsd:string"))) &&

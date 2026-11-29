@@ -14202,19 +14202,37 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
         return False
     controls = xform.question_controls(path)
     bind = xform.bind(path)
-    if cyrillic and bind is None:
-        bind = xform.bind(_local(node))
-    if cyrillic and (
-        question != xform.paths[node]
-        or len(controls) != 1
-        or controls[0].get("ref") != question
-        or len(xform.binds.get(question, ())) + len(xform.binds.get(_local(node), ())) > 1
-        or (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
-        or (len(controls) == 1 and {"appearance", "readonly"}.intersection(controls[0].attrib))
-    ):
-        return False
+    if cyrillic:
+        input_binds = _root_question_binds(xform, node)
+        if (question != xform.paths[node]
+                or len(controls) != 1 or controls[0].get("ref") != question
+                or len(input_binds) > 1
+                or any(row.get("nodeset") != question for row in input_binds)
+                or (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
+                or {"appearance", "readonly"}.intersection(controls[0].attrib)):
+            return False
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
+
+
+def _root_question_binds(xform, node):
+    """Binds reaching the same root question, including relative and self steps."""
+    root_name = _local(xform.data_root)
+    question = xform.paths[node]
+    binds = []
+    for path, rows in xform.binds.items():
+        tree = expression_tree(path)
+        if not tree or tree[0] != "path":
+            continue
+        if tree[1] == "absolute" and tree[4][:1] == [["child", root_name, 0]]:
+            context = "/"
+        elif tree[1] == "relative":
+            context = f"/{root_name}"
+        else:
+            continue
+        if all(step[0] in ("child", "self") for step in tree[4]) and _resolved(context, tree[4]) == question:
+            binds.extend(rows)
+    return binds
 
 
 def _sole_cyrillic_editor_mapping(actions, mappings, key, question):
