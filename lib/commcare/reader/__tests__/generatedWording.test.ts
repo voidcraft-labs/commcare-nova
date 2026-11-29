@@ -489,6 +489,28 @@ it("rekeys only a unique live legacy Search heading and records both source posi
 	);
 });
 
+it("moves an out-of-range positional Search heading to its own row", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const [heading, member] = menus[0].search_config.properties;
+	heading.name = heading.group_key = member.group_key = "group_header_8";
+	body.translations = {
+		en: { "search_property.m0.group_header_8": "Find a client" },
+	};
+	const outcome = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+	const { doc } = outcome.draft;
+	const printed = expandDoc(doc).translations?.en;
+	expect(printed?.["search_property.m0.group_header_8"]).toBeUndefined();
+	expect(printed?.["search_property.m0.group_header_0"]).toBe("Find a client");
+	expect(localAppStringTable(doc, []).languages.en).toMatchObject({
+		"search_property.m0.group_header_0": "Find a client",
+	});
+});
+
 it("refuses a Search heading with a hidden-only group when a different prompt shares its displayed key", async () => {
 	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];

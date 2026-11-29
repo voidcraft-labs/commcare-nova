@@ -2043,7 +2043,7 @@
 		"id": "application-and-settings/translations-generated-menu-audio-outside-installation-languages",
 		"area": "application-and-settings",
 		"section": "Application",
-		"item": "A translated menu recording whose only ordinary form carrier is outside a named single-language installation",
+		"item": "A translated menu recording whose ordinary form carriers are outside a named installation",
 		"surfaceKeys": ["schema:Application.translations"],
 		"valueClass": "generated-menu-audio-outside-installation-languages",
 		"disposition": "REFUSED",

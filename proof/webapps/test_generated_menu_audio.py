@@ -31,11 +31,12 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_only_a_map_entry")(author, project.app_id)
             if carrier is not None:
-                ops.set_json(author, project.app_id, "/langs", ["en", "fr"])
+                ops.set_json(author, project.app_id, "/langs", ["en", "fr", "es"])
                 ops.set_json(author, project.app_id, "/modules/0/forms/0/media_audio", {carrier: path})
             profiles = {
                 "both": {"doc_type": "BuildProfile", "name": "Both", "langs": ["en", "fr"]},
                 "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
+                "field": {"doc_type": "BuildProfile", "name": "Field", "langs": ["en", "es"]},
             }
             if carrier is not None:
                 ops.set_json(author, project.app_id, "/build_profiles", profiles)
@@ -66,5 +67,7 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
             assert locale == path
             assert included == (carrier is not None), observed
             if carrier is not None:
-                assert named_packages == {"both": True, "english": carrier == "en"}, observed
+                assert named_packages == {
+                    "both": True, "english": carrier == "en", "field": carrier == "en",
+                }, observed
     evidence("ordinary-nav-audio-carrier", observed)

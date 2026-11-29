@@ -2672,7 +2672,7 @@ def generated_menu_icon_outside_installation_languages(use, manifest):
 
 
 def generated_menu_audio_outside_installation_languages(use, manifest):
-    """HQ's named one-language package omits a foreign form's recording."""
+    """HQ's named package omits a foreign form's recording."""
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
@@ -2682,13 +2682,11 @@ def generated_menu_audio_outside_installation_languages(use, manifest):
     media = document.get("multimedia_map") or {}
     if not isinstance(codes, list) or not isinstance(profiles, dict) or not isinstance(media, dict):
         return None
-    single_languages = {
-        code for code in codes
-        if any(isinstance(profile, dict) and profile.get("langs") == [code]
-               and not profile.get("practice_mobile_worker_id") for profile in profiles.values())
-    }
-    if not single_languages:
-        return False
+    installed_languages = [
+        profile["langs"] for profile in profiles.values()
+        if isinstance(profile, dict) and isinstance(profile.get("langs"), list)
+        and not profile.get("practice_mobile_worker_id")
+    ]
     modules = document.get("modules") or []
     for index, menu in enumerate(modules):
         if not isinstance(menu, dict) or menu.get("doc_type") != "Module" or menu.get("use_default_audio_for_all") is True:
@@ -2696,7 +2694,10 @@ def generated_menu_audio_outside_installation_languages(use, manifest):
         audio = menu.get("media_audio") or {}
         if not isinstance(audio, dict):
             continue
-        for code in single_languages:
+        for code in codes:
+            relevant_profiles = [langs for langs in installed_languages if code in langs]
+            if not relevant_profiles:
+                continue
             table = at.value.get(code)
             path = table.get(f"modules.m{index}.audio") if isinstance(table, dict) else None
             if not audio.get(code) or not isinstance(path, str) or not re.fullmatch(
@@ -2710,14 +2711,16 @@ def generated_menu_audio_outside_installation_languages(use, manifest):
                    for module in modules if isinstance(module, dict)
                    for form in module.get("forms", ()) if isinstance(form, dict)):
                 return None
-            if _only_foreign_form_media(at.app, code, codes, path, key="media_audio"):
+            if any(_only_foreign_form_media(at.app, code, codes, path, key="media_audio", installed=langs)
+                   for langs in relevant_profiles):
                 return True
     return False
 
 
-def _only_foreign_form_media(app, code, codes, path, key="media_image"):
+def _only_foreign_form_media(app, code, codes, path, key="media_image", installed=None):
     """Conservatively subtract the ordinary form tiles that HQ demonstrably omits."""
     body = app.doc
+    installed = [code] if installed is None else installed
     if any(path in json.dumps(value) for key, value in body.items()
            if key not in ("translations", "multimedia_map", "_attachments", "modules")):
         return False
@@ -2741,7 +2744,7 @@ def _only_foreign_form_media(app, code, codes, path, key="media_image"):
             for language, value in files.items():
                 if path not in json.dumps(value):
                     continue
-                if value != path or language == code or language not in codes:
+                if value != path or language in installed or language not in codes:
                     return False
                 foreign = True
     return foreign and not any(

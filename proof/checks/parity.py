@@ -447,8 +447,11 @@ def _generated_search_group_heading(use, held):
                         if saved != langs or len(saved) != 1 or translations[saved[0]][target] != translations[saved[0]].get(key):
                             continue
                         duplicate = saved[0]
+                    position = re.fullmatch(r"group_header_([0-9]+)", group_key)
+                    digits = (position[1].lstrip("0") or "0") if position else None
+                    row_count = str(len(rows))
                     if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", group_key)
-                            or re.fullmatch(r"group_header_[0-9]+", group_key)
+                            or (digits is not None and (len(digits), digits) < (len(row_count), row_count))
                             or any(not isinstance(labels.get(code), str) or not labels[code].strip()
                                    or labels[code] != labels[code].strip() for code in langs if isinstance(code, str))):
                         continue

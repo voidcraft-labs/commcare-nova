@@ -481,16 +481,7 @@ function menuFileOutsideInstallation(
 	role: "icon" | "audioLabel",
 ): boolean {
 	const source = ctx.input.source;
-	if (
-		!mappedNavigationFile(ctx, path, role) ||
-		!("menu" in place) ||
-		!source.buildProfiles.some(
-			(profile) =>
-				profile.langs.length === 1 &&
-				profile.langs[0] === code &&
-				profile.practiceWorkerId === undefined,
-		)
-	)
+	if (!mappedNavigationFile(ctx, path, role) || !("menu" in place))
 		return false;
 	const modules = source.raw.modules;
 	if (!Array.isArray(modules)) return false;
@@ -513,7 +504,7 @@ function menuFileOutsideInstallation(
 		)
 	)
 		return false;
-	let foreignCarrier = false;
+	const carrierLanguages = new Set<string>();
 	for (const module of modules) {
 		if (!isJsonObject(module)) return false;
 		const { forms, ...menu } = module;
@@ -538,11 +529,21 @@ function menuFileOutsideInstallation(
 					!source.langs.includes(language)
 				)
 					return false;
-				foreignCarrier = true;
+				carrierLanguages.add(language);
 			}
 		}
 	}
-	return foreignCarrier && xmlSourcesExcludeFile(ctx, path);
+	return (
+		carrierLanguages.size > 0 &&
+		source.buildProfiles.some(
+			(profile) =>
+				(role === "audioLabel" || profile.langs.length === 1) &&
+				profile.langs.includes(code) &&
+				profile.practiceWorkerId === undefined &&
+				profile.langs.every((language) => !carrierLanguages.has(language)),
+		) &&
+		xmlSourcesExcludeFile(ctx, path)
+	);
 }
 
 /** HQ packs an ordinary basic form file when its language is installed.

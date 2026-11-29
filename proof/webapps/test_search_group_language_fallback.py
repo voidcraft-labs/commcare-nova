@@ -80,3 +80,38 @@ def test_bilingual_legacy_search_group_uses_the_same_words_after_rekey(
         assert stock["active"]["en"] == "Other saved words"
         assert before["active"]["en"] == after["active"]["en"] == "Find a client"
         assert before["active"] == after["active"]
+
+
+def test_out_of_range_legacy_search_heading_keeps_the_same_words_after_rekey(
+    hq, webapps_documents, evidence,
+):
+    old = "search_property.m0.group_header_8"
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app_id = project.app_id
+        registry.named_change("a_search_group_uses_a_positional_legacy_heading")(authoring, app_id)
+
+        def observe(key):
+            app = operations.held_app(project.unit, app_id)
+            suite = etree.fromstring(app.create_suite())
+            (active,) = [locale for locale in suite.xpath("//group/display/text/locale/@id")
+                         if locale in {old, CANONICAL}]
+            assert active == key
+            return [parse_app_strings(app.create_app_strings(language))[key]
+                    for language in ["en", "default"]]
+
+        before = observe(old)
+        assert before == ["Find a client", "Find a client"]
+        app = operations.held_app(project.unit, app_id)
+        rows = [row.to_json() for row in app.modules[0].search_config.properties]
+        for row in rows:
+            if row.get("group_key") == "group_header_8":
+                row["group_key"] = "group_header_0"
+                if row.get("is_group"):
+                    row["name"] = "group_header_0"
+        ops.set_json(authoring, app_id, "/modules/0/search_config/properties", rows)
+        ops.set_json(authoring, app_id, "/translations", {"en": {CANONICAL: before[0]}})
+        after = observe(CANONICAL)
+        assert after == before
+        evidence("positional-search-group-wording", {"legacy": before, "rekeyed": after})
