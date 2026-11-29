@@ -11041,7 +11041,18 @@ def _direct_fingerprint_survey(use, *, guarded):
         if len((at.element.get("nodeset") or "").split("/")) != 3:
             return False
     elif tree is None or _session_data_read(tree) != "fingerprintquery":
-        return False
+        path = "instance('commcaresession')/session/data/fingerprintquery"
+        if (
+            not isinstance(tree, list) or tree[:2] != ["call", "if"] or len(tree[2]) != 3
+            or len((at.element.get("nodeset") or "").split("/")) != 3
+        ):
+            return False
+        test, fallback, present = tree[2]
+        if not isinstance(fallback, list) or fallback[:1] != ["text"] or (
+            ["call", "if", [test, ["text", ""], present]]
+            != expression_tree(f"if(count({path}) = 1, '', string({path}[2]))")
+        ):
+            return False
     if document.node(at.element.get("nodeset")) is None or _bind_controls(document, at.element):
         return False
     declarations = [src for name, src in document.declared_instances if name == "commcaresession"]
@@ -11069,7 +11080,7 @@ def _direct_fingerprint_survey(use, *, guarded):
 
 
 def bare_fingerprint_query_without_supplier(use, manifest):
-    """A direct read prevents the form from opening when the datum is absent."""
+    """A direct read or an unguarded branch prevents the form from opening without a datum."""
     return _direct_fingerprint_survey(use, guarded=False)
 
 

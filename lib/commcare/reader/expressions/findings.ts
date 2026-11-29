@@ -46,6 +46,7 @@ import { rethrowWorkStop } from "../../workMeter";
 import type { FormParseIssue } from "../../xpath/formParseIssues";
 import {
 	type FormSyntax,
+	formSyntaxKey,
 	literalInstanceId,
 	visitSyntax,
 } from "../../xpath/formSyntax";
@@ -2574,6 +2575,16 @@ function questionContext(
 	return path === undefined ? undefined : [root, ...path];
 }
 
+const fingerprintPath =
+	"instance('commcaresession')/session/data/fingerprintquery";
+const singletonFingerprintRead = readFormSyntax(
+	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
+);
+const singletonFingerprintKey =
+	singletonFingerprintRead.ok && singletonFingerprintRead.node
+		? formSyntaxKey(singletonFingerprintRead.node)
+		: undefined;
+
 function bareLookupCountCalculate(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
@@ -2592,6 +2603,21 @@ function bareLookupCountCalculate(
 	if (!parsed.ok) return false;
 	let node = parsed.node;
 	while (node?.kind === "group") node = node.value;
+	if (
+		node?.kind === "call" &&
+		node.name === "if" &&
+		node.args.length === 3 &&
+		node.args[1].kind === "string" &&
+		questionContext(doc, pending, "data")?.length === 2 &&
+		formSyntaxKey({
+			...node,
+			args: [node.args[0], { ...node.args[1], value: "" }, node.args[2]],
+		}) === singletonFingerprintKey
+	) {
+		// The absent count never equals one. Core enters the branch that reads
+		// the missing second result and stops the form.
+		return true;
+	}
 	for (const name of ["fingerprintquery", "data", "session"]) {
 		if (
 			node?.kind !== "child" ||

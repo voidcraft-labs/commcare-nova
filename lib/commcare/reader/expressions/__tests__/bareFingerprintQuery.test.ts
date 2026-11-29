@@ -83,9 +83,18 @@ describe("bare fingerprint query in a Hidden Value", () => {
 		},
 	);
 
-	it("keeps an indexed read without an empty-frame guard in its own finding", async () => {
+	it("explains an indexed read whose singleton check falls through when there is no supplier", async () => {
 		const outcome = await survey(
 			`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,
+		);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({ key: KEY, entry: BARE, standing: "fix-in-hq" }),
+		);
+	});
+
+	it("leaves a different unmeasured indexed read under the remaining finding", async () => {
+		const outcome = await survey(
+			`if(count(${PATH}) = 2, 'No lookup result', string(${PATH}[2]))`,
 		);
 		expect([...outcome.claims.records()]).toContainEqual(
 			expect.objectContaining({

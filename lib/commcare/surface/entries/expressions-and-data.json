@@ -234,12 +234,12 @@
 		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
 		"valueClass": "bare-fingerprint-query-without-a-supplier",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the entire calculation reads the missing value",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result",
 		"subject": "expressions",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Core cannot open the form when the entire calculation reads the missing value"
+				"named": "Core cannot open the form when the calculation reads the missing value directly or falls through to its second result after checking for one result"
 			}
 		],
 		"platforms": {
