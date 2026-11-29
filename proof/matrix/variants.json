@@ -24578,20 +24578,26 @@
 	{
 		"id": "hq-expressions/text-with-literal-prefix-ordered-against-text",
 		"base": "hq-expressions",
-		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Checks",
-			"formName": "Survey",
-			"path": "language"
-		},
+		"entry": "questions/bind-calculate-on-a-hidden-value",
 		"change": {
 			"op": "named",
 			"name": "text_with_literal_prefix_ordered_against_text"
-		}
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/args/0/parts/0",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "literal", "value": "prefix" }
+				}
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/fn",
+				"value": "number"
+			}
+		]
 	},
 	{
 		"id": "hq-expressions/time-ordered-comparison",

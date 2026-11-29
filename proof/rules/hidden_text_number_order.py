@@ -46,17 +46,19 @@ def _ordered(text):
             return None
         return "/" + "/".join(step[2] for step in steps)
 
-    if left[:2] == ("call", "concat") and len(left[2]) == 2:
-        first, second = left[2]
-        if (source := root_path(first)) is None:
+    if left[:2] == ("call", "concat") and len(left[2]) >= 2:
+        inputs, parts = [], []
+        for operand in left[2]:
+            if operand[0] == "str":
+                parts.append(_quoted(operand[1]))
+            elif (path := root_path(operand)) is not None:
+                inputs.append(path)
+                parts.append(path)
+            else:
+                return None
+        if not inputs:
             return None
-        if second[0] == "str":
-            inputs, suffix = (source,), _quoted(second[1])
-        elif (suffix := root_path(second)) is not None:
-            inputs = (source, suffix)
-        else:
-            return None
-        text = f"concat({source}, {suffix})"
+        text = f"concat({', '.join(parts)})"
     else:
         if (text := root_path(left)) is None:
             return None
@@ -104,7 +106,7 @@ def normalize(root):
 RULE = SpellingRule(
     "hidden-text-number-order",
     ("form:*", "*/form:*"),
-    "A root hidden calculation ordering one root text input or a pair of text parts against a literal performs the same two numeric"
+    "A root hidden calculation ordering one root text input or a flat concatenation of text parts against a literal performs the same two numeric"
     " conversions with explicit number() (XPathCmpExpr and XPathNumberFunc).",
     normalize,
 )

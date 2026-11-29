@@ -2005,7 +2005,7 @@ function rootTextOrderLeaf(
 	);
 }
 
-/** One root Text answer or a flat concatenation starting with that answer. */
+/** One root Text answer or a flat concatenation that reads at least one. */
 function rootTextOrderInput(
 	doc: BlueprintDoc,
 	form: Uuid,
@@ -2020,9 +2020,10 @@ function rootTextOrderInput(
 		value.parts.length !== source.args.length
 	)
 		return false;
+	if (source.args.every((operand) => operand.kind === "string")) return false;
 	return value.parts.every((part, index) => {
 		const operand = source.args[index];
-		if (index === 0 || operand.kind !== "string")
+		if (operand.kind !== "string")
 			return rootTextOrderLeaf(doc, form, part, operand);
 		return (
 			part.kind === "term" &&

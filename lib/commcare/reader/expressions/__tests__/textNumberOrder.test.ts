@@ -155,14 +155,45 @@ it("keeps three concatenated parts in a root calculation", async () => {
 	});
 });
 
+it("holds a literal prefix and applies the same numeric order in Preview", async () => {
+	const operand = "concat('1', /data/code)";
+	const implicit = `if(${operand} < '20', 'early', 'late')`;
+	const explicit = `if(number(${operand}) < number('20'), 'early', 'late')`;
+	const body = exportedBody(calculationFixture(), {
+		xml: (xml) =>
+			xml.replace(
+				'calculate="424242"',
+				() => `calculate="${serializeXmlValue(implicit, true)}"`,
+			),
+	});
+	const result = readHqApp(await inputFor(body), { claims: "full" });
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const xml = exportedBody(result.draft.doc)._attachments as Record<
+		string,
+		string
+	>;
+	expect(Object.values(xml)[0]).toContain(serializeXmlValue(explicit, true));
+
+	for (const [value, expected] of [
+		["2", "early"],
+		["23", "late"],
+		["a", "late"],
+	]) {
+		const ctx = {
+			getValue: (path: string) => (path === "/data/code" ? value : undefined),
+			resolveInstance: () => ({ kind: "unsupported" as const }),
+			contextPath: "/data/result",
+			position: 1,
+		};
+		expect(evaluate(implicit, ctx)).toBe(expected);
+		expect(await evaluateAsync(explicit, ctx)).toBe(expected);
+	}
+});
+
 it.each([
 	[
 		"if(/data/code < '15:00', 'early', 'late')",
 		"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
-	],
-	[
-		"if(concat('prefix', /data/code) < 'm', 'early', 'late')",
-		"expressions-and-data/a-form-expression-outside-what-nova-types",
 	],
 ])("keeps the existing refusal for %s", async (calculate, entry) => {
 	const body = exportedBody(calculationFixture(), {

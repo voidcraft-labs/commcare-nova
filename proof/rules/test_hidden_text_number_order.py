@@ -25,8 +25,10 @@ from proof.webapps.hq import authored_project
     ("concat(/data/code, 'x')", "m", ["late"] * 7),
     ("concat(/data/code, '0')", "30", ["early", "late", "late", "late", "early", "early", "late"]),
     ("concat(/data/code, /data/code_again)", "30", ["early", "late", "late", "late", "early", "early", "late"]),
-], ids=["lexical-text", "numeric-text", "date-shaped-text", "assembled-nonnumeric", "assembled-numeric", "two-text-answers"])
-def test_vellum_and_core_preserve_two_numeric_readings_of_text_order(hq, core_runner, editor_driver, tmp_path, operand, literal, outcomes):
+    ("concat('prefix', /data/code)", "m", ["late"] * 7),
+    ("concat(/data/code, '-', /data/code_again)", "m", ["late"] * 7),
+], ids=["lexical-text", "numeric-text", "date-shaped-text", "assembled-nonnumeric", "assembled-numeric", "two-text-answers", "literal-prefix", "three-parts"])
+def test_vellum_and_core_preserve_two_numeric_readings_of_text_order(hq, core_runner, editor_driver, tmp_path, operand, literal, outcomes, request):
     document = corpus_document("hq-expressions")
     samples = ["", " 2 ", "23", "a", "1970-01-01", "1970-01-03", "2e0"]
     results, stored, built_forms = {}, {}, {}
@@ -71,9 +73,7 @@ def test_vellum_and_core_preserve_two_numeric_readings_of_text_order(hq, core_ru
                     assert all(answer["result"] == "ok" for answer in run["answers"]), run
                     values.append(run["values"][0]["value"])
             results[kind] = {"calculate": calculate, "answers": values}
-    shape = ("two-answers" if "/data/code_again" in operand else
-             "assembled" if operand.startswith("concat(") else "direct")
-    write_evidence(f"text-number-order-{shape}-{literal}", {"samples": samples, "results": results})
+    write_evidence(f"text-number-order-{request.node.callspec.id}", {"samples": samples, "results": results})
     assert results["implicit"]["answers"] == outcomes
     assert results["explicit"]["answers"] == outcomes
     left, right = (built_forms[kind] for kind in ("implicit", "explicit"))
