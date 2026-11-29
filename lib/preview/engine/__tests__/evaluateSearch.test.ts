@@ -67,11 +67,13 @@ it.each([
 				},
 			],
 		});
+		const identity = previewAsMe({ id: "worker", name: username }, doc);
+		if (!identity) throw new Error("Missing identity");
 		const opened = await evaluateSearch(
 			doc,
 			{ moduleUuid: doc.moduleOrder[0] },
 			{
-				identity: previewAsMe({ id: "worker", name: username }, doc),
+				identity,
 				device,
 				cases: { rows: [], indices: [] },
 				lookup: {
