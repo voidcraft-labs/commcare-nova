@@ -2,11 +2,88 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
-import { input, literal, matchesPattern, term } from "@/lib/domain/expression";
+import {
+	type Expression,
+	gt,
+	ifExpr,
+	input,
+	literal,
+	matchesPattern,
+	sessionContext,
+	term,
+} from "@/lib/domain/expression";
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+it.each([
+	{ device: webAppsDevice(), username: "20", expected: "north" },
+	{ device: webAppsDevice(), username: "worker", expected: "south" },
+	{ device: androidDevice(), username: "20", expected: "north" },
+	{ device: androidDevice(), username: "worker", expected: "south" },
+])(
+	"evaluates the saved native numeric Search default for $username",
+	async ({ device, username, expected }) => {
+		const numeric = (value: Expression): Expression => ({
+			kind: "call",
+			fn: "number",
+			args: [value],
+		});
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("numeric-default-name"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+								{
+									default: ifExpr(
+										gt(
+											numeric(term(sessionContext("username"))),
+											numeric(term(literal("2"))),
+										),
+										term(literal("north")),
+										term(literal("south")),
+									),
+								},
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		const opened = await evaluateSearch(
+			doc,
+			{ moduleUuid: doc.moduleOrder[0] },
+			{
+				identity: previewAsMe({ id: "worker", name: username }, doc),
+				device,
+				cases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+			},
+		);
+		expect(opened.draft).toContainEqual({ name: "name", value: expected });
+	},
+);
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");
