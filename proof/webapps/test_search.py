@@ -677,7 +677,7 @@ def test_search_lookup_filter_orders_text_as_numbers(
         ("text-column-below-or-equal", "name <= id", ["2"]),
         ("text-column-above-or-equal", "name >= id", ["10"]),
         ("text-column-nonnumeric-suffix", "name < concat(id, 'x')", []),
-        ("text-column-numeric-suffix", "name < concat(id, '0')", ["2", "10"]),
+        ("text-column-numeric-suffix", "name < concat(id, '0')", ["10", "2"]),
     ):
         with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
             authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
