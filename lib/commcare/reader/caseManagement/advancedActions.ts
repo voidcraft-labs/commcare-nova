@@ -1190,8 +1190,7 @@ function readProperties(
 						source.field.askForConfirmation,
 						source.field.banner,
 					))) &&
-			(preloads === undefined ||
-				(passive && !options.ownLoad?.closes && onlyOrdinaryLoads)) &&
+			(preloads === undefined || (passive && onlyOrdinaryLoads)) &&
 			!source.expressions.some(
 				(expression) => expression.slot === "default_value",
 			)

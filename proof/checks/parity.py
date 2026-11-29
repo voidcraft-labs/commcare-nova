@@ -875,8 +875,7 @@ def _advanced_own_label_write(use):
             for _, prop in preloads
         )
         if (not selected_sources or not ordinary_properties
-                or control.get("appearance") not in {"minimal", "selectable"}
-                or (load.get("close_condition") or {}).get("type") in {"if", "always"}):
+                or control.get("appearance") not in {"minimal", "selectable"}):
             return OTHER_ADVANCED_LABEL
     kept = {None, "", "minimal", "selectable", "floating-good", "floating-caution", "floating-bad"}
     return PASSIVE_LABEL_WRITE if control.get("appearance") in kept else OTHER_ADVANCED_LABEL

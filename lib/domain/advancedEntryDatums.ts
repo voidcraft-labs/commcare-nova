@@ -569,7 +569,7 @@ function readsOwnRootLabel(
 		earlierManualLabelSource(f, first.source.selection);
 	const loadedFromSelectedRecords =
 		passive &&
-		f.form.type === "followup" &&
+		(f.form.type === "followup" || f.form.type === "close") &&
 		starting.every(
 			(row) =>
 				row.via === undefined && isAdvancedOwnLabelProperty(row.property),

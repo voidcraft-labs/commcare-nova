@@ -956,9 +956,11 @@ A change that holds one removes its line.
   completed prefix. A missing earlier datum, missing table or column, and an
   invalid earlier-load reference have their own recovery findings.
   The selected case’s Advanced load can save a root passive label to a custom text property, including
-  on the same load that closes the case. On a follow-up that leaves the case open, confirmations and
-  visible banners can also save their answer. A present empty answer keeps the property present and
-  empty. An irrelevant label leaves the previous value.
+  on the same load that closes the case. In a manual two-case entry, the passive label can take a
+  starting value from either selection. The selected case’s assignment runs last if both supply it.
+  On a follow-up that leaves the case open, confirmations and visible banners can also save their
+  answer. A present empty answer keeps the property present and empty. An irrelevant label leaves
+  the previous value.
 - **An after-submit link's condition or carried value that prints as the source only with a
   rewrite withheld**: `unrecognized` at the form, `schema:FormLink.xpath` or
   `schema:FormDatum.xpath` (`menus/afterSubmit.ts::compareLinks`). The links are compared with
