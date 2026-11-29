@@ -2438,6 +2438,51 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
+	it.each(["Completed", ""])(
+		"stores the later managed Text answer after a fixed authored update (%j)",
+		async (answer) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const form = doc.forms[formUuid];
+			const managed = form.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (managed === undefined)
+				throw Error("Missing the Case Management update");
+			form.caseOperations = [
+				{
+					...managed,
+					placement: { kind: "basic", slot: "own" },
+					writes: [
+						{ property: "op_status", value: term(formField(uuids.note)) },
+					],
+				},
+				{
+					uuid: OP_ROOT,
+					id: "fixed_status",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "op_status", value: term(literal("fixed")) }],
+				},
+			];
+			expect(
+				mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE).ok,
+			).toBe(true);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			if (answer !== "") engine.setValue("/data/note", answer);
+
+			const result = await submit(doc, engine, store);
+			expect(result.operations).toContainEqual(
+				expect.objectContaining({ operationUuid: OP_ROOT, executed: true }),
+			);
+			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+				answer,
+			);
+		},
+	);
+
 	it("a false condition skips the effect and records executed: false", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
