@@ -425,6 +425,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}receiver-expression`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
+	addressReceiverReservedComponent: refuse(
+		`${S}address-receiver-uses-a-reserved-component-name`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
 	receiverOther: refuse(
 		`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
 		"schema:CaseSearchProperty.receiver_expression",
@@ -1382,6 +1386,14 @@ function readPrompt(
 		)
 			refuseWith("receiver_expression", P.receiverOther);
 		else if (
+			clearingSelector !== null &&
+			addressSources.has(clearingSelector[1]) &&
+			Object.hasOwn(Object.prototype, clearingSelector[2]) &&
+			inputType === "" &&
+			!prompt.peek("input_")
+		) {
+			refuseWith("receiver_expression", P.addressReceiverReservedComponent);
+		} else if (
 			clearingSelector !== null &&
 			addressSources.has(clearingSelector[1]) &&
 			isSearchAddressClearComponent(clearingSelector[2]) &&

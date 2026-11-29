@@ -4171,6 +4171,27 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/address-receiver-uses-a-reserved-component-name",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A text Search field tries to read a reserved object member as an address part",
+		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
+		"valueClass": "address-receiver-uses-a-reserved-component-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: the Web Apps address picker publishes no address part with that name.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The selected name does not identify an address part. In CommCare HQ, choose an address part such as city or region."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/receiver-expression",
 		"area": "case-search",
 		"section": "Case search",

@@ -49371,8 +49371,8 @@
 	{
 		"id": "hq-search/address-receiver-with-a-prototype-component",
 		"base": "hq-search",
-		"entry": "case-search/receiver-expression",
-		"standing": "not-yet",
+		"entry": "case-search/address-receiver-uses-a-reserved-component-name",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 0,

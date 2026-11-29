@@ -6370,28 +6370,42 @@ def address_receiver_unused_suffix(use, manifest):
     )
 
 
-def address_receiver_clears_text(use, manifest):
+ADDRESS_OBJECT_MEMBERS = frozenset({
+    "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__",
+    "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+    "toString", "valueOf",
+})
+
+
+def _subscribed_text_component(use):
     at, config = _search(use)
     if config is None:
-        return False
+        return None
     prompt = at.nearest("CaseSearchProperty")
     if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) != "text":
-        return False
+        return None
     value = prompt.get("receiver_expression")
     if not isinstance(value, str):
-        return False
+        return None
     selector = re.fullmatch(
         r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*)(?:-[A-Za-z_][A-Za-z0-9_]*)?", value,
     )
+    if selector is not None and _has_address_publisher(config, selector[1]):
+        return selector[2]
+    return None
+
+
+def address_receiver_clears_text(use, manifest):
+    component = _subscribed_text_component(use)
     return (
-        selector is not None and _has_address_publisher(config, selector[1])
-        and selector[2] not in ADDRESS_MESSAGE_PARTS
-        and selector[2] not in {
-            "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__",
-            "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
-            "toString", "valueOf",
-        }
+        component is not None
+        and component not in ADDRESS_MESSAGE_PARTS
+        and component not in ADDRESS_OBJECT_MEMBERS
     )
+
+
+def address_receiver_reserved_component(use, manifest):
+    return _subscribed_text_component(use) in ADDRESS_OBJECT_MEMBERS
 
 
 def address_receive_with_extra_hyphen(use, manifest):
@@ -6399,6 +6413,7 @@ def address_receive_with_extra_hyphen(use, manifest):
         _address_receiver_suffix(use) is not None
         and not address_receiver_unused_suffix(use, manifest)
         and not address_receiver_clears_text(use, manifest)
+        and not address_receiver_reserved_component(use, manifest)
     )
 
 
@@ -15746,6 +15761,7 @@ VALUE_CLASSES = {
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
+    "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/search-button-label-any-other-value": other_search_button_label,

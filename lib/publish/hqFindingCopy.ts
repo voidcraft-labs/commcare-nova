@@ -587,6 +587,8 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"case-search/name-check-allows-both-quote-delimiters":
 		"CommCare HQ rejects a Search name that includes both single and double quotation marks. In CommCare HQ, you can add a check to the Name prompt that explains which characters workers can use.",
+	"case-search/address-receiver-uses-a-reserved-component-name":
+		"The address picker does not provide this part of an address. In CommCare HQ, you can choose an address part such as city or region for this field.",
 	"forms-and-case-writes/root-open-index-unavailable-on-either-worker":
 		"Web Apps cannot open this form because of the case link's name. Older supported Android versions cannot read the link. In CommCare HQ, you can choose a name that starts with an ASCII letter or underscore and uses only those characters and digits.",
 	"forms-and-case-writes/repeat-open-index-unavailable-on-either-worker":

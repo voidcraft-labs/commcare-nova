@@ -4633,11 +4633,34 @@ def _search_and_menus():
                 f"{prompts}/receiver_expression",
             )
             for make, receiver, appearance in (
-                (refused, "home-constructor-extra", "address"),
+                (accepted, "home-constructor-extra", "address"),
                 (accepted, "home-city-extra", None),
                 (accepted, "home-wide-extra", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
+            )
+        ) + (
+            refused("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression="home-city-extra"),
+                _prompt("district", receiver_expression="home-city"),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression"),
+        ),
+        "case-search/address-receiver-uses-a-reserved-component-name": tuple(
+            make(
+                "app",
+                search(_search_module(properties=[
+                    _prompt("village", receiver_expression=receiver),
+                    _prompt("home", appearance=appearance, exclude=True),
+                ])),
+                "schema:CaseSearchProperty.receiver_expression",
+                f"{prompts}/receiver_expression",
+            )
+            for make, receiver, appearance in (
+                (refused, "home-constructor-extra", "address"),
+                (accepted, "home-city", "address"),
+                (accepted, "home-wide-extra", "address"),
+                (accepted, "home-constructor-extra", None),
             )
         ),
         "case-search/address-receiver-matching-a-picker-without-a-component": tuple(

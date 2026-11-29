@@ -1159,6 +1159,8 @@ or an address subscription. The Reader takes the exact
 expression. HQ keeps the setting. Web Apps opens Mapbox blank and leaves
 the address out of the manual request, and Android leaves the picker and its
 default out before the query manager seeds answers.
+When a text receiver uses a reserved object member as an address part, the
+reader offers a repair because the picker publishes no part under that name.
 
 A Save to Case survey can retype its freshly created, unlinked case where
 the single property goes from a root text question to a visible, required

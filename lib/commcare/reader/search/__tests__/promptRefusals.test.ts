@@ -118,8 +118,8 @@ it.each([
 	{
 		webAppsOn: true,
 		receive: "home-constructor-extra",
-		entry: "receiver-expression",
-		standing: "not-yet",
+		entry: "address-receiver-uses-a-reserved-component-name",
+		standing: "fix-in-hq",
 	},
 	{
 		webAppsOn: true,
