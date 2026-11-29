@@ -41491,13 +41491,7 @@
 	{
 		"id": "hq-search/address-picker-with-a-clock-drift-default",
 		"base": "hq-search",
-		"entry": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/address-picker-with-a-saved-text-default",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -41510,7 +41504,22 @@
 				"appearance": "address",
 				"default_value": "concat('Old ', instance('commcaresession')/session/context/drift)"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/savedDefault",
+				"value": {
+					"prefix": "Old ",
+					"worker": "drift"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/another-case-type-searched",

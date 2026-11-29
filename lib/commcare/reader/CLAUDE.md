@@ -1152,7 +1152,7 @@ Ordinary forms are identified by their namespace. A shadow's external identity u
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed
-by the signed-in worker’s username. The picker
+by the worker’s username, user ID, device ID, app version or clock drift. The picker
 uses the manual Search flow, without a group, exclusion, automatic clear,
 or an address subscription. The Reader takes the exact
 `CaseSearchProperty.default_value` leaf without registering a pending

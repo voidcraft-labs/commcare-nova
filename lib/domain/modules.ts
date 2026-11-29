@@ -2194,6 +2194,7 @@ export const SAVED_ADDRESS_WORKER_FIELDS = [
 	"userid",
 	"deviceid",
 	"appversion",
+	"drift",
 ] as const;
 
 export const savedSearchAddressDefaultSchema = z.union([
