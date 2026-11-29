@@ -191,7 +191,7 @@ PACKAGE_DATA = {
     "proof/checks": {"documents": EVERY, "reader": EVERY},
     "proof/connect": {"documents": ("proof/connect/conftest.py", "DOCUMENTS")},
     "proof/diagnostics": {"documents": ("proof/diagnostics/test_native.py", "DOCUMENTS")},
-    "proof/editors": {"documents": ("proof/editors/conftest.py", "DOCUMENTS")},
+    "proof/editors": {"documents": ("proof/editors/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/formplayer": {"documents": ("proof/formplayer/conftest.py", "DOCUMENTS"), "reader": EVERY},
     "proof/hq": {"documents": ("proof/hq/conftest.py", "DOCUMENTS"), "native": EVERY},
     "proof/lane": {"documents": EVERY, "native": EVERY},

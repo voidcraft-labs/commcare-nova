@@ -392,8 +392,8 @@ def test_a_changed_reader_bundle_judges_every_corpus_document_again_and_observes
     ``reader``), and in no other: no part, document or transcript key, no control's judgment, no native family's
     digest. So over a store holding a whole run, a bundle that differs by one byte, beside the same documents,
     queues every corpus document as judged, observes none, keeps every control cached, runs again the package
-    groups that run the bundle (checks, Formplayer, the matrix and native proofs), and keeps the independent
-    editor group cached. Run again and packed, every group is cached under the new bundle."""
+    groups that run the bundle (checks, editors, Formplayer, the matrix and native proofs), and keeps the independent
+    views group cached. Run again and packed, every group is cached under the new bundle."""
     from proof.checks import sharding
     from proof.store import pack
     from proof.store.conftest import copied_control
@@ -414,14 +414,16 @@ def test_a_changed_reader_bundle_judges_every_corpus_document_again_and_observes
             "proof/matrix/test_retained.py": "def test_retained():\n    pass\n",
             "proof/matrix/test_seed.py": "def test_seed():\n    pass\n",
             "proof/native/test_family.py": "def test_family():\n    pass\n",
+            "proof/views/conftest.py": 'DOCUMENTS = ("one",)\n',
+            "proof/views/test_views.py": "def test_views():\n    pass\n",
         },
     )
     control = copied_control(checkout / "proof" / "controls")
     register = [{"id": "d1", "check": "bar", "document": "one", "control": control.id}]
     (checkout / "proof" / "known-defects.json").write_text(json.dumps(register))
     documents = ["corpus:one", "corpus:two"]
-    running = ["proof/checks", "proof/formplayer", "proof/matrix", "proof/matrix/test_retained.py[one]", "proof/native"]
-    others = ["proof/editors"]
+    running = ["proof/checks", "proof/editors", "proof/formplayer", "proof/matrix", "proof/matrix/test_retained.py[one]", "proof/native"]
+    others = ["proof/views"]
     every = sorted([control.group, *documents, *running, *others])
 
     cold = _build(checkout, tmp_path / "cold.json", corpus=corpus)
