@@ -8,6 +8,7 @@
  */
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
@@ -3252,7 +3253,10 @@ function nonAscii(name: string): boolean {
  *  in unchanged: a property name that holds a character past ASCII claims the
  *  entry for a key holding one, and every other name the slot's default.
  *  Undefined where every name the tree holds is in its grammar. */
-export function nameGrammarEntry(tree: Expression): NameRefusal | undefined {
+export function nameGrammarEntry(
+	tree: Expression,
+	slot?: SlotName,
+): NameRefusal | undefined {
 	let found: NameRefusal | undefined;
 	const index = (identifier: string) => {
 		if (found === undefined && !XML_ELEMENT_NAME_PATTERN.test(identifier))
@@ -3261,7 +3265,13 @@ export function nameGrammarEntry(tree: Expression): NameRefusal | undefined {
 	walkExpression(tree, {
 		visitTerm(term) {
 			if (found !== undefined) return;
-			if (term.kind === "case-index") index(term.identifier);
+			if (term.kind === "case-index") {
+				if (
+					slot !== "search_input_required_when" ||
+					!isAdvancedCaseIndexIdentifier(term.identifier)
+				)
+					index(term.identifier);
+			}
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
