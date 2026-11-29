@@ -54,6 +54,7 @@ import { parser } from "../../xpath/parser";
 import { defineClaims, drop, refuse, take } from "../claims";
 import { sameJson } from "../jsonCursor";
 import type { PendingExpression } from "../pendingExpressions";
+import { sameSyntax } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
 import {
 	locationDataNameRefused,
@@ -2574,6 +2575,11 @@ function questionContext(
 	return path === undefined ? undefined : [root, ...path];
 }
 
+const fingerprintPath =
+	"instance('commcaresession')/session/data/fingerprintquery";
+const singletonFingerprintRead = readFormSyntax(
+	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
+);
 function bareLookupCountCalculate(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
@@ -2592,6 +2598,29 @@ function bareLookupCountCalculate(
 	if (!parsed.ok) return false;
 	let node = parsed.node;
 	while (node?.kind === "group") node = node.value;
+	let fallback = node?.kind === "call" ? node.args[1] : undefined;
+	while (fallback?.kind === "group") fallback = fallback.value;
+	if (
+		node?.kind === "call" &&
+		node.name === "if" &&
+		node.args.length === 3 &&
+		fallback?.kind === "string" &&
+		questionContext(doc, pending, "data")?.length === 2 &&
+		singletonFingerprintRead.ok &&
+		singletonFingerprintRead.node !== undefined &&
+		sameSyntax(
+			{
+				...node,
+				args: [node.args[0], { ...fallback, value: "" }, node.args[2]],
+			},
+			singletonFingerprintRead.node,
+			{ ruleSet: "form" },
+		)
+	) {
+		// The absent count never equals one. Core enters the branch that reads
+		// the missing second result and stops the form.
+		return true;
+	}
 	for (const name of ["fingerprintquery", "data", "session"]) {
 		if (
 			node?.kind !== "child" ||

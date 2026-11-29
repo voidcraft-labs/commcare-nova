@@ -83,9 +83,24 @@ describe("bare fingerprint query in a Hidden Value", () => {
 		},
 	);
 
-	it("keeps an indexed read without an empty-frame guard in its own finding", async () => {
+	it.each([
+		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,
+		`if(count(${PATH}) = (1), ('No lookup result'), string(${PATH}[2.0]))`,
+		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH.replace("/session/", "/child::session/")}[2]))`,
+	])("explains the missing second result in %s", async (expression) => {
+		const outcome = await survey(expression);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				key: KEY,
+				entry: BARE,
+				standing: "fix-in-hq",
+			}),
+		);
+	});
+
+	it("leaves a different unmeasured indexed read under the remaining finding", async () => {
 		const outcome = await survey(
-			`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,
+			`if(count(${PATH}) = 2, 'No lookup result', string(${PATH}[2]))`,
 		);
 		expect([...outcome.claims.records()]).toContainEqual(
 			expect.objectContaining({
