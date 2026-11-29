@@ -14935,10 +14935,12 @@ def _bounded_flat_form(use, *, followup):
     if not 101 <= value <= (2_147_483_647 if followup else 101):
         return False
     at = _json(use)
-    app = at.app
-    modules = app.modules
-    if (len(modules) != 1 or app.doc.get("cloudcare_enabled") is not True
-            or app.doc.get("case_sharing") or app.doc.get("auto_gps_capture") is True):
+    stored = at.nearest("Application", "LinkedApplication")
+    if stored is None:
+        return None
+    modules = stored.get("modules") or []
+    if (len(modules) != 1 or stored.get("cloudcare_enabled") is not True
+            or stored.get("case_sharing") or stored.get("auto_gps_capture") is True):
         return False
     module = modules[0]
     forms = _forms(module)
@@ -14963,7 +14965,8 @@ def _bounded_flat_form(use, *, followup):
             or any((actions.get(name) or {}).get("preload") for name in ("case_preload", "usercase_preload", "load_from_form"))
             or any(_active(child) for child in _subcases(form))):
         return False
-    xform = app.xform(form)
+    app = at.app
+    xform = app.xform(form) if app is not None else None
     if xform is None:
         return None
     plain_answers = set()

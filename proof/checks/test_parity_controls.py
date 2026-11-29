@@ -472,8 +472,13 @@ def test_a_retained_search_count_reads_the_missing_child_of_a_flat_property():
     ], [entry])[1])) == {"standing"}
 
     original = prompt["required"]["test"]
+    prompt["required"]["test"] = original.replace("household/village", "index/household")
+    assert parity.variant_differences(base, variant, [], [entry])[0] == uses
+    assert parity.variant_differences(base, variant, [
+        parity.Record("app.json", where, key, entry, "held"),
+    ], [entry])[1] == []
     for other in (
-        original.replace("household/village", "index/household"),
+        original.replace("household/village", "index/household/reference"),
         original.replace("household/village", "attachments/village"),
         original.replace("household/village", "household//village"),
         original.replace("household/village", "household/village/name"),
