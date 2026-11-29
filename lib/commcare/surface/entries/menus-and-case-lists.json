@@ -9964,6 +9964,33 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/lookup-case-affixed-result-key",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup confidence with fixed text before or after a record key",
+		"surfaceKeys": [
+			"schema:Detail.lookup_display_results",
+			"schema:Detail.lookup_field_header",
+			"schema:Detail.lookup_field_template"
+		],
+		"valueClass": "named-row-result-key-with-fixed-text-around-a-record-value",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android matches the companion’s complete key, including fixed text.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / RUNS",
+			"webApps": { "reading": "ignored" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`deviceLookup.resultKeyAffixes` writes fixed text around the record ID or the list’s result property.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/lookup-case-id-result-without-a-header-map",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

@@ -69,6 +69,7 @@ from proof.checks.differences import Difference, pointer_token
 from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _guarded_lookup_count,
+    lookup_with_affixed_result_key,
     bounded_flat_close_maximum,
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
@@ -1010,6 +1011,7 @@ def _forms_variant_uses(found, held, entries):
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
 TILE_GROUP_CASE_TYPE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
+AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
 FLAT_FOLLOWUP_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-followup"
 OTHER_101_MAXIMUM = "menus-and-case-lists/detail-max-select-value-101-outside-flat-close"
 OTHER_LARGE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-above-100"
@@ -1075,6 +1077,14 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 Decided(use, manifest_usage.HELD, (row,))
                 for use in found.uses
                 if use.key == "schema:Detail.filter" and direct_host_text_filter(use, held)
+            )
+
+        if AFFIXED_LOOKUP_RESULT_KEY in entries:
+            entry = _entries_by_id(held)[AFFIXED_LOOKUP_RESULT_KEY]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:Detail.lookup_field_template" and lookup_with_affixed_result_key(use, held)
             )
 
         if TILE_GROUP_CASE_TYPE in entries:

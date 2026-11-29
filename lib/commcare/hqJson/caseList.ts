@@ -1717,7 +1717,10 @@ export function projectCaseListForHq(
 				caseListWordingUnitId(mod.uuid, "lookup"),
 			);
 			pair.short.lookup_field_template = hqXPath(
-				lookupCaseKeyWire(deviceLookup.resultProperty),
+				lookupCaseKeyWire(
+					deviceLookup.resultProperty,
+					deviceLookup.resultKeyAffixes,
+				),
 			);
 		}
 		pair.short.lookup_autolaunch = deviceLookup.automatic === true;

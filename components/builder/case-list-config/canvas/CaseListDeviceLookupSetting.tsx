@@ -50,6 +50,8 @@ function edit(value?: CaseListDeviceLookup) {
 		icon: value?.icon,
 		resultHeading: value?.resultHeading,
 		resultProperty: value?.resultProperty,
+		resultKeyPrefix: value?.resultKeyAffixes?.prefix ?? "",
+		resultKeySuffix: value?.resultKeyAffixes?.suffix ?? "",
 		automatic: value?.automatic,
 		evaluateExtras: value?.evaluateExtras,
 		extras: value?.extras.map((extra) =>
@@ -104,6 +106,17 @@ export function CaseListDeviceLookupSetting({
 			effectiveDataType(property) === "text" &&
 			caseListLookupResultPropertySchema.safeParse(property.name).success,
 	);
+
+	const resultKeyOptions = [
+		{ value: "case_id", label: "Record ID" },
+		...(allowResultProperty || draft?.resultProperty === "case_name"
+			? [{ value: "case_name", label: "Record name" }]
+			: []),
+		...resultProperties.map((property) => ({
+			value: property.name,
+			label: projectProse(property.label) || property.name,
+		})),
+	];
 
 	const commit = (next: CaseListDeviceLookup | null) => {
 		if (base !== value) {
@@ -162,6 +175,17 @@ export function CaseListDeviceLookupSetting({
 								resultHeading: draft.resultHeading,
 								...(draft.resultProperty !== undefined && {
 									resultProperty: draft.resultProperty,
+								}),
+								...((draft.resultKeyPrefix !== "" ||
+									draft.resultKeySuffix !== "") && {
+									resultKeyAffixes: {
+										...(draft.resultKeyPrefix !== "" && {
+											prefix: draft.resultKeyPrefix,
+										}),
+										...(draft.resultKeySuffix !== "" && {
+											suffix: draft.resultKeySuffix,
+										}),
+									},
 								}),
 							}),
 							...(draft.automatic !== undefined && {
@@ -280,6 +304,12 @@ export function CaseListDeviceLookupSetting({
 											resultProperty: event.currentTarget.checked
 												? draft.resultProperty
 												: undefined,
+											resultKeyPrefix: event.currentTarget.checked
+												? draft.resultKeyPrefix
+												: "",
+											resultKeySuffix: event.currentTarget.checked
+												? draft.resultKeySuffix
+												: "",
 										})
 									}
 								/>
@@ -301,6 +331,7 @@ export function CaseListDeviceLookupSetting({
 												Match returned keys by
 											</p>
 											<Select
+												items={resultKeyOptions}
 												value={draft.resultProperty ?? "case_id"}
 												onValueChange={(property) =>
 													setDraft({
@@ -316,24 +347,29 @@ export function CaseListDeviceLookupSetting({
 													<SelectValue />
 												</SelectTrigger>
 												<SelectContent>
-													<SelectItem value="case_id">Record ID</SelectItem>
-													{allowResultProperty && (
-														<SelectItem value="case_name">
-															Record name
-														</SelectItem>
-													)}
-													{resultProperties.map((property) => (
-														<SelectItem
-															key={property.name}
-															value={property.name}
-														>
-															{projectProse(property.label) || property.name}
+													{resultKeyOptions.map((option) => (
+														<SelectItem key={option.value} value={option.value}>
+															{option.label}
 														</SelectItem>
 													))}
 												</SelectContent>
 											</Select>
 										</div>
 									)}
+									<LookupInput
+										label="Text before the key"
+										value={draft.resultKeyPrefix}
+										onChange={(resultKeyPrefix) =>
+											setDraft({ ...draft, resultKeyPrefix })
+										}
+									/>
+									<LookupInput
+										label="Text after the key"
+										value={draft.resultKeySuffix}
+										onChange={(resultKeySuffix) =>
+											setDraft({ ...draft, resultKeySuffix })
+										}
+									/>
 								</>
 							)}
 						</>

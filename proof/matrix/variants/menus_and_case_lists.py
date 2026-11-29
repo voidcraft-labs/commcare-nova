@@ -546,6 +546,13 @@ def fixed_text_callout_with_wrapped_property_confidence(authoring, app_id):
     ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template", "concat(scan_id, '')")
 
 
+def fixed_text_callout_with_affixed_property_confidence(authoring, app_id):
+    """The companion returns a full key made from fixed text and one row property."""
+    fixed_text_callout_with_confidence(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_field_template",
+                 "concat('Key: ', scan_id, '-v1')")
+
+
 def case_id_callout_without_result_heading(authoring, app_id):
     """A row lookup with the heading map HQ would hold before a language has a saved heading."""
     fixed_text_callout_with_confidence(authoring, app_id)

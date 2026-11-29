@@ -104,8 +104,15 @@ def test_case_list_lookup_reads_the_companions_native_result(hq, editor_driver):
     assert unknown_identity["isIdentification"] and unknown_identity["after"] == []
 
 
-@pytest.mark.parametrize("heading", [None, "Match"], ids=["absent-heading-map", "alternate-result-key"])
-def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading):
+@pytest.mark.parametrize(
+    ("heading", "template", "returned_key"),
+    [
+        pytest.param(None, "@case_id", "card-41", id="absent-heading-map"),
+        pytest.param("Match", "scan_id", "card-41", id="alternate-result-key"),
+        pytest.param("Match", "concat('Key: ', scan_id, '-v1')", "Key: card-41-v1", id="affixed-result-key"),
+    ],
+)
+def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading, template, returned_key):
     database = casedata.CaseDatabase(
         user_id=casedata.USER_ID,
         username=casedata.USERNAME,
@@ -115,7 +122,6 @@ def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading
             replace(_case("lookup-juniper", "Juniper"), properties=(("scan_id", "card-41"),)),
         ),
     )
-    template = "@case_id" if heading is None else "scan_id"
     with hq_check(CONFIGURATION) as (state, _):
         app_id, _ = _lookup_case_list(state, editor_driver, result_heading=heading, result_template=template)
         with formplayer.serve(state, None, app_id, database=database, label="case-list-lookup-result") as served:
@@ -138,12 +144,13 @@ def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading
                 archive=archive,
                 case_lookup_returns=[
                     {"identify": "lookup-juniper"},
-                    {"identify": "card-41", "inspectScores": True},
+                    {"identify": returned_key, "inspectScores": True},
+                    *([{"identify": "card-41"}] if returned_key != "card-41" else []),
                 ],
             )
             installed = blobs.get_json(record["answer"])
 
-    variant = "absent-heading-map" if heading is None else "alternate-result-key"
+    variant = {"@case_id": "absent-heading-map", "scan_id": "alternate-result-key"}.get(template, "affixed-result-key")
     write_evidence(f"android-case-list-lookup-{variant}", {"header": header_xml, "android": installed})
     if heading is None:
         assert installed == {"install": "InvalidResource"}, installed
@@ -157,7 +164,10 @@ def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading
         for step in walk.get("steps", [])
         if "lookupReturns" in (step.get("list") or {})
     ]
-    case_id, alternate = observed
+    case_id, alternate, *unadorned = observed
+    if returned_key != "card-41":
+        (unmatched,) = unadorned
+        assert unmatched["isIdentification"] and unmatched["after"] == []
     assert sorted(case_id["before"]) == ["Cedar", "Juniper"] and case_id["after"] == []
     assert alternate["isIdentification"] and alternate["after"] == ["Juniper"]
     assert "Match" in _view_texts(alternate["scoreHeader"])

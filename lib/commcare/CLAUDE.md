@@ -2861,7 +2861,9 @@ element. A row list over one case type can also key confidence by a direct custo
 property of that type. Android evaluates it once per eligible row and puts the
 same score on all rows that share a returned key. A returned empty key can
 match rows whose property is missing or empty, which Core both reads as
-an empty string. The browser Preview has no companion return channel.
+an empty string. A named row result can also add fixed text before or after
+its record key. A property key still requires one record type. The browser
+Preview has no companion return channel.
 
 A lookup-backed form question can bring in one finite nonnegative numeric
 predicate on the row of its declared fixture. The predicate can be a literal

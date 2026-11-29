@@ -7916,7 +7916,10 @@ def lookup_extra_relative_without_case_context(use, manifest):
 
 
 def _case_id_result_template(template):
-    parsed = expression_tree(template) if isinstance(template, str) else None
+    return _case_id_result_path(expression_tree(template) if isinstance(template, str) else None)
+
+
+def _case_id_result_path(parsed):
     return bool(
         parsed and parsed[:2] == ["path", "relative"] and parsed[3] == []
         and parsed[4] == [["attribute", "case_id", 0]]
@@ -7924,7 +7927,10 @@ def _case_id_result_template(template):
 
 
 def _case_text_property_result_template(template):
-    parsed = expression_tree(template) if isinstance(template, str) else None
+    return _case_text_property_result_path(expression_tree(template) if isinstance(template, str) else None)
+
+
+def _case_text_property_result_path(parsed):
     string = _call_of(parsed, "string", 1)
     concat = _call_of(parsed, "concat", 2)
     if string is not None:
@@ -7944,12 +7950,35 @@ def _case_text_property_result_template(template):
 
 
 
+def _lookup_fixed_result_text(tree):
+    if tree[:1] == ["text"]:
+        return tree[1]
+    if tree[:2] != ["call", "concat"]:
+        return None
+    parts = [_lookup_fixed_result_text(arg) for arg in tree[2]]
+    return "".join(parts) if all(part is not None for part in parts) else None
+
+
+def _affixed_result_template(template):
+    tree = expression_tree(template) if isinstance(template, str) else None
+    if not tree or tree[:2] != ["call", "concat"] or len(tree[2]) < 2:
+        return False
+    args = tree[2]
+    literal_parts = [_lookup_fixed_result_text(arg) for arg in args]
+    keys = [arg for arg, part in zip(args, literal_parts) if part is None]
+    if len(keys) != 1 or not any(literal_parts):
+        return False
+    return ("id" if _case_id_result_path(keys[0])
+            else "property" if _case_text_property_result_path(keys[0]) else False)
+
+
 def _empty_lookup_result_header(detail):
     return (
         not detail.get("case_tile_template") and detail.get("lookup_display_results") is True
         and detail.get("lookup_field_header") == {}
         and (_case_id_result_template(detail.get("lookup_field_template"))
-             or _case_text_property_result_template(detail.get("lookup_field_template")))
+             or _case_text_property_result_template(detail.get("lookup_field_template"))
+             or _affixed_result_template(detail.get("lookup_field_template")))
     )
 
 
@@ -7962,29 +7991,49 @@ def lookup_missing_case_id_result_header(use, manifest):
     )
 
 
-def lookup_with_case_property_result(use, manifest):
-    """A visible named result column keyed by one direct property on the list's own records."""
+def _named_row_lookup_result(use):
     detail = _short_lookup(use)
     if (detail is None or detail.get("lookup_display_results") is not True
             or detail.get("case_tile_template") or _missing_lookup_arguments(detail)
             or _bare_relative_lookup_extra(detail)):
-        return False
-    _, _, _, module = _detail_of(use)
-    search = module.get("search_config")
-    additional = search.get("additional_case_types") if isinstance(search, dict) else []
-    if isinstance(additional, list) and any(name != module.get("case_type") for name in additional):
-        return False
+        return None
     headings = detail.get("lookup_field_header")
     if not isinstance(headings, dict) or not any(isinstance(text, str) and text.strip() for text in headings.values()):
+        return None
+    return detail
+
+
+def _lookup_has_one_record_type(use):
+    _, _, _, module = _detail_of(use)
+    case_type = module.get("case_type")
+    search = module.get("search_config")
+    additional = search.get("additional_case_types") if isinstance(search, dict) else []
+    return bool(case_type) and (not isinstance(additional, list) or all(name == case_type for name in additional))
+
+
+def lookup_with_case_property_result(use, manifest):
+    """A visible named result column keyed by one direct property on the list's own records."""
+    detail = _named_row_lookup_result(use)
+    return (detail is not None and _lookup_has_one_record_type(use)
+            and _case_text_property_result_template(detail.get("lookup_field_template")))
+
+
+def lookup_with_affixed_result_key(use, manifest):
+    """A named row lookup appends or prepends fixed text to one record key."""
+    detail = _named_row_lookup_result(use)
+    if detail is None:
         return False
-    return _case_text_property_result_template(detail.get("lookup_field_template"))
+    kind = _affixed_result_template(detail.get("lookup_field_template"))
+    return kind == "id" or kind == "property" and _lookup_has_one_record_type(use)
+
 
 def lookup_with_result_column(use, manifest):
     """The active result columns outside the plain-list case-ID carrier."""
     detail = _short_lookup(use)
     if detail is None or detail.get("lookup_display_results") is not True:
         return False
-    if lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest):
+    if (lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest)
+            or lookup_with_affixed_result_key(use, manifest)):
         return False
     template, headings = detail.get("lookup_field_template"), detail.get("lookup_field_header")
     return bool(
@@ -14731,7 +14780,8 @@ def _bounded_flat_form(use, *, followup):
     at = _json(use)
     app = at.app
     modules = app.modules
-    if len(modules) != 1 or app.doc.get("cloudcare_enabled") is not True or app.doc.get("case_sharing"):
+    if (len(modules) != 1 or app.doc.get("cloudcare_enabled") is not True
+            or app.doc.get("case_sharing") or app.doc.get("auto_gps_capture") is True):
         return False
     module = modules[0]
     forms = _forms(module)

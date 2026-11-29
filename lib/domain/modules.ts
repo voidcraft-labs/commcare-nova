@@ -3832,6 +3832,26 @@ export const caseListLookupResultPropertySchema =
 		"Choose the record name, a custom text property, or the record ID.",
 	);
 
+const lookupResultKeyAffixesSchema = z
+	.strictObject({
+		prefix: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("Fixed text before each returned key."),
+		suffix: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("Fixed text after each returned key."),
+	})
+	.refine((value) => value.prefix !== undefined || value.suffix !== undefined, {
+		message: "Enter text before or after the returned key.",
+	});
+export type LookupResultKeyAffixes = z.infer<
+	typeof lookupResultKeyAffixesSchema
+>;
+
 export const caseListDeviceLookupSchema = z
 	.strictObject({
 		action: deviceLookupName,
@@ -3839,33 +3859,46 @@ export const caseListDeviceLookupSchema = z
 		icon: mediaAssetIdSchema.optional(),
 		resultHeading: caseListWordingSchema.optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
 		extras: z.array(deviceLookupExtraSchema).min(1),
 		responses: z.array(deviceLookupName).min(1),
 	})
-	.superRefine(({ extras, responses, resultHeading, resultProperty }, ctx) => {
-		if (resultProperty !== undefined && resultHeading === undefined)
-			ctx.addIssue({
-				code: "custom",
-				path: ["resultProperty"],
-				message:
-					"Show match confidence to choose a property for the returned key.",
-			});
-		const names = extras.map(({ name }) => name);
-		if (new Set(names).size !== names.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["extras"],
-				message: "Give each value sent to the app a different name.",
-			});
-		if (new Set(responses).size !== responses.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["responses"],
-				message: "Use each response name once.",
-			});
-	});
+	.superRefine(
+		(
+			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			ctx,
+		) => {
+			if (resultKeyAffixes !== undefined && resultHeading === undefined)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultKeyAffixes"],
+					message:
+						"Show match confidence to add fixed text to the returned key.",
+				});
+			if (resultProperty !== undefined && resultHeading === undefined)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultProperty"],
+					message:
+						"Show match confidence to choose a property for the returned key.",
+				});
+			const names = extras.map(({ name }) => name);
+			if (new Set(names).size !== names.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["extras"],
+					message: "Give each value sent to the app a different name.",
+				});
+			if (new Set(responses).size !== responses.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["responses"],
+					message: "Use each response name once.",
+				});
+		},
+	);
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {

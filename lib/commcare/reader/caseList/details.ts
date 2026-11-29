@@ -613,7 +613,23 @@ const LOOKUP_PROPERTY_CONFIDENCE_KEYS = defineClaims(
 		),
 	},
 );
-const lookupCaseKey = hqXPathText(hqXPath(lookupCaseKeyWire()));
+const LOOKUP_AFFIXED_CONFIDENCE_KEYS = defineClaims(
+	"caseList.details.lookupAffixedConfidence",
+	{
+		lookup_display_results: take(
+			`${A}lookup-case-affixed-result-key`,
+			"schema:Detail.lookup_display_results",
+		),
+		lookup_field_header: take(
+			`${A}lookup-case-affixed-result-key`,
+			"schema:Detail.lookup_field_header",
+		),
+		lookup_field_template: take(
+			`${A}lookup-case-affixed-result-key`,
+			"schema:Detail.lookup_field_template",
+		),
+	},
+);
 
 /** The installed case list can send this calculation as a number's text or
  * as the exact saved spelling. Keep the spacing of the two proved spellings. */
@@ -641,9 +657,9 @@ function nativeLookupIntegerSum(
 	return undefined;
 }
 
-function lookupResultTextProperty(template: string): string | undefined {
-	const parsed = sharedFormSyntax(template);
-	let node = parsed.ok ? parsed.node : undefined;
+function lookupResultTextProperty(
+	node: FormSyntax | undefined,
+): string | undefined {
 	while (node?.kind === "group") node = node.value;
 	// Core's detail Text already converts the key to text. These two
 	// wrappers keep the same key, even when its property is absent.
@@ -661,6 +677,59 @@ function lookupResultTextProperty(template: string): string | undefined {
 		node?.kind === "name" && !node.wildcard ? node.name : undefined,
 	);
 	return property.success ? property.data : undefined;
+}
+
+type LookupResultKey = Pick<
+	CaseListDeviceLookup,
+	"resultProperty" | "resultKeyAffixes"
+>;
+
+function directLookupResultKey(
+	node: FormSyntax | undefined,
+): LookupResultKey | undefined {
+	if (
+		node?.kind === "axis" &&
+		node.axis === "attribute" &&
+		node.value.kind === "name" &&
+		!node.value.wildcard &&
+		node.value.name === "case_id"
+	)
+		return {};
+	const resultProperty = lookupResultTextProperty(node);
+	return resultProperty === undefined ? undefined : { resultProperty };
+}
+
+function lookupResultKey(template: string): LookupResultKey | undefined {
+	const parsed = sharedFormSyntax(template);
+	if (!parsed.ok) return undefined;
+	let { node } = parsed;
+	while (node?.kind === "group") node = node.value;
+	const direct = directLookupResultKey(node);
+	if (direct !== undefined) return direct;
+	if (node?.kind !== "call" || node.name !== "concat" || node.args.length < 2)
+		return undefined;
+	let key: LookupResultKey | undefined;
+	let prefix = "";
+	let suffix = "";
+	for (const arg of node.args) {
+		const literal = literalText(arg);
+		if (literal !== undefined) {
+			if (key === undefined) prefix += literal;
+			else suffix += literal;
+		} else {
+			if (key !== undefined) return undefined;
+			key = directLookupResultKey(arg);
+			if (key === undefined) return undefined;
+		}
+	}
+	if (key === undefined || (!prefix && !suffix)) return undefined;
+	return {
+		...key,
+		resultKeyAffixes: {
+			...(prefix !== "" && { prefix }),
+			...(suffix !== "" && { suffix }),
+		},
+	};
 }
 
 type LookupRead = { lookup: CaseListDeviceLookup; heading?: HeldTexts };
@@ -751,25 +820,24 @@ function textDeviceLookup(
 		responses.push(entry.key);
 	}
 	let heading: HeldTexts | undefined;
-	let resultProperty: string | undefined;
+	let resultKey: LookupResultKey | undefined;
 	if (results === true) {
 		const template = detail.peek("lookup_field_template");
 		if (detail.peek("case_tile_template") || typeof template !== "string")
 			return undefined;
-		if (!sameXPathText(template, lookupCaseKey)) {
-			const property = lookupResultTextProperty(template);
+		resultKey = lookupResultKey(template);
+		if (resultKey === undefined) return undefined;
+		if (resultKey.resultProperty !== undefined) {
 			const search = module.json.peek("search_config");
 			const additional = isJsonObject(search)
 				? search.additional_case_types
 				: undefined;
 			if (
-				property === undefined ||
 				module.module.caseType === undefined ||
 				(Array.isArray(additional) &&
 					additional.some((type) => type !== module.module.caseType))
 			)
 				return undefined;
-			resultProperty = property;
 		}
 		heading = heldTextsIn(
 			detail.peek("lookup_field_header"),
@@ -789,7 +857,7 @@ function textDeviceLookup(
 		...(heading !== undefined && {
 			resultHeading: sourceText(ctx, heading.texts),
 		}),
-		...(resultProperty !== undefined && { resultProperty }),
+		...resultKey,
 	});
 	if (!value.success) return undefined;
 	return { lookup: value.data, heading };
@@ -805,8 +873,7 @@ function lookupHasEmptyResultHeader(detail: JsonCursor): boolean {
 		isJsonObject(header) &&
 		Object.keys(header).length === 0 &&
 		typeof template === "string" &&
-		(sameXPathText(template, lookupCaseKey) ||
-			lookupResultTextProperty(template) !== undefined)
+		lookupResultKey(template) !== undefined
 	);
 }
 
@@ -1692,17 +1759,22 @@ function readDetailKeys(
 			const { lookup, heading } = parsedLookup;
 			wording.lookup = heading;
 			const confidenceKeys =
-				lookup.resultProperty === undefined
-					? LOOKUP_CONFIDENCE_KEYS
-					: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
+				lookup.resultKeyAffixes !== undefined
+					? LOOKUP_AFFIXED_CONFIDENCE_KEYS
+					: lookup.resultProperty === undefined
+						? LOOKUP_CONFIDENCE_KEYS
+						: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
 			const storedResultKey = detail.peek("lookup_field_template");
 			if (
 				heading !== undefined &&
-				lookup.resultProperty !== undefined &&
 				typeof storedResultKey === "string" &&
 				!sameXPathText(
 					storedResultKey,
-					hqXPathText(hqXPath(lookupCaseKeyWire(lookup.resultProperty))),
+					hqXPathText(
+						hqXPath(
+							lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes),
+						),
+					),
 				)
 			)
 				sameState(

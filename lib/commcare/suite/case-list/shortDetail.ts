@@ -732,6 +732,7 @@ function buildDetailShell(
 									moduleIndex,
 									wire,
 									deviceLookup.resultProperty,
+									deviceLookup.resultKeyAffixes,
 								),
 							]),
 				],

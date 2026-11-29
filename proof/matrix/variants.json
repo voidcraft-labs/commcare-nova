@@ -12797,6 +12797,27 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/fixed-text-callout-affixed-property-confidence",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-case-affixed-result-key",
+		"change": {
+			"op": "named",
+			"name": "fixed_text_callout_with_affixed_property_confidence"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/resultProperty",
+				"value": "scan_id"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/resultKeyAffixes",
+				"value": { "prefix": "Key: ", "suffix": "-v1" }
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/named-callout",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-extra-relative-without-case-context",
