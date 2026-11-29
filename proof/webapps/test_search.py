@@ -425,14 +425,16 @@ def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
                 ("plain", "amina", 200),
                 ("both-quotes", "amina'\"", 400),
             ):
+                first_exchange = len(release.hq.exchanges)
+                first_search = len(release.hq.searches)
                 run = Session(release, editor_driver).run([
                     *opening, *steps.type_prompt(0, value), steps.SCREEN,
                     *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
                 ], name=label)
-                request, = [item for item in release.hq.searches
+                request, = [item for item in release.hq.searches[first_search:]
                             if f"case_name = '{value}'" in item.values("_xpath_query")]
                 responses = [
-                    item.status for item in release.hq.exchanges
+                    item.status for item in release.hq.exchanges[first_exchange:]
                     if item.path == request.path and item.method == "POST"
                 ]
                 evidence(label, {"requests": request.params, "statuses": responses, "screens": run.screens})
