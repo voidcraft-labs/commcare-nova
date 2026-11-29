@@ -5559,6 +5559,15 @@ describe("the case name and external id guard", () => {
 		return new FormEngine(input, "patient");
 	}
 
+	it("requires the name the form uses to create the case", () => {
+		const engine = register({ required: "#form/code = 'needs a name'" });
+		expect(engine.getState("/data/full_name").required).toBe(true);
+		expect(engine.validateAll()).toBe(false);
+		expect(engine.getState("/data/full_name").valid).toBe(false);
+		engine.setValue("/data/full_name", "New patient");
+		expect(engine.validateAll()).toBe(true);
+	});
+
 	it("revalidates an entered answer when a case destination edit moves the guard", () => {
 		const doc = buildDoc({
 			caseTypes: [
@@ -5631,6 +5640,7 @@ describe("the case name and external id guard", () => {
 							? operation
 							: {
 									...operation,
+									name: read("notes"),
 									writes: operation.writes?.map((write) =>
 										write.property === "external_id"
 											? { ...write, value: read("notes") }
@@ -5646,6 +5656,8 @@ describe("the case name and external id guard", () => {
 		const next = buildEngineInput(swapped, FORM, null);
 		if (next === undefined) throw new Error("The form has no input.");
 		engine.refreshCaseWriteDoc(next);
+		expect(engine.getState("/data/full_name").required).toBe(false);
+		expect(engine.getState("/data/notes").required).toBe(true);
 		expect(engine.getState("/data/code")).toMatchObject({
 			valid: true,
 			errorMessage: undefined,
