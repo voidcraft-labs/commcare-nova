@@ -2217,6 +2217,9 @@ test("a whole number outside the worker's integer range still matches only the e
 	]);
 	const dob = prop("patient", "dob");
 	expect(await matchedIds(db, eq(dob, literal(2147483648)))).toEqual(["exact"]);
+	expect(
+		await matchedIds(db, eq(dob, { ...literal(2147483648), data_type: "int" })),
+	).toEqual(["exact"]);
 	expect(await matchedIds(db, neq(dob, literal(2147483648)))).toEqual([
 		"decimal",
 		"missing",

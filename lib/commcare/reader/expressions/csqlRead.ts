@@ -23,6 +23,7 @@ import {
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
 import {
+	canonicalIntegerText,
 	firstRestoredSearchProperty,
 	literalShape,
 } from "@/lib/domain/expression/ruleSets";
@@ -784,6 +785,7 @@ class CsqlBinder {
 	constructor(
 		readonly state: BindState,
 		readonly markers: ReadonlyMap<string, Assembled["markers"][number]["part"]>,
+		readonly csqlText: string,
 	) {}
 
 	query(node: FormSyntax, rowType: string | undefined): Expression {
@@ -1171,6 +1173,25 @@ class CsqlBinder {
 				);
 		}
 		const anchor = this.anchor(leftAt, rowType);
+		const numberToken =
+			rightAt.kind === "negative" ? bare(rightAt.value) : rightAt;
+		if (
+			(kind === "eq" || kind === "neq") &&
+			numberToken.kind === "number" &&
+			Number.isSafeInteger(numberToken.value) &&
+			canonicalIntegerText(
+				String(
+					rightAt.kind === "negative" ? -numberToken.value : numberToken.value,
+				),
+			) === undefined &&
+			this.csqlText.slice(numberToken.from, numberToken.to).includes(".") &&
+			scalarDataType(typeOf(anchor, this.oppositeContext(anchor))?.data) ===
+				"date"
+		) {
+			// HQ keeps float tokens as doubles in the keyword query. The
+			// integral AST value would print as an integer and change its key.
+			refuseWith(M7, "csql:whole-double-for-date-text");
+		}
 		if (
 			this.state.proposals &&
 			kind === "eq" &&
@@ -1884,7 +1905,10 @@ function bindCsqlParts(
 		const markers = new Map(
 			assembled.markers.map((entry) => [entry.marker, entry.part] as const),
 		);
-		return new CsqlBinder(state, markers).query(read.node, rowType);
+		return new CsqlBinder(state, markers, assembled.text).query(
+			read.node,
+			rowType,
+		);
 	} catch (stop) {
 		rethrowWorkStop(stop);
 		if (stop instanceof Stop) return stop.outcome;
