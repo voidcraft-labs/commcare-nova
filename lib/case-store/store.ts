@@ -1195,7 +1195,7 @@ export interface CaseStore extends SchemaCaseStore {
 	 * indices those rows held in the same authorized database snapshot. */
 	querySearchResults(
 		args: QueryArgs,
-		grouping?: string,
+		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
 		capture?: true | "offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;

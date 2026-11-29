@@ -1328,7 +1328,7 @@ export class PostgresCaseStore implements CaseStore {
 	 * predicate and transport page must see that very same set of hits. */
 	async querySearchResults(
 		args: QueryArgs,
-		grouping?: string,
+		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
 		capture?: true | "offered-primary-ids",
 	): Promise<SearchResultsPage> {
 		return this.withCaseSelect(args, async (built, tx, response) => {
@@ -1367,7 +1367,7 @@ export class PostgresCaseStore implements CaseStore {
 					this.readCaseGroups(
 						{
 							...args,
-							indexIdentifier: grouping,
+							...grouping,
 							groupLimit: limit,
 							groupOffset,
 						},

@@ -676,13 +676,17 @@ export async function readCases(
 					? undefined
 					: args.automaticMaximum + 1),
 		};
+		const groupBy = grouping && {
+			indexIdentifier: grouping.identifier,
+			indexGroupKey: grouping.key,
+		};
 		const found = retainSearchResult
 			? await store.querySearchResults(
 					query,
-					grouping?.identifier,
+					groupBy,
 					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
 				)
-			: await store.querySearchResults(query, grouping?.identifier);
+			: await store.querySearchResults(query, groupBy);
 		let resultReceipt: string | undefined;
 		if (retainSearchResult?.kind === "instance") {
 			if (found.instance === undefined)

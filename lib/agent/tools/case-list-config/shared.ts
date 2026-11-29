@@ -569,7 +569,7 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 		})
 		.optional()
 		.describe(
-			"Group the cases by a connection or the connected case type. Leave grouping out for one tile per case. Choosing a group opens its first case. Cases with no such connection form one group. On Android a form left unfinished for a case with no such connection cannot be reopened. The list pages by group, so each page holds whole groups.",
+			"Group the cases by a connection or the connected case type. Leave grouping out for one tile per case. Three consequences worth telling the user about. Choosing a group opens its first case. Cases with no such connection form one group, and on Android an unfinished form for one of those cases can't be opened again. The list pages by group, so each page holds whole groups.",
 		),
 });
 

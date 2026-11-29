@@ -14858,8 +14858,11 @@ def tile_group_by_connected_case_type(use, manifest):
         return None
     if tile is None:
         return False
-    identifier = tile[0].get("index_identifier")
-    return isinstance(identifier, str) and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None
+    group, detail = tile
+    identifier = group.get("index_identifier")
+    return (isinstance(identifier, str)
+            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None
+            and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
 def _tile_group_index_starts_with_hyphen(identifier):
@@ -14931,15 +14934,22 @@ def tile_group_header_covers_all_cells(use, manifest):
         return False
     group, detail = tile
     name = group.get("index_identifier")
+    return (isinstance(name, str)
+            and (TILE_GROUP_CONNECTION.fullmatch(name) is not None
+                 or TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(name) is not None)
+            and _tile_header_covers_all_cells(group, detail))
+
+
+def _tile_header_covers_all_cells(group, detail):
     header_rows = group.get("header_rows")
     if header_rows is None:
         header_rows = 2
-    if not isinstance(name, str) or TILE_GROUP_CONNECTION.fullmatch(name) is None or type(header_rows) is not int:
+    if type(header_rows) is not int:
         return False
     boxes = [
         box for column in _columns(detail)
         if _format(column) != "filter" and (box := _tile_box(column)) is not None
-        and _grid_fit(box, _offered_rows(detail, "short")) == "fits"
+        and _grid_fit(box, _offered_rows(detail, "short")) in ("fits", "below-the-twelfth-row")
     ]
     return bool(boxes) and header_rows >= max(y + height for _, y, _, height in boxes)
 

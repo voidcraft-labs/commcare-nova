@@ -225,6 +225,7 @@
 		"hq-case-lists/tile-grouped-by-an-index-path",
 		"hq-case-lists/tile-grouped-by-an-index-relationship",
 		"hq-case-lists/tile-grouped-by-an-invalid-index",
+		"hq-case-lists/tile-grouped-by-case-type-with-only-a-heading",
 		"hq-case-lists/tile-taller-than-twelve-rows",
 		"hq-case-lists/time-since-in-fortnights",
 		"hq-case-lists/time-since-in-years",

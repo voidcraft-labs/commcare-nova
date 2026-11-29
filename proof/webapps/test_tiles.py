@@ -453,7 +453,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                 steps.SCREEN,
             ])
     listed, selected, opened = run.screens
-    evidence(f"tile-grouping-{identifier}", {"listed": listed, "selected": selected, "opened": opened})
+    label = "connected-case-type" if group_by_type else identifier
+    evidence(f"tile-grouping-{label}", {"listed": listed, "selected": selected, "opened": opened})
     assert run.page_errors == []
     assert listed["list"]["tiles"] is True
     groups = [

@@ -1329,6 +1329,10 @@ def tile_grouped_by_an_index_attribute(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/@case_type", with_body=True)
 
 
+def tile_grouped_by_case_type_with_only_a_heading(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "parent/@case_type", with_body=False)
+
+
 def tile_grouped_by_an_index_relationship(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "parent/@relationship", with_body=True)
 
