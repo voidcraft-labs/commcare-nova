@@ -42856,6 +42856,26 @@
 		]
 	},
 	{
+		"id": "hq-search/default-order-with-an-empty-sort-type",
+		"base": "hq-search",
+		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
+		"standing": "not-yet",
+		"place": {
+			"kind": "search",
+			"menu": 1,
+			"name": "Active clients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "commcare_sort",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "'+priority:'"
+			}
+		}
+	},
+	{
 		"id": "hq-search/default-filter-sorting-by-an-unknown-comparison",
 		"base": "hq-search",
 		"entry": "case-search/default-order-with-an-unmapped-comparison",
