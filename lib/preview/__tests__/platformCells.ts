@@ -274,6 +274,9 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-case-property-confidence@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"menus-and-case-lists/lookup-case-affixed-result-key@web-apps": stated(
+		"case-list-android-lookup",
+	),
 	"menus-and-case-lists/lookup-name@web-apps": stated(
 		"case-list-android-lookup",
 	),
@@ -374,6 +377,8 @@ export const PLATFORM_CELLS: Readonly<
 		model("menu-badge-android"),
 	"forms-and-case-writes/custom-icons-0@android": model("menu-badge-android"),
 	"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows@android":
+		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-by-connected-case-type@android":
 		model("tiles-flat-android"),
 	"menus-and-case-lists/show-border-show-shading@android": model(
 		"tile-border-shading-android",
