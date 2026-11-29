@@ -2228,7 +2228,8 @@ function workerRecordFindings(
 			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
 			: undefined;
 	const canCoexist =
-		orderedOverlap !== undefined ||
+		(orderedOverlap !== undefined &&
+			orderedOverlap.authored === workerOperations[0]?.uuid) ||
 		disjointDirectWorkerUpdates(workerOperations);
 	let first: CaseOperation | undefined;
 	for (const operation of workerOperations) {

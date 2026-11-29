@@ -21,7 +21,11 @@ import {
 } from "@/lib/domain";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { planFormCaseWire } from "../../casePlacementPlan";
-import { appPlacements, planBasicSubcases } from "../../placement";
+import {
+	appPlacements,
+	basicWorkerTextOverlap,
+	planBasicSubcases,
+} from "../../placement";
 import { rethrowWorkStop } from "../../workMeter";
 import { generatedBaseName } from "../../xform/generatedNodes";
 import { withCandidate } from "../candidate";
@@ -273,7 +277,11 @@ export function caseManagementOperationsAsRead(
 				const placement = placements.get(one.uuid)?.placement;
 				return placement?.kind === "basic" && placement.slot === "usercase";
 			});
-			if (worker !== undefined) managed.push(worker);
+			if (
+				worker !== undefined &&
+				basicWorkerTextOverlap(doc, formUuid)?.managed !== worker.uuid
+			)
+				managed.push(worker);
 		} else {
 			const ofTag = (tag: string, action: CaseOperation["action"]) =>
 				operations.find(

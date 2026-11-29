@@ -28,7 +28,10 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
-import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
+import {
+	moveCaseOperationMutation,
+	planCaseOperationUpdate,
+} from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withIdentityMoves } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -43,6 +46,7 @@ import {
 } from "../../../__tests__/advancedPlacementFixture";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { canonDocument } from "../../canon";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { knownCaseTypesOf } from "../../index";
@@ -732,6 +736,34 @@ describe("a Save to Case update of the worker's record beside another update of 
 			"basic",
 		]);
 		expect(worker?.[0].writes?.[0].value).toEqual(term(literal("yes")));
+		const canonical = canonDocument(doc);
+		const expectedOrder = worker?.map(({ placement }) => placement?.kind);
+		expect(
+			canonical.forms[FORM].caseOperations
+				?.filter(
+					(operation) =>
+						operation.action === "update" &&
+						operation.target.kind === "worker-record",
+				)
+				.map(({ placement }) => placement?.kind),
+		).toEqual(expectedOrder);
+		const managed = doc.forms[FORM].caseOperations?.find(
+			({ placement }) =>
+				placement?.kind === "basic" && placement.slot === "usercase",
+		);
+		if (!managed) throw new Error("Expected the Basic worker update.");
+		const reversed = moveCaseOperationMutation(doc, FORM, managed.uuid, 1);
+		if (!reversed.ok) throw new Error("Expected a proposed reordering.");
+		const rejected = mutationCommitVerdict(
+			doc,
+			reversed.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(rejected.ok ? [] : rejected.findings).toContainEqual(
+			expect.objectContaining({
+				details: expect.objectContaining({ reason: "worker-record-twice" }),
+			}),
+		);
 	});
 
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [

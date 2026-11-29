@@ -643,7 +643,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseType: "commcare-user",
 			});
 			expect(worker.case_id).toBe(workerCase);
-			expect(worker.properties.visit_note ?? "").toBe(value);
+			expect(worker.properties.visit_note).toBe(value);
 		}
 	});
 

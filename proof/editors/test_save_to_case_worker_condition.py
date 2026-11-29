@@ -293,16 +293,16 @@ def test_basic_worker_record_update_follows_the_saved_fixed_text_update(hq, core
                 submission, _ = unmarked_submission(run)
                 tree = etree.fromstring(submission)
                 values = [
-                    (block.findtext(f"{{{CASE}}}update/{{{CASE}}}last_visit_note") or "")
+                    block.findtext(f"{{{CASE}}}update/{{{CASE}}}last_visit_note")
                     for block in tree.iter(f"{{{CASE}}}case") if block.get("case_id") == WORKER_CASE
                 ]
                 assert values == ["yes", answer]
                 device = etree.fromstring(form_step(run)["caseDb"].encode())
-                assert (device.findtext(f"case[@case_id='{WORKER_CASE}']/last_visit_note") or "") == answer
+                assert device.findtext(f"case[@case_id='{WORKER_CASE}']/last_visit_note") == answer
                 initial = operations.process_case_blocks(state, _submission(*blocks))
                 assert initial.refusal is None
                 applied = operations.process_case_blocks(
                     state, submission, cases=[entry.case for entry in initial.touched.values()],
                 )
                 assert applied.refusal is None
-                assert (applied.touched[WORKER_CASE].case.case_json.get("last_visit_note") or "") == answer
+                assert applied.touched[WORKER_CASE].case.case_json["last_visit_note"] == answer
