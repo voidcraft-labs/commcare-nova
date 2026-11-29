@@ -7628,7 +7628,7 @@ def standalone_result_detail_text(use, manifest):
     prompt = prompts[0]
     widget, appearance = prompt.get("input_"), prompt.get("appearance")
     if prompt.get("hidden"):
-        return not prompt.get("exclude") and not appearance and widget in (None, "", "text")
+        return not prompt.get("exclude") and not appearance and widget in (None, "")
     return (
         not appearance and widget in (None, "", "text", "date", "daterange", "select1")
         or appearance == "barcode_scan" and widget in (None, "", "text")
