@@ -125,7 +125,7 @@ def _basic_root_datetime_owner_shapes():
 def _root_advanced_inline_search_shapes():
     key, where = "schema:AdvancedModule", "/modules/0"
 
-    def source(*, inline=True, prompts=True, manual=True, **placement):
+    def source(*, inline=True, prompts=True, manual=True, automatic=False, **placement):
         load = _load("load_patient_0")
         if not manual:
             load["auto_select"] = {"doc_type": "AutoSelectCase", "mode": "usercase"}
@@ -135,6 +135,7 @@ def _root_advanced_inline_search_shapes():
                 "doc_type": "CaseSearchConfig",
                 "inline_search": inline,
                 "auto_launch": True,
+                "default_search": automatic,
                 "properties": [_prompt("patient_name")] if prompts else [],
             },
             **placement,
@@ -142,10 +143,11 @@ def _root_advanced_inline_search_shapes():
 
     return (
         refused("app", source(), key, where),
+        refused("app", source(automatic=True), key, where),
         accepted("app", source(inline=False), key, where),
         accepted("app", source(prompts=False), key, where),
         accepted("app", source(manual=False), key, where),
-        accepted("app", source(root_module_id="other-menu"), key, where),
+        accepted("app", source(automatic=True, root_module_id="other-menu"), key, where),
     )
 
 

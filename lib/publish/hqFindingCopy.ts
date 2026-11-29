@@ -626,7 +626,7 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"expressions-and-data/non-ascii-lookup-name-a-form-reads":
 		"A form here reads a lookup table whose export tag holds a letter outside unaccented a to z. CommCare HQ's form builder loses that table from the form when it saves, and CommCare HQ then won't build the form. Renaming the tag in CommCare HQ to unaccented letters, digits, _, . and - fixes it.",
 	"menus-and-case-lists/advanced-inline-search-without-entry-query":
-		"Opening this Advanced form skips the Search prompts and opens an ordinary case list. In CommCare HQ, make Search a separate step before opening the form.",
+		"Opening this Advanced form opens the ordinary case list and skips Search. In CommCare HQ, you can make Search a separate step before the form.",
 };
 
 const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {

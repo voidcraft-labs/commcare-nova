@@ -3562,7 +3562,7 @@ def root_advanced_inline_search_without_query(use, manifest):
     settings = module.get("search_config")
     prompts = settings.get("properties") if isinstance(settings, dict) else None
     if (not isinstance(prompts, list) or settings.get("inline_search") is not True
-            or settings.get("auto_launch") is not True or settings.get("default_search") is True):
+            or settings.get("auto_launch") is not True):
         return False
     if not any(isinstance(prompt, dict) and not any(prompt.get(key) is True for key in ("is_group", "hidden", "exclude"))
                for prompt in prompts):

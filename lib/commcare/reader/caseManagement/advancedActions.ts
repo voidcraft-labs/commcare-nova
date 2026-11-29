@@ -4349,7 +4349,6 @@ export function advancedKindBlockClaim(module: DraftModule) {
 		isJsonObject(search) &&
 		search.inline_search === true &&
 		search.auto_launch === true &&
-		search.default_search !== true &&
 		Array.isArray(search.properties) &&
 		search.properties.some(
 			(prompt) =>
