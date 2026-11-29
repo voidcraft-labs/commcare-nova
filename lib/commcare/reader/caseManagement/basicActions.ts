@@ -82,7 +82,6 @@ import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
 import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import { coreControlPath } from "../xform/body";
 import { type DataNode, pathSteps } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
@@ -1728,13 +1727,10 @@ function cyrillicEditorInput(
 	const root = xform.parsed.dataRoot.name;
 	const rootPrefix = `/${root}/`;
 	const binds = new Map<string, boolean>();
-	const bindPathsById = new Map<string, string>();
 	for (const bind of xform.parsed.binds) {
 		chargeWork("visit", 1);
 		const raw = bind.attribs.nodeset;
 		if (raw === undefined) continue;
-		const id = bind.attribs.id;
-		if (id && !bindPathsById.has(id)) bindPathsById.set(id, raw);
 		const steps = pathSteps(raw);
 		if (steps === undefined) continue;
 		let relative = steps;
@@ -1765,28 +1761,37 @@ function cyrillicEditorInput(
 		"group",
 		"repeat",
 	]);
-	const scan = (parent: Element): void => {
+	// The measured editor case uses ordinary absolute control references.
+	// Vellum and Core resolve aliases and bind/ref conflicts differently.
+	const scan = (parent: Element): boolean => {
 		for (const child of parent.children) {
 			chargeWork("visit", 1);
 			if (!isTag(child)) continue;
 			const { local } = splitName(child.name);
 			if (controlTags.has(local)) {
-				const path = coreControlPath(child, local);
-				const raw =
-					path?.attribute === "bind"
-						? bindPathsById.get(path.text)
-						: path?.text;
+				const { bind, ref, nodeset } = child.attribs;
+				if (bind !== undefined || (ref !== undefined && nodeset !== undefined))
+					return false;
+				const raw = ref ?? nodeset;
 				if (raw !== undefined) {
 					chargeWork("visit", raw.length);
-					const question = raw.trim();
-					if (counts.has(question))
-						controls.set(question, (controls.get(question) ?? 0) + 1);
+					if (!raw.startsWith(rootPrefix) || raw.trim() !== raw) return false;
+					const steps = pathSteps(raw);
+					if (
+						steps === undefined ||
+						steps.some(
+							(step) => step === "." || step === ".." || step.startsWith("@"),
+						)
+					)
+						return false;
+					if (counts.has(raw)) controls.set(raw, (controls.get(raw) ?? 0) + 1);
 				}
 			}
-			scan(child);
+			if (!scan(child)) return false;
 		}
+		return true;
 	};
-	scan(xform.parsed.body);
+	if (!scan(xform.parsed.body)) return () => false;
 	return (question) =>
 		typeof question === "string" &&
 		question.startsWith(rootPrefix) &&

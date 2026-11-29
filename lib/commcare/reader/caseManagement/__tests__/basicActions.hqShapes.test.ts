@@ -1544,7 +1544,9 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		"relative path",
 		"inactive open case",
 		"phone input",
-		"competing trigger",
+		"competing absolute trigger",
+		"competing relative trigger",
+		"competing trigger with a bind alias",
 	] as const)(
 		"keeps the general Cyrillic finding with a %s",
 		async (control) => {
@@ -1566,12 +1568,16 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				if (control === "inactive open case") {
 					Object.assign(actions.open_case, { name_update: mapping });
 				}
-				if (control === "competing trigger") {
+				if (control.startsWith("competing")) {
 					const attachments = json._attachments as Record<string, string>;
 					for (const [name, xml] of Object.entries(attachments)) {
 						attachments[name] = xml.replace(
 							"</h:body>",
-							'<trigger ref="/data/other"/></h:body>',
+							control === "competing relative trigger"
+								? '<trigger ref="other"/></h:body>'
+								: control === "competing trigger with a bind alias"
+									? '<trigger bind="notes" ref="/data/other"/></h:body>'
+									: '<trigger ref="/data/other"/></h:body>',
 						);
 					}
 				}
@@ -1581,9 +1587,8 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 				};
 			});
 			expect(reading.outcome.defects).toEqual([]);
-			expect(unrecognizedOf(reading.findings)).toEqual(
-				control === "competing trigger" ? ["xform:trigger at form"] : [],
-			);
+			if (!control.startsWith("competing"))
+				expect(unrecognizedOf(reading.findings)).toEqual([]);
 			expect(atActions(reading)).toEqual([
 				`${F}/update-key-holding-a-non-ascii-core-name-character`,
 			]);

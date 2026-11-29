@@ -14204,7 +14204,7 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     bind = xform.bind(path)
     if cyrillic:
         input_binds = _root_question_binds(xform, node)
-        if (question != xform.paths[node]
+        if (question != xform.paths[node] or not _ordinary_editor_controls(xform)
                 or len(controls) != 1 or controls[0].get("ref") != question
                 or len(input_binds) > 1
                 or any(row.get("nodeset") != question for row in input_binds)
@@ -14213,6 +14213,30 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
             return False
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
+
+
+def _ordinary_editor_controls(xform):
+    """The measured Vellum case uses only direct absolute control references."""
+    root = _local(xform.data_root)
+    if xform.body is None:
+        return False
+    for control in xform.body.iter():
+        if not isinstance(control.tag, str) or _local(control) not in QUESTION_CONTROLS:
+            continue
+        ref, nodeset = control.get("ref"), control.get("nodeset")
+        if "bind" in control.attrib or (ref is not None and nodeset is not None):
+            return False
+        raw = ref if ref is not None else nodeset
+        if raw is None:
+            continue
+        if not raw.startswith(f"/{root}/") or raw.strip() != raw or "::" in raw:
+            return False
+        path = expression_tree(raw)
+        if not path or path[:2] != ("path", "absolute") or not all(
+            step[0] == "child" and step[1] != "*" and not step[2] for step in path[4]
+        ):
+            return False
+    return True
 
 
 def _root_question_binds(xform, node):
