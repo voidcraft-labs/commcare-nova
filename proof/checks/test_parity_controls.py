@@ -694,7 +694,9 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
-@pytest.mark.parametrize("control", [None, "type", "constraint", "relevant", "retype", "wrapper", "block", "select"])
+@pytest.mark.parametrize("control", [
+    None, "type", "constraint", "relevant", "retype", "wrapper", "block", "select", "untyped-numeric", "relative-int",
+])
 def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text_row(monkeypatch, control):
     root = Path(__file__).resolve().parents[1]
     variant_id = "hq-case-management/save-to-case-positioned-fixed-write-beside-own"
@@ -718,6 +720,15 @@ def test_retained_fixed_write_precedes_the_basic_update_only_as_an_ordinary_text
             item = etree.SubElement(question, f"{xforms}item")
             etree.SubElement(item, f"{xforms}label").text = "Seen"
             etree.SubElement(item, f"{xforms}value").text = "seen"
+        elif control == "untyped-numeric":
+            question, = xml.xpath("//*[@ref='/data/visit_note']")
+            question.set("appearance", "numeric")
+            bind, = xml.xpath("//*[@nodeset='/data/visit_note']")
+            bind.attrib.pop("type", None)
+        elif control == "relative-int":
+            bind, = xml.xpath("//*[@nodeset='/data/visit_note']")
+            bind.set("nodeset", "./visit_note")
+            bind.set("type", "xsd:int")
         elif control == "wrapper":
             block, = xml.xpath("//*[local-name()='again']")
             data = block.getparent()

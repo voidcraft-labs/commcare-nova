@@ -12635,11 +12635,20 @@ def save_to_case_before_optional_own_update(use):
     if (not answer_tree or answer_tree[:2] != ["path", "absolute"] or len(answer_tree[4]) != 2
             or any(step[0] != "child" or step[2] != 0 for step in answer_tree[4])):
         return False
-    answer = form.bind(answer_path)
+    node = form.node(answer_path)
+    if node is None or isinstance(node, tuple) or form.paths[node] != answer_path:
+        return False
+    binds = _root_question_binds(form, node)
+    if len(binds) > 1:
+        return False
+    answer = binds[0] if binds else None
+    answer_type = answer.get("type") if answer is not None else None
+    if answer_type is None and (controls[0].get("appearance") or "").lower() in ("numeric", "numbers"):
+        return False
     if answer is not None and (
         (answer.get("required") or "").strip()
         or answer.get("relevant")
-        or _data_type(answer.get("type", "string")) != "string"
+        or answer_type not in (None, "string", "xsd:string")
     ):
         return False
     target = form.bind(f"{form.paths[block]}/case/@case_id")
