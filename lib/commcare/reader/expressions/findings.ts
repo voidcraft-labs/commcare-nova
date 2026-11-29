@@ -2598,18 +2598,20 @@ function bareLookupCountCalculate(
 	if (!parsed.ok) return false;
 	let node = parsed.node;
 	while (node?.kind === "group") node = node.value;
+	let fallback = node?.kind === "call" ? node.args[1] : undefined;
+	while (fallback?.kind === "group") fallback = fallback.value;
 	if (
 		node?.kind === "call" &&
 		node.name === "if" &&
 		node.args.length === 3 &&
-		node.args[1].kind === "string" &&
+		fallback?.kind === "string" &&
 		questionContext(doc, pending, "data")?.length === 2 &&
 		singletonFingerprintRead.ok &&
 		singletonFingerprintRead.node !== undefined &&
 		sameSyntax(
 			{
 				...node,
-				args: [node.args[0], { ...node.args[1], value: "" }, node.args[2]],
+				args: [node.args[0], { ...fallback, value: "" }, node.args[2]],
 			},
 			singletonFingerprintRead.node,
 			{ ruleSet: "form" },

@@ -83,21 +83,20 @@ describe("bare fingerprint query in a Hidden Value", () => {
 		},
 	);
 
-	it.each(["1", "(1)"])(
-		"explains an indexed read whose singleton check for %s falls through when there is no supplier",
-		async (count) => {
-			const outcome = await survey(
-				`if(count(${PATH}) = ${count}, 'No lookup result', string(${PATH}[2]))`,
-			);
-			expect([...outcome.claims.records()]).toContainEqual(
-				expect.objectContaining({
-					key: KEY,
-					entry: BARE,
-					standing: "fix-in-hq",
-				}),
-			);
-		},
-	);
+	it.each([
+		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH}[2]))`,
+		`if(count(${PATH}) = (1), ('No lookup result'), string(${PATH}[2.0]))`,
+		`if(count(${PATH}) = 1, 'No lookup result', string(${PATH.replace("/session/", "/child::session/")}[2]))`,
+	])("explains the missing second result in %s", async (expression) => {
+		const outcome = await survey(expression);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				key: KEY,
+				entry: BARE,
+				standing: "fix-in-hq",
+			}),
+		);
+	});
 
 	it("leaves a different unmeasured indexed read under the remaining finding", async () => {
 		const outcome = await survey(
