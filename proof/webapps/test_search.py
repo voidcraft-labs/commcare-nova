@@ -399,6 +399,49 @@ def test_retained_guarded_name_search_messages(
 
 
 
+def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.matrix import registry
+
+    variant = next(row for row in registry.load_variants()
+                   if row.id == "hq-search/guarded-name-check-with-an-open-tail")
+    [assertion] = variant.change["value"]
+    document = webapps_documents["hq-search"]
+    restore = Path(__file__).with_name("fixtures").joinpath("restore-search-filter.xml").read_bytes()
+    database = casedata.database_of_restore(restore.replace(b"Matching client", b"amina"))
+
+    def apply(app):
+        app["cloudcare_enabled"] = True
+        app["modules"][0]["search_config"]["properties"][0]["validations"] = [dict(assertion)]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        with project.released(formplayer_runner, change=apply, database=database) as release:
+            opening = [
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                *steps.arrive(any_screen=True),
+            ]
+            for label, value, status in (
+                ("plain", "amina", 200),
+                ("both-quotes", "amina'\"", 400),
+            ):
+                run = Session(release, editor_driver).run([
+                    *opening, *steps.type_prompt(0, value), steps.SCREEN,
+                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+                ], name=label)
+                request, = [item for item in release.hq.searches
+                            if f"case_name = '{value}'" in item.values("_xpath_query")]
+                responses = [
+                    item.status for item in release.hq.exchanges
+                    if item.path == request.path and item.method == "POST"
+                ]
+                evidence(label, {"requests": request.params, "statuses": responses, "screens": run.screens})
+                assert not run.screens[0]["query"]["prompts"][0]["error"], run.screens[0]
+                assert responses == [status], responses
+                if status == 200:
+                    assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-both"]
+
+
 def _describe(doc):
     doc["modules"][0]["search_config"]["description"] = {"en": DESCRIPTION}
 

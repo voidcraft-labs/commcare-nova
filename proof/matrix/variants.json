@@ -46910,8 +46910,8 @@
 	{
 		"id": "hq-search/guarded-name-check-with-an-open-tail",
 		"base": "hq-search",
-		"entry": "case-search/a-check-with-no-message-on-a-field-nova-s-search-guards",
-		"standing": "not-yet",
+		"entry": "case-search/name-check-allows-both-quote-delimiters",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 0,

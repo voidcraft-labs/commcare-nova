@@ -4520,7 +4520,9 @@ def _search_and_menus():
             for verdict, checked, pattern, options in [
                 (refused, "village", "^[a-z]+$", {}),
                 (refused, "client_name", "^.+$", {}),
+                (refused, "client_name", "^[a-z].*$", {}),
                 (accepted, "client_name", "^[a-z]+$", {}),
+                (accepted, "client_name", "^[a-z].*$", {"property_name": "village"}),
                 (accepted, "client_name", "^.+$", {"text": {"en": "Check the name"}}),
                 (accepted, "client_name", "^.+$", {"property_name": "village"}),
             ]

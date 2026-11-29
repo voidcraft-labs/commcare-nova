@@ -5775,7 +5775,7 @@ def name_check_allows_both_quote_delimiters(use, manifest):
 
     source = tree(at.value) if isinstance(at.value, str) else None
     match source:
-        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z]+$"):
+        case ("call", "regex", (tested, ("str", pattern))) if pattern in ("^.+$", "^[a-z].*$", "^[a-z]+$"):
             pass
         case _:
             return False
@@ -5784,7 +5784,7 @@ def name_check_allows_both_quote_delimiters(use, manifest):
         for row in prompts
         if isinstance(key := row.get("name"), str)
         and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
-        and (key != name or pattern == "^.+$")
+        and (key != name or pattern != "^[a-z]+$")
         for spelling in (answer(key), f"if(count({fields}) > 0, {answer(key)}, '')")
     }
     if tested not in allowed_reads:
