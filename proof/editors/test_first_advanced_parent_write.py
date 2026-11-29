@@ -2,6 +2,7 @@
 
 from datetime import date
 
+import pytest
 from lxml import etree
 
 from proof.core.artifacts import TEMPLATE_RESTORE
@@ -14,6 +15,7 @@ from proof.hq.test_case_processing import _case, _create, _submission
 from proof.matrix import ops, registry
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases.hq_advanced import BASE
+from proof.matrix.bases.hq_case_management import BASE as BASIC
 from proof.observe.build import arrange
 from proof.observe.sessions import admitted, unmarked_submission
 
@@ -81,3 +83,90 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert applied.refusal is None
         assert applied.touched[DISTRICT].case.case_json["last_member_visit"] == visit_day
         assert OTHER not in applied.touched
+
+
+@pytest.mark.parametrize(
+    ("base", "variant_name", "menu", "form_index", "origin_type", "index", "property_name", "question", "answer"),
+    [
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-parent"),
+        pytest.param(BASE, "first-load-writes-through-worker-index", 1, 0, "household", "user",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user"),
+        pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
+                     "members", "/data/members", "7", id="basic-parent"),
+        pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "user",
+                     "status_note", "/data/status_note", "One visit", id="basic-user"),
+    ],
+)
+def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
+    hq, core_runner, editor_driver, tmp_path, base, variant_name, menu, form_index,
+    origin_type, index, property_name, question, answer,
+):
+    """The saved action names the index. The restored case determines its destination."""
+    variant = next(one for one in registry.load_variants() if one.id == f"{base.id}/{variant_name}")
+    assert variant.change["op"] == "set-json"
+    origin = MEMBER if origin_type == "member" else HOUSEHOLD
+
+    def seed(target_type):
+        edge = "" if target_type is None else f'<{index} case_type="{target_type}">{DISTRICT}</{index}>'
+        if origin == MEMBER:
+            blocks = [
+                _case(HOUSEHOLD, _create("household", "Selected household")),
+                _case(MEMBER, _create("member", "Selected member")
+                      + f'<index><parent case_type="household">{HOUSEHOLD}</parent>{edge}</index>'),
+            ]
+        else:
+            blocks = [
+                _case(HOUSEHOLD, _create("household", "Selected household")
+                      + (f"<index>{edge}</index>" if edge else "")),
+                _case(MEMBER, _create("member", "Selected member")
+                      + f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
+            ]
+        return [*blocks, _case(DISTRICT, _create(target_type or "district", "Linked case")),
+                _case(OTHER, _create("district", "Unrelated case"))]
+
+    with hq_check(base.configuration) as (unit, _):
+        authoring = Authoring(unit, {}, base.id, editor_driver, unit.operation)
+        app_id = base.build(authoring)
+        for position in base.vellum:
+            ops.builder_save(authoring, app_id, *position)
+        ops.set_json(authoring, app_id, variant.change["pointer"], variant.change["value"])
+        visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
+        built = compare.build(unit, app_id, unit.record)
+        assert not built.errors, built.errors
+
+        table = load_answer_table()
+        table["novaKinds"]["answer-for-index-write"] = [answer]
+        with admitted(core_runner, arrange(built.files, tmp_path / variant_name)) as application:
+            assert application["admitted"], application["problems"]
+            for target_type in ("district", "outreach", None):
+                blocks = seed(target_type)
+                restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                for block in blocks:
+                    restore.append(etree.fromstring(block.encode()))
+                walk = core_runner.session(
+                    application["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={question: "answer-for-index-write"},
+                )
+                runs = [run for run in walk["runs"]
+                        if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+                assert runs, walk
+                if target_type is None:
+                    assert all(run["end"] == "submission-refused" for run in runs), runs
+                    assert all(form_step(run)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
+                               for run in runs), runs
+                    continue
+                assert all(run["end"] == "submitted" for run in runs), runs
+                submission, _ = unmarked_submission(runs[0])
+                root = etree.fromstring(submission)
+                (update,) = root.findall(f".//{CASE}case[@case_id='{DISTRICT}']/{CASE}update")
+                assert update.findtext(f"{CASE}{property_name}") == answer
+                assert not root.findall(f".//{CASE}case[@case_id='{OTHER}']")
+                initial = operations.process_case_blocks(unit, _submission(*blocks))
+                assert initial.refusal is None
+                applied = operations.process_case_blocks(
+                    unit, submission, cases=[entry.case for entry in initial.touched.values()],
+                )
+                assert applied.refusal is None
+                assert applied.touched[DISTRICT].case.case_json[property_name] == answer
+                assert OTHER not in applied.touched
