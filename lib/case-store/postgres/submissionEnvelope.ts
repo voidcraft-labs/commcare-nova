@@ -152,9 +152,11 @@ export interface SubmissionEnvelopeHost {
 		trx: Transaction<Database>,
 		appId: string,
 		caseType: string,
+		caseId: string,
 		property: string,
 		answerType: CasePropertyDataType,
 		catalogued: boolean,
+		effect: "lookup" | "save" | "clear",
 	): Promise<CasePropertyDataType>;
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
 	validateProperties(
@@ -198,6 +200,7 @@ export interface SubmissionEnvelopeHost {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
 		},
 	): Promise<void>;
@@ -1268,6 +1271,7 @@ interface ResolvedInstance {
 	 * on the case the chain reached in the pre-submission snapshot. A chain
 	 * that reaches no case saves nothing, so it has no entry. */
 	readonly viaWrites: ReadonlyArray<{
+		linkedCaseType?: string;
 		caseId: string;
 		property: string;
 		value: JsonValue | undefined;
@@ -2716,6 +2720,7 @@ async function resolveOperationProgram(
 		const writes: Array<{ property: string; value: JsonValue | undefined }> =
 			[];
 		const viaWrites: Array<{
+			linkedCaseType?: string;
 			caseId: string;
 			property: string;
 			value: JsonValue | undefined;
@@ -2780,6 +2785,7 @@ async function resolveOperationProgram(
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
 			let linkedType: CasePropertyDataType | undefined;
+			let linkedAnswerType: CasePropertyDataType | undefined;
 			let destinationCaseId = target.caseId;
 			let actualType = target.snapshotCaseType;
 			if (write.fromLinkedRecord) {
@@ -2812,13 +2818,16 @@ async function resolveOperationProgram(
 					throw new CaptureSubmissionRejectedError(
 						"The answer type could not be verified. Reopen the form.",
 					);
+				linkedAnswerType = answerType;
 				linkedType = await host.linkedPropertyType(
 					trx,
 					appId,
 					actualType,
+					destinationCaseId,
 					write.property,
 					answerType,
 					program.caseTypeSchemas.has(actualType),
+					"lookup",
 				);
 			} else if (
 				isParentUserWritePath(write.via) &&
@@ -2970,7 +2979,8 @@ async function resolveOperationProgram(
 				const numericTextWrite =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
-					writeDataType(program, instance.envelope, writeIndex) === "text" &&
+					(linkedType ??
+						writeDataType(program, instance.envelope, writeIndex)) === "text" &&
 					source?.link === false &&
 					program.formFieldHeld?.get(source.field) === "number" &&
 					typeof evaluated === "number";
@@ -2988,9 +2998,21 @@ async function resolveOperationProgram(
 					continue;
 				}
 			}
+			if (linkedAnswerType && actualType !== undefined)
+				await host.linkedPropertyType(
+					trx,
+					appId,
+					actualType,
+					destinationCaseId,
+					write.property,
+					linkedAnswerType,
+					program.caseTypeSchemas.has(actualType),
+					value === undefined ? "clear" : "save",
+				);
 			if (write.via !== undefined) {
 				viaWrites.push({
 					caseId: destinationCaseId,
+					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
 					property: write.property,
 					value,
 				});
@@ -3067,6 +3089,18 @@ async function resolveOperationProgram(
 						],
 			),
 		});
+		for (const write of entry.viaWrites) {
+			if (write.linkedCaseType === undefined) continue;
+			typeSteps.push({
+				operationUuid: operation.uuid,
+				action: "update",
+				target: {
+					caseId: write.caseId,
+					snapshotCaseType: write.linkedCaseType,
+				},
+				expectedCaseType: write.linkedCaseType,
+			});
+		}
 	}
 	// The form's own case is written by Case Management's block, which
 	// CommCare HQ runs after every other change of the form, so it still
@@ -3379,6 +3413,9 @@ async function applyOperationEffects(
 				await host.updateCase(trx, {
 					appId,
 					caseId,
+					preserveExistingProperties: writes.some(
+						(write) => write.linkedCaseType !== undefined,
+					),
 					patch: {
 						...(named !== undefined && {
 							case_name: storedText(named.value),

@@ -125,6 +125,7 @@ export function rewriteFormReferenceSlots(
 						? ops.moduleCaseType
 						: (operation.retype ?? operation.caseType);
 				for (const write of operation.writes ?? []) {
+					if (write.fromLinkedRecord) continue;
 					// A write keyed through `via` saves to the case its indices
 					// reach, so the property it names is that case's.
 					const destination = resolveRelationDestination(

@@ -128,6 +128,19 @@ search setting calls a function such as `int()` or `substr()`. It lists each one
 with where it sits in your app. Inside a form, Nova can bring in calculations
 that use `int()` or `substr()`.
 
+A Basic follow-up or the first manually selected case in an Advanced form can
+save an answer through the selected record’s `parent` or `user` link. You can
+bring in the app with the link as written. Different records can link to
+different types of cases. A `user` link follows the case named by that
+connection, even when it belongs to a different worker.
+
+In Preview, Nova checks the link the worker opened against the current record
+before saving. The reached record must still be available and its property must
+accept the answer. Where the property has no declaration, Nova checks values
+already stored for that type of case before recording the answer’s type.
+If the connection has changed, the worker can reopen the form to see the
+current record. Publishing keeps the original connection and property in HQ.
+
 The review can point to a Basic follow-up whose Case Property name the
 CommCare form builder marks as an error. For example, a name containing a
 Cyrillic letter can produce this finding. You can choose a name such as

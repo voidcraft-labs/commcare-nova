@@ -95,7 +95,10 @@ import {
 } from "@/lib/domain";
 import { HIDDEN_ANSWER_TYPES } from "@/lib/domain/fields/hidden";
 import { rowTimingSchema } from "@/lib/domain/queryRepeatPlacement";
-import { caseWriteViaInputSchema } from "./tools/case-operations/shared";
+import {
+	caseWriteViaInputSchema,
+	linkedRecordWriteInput,
+} from "./tools/case-operations/shared";
 
 function makeKindEnum(kinds: readonly FieldKind[]) {
 	return z
@@ -377,12 +380,13 @@ const validateConfigField = () =>
  * form has. `via` is the case change tools' own schema.
  */
 export const fieldCaseWriteInputSchema = z.strictObject({
+	fromLinkedRecord: linkedRecordWriteInput,
 	caseType: z.string().min(1, "Case type must not be empty."),
 	property: authoredCasePropertyNameSchema,
 	via: caseWriteViaInputSchema
 		.optional()
 		.describe(
-			'Save to a case above this form\'s case instead, one link identifier per step, such as [{"identifier":"parent"}]; caseType is then the type it reaches. Only on a follow-up or close form.',
+			'Save to a case above this form\'s case instead, one link identifier per step, such as [{"identifier":"parent"}]; caseType is then the type it reaches, or the starting type when fromLinkedRecord is true. Only on a follow-up or close form.',
 		),
 	onlyIfChanged: z
 		.literal(true)

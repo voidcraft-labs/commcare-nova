@@ -248,6 +248,14 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/an-update-key-with-an-index-segment-on-a-form-that-opens-its`,
 		"schema:UpdateCaseAction.update",
 	),
+	linkedParent: take(
+		`${F}/answer-through-the-selected-records-parent-link`,
+		"schema:UpdateCaseAction.update",
+	),
+	linkedUser: take(
+		`${F}/answer-through-the-selected-records-user-link`,
+		"schema:UpdateCaseAction.update",
+	),
 	viaUser: refuse(
 		`${F}/update-key-whose-index-segments-include-user-each-parent-host-or`,
 		"schema:UpdateCaseAction.update",
@@ -1299,7 +1307,7 @@ function propertyNameFinding(
  */
 function indexTargets(
 	ctx: ReadContext,
-): (caseType: string, identifier: string) => string | undefined {
+): (caseType: string, identifier: string) => ReadonlySet<string> {
 	const seen = new Map<string, Set<string>>();
 	const note = (child: unknown, identifier: string, parent: unknown) => {
 		if (
@@ -1365,9 +1373,9 @@ function indexTargets(
 	return (caseType, identifier) => {
 		const types = seen.get(`${caseType}\u0000${identifier}`);
 		// Where the app fixes no type for the index, the one Nova holds for it.
-		if (types === undefined)
-			return known?.targetOf(caseType, identifier)?.caseType;
-		return types?.size === 1 ? [...types][0] : undefined;
+		if (types !== undefined) return types;
+		const saved = known?.targetOf(caseType, identifier)?.caseType;
+		return new Set(saved ? [saved] : []);
 	};
 }
 
@@ -1377,17 +1385,40 @@ const INDEX_TARGETS = new WeakMap<
 >();
 
 /** The case type `identifier` reaches from a case of `caseType`. */
-export function indexTarget(
+function targetsOfIndex(
 	ctx: ReadContext,
 	caseType: string,
 	identifier: string,
-): string | undefined {
+): ReadonlySet<string> {
 	let known = INDEX_TARGETS.get(ctx);
 	if (known === undefined) {
 		known = indexTargets(ctx);
 		INDEX_TARGETS.set(ctx, known);
 	}
 	return known(caseType, identifier);
+}
+
+export function indexTarget(
+	ctx: ReadContext,
+	caseType: string,
+	identifier: string,
+): string | undefined {
+	const types = targetsOfIndex(ctx, caseType, identifier);
+	return types.size === 1 ? [...types][0] : undefined;
+}
+
+export function unresolvedWriteLink(
+	ctx: ReadContext,
+	origin: string,
+	indices: readonly string[],
+): boolean {
+	const [identifier] = indices;
+	return (
+		indices.length === 1 &&
+		(identifier === "parent" || identifier === "user") &&
+		targetsOfIndex(ctx, origin, identifier).size === 0 &&
+		!RESERVED_CASE_OPERATION_TYPES.has(origin)
+	);
 }
 
 /** The steps of an index path from `caseType`, each typed with the case type
@@ -1949,10 +1980,11 @@ function readUpdateMap(
 			const identifier = indices[0];
 			fromLinkedRecord =
 				steps === undefined &&
-				indices.length === 1 &&
-				(identifier === "parent" || identifier === "user") &&
+				property !== "location_id" &&
+				property !== "external_id" &&
+				property !== "hq_user_id" &&
+				unresolvedWriteLink(r.ctx, r.caseType, indices) &&
 				r.type === "followup" &&
-				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
@@ -2067,8 +2099,11 @@ function readUpdateMap(
 				: BASIC_CLAIMS.editElsewhere;
 		// The rows the own case's `update` names by its key: a key through the
 		// cases above the loaded one is its own row's.
-		const keyClaim =
-			typedUserPath && via !== undefined
+		const keyClaim = fromLinkedRecord
+			? indices[0] === "user"
+				? BASIC_CLAIMS.linkedUser
+				: BASIC_CLAIMS.linkedParent
+			: typedUserPath && via !== undefined
 				? BASIC_CLAIMS.viaUserHeld
 				: viaFacet
 					? BASIC_CLAIMS.viaFacet

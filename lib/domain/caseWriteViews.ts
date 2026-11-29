@@ -103,6 +103,7 @@ export interface FieldCaseWriteView {
 	readonly caseType: string;
 	/** `case_name` for the name slot, `owner_id` for the owner slot. */
 	readonly property: string;
+	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged: boolean;
 	/** The value is `capture-link`, not a bare read. */
@@ -316,7 +317,7 @@ function deriveFormViews(
 			if (read === undefined) continue;
 			const key = caseWriteKeyOf(write);
 			let caseType = operationType;
-			if (key.via !== undefined) {
+			if (key.via !== undefined && !write.fromLinkedRecord) {
 				const reached = resolveRelationDestination(
 					{ kind: "ancestor", via: key.via },
 					operationType,
@@ -335,6 +336,7 @@ function deriveFormViews(
 					slot: "write",
 					caseType,
 					property: write.property,
+					...(write.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(key.via === undefined ? {} : { via: key.via }),
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,

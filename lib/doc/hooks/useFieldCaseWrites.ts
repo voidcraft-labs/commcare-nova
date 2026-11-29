@@ -23,6 +23,7 @@ export function fieldCaseWriteViewKeyString(view: FieldCaseWriteView): string {
 		view.caseType,
 		view.property,
 		view.via ?? null,
+		view.fromLinkedRecord ?? false,
 		view.onlyIfChanged,
 		view.link,
 		view.destination,

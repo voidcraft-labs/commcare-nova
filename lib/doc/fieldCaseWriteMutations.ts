@@ -70,6 +70,7 @@ export interface FieldCaseWriteDestination {
 	/** The case type the answer lands on: `via`'s destination when present. */
 	readonly caseType: string;
 	readonly property: string;
+	readonly fromLinkedRecord?: true;
 	readonly via?: CaseWriteVia;
 	readonly onlyIfChanged?: true;
 }
@@ -656,7 +657,10 @@ function savedValueFor(
 	operation: Pick<CaseOperation, "action">,
 	property: string,
 	value: Expression,
-	facets: Pick<CaseOperationWrite, "condition" | "via" | "onlyIfChanged"> = {},
+	facets: Pick<
+		CaseOperationWrite,
+		"condition" | "via" | "fromLinkedRecord" | "onlyIfChanged"
+	> = {},
 ): SavedValue {
 	// A name or owner saved only when changed is its facet's flag
 	// (`CaseFacetOnlyIfChanged`); a new case's name has no earlier value, so
@@ -683,6 +687,7 @@ function savedValueFor(
 			value,
 			...(facets.condition !== undefined && { condition: facets.condition }),
 			...(facets.via !== undefined && { via: facets.via }),
+			...(facets.fromLinkedRecord && { fromLinkedRecord: true }),
 			...(facets.onlyIfChanged !== undefined && {
 				onlyIfChanged: facets.onlyIfChanged,
 			}),
@@ -909,6 +914,7 @@ function viewIsDestination(
 ): boolean {
 	return (
 		view.caseType === destination.caseType &&
+		view.fromLinkedRecord === destination.fromLinkedRecord &&
 		view.property === destination.property &&
 		view.onlyIfChanged === (destination.onlyIfChanged === true) &&
 		sameCaseWriteKey(
@@ -1026,7 +1032,22 @@ export function planFieldCaseWrite(
 			}
 		: doc;
 	if (destination !== null) {
-		const resolved = resolveDestination(ctx, field, destination);
+		const original =
+			destination.fromLinkedRecord &&
+			removed.find(
+				(view) =>
+					view.fromLinkedRecord && view.caseType === destination.caseType,
+			);
+		const linkedOperation = original
+			? operationIn(draft, original.operationUuid)
+			: undefined;
+		const resolved =
+			linkedOperation ||
+			(destination.fromLinkedRecord &&
+				destination.caseType === ctx.moduleCaseType &&
+				ctx.own)
+				? { kind: "own" as const }
+				: resolveDestination(ctx, field, destination);
 		const value = fieldAnswerValue(field);
 		let refusal: string | undefined;
 		switch (resolved.kind) {
@@ -1054,11 +1075,14 @@ export function planFieldCaseWrite(
 				);
 				break;
 			case "own": {
-				const own = operationIn(draft, (ctx.own as OwnCaseOperation).uuid);
+				const own =
+					linkedOperation ??
+					operationIn(draft, (ctx.own as OwnCaseOperation).uuid);
 				if (own === undefined)
 					return { ok: false, message: FIELD_GONE_MESSAGE };
 				const saved = savedValueFor(own, destination.property, value, {
 					...(destination.via !== undefined && { via: destination.via }),
+					...(destination.fromLinkedRecord && { fromLinkedRecord: true }),
 					...(destination.onlyIfChanged !== undefined && {
 						onlyIfChanged: destination.onlyIfChanged,
 					}),

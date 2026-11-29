@@ -710,6 +710,32 @@
 	{
 		"id": "hq-advanced/first-load-writes-through-an-unbound-parent",
 		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/parent~1last_member_visit",
+			"value": {
+				"question_path": "/data/visited_on",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/first-load-write-through-an-unfixed-host",
+		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
 		"standing": "not-yet",
 		"place": {
@@ -721,7 +747,7 @@
 		},
 		"change": {
 			"op": "set-json",
-			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/parent~1last_member_visit",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/host~1last_member_visit",
 			"value": {
 				"question_path": "/data/visited_on",
 				"update_mode": "always",
@@ -731,6 +757,32 @@
 	},
 	{
 		"id": "hq-advanced/first-load-writes-through-worker-index",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1last_member_visit",
+			"value": {
+				"question_path": "/data/visited_on",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/first-load-write-through-user-then-parent",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
 		"standing": "not-yet",
@@ -743,7 +795,7 @@
 		},
 		"change": {
 			"op": "set-json",
-			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1last_member_visit",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1parent~1last_member_visit",
 			"value": {
 				"question_path": "/data/visited_on",
 				"update_mode": "always",
@@ -22030,6 +22082,32 @@
 	{
 		"id": "hq-case-management/write-through-a-user-index",
 		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/update_case/update/user~1status_note",
+			"value": {
+				"question_path": "/data/status_note",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/write-through-user-then-parent",
+		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
 		"standing": "not-yet",
 		"place": {
@@ -22041,7 +22119,7 @@
 		},
 		"change": {
 			"op": "set-json",
-			"pointer": "/modules/1/forms/0/actions/update_case/update/user~1status_note",
+			"pointer": "/modules/1/forms/0/actions/update_case/update/user~1parent~1status_note",
 			"value": {
 				"question_path": "/data/status_note",
 				"update_mode": "always",
@@ -22051,6 +22129,32 @@
 	},
 	{
 		"id": "hq-case-management/write-through-an-unfixed-parent",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/1/actions/update_case/update/parent~1members",
+			"value": {
+				"question_path": "/data/members",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/write-through-an-unfixed-host",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
 		"standing": "not-yet",
@@ -22063,7 +22167,7 @@
 		},
 		"change": {
 			"op": "set-json",
-			"pointer": "/modules/0/forms/1/actions/update_case/update/parent~1members",
+			"pointer": "/modules/0/forms/1/actions/update_case/update/host~1members",
 			"value": {
 				"question_path": "/data/members",
 				"update_mode": "always",

@@ -177,7 +177,9 @@ function aboveWords(caseType: string, via: CaseWriteVia): string {
 /** What one row of the field's "Saves to" reads, offers and means. */
 export function caseWriteRowModel(input: CaseWriteRowInput): CaseWriteRowModel {
 	const { view, field, form, module } = input;
-	const property = input.propertyLabel(view.caseType, view.property);
+	const property = view.fromLinkedRecord
+		? humanizeId(view.property)
+		: input.propertyLabel(view.caseType, view.property);
 	// A write through `via` is the own arm's: the validator refuses `via` on
 	// every other operation (`CASE_WRITE_VIA_INVALID`, reason `target`), so
 	// the row edits it like any write of the form's case.
@@ -200,8 +202,9 @@ export function caseWriteRowModel(input: CaseWriteRowInput): CaseWriteRowModel {
 				destination = `The worker's record · ${property}`;
 				break;
 			case "ancestor":
-				destination =
-					view.via === undefined
+				destination = view.fromLinkedRecord
+					? `The record linked by ${view.via?.[0].identifier} · ${property}`
+					: view.via === undefined
 						? `${humanizeId(view.caseType)} · ${property}`
 						: `${aboveWords(view.caseType, view.via)} · ${property}`;
 				break;
@@ -230,6 +233,7 @@ export function onlyIfChangedDestination(
 	return {
 		caseType: view.caseType,
 		property: view.property,
+		...(view.fromLinkedRecord && { fromLinkedRecord: true as const }),
 		...(view.via !== undefined && { via: view.via }),
 		...(!view.onlyIfChanged && { onlyIfChanged: true as const }),
 	};

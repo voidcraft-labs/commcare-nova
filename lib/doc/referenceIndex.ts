@@ -399,6 +399,7 @@ function writeDestinationType(
 	moduleCaseType: string | undefined,
 	relationTypes: RelationTypes,
 ): string | undefined {
+	if (write.fromLinkedRecord) return undefined;
 	const operationType =
 		operation.action === "own"
 			? moduleCaseType

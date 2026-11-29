@@ -3,6 +3,8 @@ import {
 	readLinkedExample,
 } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { proseText } from "@/lib/domain/prose";
+import { findCaseTypeSchemaRetirementFindings } from "../../../../scripts/lib/caseTypeSchemaRetirement";
+import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
 // Submission-program acceptance: the ENGINE's collected answers flow
 // through the PURE program builder into the REAL storage executor —
 // proving the production supplier produces executor-compatible programs
@@ -1030,7 +1032,7 @@ describe("engine → builder → executor acceptance", () => {
 				["district-b", "district"],
 				["outreach-a", "outreach"],
 			] as const)
-				await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties) VALUES(${APP_ID},${PROJECT},${caseId},${type},${caseId},'open',now(),now(),${ACTOR},'{}'::jsonb)`.execute(
+				await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties) VALUES(${APP_ID},${PROJECT},${caseId},${type},${caseId},'open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
 					db,
 				);
 			const connect = async (caseId: string, caseType: string) => {
@@ -1149,6 +1151,39 @@ describe("engine → builder → executor acceptance", () => {
 			await expect(
 				submit("repoint", () => connect("district-b", "district")),
 			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ [property]: { invalid: true } }) })
+				.where("case_id", "=", "district-a")
+				.execute();
+			await expect(submit("incompatible")).rejects.toThrow("different kind");
+			expect(
+				await db
+					.selectFrom("case_type_schemas")
+					.select("case_type")
+					.where("case_type", "=", "district")
+					.execute(),
+			).toEqual([]);
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ contact: "keep" }) })
+				.where("case_id", "=", "district-a")
+				.execute();
+			await expect(
+				submit("changed-type", async () => {
+					await db
+						.updateTable("cases")
+						.set({ case_type: "outreach" })
+						.where("case_id", "=", "district-b")
+						.execute();
+				}),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			await db
+				.updateTable("cases")
+				.set({ case_type: "district" })
+				.where("case_id", "=", "district-b")
+				.execute();
+
 			for (const [caseId, type] of [
 				["district-b", "district"],
 				["outreach-a", "outreach"],
@@ -1159,6 +1194,68 @@ describe("engine → builder → executor acceptance", () => {
 					applied.caseDatabasePatch?.rows.find((row) => row.case_id === caseId)
 						?.properties[property],
 				).toEqual(answer);
+				expect(
+					(
+						await db
+							.selectFrom("cases")
+							.select("properties")
+							.where("case_id", "=", caseId)
+							.executeTakeFirstOrThrow()
+					).properties,
+				).toEqual({ contact: "keep", [property]: answer });
+				expect(
+					await findCaseTypeSchemaRetirementFindings(db, APP_ID, {
+						...doc,
+						caseTypes: [
+							...(doc.caseTypes ?? []),
+							...(type === "outreach"
+								? [{ name: "district", properties: [] }]
+								: []),
+						],
+					}),
+				).toEqual([]);
+				// Synchronize after this type joins the blueprint. Its previously
+				// learned declaration survives, and the normal drift scanner agrees.
+				const adopted = { name: type, properties: [] };
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: type,
+					caseTypeSchemas: new Map([...catalog, [type, adopted]]),
+				});
+				const synced = await db
+					.selectFrom("case_type_schemas")
+					.select(["linked_properties", "linked_only"])
+					.where("case_type", "=", type)
+					.executeTakeFirstOrThrow();
+				expect(synced).toEqual({
+					linked_properties: [property],
+					linked_only: false,
+				});
+				expect(
+					await computeSchemaDrift(db, APP_ID, {
+						...doc,
+						caseTypes: [...(doc.caseTypes ?? []), adopted],
+					}),
+				).toEqual([]);
+				await expect(
+					sql`UPDATE case_type_schemas SET schema = jsonb_set(schema,'{properties}','{}'::jsonb) WHERE app_id=${APP_ID} AND case_type=${type}`.execute(
+						db,
+					),
+				).rejects.toThrow("linked_case_properties_declared");
+
+				await db
+					.updateTable("cases")
+					.set({
+						properties: JSON.stringify({
+							contact: "keep",
+							[property]: { incompatible: true },
+						}),
+					})
+					.where("case_id", "=", caseId)
+					.execute();
+				await expect(submit(caseId + "invalid-declared")).rejects.toThrow(
+					"different kind",
+				);
 				const decoy = await db
 					.selectFrom("cases")
 					.select("properties")

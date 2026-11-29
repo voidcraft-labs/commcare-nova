@@ -268,9 +268,17 @@ const writeInputSchema = z
 /** A write of this form's own case, which alone can save to a case above
  *  it; every other arm's writes keep `writeInputSchema`, whose strict shape
  *  refuses it. */
+export const linkedRecordWriteInput = z
+	.literal(true)
+	.optional()
+	.describe(
+		"Verify the destination when the form submits. Use one unqualified parent or user connection from the selected case. The linked record supplies its type.",
+	);
+
 const ownWriteInputSchema = z
 	.strictObject({
 		...writeInputShape,
+		fromLinkedRecord: linkedRecordWriteInput,
 		via: caseWriteViaInputSchema
 			.optional()
 			.describe(
@@ -412,7 +420,18 @@ const updateOperationInputSchema = z
 		rename: valueSchema.optional(),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
 		retype: caseTypeInputSchema.optional(),
-		writes: z.array(writeInputSchema).optional(),
+		writes: z
+			.array(
+				z.union([
+					writeInputSchema,
+					z.strictObject({
+						...writeInputShape,
+						fromLinkedRecord: z.literal(true),
+						via: caseWriteViaInputSchema,
+					}),
+				]),
+			)
+			.optional(),
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {

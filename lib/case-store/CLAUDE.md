@@ -1381,3 +1381,9 @@ by zero or numeric overflow only, the executor diagnoses individual projections
 in the same pre-effect transaction. The typed expression refusal preserves the
 original cause and identifies operation, slot and source fields without SQL or
 record values. Other database failures propagate unchanged.
+
+### Properties learned through a signed case link
+
+A verified linked answer can reach a type absent from the Blueprint. Its first executing save checks existing values under the schema lock, records the answer type in the canonical schema and lists the property in `linked_properties`. A schema born from an external case carries `linked_only` until a Blueprint sync adopts it. Retirement skips those external schemas. Drift and synchronization preserve learned properties until the Blueprint declares them. Linked updates preserve unrelated existing keys and validate each supplied key. The schema constraint rejects older writers that would drop a learned declaration.
+
+The additive migration leaves existing case rows and Blueprint documents untouched. Existing disposable App Test sessions detect the changed table shape and can be restarted. Before rollback, inspect imported documents for `fromLinkedRecord` and schema rows for nonempty `linked_properties`. Once either exists, keep the current data and roll forward with a corrected build. Restoring an earlier binary and database together requires a verified pre-release restore point and a decision about subsequent writes. The migration refuses downgrade while learned declarations remain.

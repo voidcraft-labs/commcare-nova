@@ -111,6 +111,7 @@ import {
 	type QuestionValue,
 	questionValue,
 	repeatOfField,
+	unresolvedWriteLink,
 } from "./basicActions";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -341,6 +342,14 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	),
 	loadWorkerKey: refuse(
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	linkedParent: take(
+		`${F}/answer-through-the-selected-records-parent-link`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	linkedUser: take(
+		`${F}/answer-through-the-selected-records-user-link`,
 		"schema:LoadUpdateAction.case_properties",
 	),
 	loadViaUnknown: refuse(
@@ -1078,10 +1087,11 @@ function readProperties(
 			const identifier = indices[0];
 			fromLinkedRecord =
 				steps === undefined &&
-				indices.length === 1 &&
-				(identifier === "parent" || identifier === "user") &&
+				property !== "location_id" &&
+				property !== "external_id" &&
+				property !== "hq_user_id" &&
+				unresolvedWriteLink(r.ctx, slashes.caseType, indices) &&
 				slashes.kind === "first" &&
-				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
@@ -1105,7 +1115,13 @@ function readProperties(
 				via = steps.steps as CaseWriteVia;
 			}
 			if (slashes.kind === "first")
-				cursor.holdMapEntry(ADVANCED_CLAIMS.loadViaFirst);
+				cursor.holdMapEntry(
+					fromLinkedRecord
+						? identifier === "user"
+							? ADVANCED_CLAIMS.linkedUser
+							: ADVANCED_CLAIMS.linkedParent
+						: ADVANCED_CLAIMS.loadViaFirst,
+				);
 		}
 		// The case above's name and owner: HQ's build writes `name` as the
 		// block's `case_name` (`XFormCaseBlock.add_case_updates`) and `owner_id`

@@ -3187,6 +3187,64 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "An ordinary follow-up or first manually selected Advanced load saves an answer through a single parent connection whose type the application leaves open",
+		"surfaceKeys": [
+			"schema:UpdateCaseAction.update",
+			"schema:LoadUpdateAction.case_properties"
+		],
+		"valueClass": "answer-through-unbound-parent",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the selected record's parent connection supplies the exact destination ID. Preview verifies the signed connection and the reached property's type at submission.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`parent/p` key on the original load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "An ordinary follow-up or first manually selected Advanced load saves an answer through a single user connection whose type the application leaves open",
+		"surfaceKeys": [
+			"schema:UpdateCaseAction.update",
+			"schema:LoadUpdateAction.case_properties"
+		],
+		"valueClass": "answer-through-unbound-user",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the selected record's user connection supplies the exact destination ID. Preview verifies the signed connection and the reached property's type at submission.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`user/p` key on the original load",
+			"markers": []
+		},
+		"gates": ["privilege/user_case"]
+	},
+	{
 		"id": "forms-and-case-writes/update-key-through-a-typed-user-index",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
@@ -8324,7 +8382,7 @@
 		"id": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "an update key, the form's own advanced load's `case_properties` key, or a preload through `parent/` or `host/` where no child link and no parent selection of the app says which case type the index reaches, where two say different types, or, for a preload, where two cases of the chain share one type (an advanced form's preload on a load other than its own that the read of its case type does not reach: a later load of the chain is chosen through an index other than the one the read walks, the one name the app's child links between the two types use or `parent` where none or several do, or the catalog places the load's type at another depth, as where a load nearer the form's own has that type)",
+		"item": "an update key, the form's own advanced load's `case_properties` key, or a preload through `parent/` or `host/`, outside a loaded case’s ordinary direct parent answer write, where no child link and no parent selection of the app says which case type the index reaches, where two say different types, or, for a preload, where two cases of the chain share one type (an advanced form's preload on a load other than its own that the read of its case type does not reach: a later load of the chain is chosen through an index other than the one the read walks, the one name the app's child links between the two types use or `parent` where none or several do, or the catalog places the load's type at another depth, as where a load nearer the form's own has that type)",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.update_case",

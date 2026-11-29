@@ -263,6 +263,7 @@ function assertNullableNonblankIdentity(
  * update invalidates the cached validator without manual eviction.
  */
 interface ValidatorCacheEntry {
+	linkedOnly: boolean;
 	schemaJson: string;
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
@@ -2872,10 +2873,17 @@ export class PostgresCaseStore implements CaseStore {
 				),
 			);
 			if (linkedNames.size) {
+				const origins = new Set([
+					...(args.operations?.sessionCaseIds ?? []),
+					...(args.operations?.entryDatums?.values() ?? []),
+				]);
 				const types = new Set(
 					(args.operations?.openingReads?.cases.indices ?? [])
 						.filter(
-							(edge) => edge.depth === 1 && linkedNames.has(edge.identifier),
+							(edge) =>
+								edge.depth === 1 &&
+								origins.has(edge.case_id) &&
+								linkedNames.has(edge.identifier),
 						)
 						.map((edge) => edge.target_case_type),
 				);
@@ -2963,9 +2971,11 @@ export class PostgresCaseStore implements CaseStore {
 		trx: Transaction<Database>,
 		appId: string,
 		caseType: string,
+		caseId: string,
 		property: string,
 		answerType: CasePropertyDataType,
 		catalogued: boolean,
+		effect: "lookup" | "save" | "clear",
 	): Promise<CasePropertyDataType> {
 		const row = await trx
 			.selectFrom("case_type_schemas")
@@ -2983,22 +2993,53 @@ export class PostgresCaseStore implements CaseStore {
 				throw new CaptureSubmissionRejectedError(
 					"The linked record's property takes a different kind of answer.",
 				);
+			if (effect !== "lookup") {
+				const prior = await trx
+					.selectFrom("cases")
+					.select(sql<unknown>`properties -> ${property}::text`.as("value"))
+					.where("app_id", "=", appId)
+					.where("project_id", "=", this.requireProjectId())
+					.where("case_id", "=", caseId)
+					.where("case_type", "=", caseType)
+					.where(sql<boolean>`properties ? ${property}`)
+					.executeTakeFirst();
+				if (prior && !castConformance(existing)(prior.value))
+					throw new CaptureSubmissionRejectedError(
+						"The linked property already holds a value of a different kind.",
+					);
+			}
 			return existing;
 		}
+		if (effect === "lookup") return answerType;
 		assertSafeIdentifierFragment(property);
 		const validate = castConformance(answerType);
-		const occupied = await trx
+		const candidates = trx
 			.selectFrom("cases")
-			.select(sql<unknown>`properties -> ${property}::text`.as("value"))
+			.select([
+				"case_id",
+				sql<unknown>`properties -> ${property}::text`.as("value"),
+			])
 			.where("app_id", "=", appId)
 			.where("project_id", "=", this.requireProjectId())
 			.where("case_type", "=", caseType)
 			.where(sql<boolean>`properties ? ${property}`)
-			.execute();
-		if (occupied.some(({ value }) => !validate(value)))
-			throw new CaptureSubmissionRejectedError(
-				"The linked property already holds a value of a different kind.",
-			);
+			.orderBy("case_id")
+			.limit(128);
+		let after: string | undefined;
+		for (;;) {
+			const batch = await (after === undefined
+				? candidates
+				: candidates.where("case_id", ">", after)
+			).execute();
+			if (batch.some(({ value }) => !validate(value)))
+				throw new CaptureSubmissionRejectedError(
+					"The linked property already holds a value of a different kind.",
+				);
+			if (effect === "clear" && after === undefined && batch.length === 0)
+				return answerType;
+			if (batch.length < 128) break;
+			after = batch[batch.length - 1].case_id;
+		}
 		const schema =
 			decoded?.schema ??
 			caseTypeToJsonSchema({ name: caseType, properties: [] });
@@ -3009,7 +3050,12 @@ export class PostgresCaseStore implements CaseStore {
 		};
 		await trx
 			.insertInto("case_type_schemas")
-			.values({ app_id: appId, case_type: caseType, ...values })
+			.values({
+				app_id: appId,
+				case_type: caseType,
+				linked_only: true,
+				...values,
+			})
 			.onConflict((oc) =>
 				oc.columns(["app_id", "case_type"]).doUpdateSet(values),
 			)
@@ -3032,17 +3078,21 @@ export class PostgresCaseStore implements CaseStore {
 				trx,
 				appId,
 				caseType,
+				caseId,
 				property,
 				answerType,
 				catalogued,
+				effect,
 			) =>
 				this.linkedPropertyType(
 					trx,
 					appId,
 					caseType,
+					caseId,
 					property,
 					answerType,
 					catalogued,
+					effect,
 				),
 			validateProperties: (trx, a) =>
 				this.validateProperties({
@@ -3297,6 +3347,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
+			preserveExistingProperties?: boolean;
 		},
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
@@ -3354,6 +3405,8 @@ export class PostgresCaseStore implements CaseStore {
 				caseType: existing.case_type,
 				properties: mergedProperties,
 			});
+			if (validator.linkedOnly || args.preserveExistingProperties)
+				mergedProperties = { ...existing.properties, ...mergedProperties };
 		}
 
 		const {
@@ -4004,12 +4057,14 @@ export class PostgresCaseStore implements CaseStore {
 					app_id: args.appId,
 					case_type: caseType,
 					schema: JSON.stringify(schema),
+					linked_only: false,
 					linked_properties: retained,
 					synced_seq: desiredSeq,
 				})
 				.onConflict((conflict) =>
 					conflict.columns(["app_id", "case_type"]).doUpdateSet({
 						schema: JSON.stringify(schema),
+						linked_only: false,
 						linked_properties: retained,
 						synced_seq: desiredSeq,
 					}),
@@ -4259,6 +4314,7 @@ export class PostgresCaseStore implements CaseStore {
 					app_id: args.appId,
 					case_type: args.caseType,
 					schema: JSON.stringify(schema),
+					linked_only: false,
 					linked_properties: retained,
 					...(incomingSeq !== undefined && { synced_seq: incomingSeq }),
 				})
@@ -4267,6 +4323,7 @@ export class PostgresCaseStore implements CaseStore {
 					if (incomingSeq === undefined) {
 						return conflict.doUpdateSet({
 							schema: JSON.stringify(schema),
+							linked_only: false,
 							linked_properties: retained,
 						});
 					}
@@ -4278,6 +4335,7 @@ export class PostgresCaseStore implements CaseStore {
 					return conflict
 						.doUpdateSet((eb) => ({
 							schema: JSON.stringify(schema),
+							linked_only: false,
 							linked_properties: retained,
 							synced_seq: eb.ref("excluded.synced_seq"),
 						}))
@@ -4297,7 +4355,7 @@ export class PostgresCaseStore implements CaseStore {
 			// semantics changed migrates in the SAME transaction as the
 			// schema write — so the schema row and the row population can
 			// never disagree, whichever caller synced (the guarded
-			// post-commit sweep, drain-end materialize, point-of-use heal,
+			// post-commit sweep, drain-end effect, point-of-use heal,
 			// or a drift script). Without it, a
 			// regenerated schema strands every pre-transition row:
 			// merged-document write validation rejects the old value on
@@ -5732,7 +5790,7 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<ValidatorCacheEntry> {
 		const row = await executor
 			.selectFrom("case_type_schemas")
-			.select("schema")
+			.select(["schema", "linked_only"])
 			.where("app_id", "=", appId)
 			.where("case_type", "=", caseType)
 			.where("is_active", "=", true)
@@ -5745,7 +5803,11 @@ export class PostgresCaseStore implements CaseStore {
 		const schemaJson = JSON.stringify(row.schema);
 		const cacheKey = `${appId}::${caseType}`;
 		const cached = this.validatorCache.get(cacheKey);
-		if (cached !== undefined && cached.schemaJson === schemaJson) {
+		if (
+			cached !== undefined &&
+			cached.schemaJson === schemaJson &&
+			cached.linkedOnly === row.linked_only
+		) {
 			return cached;
 		}
 
@@ -5753,6 +5815,7 @@ export class PostgresCaseStore implements CaseStore {
 		const validate = this.ajv.compile(decoded.schema);
 		const entry: ValidatorCacheEntry = {
 			schemaJson,
+			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
 		};

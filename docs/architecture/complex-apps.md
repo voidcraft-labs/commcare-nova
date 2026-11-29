@@ -3864,3 +3864,15 @@ A local Preview result applies those same writes. File results go through the
 entry's attachment staging and submission ownership boundaries. The stored
 schema adds an optional field property, so documents saved before support keep
 their representation and can use the capability on their next edit.
+
+
+### Answer writes through an undeclared case link
+
+A Basic follow-up or the first manually selected Advanced load can retain a direct
+`parent/property` or `user/property` answer when the HQ app omits the linked
+type. HQ builds the selected case’s index ID into the update block. Nova retains
+the literal path and its original placement. Preview authenticates the opening
+and verifies its exact current edge before it types and writes the answer. A
+single form can therefore save to cases of different types on different entries.
+The pinned editor, Core and HQ case-processing witness is
+`proof/editors/test_first_advanced_parent_write.py`.

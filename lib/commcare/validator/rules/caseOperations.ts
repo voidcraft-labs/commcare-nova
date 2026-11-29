@@ -1883,7 +1883,11 @@ function validateVia(
 			!answer ||
 			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
+			!isCaseOperationProperty(write.property) ||
+			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
+			ctx.fields.get(answer.field)?.kind === "datetime" ||
 			isStandardCaseListProperty(write.property) ||
+			write.property === "location_id" ||
 			write.property === "hq_user_id"
 		)
 			return refuse(

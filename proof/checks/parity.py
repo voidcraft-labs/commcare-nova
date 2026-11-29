@@ -622,6 +622,58 @@ def _first_advanced_parent_write_uses(use, entry):
             yield Decided(use, manifest_usage.HELD, (entry,), f"{use.where}/{pointer_token(key)}")
 
 
+def _declared_write_links(app):
+    edges = {}
+    for menu in app.modules:
+        for item in menu.get("forms") or ():
+            authored = item.get("actions") or {}
+            for subcase in authored.get("subcases") or ():
+                if (subcase.get("condition") or {}).get("type") != "never":
+                    edge = (subcase.get("case_type"), subcase.get("reference_id") or "parent")
+                    edges.setdefault(edge, set()).add(menu.get("case_type"))
+            loads = {
+                load.get("case_tag"): load.get("case_type")
+                for load in (*tuple(authored.get("load_update_cases") or ()), *tuple(authored.get("open_cases") or ()))
+            }
+            for op in authored.get("open_cases") or ():
+                for index in op.get("case_indices") or ():
+                    edge = (op.get("case_type"), index.get("reference_id") or "parent")
+                    edges.setdefault(edge, set()).add(loads.get(index.get("tag")))
+    return edges
+
+
+UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-records-{name}-link" for name in ("parent", "user")}
+
+
+def _unbound_write_uses(use, wanted, by_id):
+    at = use.at
+    if not isinstance(at.value, dict):
+        return
+    if use.key == "schema:UpdateCaseAction.update":
+        form = at.nearest("Form")
+        if not form or form.get("requires") != "case":
+            return
+        origin = at.app.module_of(form).get("case_type")
+    elif use.key == "schema:LoadUpdateAction.case_properties":
+        form = at.nearest("AdvancedForm")
+        load = at.nearest("LoadUpdateAction")
+        loads = ((form or {}).get("actions") or {}).get("load_update_cases") or []
+        if not load or len(loads) < 2 or loads[0] is not load or load.get("auto_select") or (load.get("case_index") or {}).get("tag"):
+            return
+        origin = load.get("case_type")
+    else:
+        return
+    if not origin or origin in {"commcare-user", "commcare-case-claim", "user-owner-mapping-case"}:
+        return
+    edges = _declared_write_links(at.app)
+    for key, update in at.value.items():
+        identifier, _, prop = key.partition("/")
+        entry = UNBOUND_WRITES.get(identifier)
+        if (entry in wanted and prop and "/" not in prop and prop not in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} and
+                isinstance(update, dict) and update.get("question_path") and not edges.get((origin, identifier))):
+            yield Decided(use, manifest_usage.HELD, (by_id[entry],), f"{use.where}/{pointer_token(key)}")
+
+
 def _parent_user_write_uses(use, entry):
     """A basic one-case follow-up with a unique ordinary type at both literal hops."""
     at = use.at
@@ -640,22 +692,7 @@ def _parent_user_write_uses(use, entry):
         or any("/" in key and key.split("/")[:-1] != ["parent", "user"] for key in at.value)
     ):
         return
-    edges = {}
-    for menu in at.app.modules:
-        for item in menu.get("forms") or ():
-            authored = item.get("actions") or {}
-            for subcase in authored.get("subcases") or ():
-                if (subcase.get("condition") or {}).get("type") != "never":
-                    edge = (subcase.get("case_type"), subcase.get("reference_id") or "parent")
-                    edges.setdefault(edge, set()).add(menu.get("case_type"))
-            loads = {
-                load.get("case_tag"): load.get("case_type")
-                for load in (*tuple(authored.get("load_update_cases") or ()), *tuple(authored.get("open_cases") or ()))
-            }
-            for op in authored.get("open_cases") or ():
-                for index in op.get("case_indices") or ():
-                    edge = (op.get("case_type"), index.get("reference_id") or "parent")
-                    edges.setdefault(edge, set()).add(loads.get(index.get("tag")))
+    edges = _declared_write_links(at.app)
     origin = module.get("case_type")
     parents = edges.get((origin, "parent")) or ()
     if len(parents) != 1:
@@ -914,7 +951,7 @@ def _forms_variant_uses(found, held, entries):
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
         RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
-        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE,
+        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(),
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
         PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
@@ -999,6 +1036,8 @@ def _forms_variant_uses(found, held, entries):
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[HELD_AVAILABLE_CASES],))
+        if wanted.intersection(UNBOUND_WRITES.values()):
+            yield from _unbound_write_uses(use, wanted, by_id)
         if FIRST_ADVANCED_PARENT_WRITE in wanted and use.key == "schema:LoadUpdateAction.case_properties":
             yield from _first_advanced_parent_write_uses(use, by_id[FIRST_ADVANCED_PARENT_WRITE])
         if PARENT_USER_WRITE in wanted and use.key == "schema:UpdateCaseAction.update":

@@ -1,4 +1,12 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	fieldCaseWriteViewKey,
+	formCaseWriteViews,
+} from "@/lib/domain/caseWriteViews";
 import { exportedBody } from "../../__tests__/novaExport";
 import { linkedExamples, readLinkedExample } from "./linkedRecordExamples";
 
@@ -17,6 +25,56 @@ it.each(linkedExamples)(
 				via: [{ identifier }],
 			}),
 		);
+		const [field, views] =
+			[...formCaseWriteViews(doc, formUuid)].find(([, views]) =>
+				views.some((view) => view.fromLinkedRecord),
+			) ?? [];
+		const view = views?.find((view) => view.fromLinkedRecord);
+		if (!field || !view)
+			throw new Error("The question is missing its linked save.");
+		const rows: { id: string; holds?: { pointer: string }[] }[] = JSON.parse(
+			readFileSync("proof/matrix/variants.json", "utf8"),
+		);
+		const pointer = rows.find((row) => row.id === id)?.holds?.[0]?.pointer;
+		const opIndex = doc.forms[formUuid].caseOperations?.findIndex(
+			(op) => op.uuid === view.operationUuid,
+		);
+		const writeIndex = doc.forms[formUuid].caseOperations?.[
+			opIndex ?? -1
+		]?.writes?.findIndex((write) => write.fromLinkedRecord);
+		expect(pointer).toBe(
+			`/caseOperations/${opIndex}/writes/${writeIndex}/fromLinkedRecord`,
+		);
+		const edited = planFieldCaseWrite(
+			doc,
+			field,
+			{
+				caseType: view.caseType,
+				property: "revised_note",
+				via: view.via,
+				fromLinkedRecord: true,
+			},
+			{ replace: fieldCaseWriteViewKey(view) },
+		);
+		if (!edited.ok) throw new Error(edited.message);
+		const verdict = mutationCommitVerdict(
+			doc,
+			edited.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		expect(
+			verdict.nextDoc.forms[formUuid].caseOperations?.find(
+				(op) => op.uuid === view.operationUuid,
+			)?.writes,
+		).toContainEqual(
+			expect.objectContaining({
+				property: "revised_note",
+				fromLinkedRecord: true,
+				via: [{ identifier }],
+			}),
+		);
+
 		const emitted = exportedBody(doc);
 		const modules = emitted.modules as {
 			forms: {

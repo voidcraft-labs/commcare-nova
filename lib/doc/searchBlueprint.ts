@@ -230,7 +230,8 @@ function searchFields(
 		// view, spelled `<case type>/<property>` on the case the write lands on.
 		const savesTo = new Set(
 			fieldCaseWriteViews(doc, fieldUuid).map(
-				(view) => `${view.caseType}/${view.property}`,
+				(view) =>
+					`${view.fromLinkedRecord ? view.via?.[0].identifier : view.caseType}/${view.property}`,
 			),
 		);
 		for (const value of savesTo) {
