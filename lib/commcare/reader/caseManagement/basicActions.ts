@@ -1648,6 +1648,7 @@ function isBasicCyrillicEditorKey(name: string): boolean {
 function hasBasicAccentedEditorWrite(
 	r: FormReading,
 	cursor: JsonCursor,
+	singleMapping?: { readonly key: string; readonly update: unknown },
 ): boolean {
 	const question = cursor.peek("question_path");
 	const mode = cursor.peek("update_mode");
@@ -1659,6 +1660,21 @@ function hasBasicAccentedEditorWrite(
 	)
 		return false;
 	const path = conditionQuestionPath(r.form, question);
+	// Vellum puts only the first mapping on the question's property editor.
+	// The Cyrillic failure is proved for a single mapping.
+	if (
+		singleMapping !== undefined &&
+		(!isJsonObject(singleMapping.update) ||
+			Object.entries(singleMapping.update).some(
+				([key, mapping]) =>
+					key !== singleMapping.key &&
+					isJsonObject(mapping) &&
+					typeof mapping.question_path === "string" &&
+					conditionQuestionPath(r.form, mapping.question_path) === path,
+			))
+	) {
+		return false;
+	}
 	const node = path === undefined ? undefined : r.form.xform.nodes.get(path);
 	const field =
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
@@ -1839,7 +1855,13 @@ function readUpdateMap(
 							: undefined;
 				if (
 					editorRefusal !== undefined &&
-					hasBasicAccentedEditorWrite(r, cursor)
+					hasBasicAccentedEditorWrite(
+						r,
+						cursor,
+						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey
+							? { key, update: stored }
+							: undefined,
+					)
 				) {
 					refuseEntry(cursor, editorRefusal, key);
 					continue;

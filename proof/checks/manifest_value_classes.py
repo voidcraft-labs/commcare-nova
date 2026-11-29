@@ -14183,13 +14183,20 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     update = actions.get("update_case") or {}
     if _condition(update) != "always" or _active(actions.get("close_case")):
         return False
-    mapping = _held(_held(update, "update"), key)
+    mappings = _held(update, "update")
+    mapping = _held(mappings, key)
     if not isinstance(mapping, dict) or mapping.get("update_mode") not in ("always", "edit"):
         return False
     xform = at.own_xform
     if xform is None:
         return False
     path = _absolute(xform, _held(mapping, "question_path"))
+    if cyrillic and any(
+        other != key and isinstance(other_mapping, dict)
+        and _absolute(xform, _held(other_mapping, "question_path")) == path
+        for other, other_mapping in mappings.items()
+    ):
+        return False
     node = xform.node(path) if path else None
     if node is None or isinstance(node, tuple) or node.getparent() is not xform.data_root:
         return False
