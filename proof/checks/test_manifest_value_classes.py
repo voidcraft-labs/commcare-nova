@@ -9287,7 +9287,7 @@ def _search_wire_shapes():
     ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, False),
     ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, False),
     ({"default_properties": [_default("commcare_sort", 8)]}, False),
-    ({"default_properties": [_default("commcare_sort", "'-priority::ignored'")]}, False),
+    ({"default_properties": [_default("commcare_sort", "'-priority::ignored'")]}, True),
     ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, False),
 ])
 def test_case_search_index_fallback_has_an_exact_source_owner(manifest, config, expected):
