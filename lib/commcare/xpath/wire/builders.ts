@@ -64,6 +64,13 @@ export const w = {
 	gte: (left: WireExpr, right: WireExpr) => cmp(">=", left, right),
 	arith,
 	add: (left: WireExpr, right: WireExpr) => arith("+", left, right),
+	compactAddition: (left: WireExpr, right: WireExpr): WireExpr => ({
+		k: "arith",
+		op: "+",
+		left,
+		right,
+		compact: true,
+	}),
 	sub: (left: WireExpr, right: WireExpr) => arith("-", left, right),
 	mul: (left: WireExpr, right: WireExpr) => arith("*", left, right),
 	div: (left: WireExpr, right: WireExpr) => arith("div", left, right),

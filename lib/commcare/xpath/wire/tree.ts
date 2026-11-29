@@ -23,6 +23,8 @@ export type WireExpr =
 	| {
 			readonly k: "arith";
 			readonly op: WireArithmetic;
+			/** Legacy companion lookups may receive the saved addition text verbatim. */
+			readonly compact?: true;
 			readonly left: WireExpr;
 			readonly right: WireExpr;
 	  }

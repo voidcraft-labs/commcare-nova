@@ -473,6 +473,7 @@ def test_nova_archives_keep_the_integer_sum_in_both_worker_modes(hq, android_doc
             with ZipFile(BytesIO(archive)) as product:
                 suite = etree.fromstring(product.read("suite.xml"))
             assert suite.xpath(".//lookup/extra[@key='visit_limit']/@value") == ["1 + 2"]
+            assert suite.xpath(".//lookup/extra[@key='compact_limit']/@value") == ["1+2"]
             for mode, legacy, expected in (("ordinary", False, "3"), ("legacy", True, "1 + 2")):
                 label = f"nova-sum-{publisher}-{mode}"
                 blobs = Blobs()
@@ -490,6 +491,8 @@ def test_nova_archives_keep_the_integer_sum_in_both_worker_modes(hq, android_doc
                     for reply in (step.get("list") or {}).get("lookupReturns", [])
                 ]
                 assert replies and all(reply["sent"]["visit_limit"] == expected for reply in replies), replies
+                assert all(reply["sent"]["compact_limit"] == ("1+2" if legacy else "3")
+                           for reply in replies), replies
                 assert all(reply["after"] == ["Juniper"] for reply in replies), replies
 
 

@@ -9141,7 +9141,8 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-enabled-lookup-action": (
             use(accepted, "lookup_action", lookup_extras=dynamic),
-            use(refused, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
+            use(refused, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
             use(refused, "lookup_action", lookup_responses=[{"key": "repeat"}, {"key": "repeat"}]),
             use(accepted, "lookup_action"),
@@ -9167,7 +9168,8 @@ def _case_list_lookup_shapes():
                     standing=manifest_usage.HELD),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "2147483647 + 1"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1.0 + 2"}]),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             replace(
                 use(accepted, "lookup_extras", lookup_extras=[
                     {"key": "mode", "value": "1 + 2"}, {"key": "force_xpath_parsing", "value": "yes"},
@@ -9189,7 +9191,8 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'scan'"}]),
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
-            use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_extras", lookup_extras=dynamic),
             use(accepted, "lookup_extras"),
             use(accepted, "lookup_extras", lookup_extras=[

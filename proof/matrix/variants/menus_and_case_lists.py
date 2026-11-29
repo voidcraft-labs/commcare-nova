@@ -458,6 +458,11 @@ def callout_with_unspaced_integer_sum(authoring, app_id):
     named_callout(authoring, app_id, value="1+2")
 
 
+def callout_with_partly_spaced_integer_sum(authoring, app_id):
+    """The legacy worker spelling with just one space remains held for review."""
+    named_callout(authoring, app_id, value="1+ 2")
+
+
 def fixed_text_callout(authoring, app_id):
     """Patients' list with a named companion, literal text arguments and ordered fallback response names."""
     _set_each(

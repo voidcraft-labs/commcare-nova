@@ -12956,12 +12956,29 @@
 	{
 		"id": "hq-case-lists/callout-with-unspaced-integer-sum",
 		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum",
+		"change": { "op": "named", "name": "callout_with_unspaced_integer_sum" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/deviceLookup/extras/0/compactSum",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/callout-with-partly-spaced-integer-sum",
+		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/lookup-enabled-lookup-action",
 		"standing": "not-yet",
-		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
 		"change": {
 			"op": "named",
-			"name": "callout_with_unspaced_integer_sum"
+			"name": "callout_with_partly_spaced_integer_sum"
 		}
 	},
 	{

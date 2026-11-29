@@ -349,9 +349,12 @@ export function serializeWire(
 				result = formatNumeric(node.value);
 				break;
 			case "cmp":
-			case "arith":
-				result = `${operand(node.left, node, false, inPredicate)} ${node.op} ${operand(node.right, node, true, inPredicate)}`;
+			case "arith": {
+				const operator =
+					node.k === "arith" && node.compact ? node.op : ` ${node.op} `;
+				result = `${operand(node.left, node, false, inPredicate)}${operator}${operand(node.right, node, true, inPredicate)}`;
 				break;
+			}
 			case "and":
 			case "or":
 				result = node.items

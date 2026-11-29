@@ -29,8 +29,9 @@ function row(
 	value = "",
 	field?: CaseListLookupWorkerField,
 	sum?: readonly [string, string],
+	compactSum?: true,
 ) {
-	return { id: v4(), name, value, field, sum };
+	return { id: v4(), name, value, field, sum, compactSum };
 }
 
 const wholeNumber = (value: string) => ({
@@ -56,10 +57,16 @@ function edit(value?: CaseListDeviceLookup) {
 				? row(extra.name, extra.value)
 				: extra.expression.kind === "term"
 					? row(extra.name, "", extra.expression.term.field)
-					: row(extra.name, "", undefined, [
-							String(extra.expression.left.term.value),
-							String(extra.expression.right.term.value),
-						]),
+					: row(
+							extra.name,
+							"",
+							undefined,
+							[
+								String(extra.expression.left.term.value),
+								String(extra.expression.right.term.value),
+							],
+							"compactSum" in extra ? extra.compactSum : undefined,
+						),
 		) ?? [row()],
 		responses: value?.responses.map((name) => row(name)) ?? [row()],
 	};
@@ -161,26 +168,29 @@ export function CaseListDeviceLookupSetting({
 								automatic: draft.automatic,
 							}),
 							...(draft.evaluateExtras === true && { evaluateExtras: true }),
-							extras: draft.extras.map(({ name, value, field, sum }) => {
-								if (sum !== undefined)
+							extras: draft.extras.map(
+								({ name, value, field, sum, compactSum }) => {
+									if (sum !== undefined)
+										return {
+											name,
+											...(compactSum && { compactSum }),
+											expression: {
+												kind: "arith",
+												op: "+",
+												left: wholeNumber(sum[0]),
+												right: wholeNumber(sum[1]),
+											},
+										};
+									if (field === undefined) return { name, value };
 									return {
 										name,
 										expression: {
-											kind: "arith",
-											op: "+",
-											left: wholeNumber(sum[0]),
-											right: wholeNumber(sum[1]),
+											kind: "term",
+											term: { kind: "session-context", field },
 										},
 									};
-								if (field === undefined) return { name, value };
-								return {
-									name,
-									expression: {
-										kind: "term",
-										term: { kind: "session-context", field },
-									},
-								};
-							}),
+								},
+							),
 							responses: draft.responses.map(({ name }) => name),
 						});
 						if (draft.resultHeading?.trim() === "") {
@@ -406,6 +416,7 @@ function LookupRows({
 											? source
 											: undefined,
 									sum: source === "sum" ? ["0", "0"] : undefined,
+									compactSum: undefined,
 								})
 							}
 						>
