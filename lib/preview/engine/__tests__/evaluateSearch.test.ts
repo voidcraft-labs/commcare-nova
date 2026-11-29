@@ -22,6 +22,7 @@ import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 it.each([
@@ -403,7 +404,6 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 });
 
 it("lists only names of the requested status and type from the worker's restore", () => {
-	const doc = buildDoc({ modules: [{ name: "Clients", caseType: "client" }] });
 	const options = {
 		kind: "restored-case-names",
 		tableId: lookupTableIdSchema.parse("0199abcd-deaf-7000-a000-000000000001"),
@@ -418,6 +418,23 @@ it("lists only names of the requested status and type from the worker's restore"
 		property: "case_name",
 		options,
 	};
+	const closedPrompt = {
+		...prompt,
+		options: { ...options, status: "closed" as const },
+	};
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Clients",
+				caseType: "client",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [closedPrompt],
+				},
+			},
+		],
+	});
+	expect(caseDatabaseRequirements(doc).required).toBe(true);
 	const session = { context: {}, user: {}, userPropertySlugs: {} };
 	const environment = {
 		doc,
@@ -438,14 +455,10 @@ it("lists only names of the requested status and type from the worker's restore"
 	expect(resolveSearchInputChoices(prompt, session, environment)).toEqual([
 		{ key: "open", label: "Open patient", value: "Open patient" },
 	]);
-	expect(
-		resolveSearchInputChoices(
-			{ ...prompt, options: { ...options, status: "closed" } },
-			session,
-			environment,
-		),
-	).toEqual([
-		{ key: "a", label: "Asha", value: "Asha" },
-		{ key: "z", label: "Zane", value: "Zane" },
-	]);
+	expect(resolveSearchInputChoices(closedPrompt, session, environment)).toEqual(
+		[
+			{ key: "a", label: "Asha", value: "Asha" },
+			{ key: "z", label: "Zane", value: "Zane" },
+		],
+	);
 });

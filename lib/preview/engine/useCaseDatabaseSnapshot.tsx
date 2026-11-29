@@ -34,7 +34,10 @@ import {
 } from "./expressionCaseReads";
 import { moduleFirstMenuCases } from "./frameLanding";
 import { moduleSearchReadsCaseDatabase } from "./searchCsqlRuntime";
-import { searchRequirementsReadRestoredCases } from "./searchExpressionEvaluation";
+import {
+	searchChoicesReadRestoredCases,
+	searchRequirementsReadRestoredCases,
+} from "./searchExpressionEvaluation";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
 type CaseDatabaseState =
@@ -136,13 +139,13 @@ export function caseDatabaseRequirements(
 		const condition = isOrdinaryCaseSearchConfig(module.caseSearchConfig)
 			? module.caseSearchConfig.searchButtonDisplayCondition
 			: undefined;
+		const inputs = module.caseListConfig?.searchInputs ?? [];
 		return (
 			(condition !== undefined &&
 				expressionReadsCaseDatabase(condition, doc)) ||
 			moduleSearchReadsCaseDatabase(module) ||
-			searchRequirementsReadRestoredCases(
-				module.caseListConfig?.searchInputs ?? [],
-			)
+			searchRequirementsReadRestoredCases(inputs) ||
+			searchChoicesReadRestoredCases(inputs)
 		);
 	});
 	const listActionReference = Object.values(doc.modules).some((module) => {

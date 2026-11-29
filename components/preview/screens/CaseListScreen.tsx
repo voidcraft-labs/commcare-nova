@@ -224,6 +224,7 @@ import {
 	evaluatePreviewSearchPredicate,
 	type PreviewSearchEnvironment,
 	type SearchScreenXPath,
+	searchChoicesReadRestoredCases,
 	searchRequirementsReadRestoredCases,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { searchOutcomeFromLoad } from "@/lib/preview/engine/searchPhase";
@@ -837,10 +838,7 @@ export function CaseListScreen({
 		navigationDeviceCases.snapshot === null &&
 		((platformRules.searchFieldChecks &&
 			searchRequirementsReadRestoredCases(config?.searchInputs ?? [])) ||
-			config?.searchInputs.some(
-				(input) =>
-					"options" in input && input.options.kind === "restored-case-names",
-			) === true);
+			searchChoicesReadRestoredCases(config?.searchInputs ?? []));
 	const requiredCasesFailed =
 		waitsForRequiredCases && deviceCaseLoad.status === "error";
 	const searchRun = useSearchInputRunState({

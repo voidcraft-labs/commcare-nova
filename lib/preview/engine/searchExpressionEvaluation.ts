@@ -140,6 +140,15 @@ function printSearchScreenTree(wire: WireExpr): string {
 	return serializeWire(wire, { target: "preview" }).text;
 }
 
+export function searchChoicesReadRestoredCases(
+	inputs: readonly SearchInputDef[],
+): boolean {
+	return inputs.some(
+		(input) =>
+			"options" in input && input.options.kind === "restored-case-names",
+	);
+}
+
 export function searchRequirementsReadRestoredCases(
 	inputs: readonly SearchInputDef[],
 ): boolean {
