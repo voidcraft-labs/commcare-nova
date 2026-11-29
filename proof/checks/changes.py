@@ -160,6 +160,7 @@ SEARCH_GROUP_WORDING_REPLACED_PATH = "/translations/*/replaced_dormant_search_gr
 SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH = "/translations/*/removed_dormant_search_group_heading"
 LEGACY_SEARCH_GROUP_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 POSITIONAL_SEARCH_GROUP_KEY = re.compile(r"group_header_([0-9]+)")
+
 SEARCH_ORDER_SUFFIX = "search-order-unused-suffix-removed"
 # The kinds of place (``lib/deployment/reading/firstPublishPlaces.ts::FIRST_PUBLISH_PLACE_KINDS``).
 APP_WIDE = "app-wide"
@@ -169,6 +170,16 @@ ANY_RUN = "**"
 BELOW = "**"
 EVERYWHERE = ("",)
 
+
+def legacy_search_group_key(key, row_count):
+    if not LEGACY_SEARCH_GROUP_KEY.fullmatch(key):
+        return False
+    position = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(key)
+    if position is None:
+        return True
+    digits = position[1].lstrip("0") or "0"
+    bound = str(row_count)
+    return (len(digits), digits) >= (len(bound), bound)
 
 class ChangesError(ValueError):
     """``proof/first-publish-changes.json``, or a document's ``first-publish.json``, is not one the judge can hold
@@ -1040,7 +1051,7 @@ def _search_group_wording_pair(difference, places, siblings) -> bool:
 
     def same_group_move(removed, old, new):
         at = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(new)
-        if at is None or POSITIONAL_SEARCH_GROUP_KEY.fullmatch(old):
+        if at is None or old == new:
             return False
         index = at[1]
         if not {

@@ -101,6 +101,14 @@ def menu_audio_override_with_a_carrier_excluded_from_a_two_language_installation
     })
 
 
+def menu_audio_override_with_a_nonfile_value(authoring, app_id):
+    """An ordinary menu recording is replaced with a locale value that names no installed file."""
+    ops.set_json(authoring, app_id, "/modules/0/media_audio", {
+        "en": "jr://file/commcare/audio/data/animal_name.mp3",
+    })
+    ops.set_json(authoring, app_id, "/translations", {"en": {"modules.m0.audio": "not-an-installation-file"}})
+
+
 def translation_overrides_a_detail_tab_title(authoring, app_id):
     """The Case Detail editor changes the tab's ordinary header independently of the generated override."""
     import json
@@ -266,6 +274,13 @@ def translation_duplicates_a_saved_legacy_search_group_heading(authoring, app_id
     translation_overrides_a_saved_legacy_search_group_heading(authoring, app_id)
     with authoring.step("variant:duplicate-canonical-heading-wording"):
         ops.upload_commcare_translation(authoring.state, app_id, "search_property.m0.group_header_0", "Find a client")
+
+
+def legacy_search_heading_override_without_a_second_language_label(authoring, app_id):
+    """A live legacy heading has an override and no ordinary label in a second build language."""
+    translation_overrides_a_saved_legacy_search_group_heading(authoring, app_id)
+    ops.set_json(authoring, app_id, "/langs", ["en", "es"])
+    ops.set_json(authoring, app_id, "/build_langs", ["en", "es"])
 
 
 def _translation_overrides_a_search_group_heading(authoring, app_id, group):

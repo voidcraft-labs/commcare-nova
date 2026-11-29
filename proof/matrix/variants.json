@@ -26380,12 +26380,25 @@
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-carrier-excluded-from-two-language-installation",
 		"base": "hq-media",
-		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
-		"standing": "not-yet",
+		"entry": "application-and-settings/translations-generated-menu-audio-outside-installation-languages",
+		"standing": "fix-in-hq",
 		"place": { "kind": "app" },
 		"change": {
 			"op": "named",
 			"name": "menu_audio_override_with_a_carrier_excluded_from_a_two_language_installation"
+		}
+	},
+	{
+		"id": "hq-media/translation-overrides-menu-audio-with-a-nonfile-value",
+		"base": "hq-media",
+		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "named",
+			"name": "menu_audio_override_with_a_nonfile_value"
 		}
 	},
 	{
@@ -26682,12 +26695,30 @@
 	{
 		"id": "hq-search/translation-overrides-a-positional-legacy-search-group-heading",
 		"base": "hq-search",
-		"entry": "application-and-settings/translations-generated-key-anything-else",
-		"standing": "not-yet",
-		"place": { "kind": "app" },
+		"entry": "application-and-settings/translations-generated-wording",
 		"change": {
 			"op": "named",
 			"name": "a_search_group_uses_a_positional_legacy_heading"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputGroups/0/label",
+				"value": "Local details"
+			}
+		]
+	},
+	{
+		"id": "hq-search/legacy-search-heading-override-without-a-second-language-label",
+		"base": "hq-search",
+		"entry": "application-and-settings/translations-generated-key-anything-else",
+		"standing": "not-yet",
+		"place": {
+			"kind": "app"
+		},
+		"change": {
+			"op": "named",
+			"name": "legacy_search_heading_override_without_a_second_language_label"
 		}
 	},
 	{

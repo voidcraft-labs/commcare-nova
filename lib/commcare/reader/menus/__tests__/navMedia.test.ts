@@ -766,10 +766,16 @@ describe("an override of a generated media key in `translations`", () => {
 			["en"],
 			"translations-generated-menu-audio-outside-installation-languages",
 		],
+		[
+			["en", "fr"],
+			"translations-generated-menu-audio-outside-installation-languages",
+		],
+		[["en", "fr", "es"], undefined],
 	] as const)(
 		"keeps the Spanish form carrier for an English menu recording in %j",
 		async (languages, entry) => {
 			const outcome = await readWithMedia(app(), (json) => {
+				json.langs = ["en", "es", "fr"];
 				const menu = json.modules[0];
 				menu.media_audio = { en: OTHER_AUDIO };
 				(menu.forms[0] as Record<string, unknown>).media_audio = {

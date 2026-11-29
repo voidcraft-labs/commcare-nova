@@ -596,6 +596,18 @@ def test_saved_search_group_heading_uses_only_a_valid_grouped_layout():
         assert parity.variant_differences(base, variant, "", [entry]) == ([], [])
 
 
+    legacy_key = "search_property.m0.group_header_8"
+    variant["translations"] = {"en": {legacy_key: "Find a client"}}
+    legacy = {**head, "name": "group_header_8", "group_key": "group_header_8"}
+    member = {**field, "group_key": "group_header_8"}
+    rows[:] = [legacy, member]
+    uses, differences = parity.variant_differences(base, variant, "", [entry])
+    assert [(use.standing, use.at) for use in uses] == [(HELD, f"/translations/en/{legacy_key}")]
+    assert _whats(differences) == ["unclaimed"]
+    rows[:] = [legacy, {**member, "name": "group_header_0"}]
+    assert parity.variant_differences(base, variant, "", [entry]) == ([], [])
+
+
 @pytest.mark.parametrize(
     "entry,variant_id,key,artifact,where,standing,member",
     [

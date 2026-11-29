@@ -1602,12 +1602,12 @@ function sourceSearchGroupKey(
 		)
 	)
 		return legacy;
-	// The bounded alias is a plain heading name. Positional-looking keys
-	// can still identify a different heading, and punctuated names can
-	// coincide with a prompt's hint, required message or validation.
+	// A positional key within the row list may also name another normalized
+	// heading. An index beyond the list cannot collide with one on this route.
+	const positional = /^group_header_([0-9]+)$/.exec(group);
 	if (
 		!/^[A-Za-z][A-Za-z0-9_-]*$/.test(group) ||
-		/^group_header_[0-9]+$/.test(group)
+		(positional !== null && Number(positional[1]) < rows.length)
 	)
 		return legacy;
 	const member = rows[index + 1];
