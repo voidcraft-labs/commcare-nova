@@ -242,6 +242,7 @@ describe("the outer scan", () => {
 			calculated: [
 				{
 					uuid: "different-text",
+					deviceText: true,
 					expression: countOf({
 						kind: "cases",
 						source: "casedb",
