@@ -53,10 +53,14 @@ import {
 	isMultiSelectMenu,
 	menuMayLoadRegistryCase,
 } from "../../hq/publishedCaseBlocks";
+import { chargeWork } from "../../workMeter";
 import {
 	isElement,
 	type NamespaceScope,
+	namespacedAttribute,
 	scopeOf,
+	splitName,
+	VELLUM_NS,
 	XFORMS_NS,
 } from "../../xmlNamespaces";
 import type { Admitted } from "../accounting";
@@ -80,7 +84,7 @@ import { whereText } from "../place";
 import { sharedFormSyntax } from "../syntaxRead";
 import { holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import type { DataNode } from "../xform/model";
+import { type DataNode, pathSteps } from "../xform/model";
 import type { ParsedXForm } from "../xform/parse";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -294,6 +298,10 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 	),
 	romanNumeralEditorKey: refuse(
 		`${F}/basic-update-key-with-a-roman-numeral`,
+		"schema:UpdateCaseAction.update",
+	),
+	cyrillicEditorKey: refuse(
+		`${F}/basic-update-key-with-a-cyrillic-letter`,
 		"schema:UpdateCaseAction.update",
 	),
 	nonAsciiKey: refuse(
@@ -1629,11 +1637,22 @@ function isBasicAccentedEditorKey(name: string): boolean {
 	);
 }
 
+/** A Cyrillic continuation the pinned Android name table admits but Vellum rejects. */
+function isBasicCyrillicEditorKey(name: string): boolean {
+	return (
+		name.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
+		/[Ѐ-ӿ]/u.test(name) &&
+		/^[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*$/u.exec(name)?.[0] === name &&
+		isPortableName(name, ["android"])
+	);
+}
+
 /** The measured editor refusal is a write of a root text answer
  * to the case already selected for this Basic follow-up. */
 function hasBasicAccentedEditorWrite(
 	r: FormReading,
 	cursor: JsonCursor,
+	ordinaryInputOnly: boolean,
 ): boolean {
 	const question = cursor.peek("question_path");
 	const mode = cursor.peek("update_mode");
@@ -1648,14 +1667,165 @@ function hasBasicAccentedEditorWrite(
 	const node = path === undefined ? undefined : r.form.xform.nodes.get(path);
 	const field =
 		node === undefined ? undefined : fieldOfNode(r.form.xform, node);
+	const bindType =
+		node === undefined ? undefined : r.form.xform.binds.get(node)?.type;
 	return (
 		field?.kind === "text" &&
 		field.dataParent === null &&
+		(!ordinaryInputOnly ||
+			(field.control?.tag === "input" &&
+				field.control.element.attribs.ref === question &&
+				field.control.appearance === undefined &&
+				field.control.element.attribs.readonly === undefined &&
+				(bindType === undefined ||
+					bindType === "string" ||
+					bindType === "xsd:string"))) &&
 		!isMultiSelectMenu({
 			case_details: r.module.json.peek("case_details"),
 			search_config: r.module.json.peek("search_config"),
 		})
 	);
+}
+
+/** Vellum looks up the absolute path and puts only its first mapping on the
+ * question's property editor. Index these mappings and their root binds once
+ * for all candidate writes of this update map. */
+function cyrillicEditorInput(
+	r: FormReading,
+	parent: JsonCursor,
+	update: unknown,
+): (question: unknown) => boolean {
+	const xform = r.form.xform;
+	const caseType = r.module.json.peek("case_type");
+	if (
+		xform === null ||
+		typeof caseType !== "string" ||
+		caseType === "" ||
+		!isJsonObject(update)
+	)
+		return () => false;
+
+	const counts = new Map<string, number>();
+	const addMapping = (mapping: unknown) => {
+		const question = isJsonObject(mapping) ? mapping.question_path : undefined;
+		chargeWork("visit", typeof question === "string" ? question.length + 1 : 1);
+		if (typeof question === "string" && question.startsWith("/"))
+			counts.set(question, (counts.get(question) ?? 0) + 1);
+	};
+	Object.values(update).forEach(addMapping);
+	const actions = r.form.json.peek("actions");
+	const open = isJsonObject(actions) ? actions.open_case : undefined;
+	if (isJsonObject(open)) {
+		addMapping(open.name_update);
+		if (Array.isArray(open.conflicts)) open.conflicts.forEach(addMapping);
+	}
+	const conflicts = parent.peek("conflicts");
+	if (isJsonObject(conflicts))
+		for (const rows of Object.values(conflicts)) {
+			chargeWork("visit", 1);
+			if (Array.isArray(rows)) rows.forEach(addMapping);
+		}
+
+	const root = xform.parsed.dataRoot.name;
+	const rootPrefix = `/${root}/`;
+	const ordinaryPath = (element: Element, attribute: string): boolean => {
+		const shadow =
+			element.attribs[`vellum:${attribute}`] ??
+			namespacedAttribute(
+				element,
+				xform.parsed.scope(element),
+				VELLUM_NS,
+				attribute,
+			);
+		if (shadow === undefined || shadow === "") return true;
+		const raw = element.attribs[attribute];
+		chargeWork("visit", shadow.length + (raw?.length ?? 0));
+		return (
+			raw === shadow ||
+			(raw?.startsWith(rootPrefix) === true &&
+				shadow.startsWith("#form/") &&
+				shadow.slice("#form/".length) === raw.slice(rootPrefix.length))
+		);
+	};
+	const binds = new Map<string, boolean>();
+	for (const bind of xform.parsed.binds) {
+		chargeWork("visit", 1);
+		if (!ordinaryPath(bind, "nodeset")) return () => false;
+		const raw = bind.attribs.nodeset;
+		if (raw === undefined) continue;
+		const steps = pathSteps(raw);
+		if (steps === undefined) continue;
+		let relative = steps;
+		if (steps[0] === "/") {
+			if (steps[1] !== root) continue;
+			relative = steps.slice(2);
+		}
+		const names = relative.filter((step) => step !== ".");
+		if (names.length !== 1) continue;
+		const name = names[0];
+		binds.set(
+			name,
+			raw.startsWith(rootPrefix) &&
+				raw.length === rootPrefix.length + name.length &&
+				raw.endsWith(name) &&
+				!binds.has(name),
+		);
+	}
+	const controls = new Map<string, number>();
+	const controlTags = new Set([
+		"input",
+		"secret",
+		"select",
+		"select1",
+		"trigger",
+		"upload",
+		"range",
+		"group",
+		"repeat",
+	]);
+	// The measured editor case uses ordinary absolute control references.
+	// Vellum and Core resolve aliases and bind/ref conflicts differently.
+	const scan = (parent: Element): boolean => {
+		for (const child of parent.children) {
+			chargeWork("visit", 1);
+			if (!isTag(child)) continue;
+			const { local } = splitName(child.name);
+			if (controlTags.has(local)) {
+				const { bind, ref, nodeset } = child.attribs;
+				if (
+					bind !== undefined ||
+					(ref !== undefined && nodeset !== undefined) ||
+					!ordinaryPath(child, "ref") ||
+					!ordinaryPath(child, "nodeset") ||
+					!ordinaryPath(child, "bind")
+				)
+					return false;
+				const raw = ref ?? nodeset;
+				if (raw !== undefined) {
+					chargeWork("visit", raw.length);
+					if (!raw.startsWith(rootPrefix) || raw.trim() !== raw) return false;
+					const steps = pathSteps(raw);
+					if (
+						steps === undefined ||
+						steps.some(
+							(step) => step === "." || step === ".." || step.startsWith("@"),
+						)
+					)
+						return false;
+					if (counts.has(raw)) controls.set(raw, (controls.get(raw) ?? 0) + 1);
+				}
+			}
+			if (!scan(child)) return false;
+		}
+		return true;
+	};
+	if (!scan(xform.parsed.body)) return () => false;
+	return (question) =>
+		typeof question === "string" &&
+		question.startsWith(rootPrefix) &&
+		counts.get(question) === 1 &&
+		controls.get(question) === 1 &&
+		binds.get(question.slice(rootPrefix.length)) !== false;
 }
 
 /** The own case's `update_case.update` and the usercase's, read key by key. */
@@ -1694,6 +1864,7 @@ function readUpdateMap(
 		return out;
 	}
 	const values = parent.map("update", "ConditionalCaseUpdate", mapClaim);
+	let isCyrillicEditorInput: ReturnType<typeof cyrillicEditorInput> | undefined;
 	const loads = r.type === "followup" || r.type === "close";
 	const parentUserPath = (indices: readonly string[]) =>
 		indices.length === 2 && indices[0] === "parent" && indices[1] === "user";
@@ -1814,16 +1985,25 @@ function readUpdateMap(
 				indices.length === 0 &&
 				conditionType(parent.peek("condition")) === "always"
 			) {
-				const editorRefusal = isBasicAccentedEditorKey(property)
+				let editorRefusal = isBasicAccentedEditorKey(property)
 					? BASIC_CLAIMS.accentedEditorKey
 					: property.length <= MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH &&
 							/[Ⅰ-ⅿ]/u.test(property) &&
 							/^[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*$/u.test(property)
 						? BASIC_CLAIMS.romanNumeralEditorKey
 						: undefined;
+				if (editorRefusal === undefined && isBasicCyrillicEditorKey(property)) {
+					isCyrillicEditorInput ??= cyrillicEditorInput(r, parent, stored);
+					if (isCyrillicEditorInput(cursor.peek("question_path")))
+						editorRefusal = BASIC_CLAIMS.cyrillicEditorKey;
+				}
 				if (
 					editorRefusal !== undefined &&
-					hasBasicAccentedEditorWrite(r, cursor)
+					hasBasicAccentedEditorWrite(
+						r,
+						cursor,
+						editorRefusal === BASIC_CLAIMS.cyrillicEditorKey,
+					)
 				) {
 					refuseEntry(cursor, editorRefusal, key);
 					continue;

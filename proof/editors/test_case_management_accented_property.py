@@ -160,7 +160,7 @@ def test_installed_android_submits_the_accented_case_property_to_hq(hq, monkeypa
 
 
 @pytest.mark.reader("webapps")
-@pytest.mark.parametrize(("key", "opens"), [(ACCENTED, False), (ASCII_NEIGHBOR, True)], ids=["accented", "ascii"])
+@pytest.mark.parametrize(("key", "opens"), [(ACCENTED, False), ("aЖ", False), (ASCII_NEIGHBOR, True)], ids=["accented", "cyrillic", "ascii"])
 def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplayer_runner, editor_driver, key, opens):
     from corehq.form_processor.models import CommCareCase
 
@@ -170,9 +170,13 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
     from proof.webapps.hq import WEB_APPS_PRIVILEGE
     from proof.webapps.session import Session
 
-    config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {WEB_APPS_PRIVILEGE})
+    config = replace(
+        CONFIGURATION,
+        privileges=CONFIGURATION.privileges | {WEB_APPS_PRIVILEGE},
+        flags=CONFIGURATION.flags | ({"SAVE_ONLY_EDITED_FORM_FIELDS"} if key == "aЖ" else set()),
+    )
     with hq_check(config) as (state, _):
-        app_id, _ = _author_basic_mapping(state, key=key, web_apps=True)
+        app_id, _ = _author_basic_mapping(state, key=key, web_apps=True, mode="edit" if key == "aЖ" else "always")
         database = casedata.database_of_restore(person_cases(TEMPLATE_RESTORE.read_bytes(), [SELECTED]))
         with forms_hq.serve(state, None, app_id, runner=formplayer_runner, database=database) as release:
             session = Session(release, editor_driver)
@@ -198,9 +202,9 @@ def test_signed_web_apps_distinguishes_case_property_element_names(hq, formplaye
                     _assert_wire(submission.instance, key)
                     assert case.case_json == {key: ANSWER}
                 else:
-                    assert "form" not in screen
+                    assert "form" not in screen, screen
                     assert len(screen["alerts"]) == 1
-                    assert "SAXParseException" in screen["alerts"][0] and 'Element type "n0:estado_"' in screen["alerts"][0]
+                    assert "SAXParseException" in screen["alerts"][0] and f'Element type "n0:{key[:-1]}"' in screen["alerts"][0]
                     assert not session.hq.submissions
                     assert case.case_json == {}
 
@@ -414,7 +418,7 @@ def test_basic_vellum_edit_reopens_and_installs_with_its_exact_saved_mapping(hq,
             "walk": answer["walks"]["m0-f0"], "receipt": receipt, "storedProperties": observed,
         })
 
-@pytest.mark.parametrize("property_key", [ACCENTED, "aⅣ", ASCII_NEIGHBOR], ids=["accented", "roman-numeral", "ascii"])
+@pytest.mark.parametrize("property_key", [ACCENTED, "aⅣ", "aЖ", ASCII_NEIGHBOR], ids=["accented", "roman-numeral", "cyrillic", "ascii"])
 def test_vellum_marks_the_same_case_property_in_edit_only_mode(hq, editor_driver, property_key):
     from proof.editors.conftest import write_evidence
 

@@ -14153,11 +14153,13 @@ def basic_update_key_with_unaddressable_letter(use, manifest):
     return None if written is None else any(_basic_update_has_unaddressable_letter(*entry) for entry in written)
 
 
-def _basic_accented_update(at, slot, key, name, *, roman_numeral=False):
+def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic=False):
     """A stock Basic follow-up, whose selected case receives this exact root text answer on each submit."""
     if slot != "own" or key != name or not 1 <= len(name) <= 255 or name.isascii():
         return False
     permitted = r"[A-Za-z][A-Za-z0-9_Ⅰ-ⅿ-]*" if roman_numeral else r"[A-Za-z][A-Za-z0-9_À-ÖØ-öø-ÿ-]*"
+    if cyrillic:
+        permitted = r"[A-Za-z][A-Za-z0-9_Ѐ-ӿ-]*"
     if re.fullmatch(permitted, name) is None:
         return False
     android = _worker_name_ranges()[1]
@@ -14174,24 +14176,131 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False):
     module = at.nearest("Module")
     if module is None or _multi_select(module):
         return False
+    case_type = module.get("case_type")
+    if cyrillic and (not isinstance(case_type, str) or not case_type):
+        return False
+    search = module.get("search_config") or {}
+    if _offers_search(module) and search.get("data_registry") and search.get("data_registry_workflow") == "load_case":
+        return False
     actions = _actions(form)
     update = actions.get("update_case") or {}
     if _condition(update) != "always" or _active(actions.get("close_case")):
         return False
-    mapping = _held(_held(update, "update"), key)
+    mappings = _held(update, "update")
+    mapping = _held(mappings, key)
     if not isinstance(mapping, dict) or mapping.get("update_mode") not in ("always", "edit"):
         return False
     xform = at.own_xform
     if xform is None:
         return False
-    path = _absolute(xform, _held(mapping, "question_path"))
+    question = _held(mapping, "question_path")
+    if cyrillic and not _sole_cyrillic_editor_mapping(actions, mappings, key, question):
+        return False
+    path = _absolute(xform, question)
     node = xform.node(path) if path else None
     if node is None or isinstance(node, tuple) or node.getparent() is not xform.data_root:
         return False
     controls = xform.question_controls(path)
     bind = xform.bind(path)
+    if cyrillic:
+        input_binds = _root_question_binds(xform, node)
+        if (question != xform.paths[node] or not _ordinary_editor_controls(xform)
+                or len(controls) != 1 or controls[0].get("ref") != question
+                or len(input_binds) > 1
+                or any(row.get("nodeset") != question for row in input_binds)
+                or (bind is not None and bind.get("type") not in (None, "string", "xsd:string"))
+                or {"appearance", "readonly"}.intersection(controls[0].attrib)):
+            return False
     bind_type = bind.get("type", "string").split(":")[-1] if bind is not None else "string"
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
+
+
+_ATTRIBUTE_WITH_SPELLING = etree.XPath("@*[name() = $qualified]")
+
+
+def _ordinary_editor_path(element, attribute, root):
+    lexical = _ATTRIBUTE_WITH_SPELLING(element, qualified=f"vellum:{attribute}")
+    shadow = lexical[0] if lexical else element.get(f"{{{VELLUM}}}{attribute}")
+    if not shadow:
+        return True
+    raw = element.get(attribute)
+    return shadow == raw or (
+        raw is not None and raw.startswith(f"/{root}/")
+        and shadow == f"#form/{raw[len(root) + 2:]}"
+    )
+
+
+def _ordinary_editor_controls(xform):
+    """The measured Vellum case uses only direct absolute control references."""
+    root = _local(xform.data_root)
+    if xform.body is None:
+        return False
+    if xform.model is not None and not all(
+        _ordinary_editor_path(bind, "nodeset", root) for bind in xform.model.iterfind(f"{{{XFORMS}}}bind")
+    ):
+        return False
+    for control in xform.body.iter():
+        if not isinstance(control.tag, str) or _local(control) not in QUESTION_CONTROLS:
+            continue
+        ref, nodeset = control.get("ref"), control.get("nodeset")
+        if "bind" in control.attrib or (ref is not None and nodeset is not None):
+            return False
+        if not all(_ordinary_editor_path(control, attribute, root) for attribute in ("ref", "nodeset", "bind")):
+            return False
+        raw = ref if ref is not None else nodeset
+        if raw is None:
+            continue
+        if not raw.startswith(f"/{root}/") or raw.strip() != raw or "::" in raw:
+            return False
+        path = expression_tree(raw)
+        if not path or path[0] != "path" or path[1] != "absolute" or not all(
+            step[0] == "child" and step[1] != "*" and not step[2] for step in path[4]
+        ):
+            return False
+    return True
+
+
+def _root_question_binds(xform, node):
+    """Binds reaching the same root question, including relative and self steps."""
+    root_name = _local(xform.data_root)
+    question = xform.paths[node]
+    binds = []
+    for path, rows in xform.binds.items():
+        # Core's bind reader takes abbreviated steps and no explicit axes.
+        if "::" in path:
+            continue
+        tree = expression_tree(path)
+        if not tree or tree[0] != "path":
+            continue
+        if tree[1] == "absolute" and tree[4][:1] == [["child", root_name, 0]]:
+            context = "/"
+        elif tree[1] == "relative":
+            context = f"/{root_name}"
+        else:
+            continue
+        if all(step[0] in ("child", "self") for step in tree[4]) and _resolved(context, tree[4]) == question:
+            binds.extend(rows)
+    return binds
+
+
+def _sole_cyrillic_editor_mapping(actions, mappings, key, question):
+    """HQ passes raw question paths and conflicts to Vellum, which shows the first mapping."""
+    if not isinstance(question, str) or not question.startswith("/"):
+        return False
+
+    def maps_question(mapping):
+        return _held(mapping, "question_path") == question
+
+    def has_mapping(rows):
+        return isinstance(rows, list) and any(map(maps_question, rows))
+
+    if any(other != key and maps_question(mapping) for other, mapping in mappings.items()):
+        return False
+    opened = actions.get("open_case")
+    if maps_question(_held(opened, "name_update")) or has_mapping(_held(opened, "conflicts")):
+        return False
+    conflicts = _held(actions.get("update_case"), "conflicts")
+    return not isinstance(conflicts, dict) or not any(map(has_mapping, conflicts.values()))
 
 
 def basic_accented_update_editor_refusal(use, manifest):
@@ -14210,6 +14319,15 @@ def basic_roman_numeral_update_editor_refusal(use, manifest):
     )
 
 
+def basic_cyrillic_update_editor_refusal(use, manifest):
+    """A Cyrillic letter leaves the pinned Vellum Case Property editor's alphabet."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(
+        _basic_accented_update(at, *entry, cyrillic=True) for entry in written
+    )
+
+
 def non_ascii_core_name_key(use, manifest):
     """Non-ASCII XML names outside the witnessed basic runtime refusal."""
     at = _json(use)
@@ -14219,6 +14337,7 @@ def non_ascii_core_name_key(use, manifest):
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
+        and not _basic_accented_update(at, slot, key, property_name, cyrillic=True)
         for slot, key, property_name in written
     )
 
@@ -15683,6 +15802,7 @@ VALUE_CLASSES = {
     # HELD-NEW classes beside an allowing class of their key, each decided by the use's own value
     "forms-and-case-writes/basic-update-key-with-an-accented-latin-name": basic_accented_update_editor_refusal,
     "forms-and-case-writes/basic-update-key-with-a-roman-numeral": basic_roman_numeral_update_editor_refusal,
+    "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": basic_cyrillic_update_editor_refusal,
     "forms-and-case-writes/basic-update-key-with-an-unaddressable-uncased-letter": basic_update_key_with_unaddressable_letter,
     "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": non_ascii_core_name_key,
     "forms-and-case-writes/root-open-index-unavailable-on-either-worker": root_open_index_writer_unavailable,

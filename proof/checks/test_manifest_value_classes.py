@@ -8017,11 +8017,61 @@ def _held_new():
     short = "/modules/0/case_details/short"
     prompts = "/modules/0/search_config/properties/0"
 
-    def own_update(key, condition=ALWAYS, *, mode="always", question="/data/q"):
+    def own_update(key, condition=ALWAYS, *, mode="always", question="/data/q", xml=QUESTIONS):
         row = _update(question)
         row["update_mode"] = mode
         update = {"doc_type": "UpdateCaseAction", "condition": condition, "update": {key: row}}
-        return _with_forms(_app([_module([_form_json("case", update_case=update)])]), f=QUESTIONS)
+        return _with_forms(_app([_module([_form_json("case", update_case=update)])]), f=xml)
+
+    def registry_update(key):
+        app = own_update(key, mode="edit")
+        app["modules"][0]["search_config"] = {
+            "doc_type": "CaseSearch", "data_registry": "sample-registry",
+            "data_registry_workflow": "load_case",
+            "properties": [{"doc_type": "CaseSearchProperty", "name": "name"}],
+        }
+        return app
+
+    relative_cyrillic = own_update("aЖ", mode="edit", question="q")
+    spaced_cyrillic = own_update("aЖ", mode="edit", question="/data/q ")
+    secondary_cyrillic = own_update("aЖ", mode="edit")
+    secondary_mappings = secondary_cyrillic["modules"][0]["forms"][0]["actions"]["update_case"]
+    secondary_mappings["update"] = {"az": _update("/data/q"), **secondary_mappings["update"]}
+    previous_open_mapping = own_update("aЖ", mode="edit")
+    previous_open_mapping["modules"][0]["forms"][0]["actions"]["open_case"] = {
+        "doc_type": "OpenCaseAction", "condition": {"type": "never"}, "name_update": _update("/data/q"),
+    }
+    phone_input = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q" appearance="numeric"/>',
+    ))
+    readonly_input = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q" readonly="true()"/>',
+    ))
+    competing_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q"/><trigger ref="/data/q"/>',
+    ))
+    aliased_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q"/><trigger ref="q"/>',
+    ))
+    shadowed_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>',
+        b'<input ref="/data/q"/><trigger ref="/data/s" vellum:ref="/data/q"/>',
+    ))
+    rebound_shadow_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>',
+        b'<input ref="/data/q"/><trigger xmlns:vellum="urn:other" ref="/data/s" vellum:ref="/data/q"/>',
+    ))
+    matching_shadow = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>', b'<input ref="/data/q" vellum:ref="#form/q"/>',
+    ))
+    duplicate_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b"</model>", b'<bind nodeset="/data/q" type="int"/><bind nodeset="/data/q" type="string"/></model>',
+    ))
+    aliased_bind = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b"</model>", b'<bind nodeset="./q" type="int"/></model>',
+    ))
+    no_case_type = own_update("aЖ", mode="edit")
+    no_case_type["modules"][0]["case_type"] = ""
 
     def child_update(key):
         subcase = _subcase(case_properties={key: _update("/data/q")})
@@ -8165,6 +8215,27 @@ def _held_new():
             accepted("app", own_update("aIV", mode="edit"), update_map, updates),
             accepted("app", own_update("aⅣ", mode="edit", question="/data/s"), update_map, updates),
         ),
+        "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter": (
+            refused("app", own_update("aЖ", mode="edit"), update_map, updates),
+            refused("app", own_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aZ", mode="edit"), update_map, updates),
+            accepted("app", own_update("aЖ", mode="edit", question="/data/s"), update_map, updates),
+            accepted("app", registry_update("aЖ"), update_map, updates),
+            accepted("app", secondary_cyrillic, update_map, updates),
+            accepted("app", relative_cyrillic, update_map, updates),
+            accepted("app", spaced_cyrillic, update_map, updates),
+            accepted("app", previous_open_mapping, update_map, updates),
+            accepted("app", phone_input, update_map, updates),
+            accepted("app", readonly_input, update_map, updates),
+            accepted("app", competing_trigger, update_map, updates),
+            accepted("app", aliased_trigger, update_map, updates),
+            accepted("app", shadowed_trigger, update_map, updates),
+            accepted("app", rebound_shadow_trigger, update_map, updates),
+            refused("app", matching_shadow, update_map, updates),
+            accepted("app", duplicate_bind, update_map, updates),
+            accepted("app", aliased_bind, update_map, updates),
+            accepted("app", no_case_type, update_map, updates),
+        ),
         "forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character": (
             accepted("app", own_update("größe"), update_map, updates),
             refused("app", child_update("größe"), child_map, children),
@@ -8173,7 +8244,21 @@ def _held_new():
             accepted("app", own_update("estado_é", mode="edit"), update_map, updates),
             accepted("app", own_update("aⅣ"), update_map, updates),
             accepted("app", own_update("aⅣ", mode="edit"), update_map, updates),
-            refused("app", own_update("aЖ"), update_map, updates),
+            accepted("app", own_update("aЖ"), update_map, updates),
+            refused("app", own_update("aΩ"), update_map, updates),
+            refused("app", secondary_cyrillic, update_map, updates),
+            refused("app", relative_cyrillic, update_map, updates),
+            refused("app", spaced_cyrillic, update_map, updates),
+            refused("app", previous_open_mapping, update_map, updates),
+            refused("app", phone_input, update_map, updates),
+            refused("app", readonly_input, update_map, updates),
+            refused("app", competing_trigger, update_map, updates),
+            refused("app", aliased_trigger, update_map, updates),
+            refused("app", shadowed_trigger, update_map, updates),
+            refused("app", rebound_shadow_trigger, update_map, updates),
+            accepted("app", matching_shadow, update_map, updates),
+            refused("app", duplicate_bind, update_map, updates),
+            refused("app", aliased_bind, update_map, updates),
             accepted("app", own_update("n名字"), update_map, updates),
             # The case update's XML name is outside the held value class.
             accepted("app", own_update("aª"), update_map, updates),

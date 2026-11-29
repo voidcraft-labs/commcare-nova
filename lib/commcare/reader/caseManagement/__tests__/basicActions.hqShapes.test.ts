@@ -109,7 +109,7 @@ function app(
 	});
 }
 
-const visit: FormSpec = {
+const visit = {
 	name: "Visit",
 	type: "followup",
 	fields: [
@@ -120,7 +120,7 @@ const visit: FormSpec = {
 		}),
 		f({ kind: "text", id: "other" }),
 	],
-};
+} satisfies FormSpec;
 
 const registration: FormSpec = {
 	name: "Register",
@@ -703,7 +703,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					string,
 					unknown
 				>;
-				update.aЖ = { question_path: "/data/other" };
+				update.aΩ = { question_path: "/data/other" };
 			},
 		});
 		expect(codes(reading)).toContain(NON_ASCII);
@@ -727,7 +727,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			at("actions/update_case", "schema:FormActions.update_case"),
 			{
 				...at("actions/update_case/update", "schema:UpdateCaseAction.update"),
-				at: "/modules/0/forms/0/actions/update_case/update/aЖ",
+				at: "/modules/0/forms/0/actions/update_case/update/aΩ",
 			},
 		]);
 	});
@@ -1478,6 +1478,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		["n名字", `${F}/basic-update-key-with-an-unaddressable-uncased-letter`],
 		["estado_é", `${F}/basic-update-key-with-an-accented-latin-name`],
 		["aⅣ", `${F}/basic-update-key-with-a-roman-numeral`],
+		["aЖ", `${F}/basic-update-key-with-a-cyrillic-letter`],
 		["größe", `${F}/basic-update-key-with-an-accented-latin-name`],
 		[
 			"note½",
@@ -1498,24 +1499,25 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 	);
 
 	it.each([
-		["always", "basic-update-key-with-an-accented-latin-name", "fix-in-hq"],
-		["edit", "basic-update-key-with-an-accented-latin-name", "fix-in-hq"],
+		["estado_é", "always", "basic-update-key-with-an-accented-latin-name"],
+		["estado_é", "edit", "basic-update-key-with-an-accented-latin-name"],
+		["aЖ", "edit", "basic-update-key-with-a-cyrillic-letter"],
 	])(
-		"places the accented Basic mapping's %s mode under its exact refusal",
-		async (update_mode, entry, standing) => {
+		"places the Basic mapping of %s in %s mode under its exact refusal",
+		async (key, update_mode, entry) => {
 			const reading = await readMenusOf(app([visit]), (json) => {
 				const update = actionsOf(json as AppJson).update_case.update as Record<
 					string,
 					unknown
 				>;
-				update.estado_é = { question_path: "/data/other", update_mode };
+				update[key] = { question_path: "/data/other", update_mode };
 			});
 			expect(atActions(reading)).toEqual([`${F}/${entry}`]);
 			expect(reading.findings).toContainEqual(
 				expect.objectContaining({
 					code: `${F}/${entry}`,
-					standing,
-					detail: { name: "estado_é" },
+					standing: "fix-in-hq",
+					detail: { name: key },
 				}),
 			);
 		},
@@ -1536,6 +1538,65 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 			`${F}/update-key-holding-a-character-validate-property-accepts-that-is`,
 		]);
 	});
+
+	it.each([
+		"second property",
+		"relative path",
+		"inactive open case",
+		"phone input",
+		"competing absolute trigger",
+		"competing relative trigger",
+		"competing trigger with a bind alias",
+		"competing trigger with a Vellum path",
+	] as const)(
+		"keeps the general Cyrillic finding with a %s",
+		async (control) => {
+			const source =
+				control === "phone input"
+					? {
+							...visit,
+							fields: [
+								visit.fields[0],
+								f({ kind: "text", id: "other", keypad: "numbers" }),
+							],
+						}
+					: visit;
+			const reading = await readMenusOfUnheld(app([source]), (json) => {
+				const actions = actionsOf(json as AppJson);
+				const updates = actions.update_case.update as Record<string, unknown>;
+				const mapping = { question_path: "/data/other", update_mode: "always" };
+				if (control === "second property") updates.az = mapping;
+				if (control === "inactive open case") {
+					Object.assign(actions.open_case, { name_update: mapping });
+				}
+				if (control.startsWith("competing")) {
+					const attachments = json._attachments as Record<string, string>;
+					for (const [name, xml] of Object.entries(attachments)) {
+						attachments[name] = xml.replace(
+							"</h:body>",
+							control === "competing relative trigger"
+								? '<trigger ref="other"/></h:body>'
+								: control === "competing trigger with a bind alias"
+									? '<trigger bind="notes" ref="/data/other"/></h:body>'
+									: control === "competing trigger with a Vellum path"
+										? '<trigger ref="/data/notes" vellum:ref="/data/other"/></h:body>'
+										: '<trigger ref="/data/other"/></h:body>',
+						);
+					}
+				}
+				updates.aЖ = {
+					question_path: control === "relative path" ? "other" : "/data/other",
+					update_mode: "edit",
+				};
+			});
+			expect(reading.outcome.defects).toEqual([]);
+			if (!control.startsWith("competing"))
+				expect(unrecognizedOf(reading.findings)).toEqual([]);
+			expect(atActions(reading)).toEqual([
+				`${F}/update-key-holding-a-non-ascii-core-name-character`,
+			]);
+		},
+	);
 
 	it("refuses a child case's key outside Nova's grammar under the row HQ's build gives it, once", async () => {
 		// A child's keys pass the same grammar (`check_case_properties`' subcase names, a
