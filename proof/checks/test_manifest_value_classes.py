@@ -3894,7 +3894,7 @@ def _search_and_menus():
     def plain(**module):
         return _module(unique_id=module.pop("unique_id", "p"), **module)
 
-    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None):
+    def icon_action(endpoint="visit", *, automatic=True, requires="case", grouping=None, template="custom"):
         target = {**_form_json(requires), "session_endpoint_id": "visit"}
         label = "Pragma-Submit-Automatically" if automatic else "survey-label"
         icon = _column(fmt="clickable-icon", endpoint_action_id=endpoint)
@@ -3907,7 +3907,7 @@ def _search_and_menus():
                 _column("notes", grid_x=0, grid_y=1, width=12, height=1),
                 forms=[target],
                 short={
-                    "case_tile_template": "custom",
+                    "case_tile_template": template,
                     "case_tile_group": {"index_identifier": grouping, "header_rows": 1},
                 },
             )
@@ -5096,6 +5096,10 @@ def _search_and_menus():
         "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": (
             refused(
                 "app", icon_action(grouping="parent/@case_type"), "format:clickable-icon", f"{short}/columns/0/format",
+            ),
+            refused(
+                "app", icon_action(grouping="parent/@case_type", template="icon_text_grid"),
+                "format:clickable-icon", f"{short}/columns/0/format",
             ),
             refused("app", icon_action("missing"), "format:clickable-icon", f"{short}/columns/0/format"),
             refused(

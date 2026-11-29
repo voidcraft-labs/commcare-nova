@@ -6734,7 +6734,7 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
     grouping = detail.get("case_tile_group")
     if isinstance(grouping, dict):
         identifier = grouping.get("index_identifier")
-        if (_case_list_tile(detail, kind) and isinstance(identifier, str)
+        if (detail.get("case_tile_template") in ("custom", "icon_text_grid") and isinstance(identifier, str)
                 and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None):
             return True
         row, header = column.get("grid_y"), grouping.get("header_rows")
