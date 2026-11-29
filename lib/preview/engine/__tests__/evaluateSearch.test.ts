@@ -20,6 +20,8 @@ import {
 	sessionContext,
 	term,
 } from "@/lib/domain/expression";
+import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
@@ -465,9 +467,14 @@ it("lists only names of the requested status and type from the worker's restore"
 	);
 });
 
-it.each(["household-a", "somewhere-else"])(
-	"checks a Search requirement against the named relationship of each restored case (%s)",
-	async (standing) => {
+it.each([
+	{ standing: "household-a", identifier: "household", refused: false },
+	{ standing: "somewhere-else", identifier: "household", refused: false },
+	{ standing: "household-a", identifier: "primary.2", refused: false },
+	{ standing: "household-a", identifier: "primary.home", refused: true },
+])(
+	"checks a Search requirement against the named relationship of each restored case ($standing, $identifier)",
+	async ({ standing, identifier, refused }) => {
 		const when: Expression = gt(
 			{
 				kind: "count",
@@ -484,7 +491,7 @@ it.each(["household-a", "somewhere-else"])(
 							term({
 								kind: "case-index",
 								caseType: "client",
-								identifier: "household",
+								identifier,
 							}),
 						),
 					],
@@ -493,6 +500,7 @@ it.each(["household-a", "somewhere-else"])(
 			term(literal(0)),
 		);
 		const message = "Give a village.";
+		const uuid = testUuid("required-village");
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -511,7 +519,7 @@ it.each(["household-a", "somewhere-else"])(
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
 						searchInputs: [
 							simpleSearchInputDef(
-								testUuid("required-village"),
+								uuid,
 								"village",
 								"Village",
 								"text",
@@ -525,6 +533,25 @@ it.each(["household-a", "somewhere-else"])(
 				},
 			],
 		});
+		const requiredSlot = slotContext(
+			doc,
+			{
+				entity: "module",
+				uuid: doc.moduleOrder[0],
+				slot: "search_input_required_when",
+				member: { searchInputUuid: uuid },
+			},
+			new Map(),
+		);
+		if (!requiredSlot) throw new Error("Missing required Search slot.");
+		const { errors } = checkExpression(when, requiredSlot);
+		if (refused) {
+			expect(errors).toContainEqual(
+				expect.objectContaining({ reason: "search-required-index-period" }),
+			);
+			return;
+		}
+		expect(errors).toEqual([]);
 		const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
 		if (!identity) throw new Error("Missing identity");
 		const client = choiceRow("client-a", "client", "Client");
@@ -544,7 +571,7 @@ it.each(["household-a", "somewhere-else"])(
 					{
 						case_id: client.case_id,
 						ancestor_id: "household-a",
-						identifier: "household",
+						identifier,
 						target_case_type: "household",
 						relationship: "child" as const,
 						depth: 1,

@@ -22,7 +22,7 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "../platforms";
-import { isPortableName } from "../portableName";
+import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
 import {
 	isDeviceOnlyCaseProperty,
 	isSearchOnlyCaseProperty,
@@ -1772,6 +1772,12 @@ function termAdmission(
 		row.root === "casedb" &&
 		row.caseType !== undefined &&
 		term.caseType === row.caseType;
+	if (requiredIndex && hasInterpolatedNamePeriod(term.identifier))
+		return refusal(
+			"arm-unavailable",
+			"CommCare HQ would replace the period in this relationship name. Choose a relationship name without a period.",
+			"search-required-index-period",
+		);
 	if (
 		ctx.ruleSet === "record" &&
 		((term.kind === "form-case" &&

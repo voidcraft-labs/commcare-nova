@@ -1,5 +1,11 @@
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
-import { isPortableName } from "@/lib/domain/portableName";
+import {
+	hasInterpolatedNamePeriod,
+	isPortableName,
+} from "@/lib/domain/portableName";
+
+export { hasInterpolatedNamePeriod } from "@/lib/domain/portableName";
+
 import { MODULE_REFERENCE_SLOTS } from "@/lib/domain/referenceSlots";
 
 /** HQ discovers suite instance declarations by scanning the compiled XPath
@@ -49,10 +55,6 @@ function isFormSlot(registrySlot: string): boolean {
  * condition checks share (js-xpath `NCName`), reads `name` as a name. */
 export function isFormBuilderXPathName(name: string): boolean {
 	return /^[A-Za-z_][A-Za-z0-9._-]*$/.test(name);
-}
-
-export function hasInterpolatedNamePeriod(name: string): boolean {
-	return /(?<!\p{Nd})\.(?!\p{Nd})/u.test(name);
 }
 
 export type LookupPathNameIssue =

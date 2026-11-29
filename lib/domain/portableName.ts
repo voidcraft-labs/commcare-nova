@@ -54,3 +54,8 @@ export function isPortableName(
 	}
 	return true;
 }
+
+/** HQ substitutes a context path for periods that are not next to a decimal digit. */
+export function hasInterpolatedNamePeriod(name: string): boolean {
+	return /(?<!\p{Nd})\.(?!\p{Nd})/u.test(name);
+}
