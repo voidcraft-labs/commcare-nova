@@ -643,6 +643,7 @@ function AvailableCasePropertyMatchEditor({
 					<Label htmlFor={requirementsId}>Which values need to match?</Label>
 					<Select
 						value={requireBoth ? "both" : "either"}
+						items={{ either: "Either value", both: "Both values" }}
 						onValueChange={(next) => setRequireBoth(next === "both")}
 						disabled={!canEdit}
 					>
