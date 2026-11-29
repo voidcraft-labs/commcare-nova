@@ -9,6 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare
+from proof.editors.test_save_to_case_worker_condition import _initial as worker_record
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -123,7 +124,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                       + f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
             ]
         return [*blocks, _case(DISTRICT, _create(target_type or "district", "Linked case")),
-                _case(OTHER, _create("district", "Unrelated case"))]
+                _case(OTHER, _create("district", "Unrelated case")), worker_record()]
 
     with hq_check(base.configuration) as (unit, _):
         authoring = Authoring(unit, {}, base.id, editor_driver, unit.operation)

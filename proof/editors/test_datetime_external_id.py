@@ -9,6 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, pages
+from proof.editors.test_save_to_case_worker_condition import _initial as worker_record
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -70,8 +71,12 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             RECORD, _create("household", "One household")
             + f"<update><{stored_property}>{ORIGINAL}</{stored_property}></update>",
         )
+        initial_cases = [starting_case]
+        if property_name == "members":
+            initial_cases.append(worker_record())
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-        restore.append(etree.fromstring(starting_case.encode()))
+        for block in initial_cases:
+            restore.append(etree.fromstring(block.encode()))
         def read(label, answers):
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
@@ -100,22 +105,30 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             payload = etree.fromstring(submission)
             snapshot = etree.fromstring(form_step(run)["caseDb"].encode())
             stored = snapshot.findtext(f"case[@case_id='{RECORD}']/{wire_property}")
-            initial = operations.process_case_blocks(unit, _submission(starting_case))
+            initial = operations.process_case_blocks(unit, _submission(*initial_cases))
             assert initial.refusal is None
-            applied = operations.process_case_blocks(unit, submission, cases=[initial.touched[RECORD].case])
+            applied = operations.process_case_blocks(unit, submission, cases=[entry.case for entry in initial.touched.values()])
             assert applied.refusal is None
             kept = applied.touched.get(RECORD) or initial.touched[RECORD]
             if property_name == "members" and label == "utc-clock":
-                (number_run,) = (
+                number_runs = [
                     run for run in trace["runs"]
                     if (step := form_step(run)) and step.get("xmlns") == number_form.xmlns
-                )
+                ]
+                assert len(number_runs) == 1, [
+                    (run.get("script"), run.get("end"), run.get("refusal"))
+                    for run in trace["runs"]
+                ]
+                (number_run,) = number_runs
                 assert number_run["end"] == "submitted", number_run.get("refusal")
                 number_submission, _ = unmarked_submission(number_run)
                 assert etree.fromstring(number_submission).findtext(
                     f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}members"
                 ) == "7"
-                next_case = operations.process_case_blocks(unit, number_submission, cases=[kept.case])
+                next_case = operations.process_case_blocks(
+                    unit, number_submission,
+                    cases=[kept.case, *(entry.case for key, entry in initial.touched.items() if key != RECORD)],
+                )
                 assert next_case.refusal is None
                 values = next_case.touched[RECORD].case.case_json
                 assert values["members"] == "7"
