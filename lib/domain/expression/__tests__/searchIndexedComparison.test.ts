@@ -156,6 +156,15 @@ describe("searchIndexedComparison", () => {
 				term(literal(2147483648)),
 				"int",
 			),
+		).toBe("exact-text");
+		expect(
+			searchIndexedComparison(
+				true,
+				dob,
+				"date",
+				term(literal(Number.MAX_SAFE_INTEGER + 1)),
+				"int",
+			),
 		).toBeUndefined();
 		expect(
 			searchIndexedComparison(

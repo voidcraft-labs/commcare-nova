@@ -2205,6 +2205,26 @@ test("a numeric literal compares a custom date to the exact stored spelling in S
 	]);
 });
 
+test("a whole number outside the worker's integer range still matches only the exact indexed date text", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["exact", { dob: "2147483648" }],
+		["padded", { dob: "02147483648" }],
+		["decimal", { dob: "2147483648.0" }],
+		["ordinary-date", { dob: "2024-03-10" }],
+		["missing", {}],
+	]);
+	const dob = prop("patient", "dob");
+	expect(await matchedIds(db, eq(dob, literal(2147483648)))).toEqual(["exact"]);
+	expect(await matchedIds(db, neq(dob, literal(2147483648)))).toEqual([
+		"decimal",
+		"missing",
+		"ordinary-date",
+		"padded",
+	]);
+});
+
 test("a list of values matches a time by the wall clock Nova stores and a date by the text a device writes, as a single value does", async ({
 	db,
 }) => {
