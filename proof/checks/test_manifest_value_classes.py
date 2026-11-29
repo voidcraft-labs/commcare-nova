@@ -8057,6 +8057,10 @@ def _held_new():
         b'<input ref="/data/q"/>',
         b'<input ref="/data/q"/><trigger ref="/data/s" vellum:ref="/data/q"/>',
     ))
+    rebound_shadow_trigger = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
+        b'<input ref="/data/q"/>',
+        b'<input ref="/data/q"/><trigger xmlns:vellum="urn:other" ref="/data/s" vellum:ref="/data/q"/>',
+    ))
     matching_shadow = own_update("aЖ", mode="edit", xml=QUESTIONS.replace(
         b'<input ref="/data/q"/>', b'<input ref="/data/q" vellum:ref="#form/q"/>',
     ))
@@ -8226,6 +8230,7 @@ def _held_new():
             accepted("app", competing_trigger, update_map, updates),
             accepted("app", aliased_trigger, update_map, updates),
             accepted("app", shadowed_trigger, update_map, updates),
+            accepted("app", rebound_shadow_trigger, update_map, updates),
             refused("app", matching_shadow, update_map, updates),
             accepted("app", duplicate_bind, update_map, updates),
             accepted("app", aliased_bind, update_map, updates),
@@ -8250,6 +8255,7 @@ def _held_new():
             refused("app", competing_trigger, update_map, updates),
             refused("app", aliased_trigger, update_map, updates),
             refused("app", shadowed_trigger, update_map, updates),
+            refused("app", rebound_shadow_trigger, update_map, updates),
             accepted("app", matching_shadow, update_map, updates),
             refused("app", duplicate_bind, update_map, updates),
             refused("app", aliased_bind, update_map, updates),

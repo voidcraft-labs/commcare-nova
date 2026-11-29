@@ -14215,8 +14215,12 @@ def _basic_accented_update(at, slot, key, name, *, roman_numeral=False, cyrillic
     return len(controls) == 1 and _local(controls[0]) == "input" and bind_type == "string"
 
 
+_ATTRIBUTE_WITH_SPELLING = etree.XPath("@*[name() = $qualified]")
+
+
 def _ordinary_editor_path(element, attribute, root):
-    shadow = element.get(f"{{{VELLUM}}}{attribute}")
+    lexical = _ATTRIBUTE_WITH_SPELLING(element, qualified=f"vellum:{attribute}")
+    shadow = lexical[0] if lexical else element.get(f"{{{VELLUM}}}{attribute}")
     if not shadow:
         return True
     raw = element.get(attribute)
