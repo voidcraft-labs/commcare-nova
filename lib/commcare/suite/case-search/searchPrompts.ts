@@ -652,12 +652,15 @@ function composeValidationLocaleId(moduleId: string, name: string): string {
 	return `search_property.${moduleId}.${name}.validation.0.text`;
 }
 
-export function restoredCaseNameSearchNodeset(caseType: string) {
+export function restoredCaseNameSearchNodeset(
+	caseType: string,
+	status: "open" | "closed" = "open",
+) {
 	return w.instance(caseDbInstance(), [
 		w.step("casedb"),
 		w.step("case", [
 			w.eq(w.context([w.attr("case_type")]), w.str(caseType)),
-			w.eq(w.context([w.attr("status")]), w.str("open")),
+			w.eq(w.context([w.attr("status")]), w.str(status)),
 		]),
 	]);
 }
@@ -672,7 +675,7 @@ function restoredCaseNameItemset(
 	const caseName = w.context([w.step("case_name")]);
 	return {
 		instanceId: naming.tableFor(options.tableId).fixtureId,
-		nodeset: restoredCaseNameSearchNodeset(options.caseType),
+		nodeset: restoredCaseNameSearchNodeset(options.caseType, options.status),
 		label: caseName,
 		value: caseName,
 		sort: caseName,

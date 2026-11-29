@@ -1,7 +1,13 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
+import {
+	hiddenSearchInputDef,
+	lookupTableIdSchema,
+	type SelectSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import {
 	type Expression,
 	gt,
@@ -15,6 +21,7 @@ import {
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
+import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 it.each([
@@ -392,5 +399,53 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	expect(changed.submitted).toEqual([{ name: "region", value: "south" }]);
 	expect(changed.displayedAnswers).toEqual([
 		{ name: "region", value: "south" },
+	]);
+});
+
+it("lists only names of the requested status and type from the worker's restore", () => {
+	const doc = buildDoc({ modules: [{ name: "Clients", caseType: "client" }] });
+	const options = {
+		kind: "restored-case-names",
+		tableId: lookupTableIdSchema.parse("0199abcd-deaf-7000-a000-000000000001"),
+		caseType: "client",
+	} as const;
+	const prompt: SelectSearchInputDef = {
+		kind: "simple",
+		type: "select",
+		uuid: testUuid("restored-client-name"),
+		name: "case_name",
+		label: "Client name",
+		property: "case_name",
+		options,
+	};
+	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const environment = {
+		doc,
+		moduleUuid: doc.moduleOrder[0],
+		caseDatabase: {
+			rows: [
+				{ ...choiceRow("z", "client", "Zane"), status: "closed" as const },
+				choiceRow("open", "client", "Open patient"),
+				{ ...choiceRow("a", "client", "Asha"), status: "closed" as const },
+				{
+					...choiceRow("other", "other", "Other record"),
+					status: "closed" as const,
+				},
+			],
+			indices: [],
+		},
+	};
+	expect(resolveSearchInputChoices(prompt, session, environment)).toEqual([
+		{ key: "open", label: "Open patient", value: "Open patient" },
+	]);
+	expect(
+		resolveSearchInputChoices(
+			{ ...prompt, options: { ...options, status: "closed" } },
+			session,
+			environment,
+		),
+	).toEqual([
+		{ key: "a", label: "Asha", value: "Asha" },
+		{ key: "z", label: "Zane", value: "Zane" },
 	]);
 });

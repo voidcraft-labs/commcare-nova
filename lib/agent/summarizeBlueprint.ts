@@ -532,7 +532,7 @@ function formatSearchInput(input: SearchInputDef): string {
 	if ("options" in input) {
 		markers.push(
 			input.options.kind === "restored-case-names"
-				? `open ${input.options.caseType} names from the worker’s records`
+				? `${input.options.status ?? "open"} ${input.options.caseType} names from the worker’s records`
 				: input.options.sortColumnId === undefined
 					? "lookup choices"
 					: `lookup choices sorted by column ${input.options.sortColumnId}`,

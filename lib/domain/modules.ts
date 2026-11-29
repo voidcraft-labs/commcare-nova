@@ -2019,13 +2019,14 @@ z.globalRegistry.add(searchInputLookupOptionsSchema, {
 	id: "SearchInputLookupOptions",
 });
 
-/** The worker chooses the name of an open record in their own restore.
+/** The worker chooses the name of a record in their own restore.
  * The separate lookup table remains selected in the HQ editor. Its rows
  * provide no answers on the device. */
 const restoredCaseNameSearchOptionsSchema = z.strictObject({
 	kind: z.literal("restored-case-names"),
 	tableId: lookupTableIdSchema,
 	caseType: caseTypeNameSchema,
+	status: z.literal("closed").optional(),
 });
 export type RestoredCaseNameSearchOptions = z.infer<
 	typeof restoredCaseNameSearchOptionsSchema

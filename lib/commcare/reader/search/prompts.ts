@@ -109,6 +109,24 @@ const S = "case-search/";
 /** The entry a required or validation test with no message in any language is read under. */
 const NO_MESSAGE = `${S}a-required-or-validation-test-with-no-message-in-any-language`;
 
+function restoredCaseNameClaims(status: "open" | "closed") {
+	const entry = `${S}itemset-reads-${status}-record-names-with-an-editor-table`;
+	return defineClaims(`search.prompts.${status}CaseNames`, {
+		nodeset: take(entry, "schema:Itemset.nodeset"),
+		label: take(entry, "schema:Itemset.label"),
+		value: take(entry, "schema:Itemset.value"),
+		sort: take(entry, "schema:Itemset.sort"),
+		input: take(entry, "schema:CaseSearchProperty.input_"),
+		itemset: take(entry, "schema:CaseSearchProperty.itemset"),
+		table: take(entry, "schema:Itemset.instance_id"),
+	});
+}
+
+const RESTORED_CASE_NAME_CLAIMS = {
+	open: restoredCaseNameClaims("open"),
+	closed: restoredCaseNameClaims("closed"),
+};
+
 export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	order: take(`${S}prompt-order`, "schema:CaseSearch.properties"),
 	name: take(
@@ -264,34 +282,6 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	 *  first publish names the nodeset's (`readPrompt`). */
 	itemsetInstanceElsewhere: drop(
 		`${S}itemset-without-the-item-list-its-instance-id-names`,
-		"schema:Itemset.instance_id",
-	),
-	restoredCaseNames: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:Itemset.nodeset",
-	),
-	restoredCaseNameLabel: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:Itemset.label",
-	),
-	restoredCaseNameValue: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:Itemset.value",
-	),
-	restoredCaseNameSort: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:Itemset.sort",
-	),
-	restoredCaseNameInput: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:CaseSearchProperty.input_",
-	),
-	restoredCaseNameItemset: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
-		"schema:CaseSearchProperty.itemset",
-	),
-	restoredCaseNameEditorTable: take(
-		`${S}itemset-reads-open-record-names-with-an-editor-table`,
 		"schema:Itemset.instance_id",
 	),
 	caseItemsetMissingEditorSource: refuse(
@@ -1621,7 +1611,10 @@ function readPrompt(
 			const editorTable = editorTag
 				? ctx.input.lookup.table(editorTag)
 				: undefined;
-			const caseNames =
+			const caseNamesNodeset = isJsonObject(itemset)
+				? itemset.nodeset
+				: undefined;
+			const caseNamesStatus =
 				input === "select1" &&
 				module.docType === "Module" &&
 				!projectService &&
@@ -1629,16 +1622,19 @@ function readPrompt(
 				caseType !== undefined &&
 				editorTable !== undefined &&
 				isJsonObject(itemset) &&
-				typeof itemset.nodeset === "string" &&
+				typeof caseNamesNodeset === "string" &&
 				itemset.value === "case_name" &&
 				itemset.label === "case_name" &&
-				itemset.sort === "case_name" &&
-				sameXPathText(
-					itemset.nodeset,
-					serializeWire(restoredCaseNameSearchNodeset(caseType), {
-						target: "suite",
-					}).text,
-				);
+				itemset.sort === "case_name"
+					? (["open", "closed"] as const).find((status) =>
+							sameXPathText(
+								caseNamesNodeset,
+								serializeWire(restoredCaseNameSearchNodeset(caseType, status), {
+									target: "suite",
+								}).text,
+							),
+						)
+					: undefined;
 
 			const readInstanceElsewhere = (cursor: JsonCursor) => {
 				cursor.drop("instance_id", P.itemsetInstanceElsewhere);
@@ -1663,18 +1659,19 @@ function readPrompt(
 				"value",
 				"sort",
 			] as const;
-			if (caseNames && caseType !== undefined && editorTable !== undefined) {
-				const cursor = prompt.object(
-					"itemset",
-					"Itemset",
-					P.restoredCaseNameItemset,
-				);
-				prompt.take("input_", P.restoredCaseNameInput, String).value;
-				cursor.take("instance_id", P.restoredCaseNameEditorTable, String).value;
-				cursor.take("nodeset", P.restoredCaseNames, String).value;
-				cursor.take("label", P.restoredCaseNameLabel, String).value;
-				cursor.take("value", P.restoredCaseNameValue, String).value;
-				cursor.take("sort", P.restoredCaseNameSort, String).value;
+			if (
+				caseNamesStatus !== undefined &&
+				caseType !== undefined &&
+				editorTable !== undefined
+			) {
+				const claims = RESTORED_CASE_NAME_CLAIMS[caseNamesStatus];
+				const cursor = prompt.object("itemset", "Itemset", claims.itemset);
+				prompt.take("input_", claims.input, String).value;
+				cursor.take("instance_id", claims.table, String).value;
+				cursor.take("nodeset", claims.nodeset, String).value;
+				cursor.take("label", claims.label, String).value;
+				cursor.take("value", claims.value, String).value;
+				cursor.take("sort", claims.sort, String).value;
 				ctx.accounting.claimEntry(
 					{ json: cursor, key: "instance_id" },
 					"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
@@ -1686,6 +1683,7 @@ function readPrompt(
 					kind: "restored-case-names",
 					caseType,
 					tableId: editorTable.tableId as LookupTableId,
+					...(caseNamesStatus === "closed" && { status: "closed" }),
 				};
 			} else if (scheme === "commcare-reports")
 				cover(prompt, ["itemset"], refuseWith("input_", P.reports));

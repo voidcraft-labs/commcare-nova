@@ -533,11 +533,11 @@ export function resolveSearchInputChoices(
 	environment: PreviewSearchEnvironment,
 ): readonly LookupChoice[] | undefined {
 	if (input.options.kind === "restored-case-names") {
-		const { caseType } = input.options;
+		const { caseType, status = "open" } = input.options;
 		return environment.caseDatabase?.rows
 			.filter(
 				(row) =>
-					row.case_type === caseType && (row.status ?? "open") === "open",
+					row.case_type === caseType && (row.status ?? "open") === status,
 			)
 			.map((row) => ({
 				key: row.case_id,

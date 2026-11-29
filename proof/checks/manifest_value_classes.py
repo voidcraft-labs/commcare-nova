@@ -6069,6 +6069,44 @@ def case_search_case_itemset_without_editor_source(use, manifest):
     return False
 
 
+def case_search_closed_case_names(use, manifest):
+    """The editor's lookup source is separate from this closed-case itemset."""
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    if at is None or config is None:
+        return None
+    module = at.nearest("Module")
+    prompt = at.nearest("CaseSearchProperty")
+    case_type = (module or {}).get("case_type")
+    if (
+        not isinstance(case_type, str) or not case_type
+        or config.get("data_registry") or config.get("case_search_endpoint_id")
+        or prompt is None or prompt.get("input_") != "select1" or prompt.get("receiver_expression")
+    ):
+        return False
+    itemset = prompt.get("itemset")
+    if not isinstance(itemset, dict):
+        return False
+    editor_source = itemset.get("instance_id")
+    nodeset = itemset.get("nodeset")
+    if (
+        not isinstance(editor_source, str) or not editor_source.startswith("item-list:")
+        or editor_source == "item-list:" or not isinstance(nodeset, str)
+        or any(itemset.get(key) != "case_name" for key in ("label", "value", "sort"))
+    ):
+        return False
+    match tree(nodeset):
+        case ("path", "SLASH", instance, (
+            ("step", "child", "casedb", ()), ("step", "child", "case", (("EQ", type_attr, ("str", value)), closed)),
+        )):
+            return (
+                instance == tree("instance('casedb')") and type_attr == tree("@case_type")
+                and value == case_type and closed == tree("@status = 'closed'")
+            )
+    return False
+
+
 def required_condition_counts_restored_cases(use, manifest):
     """A Search requirement counts case rows from one type in the restored instance."""
     from proof.checks.xpath_tree import tree
@@ -15761,6 +15799,7 @@ VALUE_CLASSES = {
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
+    "case-search/itemset-reads-closed-record-names-with-an-editor-table": case_search_closed_case_names,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
