@@ -576,11 +576,12 @@ function allocateCreateIdentities(
 		const usesWholeNumber =
 			operation.target.shareKeyAcrossRows === true &&
 			program.formFieldTypes?.get(operation.target.idFrom) === "int";
-		const key = usesWholeNumber
-			? wholeNumberCaseKey(rawKey)
-			: typeof rawKey === "string"
-				? rawKey
-				: "";
+		const key =
+			typeof rawKey !== "string"
+				? ""
+				: usesWholeNumber
+					? wholeNumberCaseKey(rawKey)
+					: rawKey;
 		const derived = deriveAuthoredCaseId(
 			{
 				appId,
