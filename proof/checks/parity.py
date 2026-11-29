@@ -551,6 +551,7 @@ ITEMSET_FILTER = "questions/itemset-filter-outside-predicate"
 ITEMSET_PREDICATE = "questions/itemset-filter-lifting-into-predicate"
 HELD_AVAILABLE_CASES = "questions/itemset-over-casedb-in-nova-s-case-choices-shape"
 ITEMSET_NODESETS = frozenset({"xform:select1/itemset@nodeset", "xform:select/itemset@nodeset"})
+BASIC_WORKER_TEXT_OVERLAP = "questions/a-basic-worker-text-write-after-an-authored-update"
 BASIC_OWN_TEXT_OVERLAP = "questions/a-basic-own-text-write-after-an-authored-update"
 DATE_TO_TEXT = "questions/a-savetocase-retype-that-keeps-a-date-as-text"
 RETYPE_CONVERTS = "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type"
@@ -905,7 +906,7 @@ def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        BASIC_OWN_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
+        BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
@@ -952,6 +953,10 @@ def _forms_variant_uses(found, held, entries):
                         yield Decided(block, manifest_usage.HELD, (by_id[OPTIONAL_DATE_RETYPE],))
                     elif not required and not optional and RETYPE_CONVERTS in wanted:
                         yield Decided(block, manifest_usage.HELD_NEW, (by_id[RETYPE_CONVERTS],))
+        if (BASIC_WORKER_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_before_optional_own_update(use, worker=True)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[BASIC_WORKER_TEXT_OVERLAP],))
         if (BASIC_OWN_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_before_optional_own_update(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)

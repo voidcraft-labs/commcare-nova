@@ -481,6 +481,172 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it("applies an authored worker value before the signed Basic answer, including blank", async () => {
+		const form = testUuid("ordered-worker-followup");
+		const answer = testUuid("ordered-worker-answer");
+		const property = testUuid("ordered-worker-property");
+		const doc = buildDoc(
+			{
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", uuid: answer, id: "note" })],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.userProperties = {
+					[property]: { uuid: property, slug: "visit_note", label: "Note" },
+				};
+				draft.userPropertyOrder = [property];
+				draft.forms[form].caseOperations = [
+					{
+						action: "own",
+						uuid: OP_ROOT,
+						id: "patient",
+						placement: { kind: "basic", slot: "own" },
+					},
+					{
+						action: "update",
+						uuid: testUuid("authored-worker-overlap"),
+						id: "first",
+						caseType: "commcare-user",
+						target: { kind: "worker-record" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "first"],
+						},
+						writes: [{ property: "visit_note", value: term(literal("yes")) }],
+					},
+					{
+						action: "update",
+						uuid: testUuid("managed-worker-overlap"),
+						id: "second",
+						caseType: "commcare-user",
+						target: { kind: "worker-record" },
+						placement: { kind: "basic", slot: "usercase" },
+						writes: [
+							{ property: "visit_note", value: term(formField(answer)) },
+						],
+					},
+				];
+			},
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "commcare-user",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const workerCase = "worker-ordered-followup-case";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: workerCase,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open",
+				properties: { hq_user_id: ACTOR, visit_note: "before" },
+			},
+		});
+		const input = buildEngineInput(doc, form, null);
+		if (!input) throw new Error("Expected the worker follow-up form");
+		const device = webAppsDevice();
+		for (const value of ["later", ""]) {
+			const entry = testUuid(`worker-order-${value}`);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic ordered worker opening key";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			engine.setValue("/data/note", value);
+			const mutation = engine.computeSubmissionMutation({
+				entryKey: entry,
+				caseIds: [SESSION_CASE],
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = buildCaseOperationProgramFromDoc({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const [worker] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "commcare-user",
+			});
+			expect(worker.case_id).toBe(workerCase);
+			expect(worker.properties.visit_note ?? "").toBe(value);
+		}
+	});
+
 	it.each([
 		"Advanced",
 		"held Save to Case",

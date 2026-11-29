@@ -37,6 +37,7 @@ import {
 } from "../../hq/publishedCaseBlocks";
 import {
 	basicOwnTextOverlap,
+	basicWorkerTextOverlap,
 	type PlacementSubject,
 	placedBasic,
 	planPlacements,
@@ -56,6 +57,7 @@ import {
 	type GeneratedNodePurpose,
 	planGeneratedNodes,
 } from "../../xform/generatedNodes";
+import { withCandidate } from "../candidate";
 import type { Claim } from "../claims";
 import type { DraftApp, DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -796,8 +798,36 @@ function settleCaseChanges(
 	doc: BlueprintDoc,
 	form: DraftForm,
 ): void {
-	const operations = doc.forms[form.uuid]?.caseOperations ?? [];
+	const workerOverlap = basicWorkerTextOverlap(doc, form.uuid);
+	let operations = doc.forms[form.uuid]?.caseOperations ?? [];
 	if (operations.length === 0) return;
+	if (workerOverlap !== undefined) {
+		const authoredAt = operations.findIndex(
+			({ uuid }) => uuid === workerOverlap.authored,
+		);
+		const managedAt = operations.findIndex(
+			({ uuid }) => uuid === workerOverlap.managed,
+		);
+		if (managedAt < authoredAt) {
+			const revised = [...operations];
+			revised.splice(managedAt, 1);
+			revised.splice(authoredAt, 0, operations[managedAt]);
+			doc = withCandidate(doc, (draft) => {
+				draft.forms[form.uuid].caseOperations = revised;
+			});
+			ctx.doc = doc;
+			operations = revised;
+		}
+		const authored = saveToCaseReading(form)?.proposals.find(
+			(one) => one.uuid === workerOverlap.authored,
+		);
+		if (authored !== undefined)
+			form.xform?.cursor.within(
+				{ element: authored.block.element },
+				SAVE_TO_CASE_CLAIMS.basicWorkerTextOverlap,
+				["mug:SaveToCase"],
+			);
+	}
 	const moduleUuid = moduleUuidOfForm(doc, form.uuid);
 	if (moduleUuid === undefined) return;
 	const module = doc.modules[moduleUuid];

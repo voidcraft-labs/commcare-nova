@@ -3632,6 +3632,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-basic-worker-text-write-after-an-authored-update",
+		"area": "questions",
+		"section": "Question types",
+		"item": "An authored fixed update before the Basic answer to the same worker property",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "basic-worker-optional-text-after-authored-fixed-update",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the authored update saves first. The later optional Basic Text answer is the value kept on the worker’s case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "One root Save to Case update before Basic Case Management’s worker record update.",
+			"markers": []
+		},
+		"gates": ["privilege/user_case"]
+	},
+	{
 		"id": "questions/a-basic-own-text-write-after-an-authored-update",
 		"area": "questions",
 		"section": "Question types",

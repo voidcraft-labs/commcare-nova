@@ -12788,10 +12788,10 @@ def worker_record_save_to_case_shape(use):
     return "condition" if guard is not None and guard.get("relevant") else None
 
 
-def save_to_case_before_optional_own_update(use):
-    """A direct update of the one case selected by a basic follow-up,
-    authored before a Case Management update of the same row from an
-    optional root answer. HQ still submits the later empty row."""
+def save_to_case_before_optional_own_update(use, *, worker=False):
+    """A root update before Case Management saves the same property from
+    an optional root answer. The worker case form keeps only fixed text in
+    the first update. HQ still submits the later empty row."""
     form, block = _form_element(use)
     if form is None or form.app_form is None or block not in form.paths:
         return False
@@ -12800,19 +12800,21 @@ def save_to_case_before_optional_own_update(use):
     if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
             or source.get("requires") != "case"
             or ((menu.get("case_details") or {}).get("short") or {}).get("multi_select")
-            or not menu.get("case_type") or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"]
+            or not menu.get("case_type")
+            or block.get(f"{{{VELLUM}}}case_type") != ("commcare-user" if worker else menu["case_type"])
             or (block.getparent() is not form.data_root
                 and block.getparent().getparent() is not form.data_root)):
         return False
     blocks = [node for node in form.data_root.iter() if node.get(f"{{{VELLUM}}}role") == "SaveToCase"]
-    if blocks != [block]:
+    if blocks != [block] or (worker and block.getparent() is form.data_root):
         return False
     actions = source.get("actions") or {}
     if any((actions.get(action, {}).get("condition") or {}).get("type") != "never"
            for action in ("open_case", "close_case")):
         return False
-    own = actions.get("update_case") or {}
-    if (own.get("condition") or {}).get("type") not in ("always", "if"):
+    following = actions.get("usercase_update" if worker else "update_case") or {}
+    condition = (following.get("condition") or {}).get("type")
+    if condition not in (("always",) if worker else ("always", "if")):
         return False
     case = block.find(f"{{{CASE}}}case")
     if case is None or [_local(node) for node in _children(case)] != ["update"]:
@@ -12821,7 +12823,12 @@ def save_to_case_before_optional_own_update(use):
     if authored is None:
         return False
     property_name, authored_type = authored
-    updates = own.get("update") or {}
+    if worker:
+        value = form.bind(f"{form.paths[block]}/case/update/{property_name}")
+        fixed = expression_tree(value.get("calculate")) if value is not None and value.get("calculate") else None
+        if not fixed or fixed[0] != "text" or not fixed[1]:
+            return False
+    updates = following.get("update") or {}
     write = updates.get(property_name) or {}
     answer_path = write.get("question_path")
     controls = form.question_controls(answer_path) if answer_path else []
@@ -12853,6 +12860,10 @@ def save_to_case_before_optional_own_update(use):
     if target is None:
         return False
     path = expression_tree(target.get("calculate") or "")
+    if worker:
+        target = ("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                  "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+        return path is not None and path == expression_tree(target)
     return (path is not None and path[:2] == ["path", "instance:commcaresession"]
             and path[4] == [["child", part, 0] for part in ("session", "data", "case_id")])
 

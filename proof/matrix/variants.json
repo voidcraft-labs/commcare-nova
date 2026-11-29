@@ -21395,19 +21395,23 @@
 	{
 		"id": "hq-case-management/save-to-case-worker-overlapping",
 		"base": "hq-case-management",
-		"entry": "questions/a-savetocase-update-of-commcare-user-beside-another-update-of-the-worker-s-record",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 1,
-			"menuName": "Households",
-			"name": "Followup Form"
-		},
+		"entry": "questions/a-basic-worker-text-write-after-an-authored-update",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_worker_overlapping"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/placement/kind",
+				"value": "save-to-case"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/2/placement/slot",
+				"value": "usercase"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/search-without-the-related-cases-it-reads",

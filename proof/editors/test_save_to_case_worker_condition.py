@@ -12,6 +12,9 @@ from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.hq.test_case_processing import _case, _submission
+from proof.matrix import ops, registry
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases.hq_case_management import BASE as CASE_MANAGEMENT
 from proof.observe.build import arrange
 from proof.observe.hqside import _patched
 from proof.observe.sessions import admitted, unmarked_submission
@@ -256,3 +259,50 @@ def test_vellum_and_native_workers_apply_one_worker_update_per_repeat_row(
                     assert applied.touched[WORKER_CASE].case.case_json["visits"] == final[0]
                 else:
                     assert not applied.touched
+
+
+def test_basic_worker_record_update_follows_the_saved_fixed_text_update(hq, core_runner, editor_driver, tmp_path):
+    """The same worker property holds the later Basic answer, including a blank."""
+    with hq_check(CASE_MANAGEMENT.configuration) as (state, record):
+        authoring = Authoring(state, {}, CASE_MANAGEMENT.id, editor_driver, state.operation)
+        app_id = CASE_MANAGEMENT.build(authoring)
+        for position in CASE_MANAGEMENT.vellum:
+            ops.builder_save(authoring, app_id, *position)
+        registry.named_change("save_to_case_worker_overlapping")(authoring, app_id)
+        form = operations.held_app(state, app_id).get_module(0).get_form(1)
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        blocks = [_initial(), _case("worker-overlap-household", """<create><case_type>household</case_type>
+            <case_name>Household</case_name><owner_id>test_uuid</owner_id></create>""")]
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        for block in blocks:
+            restore.append(etree.fromstring(block.encode()))
+        with admitted(core_runner, arrange(built.files, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for answer in ("the worker’s answer", ""):
+                table = load_answer_table()
+                table["novaKinds"]["worker-overlap-answer"] = [answer]
+                trace = core_runner.session(
+                    admission["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={"/data/visit_note": "worker-overlap-answer"},
+                )
+                relevant = [run for run in trace["runs"]
+                            if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                assert relevant and all(run["end"] == "submitted" for run in relevant), relevant
+                run = relevant[0]
+                submission, _ = unmarked_submission(run)
+                tree = etree.fromstring(submission)
+                values = [
+                    (block.findtext(f"{{{CASE}}}update/{{{CASE}}}last_visit_note") or "")
+                    for block in tree.iter(f"{{{CASE}}}case") if block.get("case_id") == WORKER_CASE
+                ]
+                assert values == ["yes", answer]
+                device = etree.fromstring(form_step(run)["caseDb"].encode())
+                assert (device.findtext(f"case[@case_id='{WORKER_CASE}']/last_visit_note") or "") == answer
+                initial = operations.process_case_blocks(state, _submission(*blocks))
+                assert initial.refusal is None
+                applied = operations.process_case_blocks(
+                    state, submission, cases=[entry.case for entry in initial.touched.values()],
+                )
+                assert applied.refusal is None
+                assert (applied.touched[WORKER_CASE].case.case_json.get("last_visit_note") or "") == answer

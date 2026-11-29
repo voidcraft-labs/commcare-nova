@@ -11,6 +11,7 @@ import {
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
 	basicOwnTextOverlap,
+	basicWorkerTextOverlap,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -2222,7 +2223,13 @@ function workerRecordFindings(
 		addressesWorkerRecord(ctx.form, operation, ctx.module.caseType),
 	);
 	const repeatedWorker = workerOperations.find(isRepeatedWorkerUpdate);
-	const disjoint = disjointDirectWorkerUpdates(workerOperations);
+	const orderedOverlap =
+		workerOperations.length === 2
+			? basicWorkerTextOverlap(ctx.doc, ctx.formUuid)
+			: undefined;
+	const canCoexist =
+		orderedOverlap !== undefined ||
+		disjointDirectWorkerUpdates(workerOperations);
 	let first: CaseOperation | undefined;
 	for (const operation of workerOperations) {
 		// A repeated direct block cannot also reach the worker through an
@@ -2254,7 +2261,7 @@ function workerRecordFindings(
 			operation.target.kind === "worker-record"
 		) {
 			if (first === undefined) first = operation;
-			else if (!disjoint)
+			else if (!canCoexist)
 				errors.push(workerRecordTwiceFinding(ctx, operation, first));
 		}
 		for (const [facet, words] of WORKER_RECORD_FACETS) {

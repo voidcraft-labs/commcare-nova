@@ -700,6 +700,40 @@ describe("a Save to Case update of the worker's record beside another update of 
 		expect(workerWrites).toEqual(expect.arrayContaining([WRITTEN, property]));
 	});
 
+	it("keeps a fixed root update before the optional Basic answer to the same worker property", async () => {
+		const early: CaseOperation = {
+			uuid: testUuid("worker-fixed-early"),
+			id: "early",
+			action: "update",
+			caseType: "commcare-user",
+			target: { kind: "worker-record" },
+			placement: { kind: "save-to-case", path: ["nova_operations", "early"] },
+			writes: [{ property: WRITTEN, value: term(literal("yes")) }],
+		};
+		const doc = produce(basicApp(false), (draft) => {
+			const operations = draft.forms[FORM].caseOperations ?? [];
+			const managed = operations.find((op) => op.action === "update");
+			if (!managed) throw new Error("The form updates the worker record.");
+			managed.placement = { kind: "basic", slot: "usercase" };
+			operations.splice(operations.indexOf(managed), 0, early);
+		});
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const outcome = await readWith(doc, WRITTEN);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const worker = outcome.draft.doc.forms[FORM]?.caseOperations?.filter(
+			(operation) =>
+				operation.action === "update" &&
+				operation.target.kind === "worker-record",
+		);
+		expect(worker?.map(({ placement }) => placement?.kind)).toEqual([
+			"save-to-case",
+			"basic",
+		]);
+		expect(worker?.[0].writes?.[0].value).toEqual(term(literal("yes")));
+	});
+
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [
 		[
 			"usercase_update beside a block",

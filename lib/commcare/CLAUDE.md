@@ -2808,6 +2808,12 @@ same connection against the form's opening snapshot and refuses the
 submission if the connection is absent. HQ's Case Management editor needs
 the worker-records plan feature to keep this key.
 
+A Basic follow-up can keep one authored root block that saves fixed text to
+a worker property before its Case Management update saves an optional Text
+answer to that same property. Native submission and Preview apply the
+authored block first. The later answer replaces its value, including when
+the worker leaves the answer blank.
+
 ### Ordinary datetime case writes
 
 Hidden datetime writers derive their `xsd:dateTime` bind from the effective
