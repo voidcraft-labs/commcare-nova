@@ -816,11 +816,12 @@ A form’s submitted answer root uses the intersection of XML element names and 
 
 A Details-only calculated column in a Web Apps menu that opens a standalone
 Search can carry a second, text-only branch (`searchResultDetail.ts`).
-The branch names one offered text prompt by UUID and may wrap its submitted
-answer in literal text. The ordinary expression supplies literal text outside
-Search. The branch cannot participate in result cells, filters, or sorting.
-The result receipt makes an offered-but-missing prompt read empty text and
-keeps a different or unoffered prompt outside this column's scope.
+The branch names one supported Search field by UUID and may wrap its submitted
+value in literal text. A hidden Text field that Search matches by name supplies
+its starting value. The ordinary expression supplies literal text outside
+Search. The Details branch cannot participate in result cells, filters, or
+sorting. The result receipt preserves the submitted value, including empty
+text when the request had none, for the selected result and Search that supplied it.
 
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values
