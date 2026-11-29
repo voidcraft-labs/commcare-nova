@@ -783,6 +783,8 @@ describe("a select's choices", () => {
 			["[(2)]", 2],
 			["[((2.5))]", 2],
 			["[(1 + 1)]", 2],
+			["[number(&apos;2&apos;)]", 2],
+			["[number(&apos;2.5&apos;)]", 2],
 			["[((4 - 1) * 1)]", 3],
 			["[2.99]", 2],
 			["[0]", 0],
@@ -839,7 +841,7 @@ describe("a select's choices", () => {
 
 		it.each([
 			"[-1]",
-			"[number(&apos;2&apos;)]",
+			"[number(&apos;not a number&apos;)]",
 			"[(-2)]",
 			"[last() - 1]",
 			"[district_name != &apos;&apos;][2]",

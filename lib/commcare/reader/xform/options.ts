@@ -245,11 +245,22 @@ function positionOfNumber(predicate: FormSyntax): boolean {
 	);
 }
 
-/** Core's numeric literals and arithmetic both return Double. Keep the
- * constant subset separate from row-dependent filters and function calls. */
+/** Core's numeric literals, constant arithmetic and number() return Double.
+ * Only fold number() of unsigned decimal text that has no row dependencies. */
 function constantLookupPosition(syntax: FormSyntax): number | undefined {
 	const node = ungroupSyntax(syntax);
 	if (node.kind === "number") return node.value;
+	if (
+		node.kind === "call" &&
+		node.name === "number" &&
+		node.args.length === 1
+	) {
+		const argument = ungroupSyntax(node.args[0]);
+		return argument.kind === "string" &&
+			/^[0-9]+(?:\.[0-9]+)?$/.test(argument.value)
+			? Number(argument.value)
+			: undefined;
+	}
 	if (node.kind !== "binary") return undefined;
 	const left = constantLookupPosition(node.left);
 	const right = constantLookupPosition(node.right);
