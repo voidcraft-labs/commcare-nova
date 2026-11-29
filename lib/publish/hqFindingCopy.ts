@@ -637,9 +637,9 @@ const NOT_YET_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 	"forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or":
 		"This change follows a case link named user. A direct user link can carry this change when the app declares one ordinary destination case type. You can check which case type the case-opening form links to in CommCare HQ. If the change belongs on the worker’s own case, use the worker record action.",
 	"forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix":
-		"This change follows a case link whose destination can vary with the worker’s cases. In CommCare HQ, you can set one destination case type for each step in the case-opening form or parent case selection, then check the app again.",
+		"This change needs a link that identifies one destination case. In CommCare HQ, you can declare one destination case type for each link in the case-opening form. If the path can still reach more than one case of that type, select the destination case directly.",
 	"forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case":
-		"This change saves through a link from a loaded record. In CommCare HQ, you can make the form start by choosing that record and declare one case type for the link in the case-opening form. If the change belongs on the worker’s own case, use the worker record action.",
+		"This change saves through a link from a loaded record. In CommCare HQ, you can choose the starting record first and declare the destination of each parent or host link, or of one direct user link to a different case type. For other links, select the destination record directly. If the change belongs on the worker’s own case, use the worker record action.",
 	"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum":
 		"This case list sends a saved calculation to its Android companion. Depending on how Android is set up, the companion receives the calculation as written or its result. Nova can't hold both behaviors yet.",
 };

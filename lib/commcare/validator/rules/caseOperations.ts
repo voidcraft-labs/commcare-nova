@@ -56,6 +56,7 @@ import {
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
+	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
 	hasUpdateOnlyCaseFacets,
 	isAdvancedCaseIndexIdentifier,
@@ -936,21 +937,25 @@ function validateOperation(
 		operation.target.idFrom !== undefined
 	) {
 		const field = ctx.fields.get(operation.target.idFrom);
-		if (field === undefined || !formFieldCanKeyCreate(field)) {
+		const share = operation.target.shareKeyAcrossRows === true;
+		if (
+			field === undefined ||
+			!(share
+				? formFieldCanShareCreateKey(field.kind)
+				: formFieldCanKeyCreate(field))
+		) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"An authored create id must come from a scalar string-valued field in this form; a multi-select answer is an array in Nova and cannot be an identity key.",
+					"Choose one text-valued answer for the case key. A repeated create that shares one case can also use a whole-number answer outside the repeat.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
 		} else if (
-			operation.target.shareKeyAcrossRows
-				? repeat === undefined ||
-					field.repeat !== undefined ||
-					field.kind !== "text"
+			share
+				? repeat === undefined || field.repeat !== undefined
 				: !formFieldCorrelatesWithCreate(field.repeat, repeat)
 		) {
 			errors.push(
@@ -958,7 +963,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text or Whole number answer outside the repeat.",
 				),
 			);
 		}

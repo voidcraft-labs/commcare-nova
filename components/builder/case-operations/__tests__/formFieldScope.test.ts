@@ -26,6 +26,9 @@ const BED_COUNT = testUuid("55555555-5555-4555-8555-555555555555");
 const WARDS = testUuid("66666666-6666-4666-8666-666666666666");
 const WARD_NAME = testUuid("77777777-7777-4777-8777-777777777777");
 
+const ROOT_INT = testUuid("99999999-9999-4999-8999-999999999999");
+const ROOT_DECIMAL = testUuid("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+
 const ENTRIES: readonly FormFieldEntry[] = [
 	{
 		uuid: ROOT_TEXT,
@@ -131,10 +134,38 @@ describe("which answers can key an authored create", () => {
 		]);
 	});
 
-	it("distinguishes a shared root Text key from a key in the create's own row", () => {
-		expect(identityKeyFieldDecls(ENTRIES, WARDS)).toMatchObject([
+	it("offers shared root Text and Whole number keys alongside its own row's key", () => {
+		const numericEntries: readonly FormFieldEntry[] = [
+			...ENTRIES,
+			{
+				uuid: ROOT_INT,
+				id: "reference",
+				label: "Reference",
+				kind: "int",
+				dataType: "int",
+				repeat: undefined,
+			},
+			{
+				uuid: ROOT_DECIMAL,
+				id: "weight",
+				label: "Weight",
+				kind: "decimal",
+				dataType: "decimal",
+				repeat: undefined,
+			},
+		];
+		expect(identityKeyFieldDecls(numericEntries, WARDS)).toMatchObject([
 			{ uuid: ROOT_TEXT, shareKeyAcrossRows: true },
 			{ uuid: WARD_NAME },
+			{ uuid: ROOT_INT, shareKeyAcrossRows: true },
+		]);
+		expect(uuids(identityKeyFieldDecls(numericEntries, BEDS))).toEqual([
+			ROOT_TEXT,
+			ROOT_INT,
+		]);
+		expect(uuids(identityKeyFieldDecls(numericEntries, undefined))).toEqual([
+			ROOT_TEXT,
+			ROOT_HIDDEN,
 		]);
 	});
 });

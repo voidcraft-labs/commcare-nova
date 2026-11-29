@@ -85,6 +85,21 @@ export function isAuthoredCaseIdPrefix(text: string): boolean {
 	return AUTHORED_CASE_ID_PREFIX_SHAPE.test(text);
 }
 
+/** Core's xsd:int answer is printed as signed decimal text in a case ID. */
+export function wholeNumberCaseKey(value: unknown): string {
+	const number =
+		typeof value === "number"
+			? value
+			: typeof value === "string" && /^[+-]?[0-9]+$/.test(value)
+				? Number(value)
+				: Number.NaN;
+	return Number.isInteger(number) &&
+		number >= -2_147_483_648 &&
+		number <= 2_147_483_647
+		? String(number)
+		: "";
+}
+
 /**
  * Derive the concrete opaque case id used by Preview/CaseStore.
  *

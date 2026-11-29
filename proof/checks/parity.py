@@ -93,6 +93,7 @@ from proof.checks.manifest_value_classes import (
     itemset_literal_row_index,
     long_itext_role,
     save_to_case_before_optional_own_update,
+    save_to_case_shared_whole_number_key,
     save_to_case_retype_property_types,
     save_to_case_write_with_old_editor_type,
     worker_record_save_to_case_shape,
@@ -904,6 +905,8 @@ def _unicode_primary_root(use, held):
 FIRST_ADVANCED_PARENT_WRITE = "forms-and-case-writes/loadupdateaction-first-load-writes-through-a-declared-parent-or-host"
 
 
+SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat"
+
 def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
@@ -912,7 +915,7 @@ def _forms_variant_uses(found, held, entries):
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, UNDECLARED_CREATE_TYPE,
+        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, UNDECLARED_CREATE_TYPE, SHARED_WHOLE_NUMBER_KEY,
     }.intersection(entries)
     if not wanted:
         return
@@ -940,6 +943,10 @@ def _forms_variant_uses(found, held, entries):
         if (AUTOMATIC_MULTI in wanted and use.key == "schema:Detail.auto_select"
                 and _automatic_multiple_case_selection(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[AUTOMATIC_MULTI],))
+        if (SHARED_WHOLE_NUMBER_KEY in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and save_to_case_shared_whole_number_key(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[SHARED_WHOLE_NUMBER_KEY],))
         if (RETYPE_OLD_EDITOR_LABEL in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_write_with_old_editor_type(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1309,7 +1316,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         return record.standing == "not-yet", record.entry in resting
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, LATER_OWNER_ON_FRESH_CREATE,
+        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }

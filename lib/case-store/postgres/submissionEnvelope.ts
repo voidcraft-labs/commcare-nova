@@ -71,7 +71,10 @@ import {
 	type Uuid,
 	workerUpdateUsesOpeningCase,
 } from "@/lib/domain";
-import { MAX_AUTHORED_CASE_ID_LENGTH } from "@/lib/domain/caseOperationIdentity";
+import {
+	MAX_AUTHORED_CASE_ID_LENGTH,
+	wholeNumberCaseKey,
+} from "@/lib/domain/caseOperationIdentity";
 import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
@@ -570,7 +573,14 @@ function allocateCreateIdentities(
 			? rootFields
 			: instance.formFields;
 		const rawKey = keyFields?.get(operation.target.idFrom);
-		const key = typeof rawKey === "string" ? rawKey : "";
+		const usesWholeNumber =
+			operation.target.shareKeyAcrossRows === true &&
+			program.formFieldTypes?.get(operation.target.idFrom) === "int";
+		const key = usesWholeNumber
+			? wholeNumberCaseKey(rawKey)
+			: typeof rawKey === "string"
+				? rawKey
+				: "";
 		const derived = deriveAuthoredCaseId(
 			{
 				appId,

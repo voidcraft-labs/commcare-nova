@@ -29,9 +29,9 @@ def _survey_with_case_change(state, editor_driver, variant):
     return app_id, operations.held_app(state, app_id).get_module(0).get_form(0)
 
 
-def _survey_run(core_runner, app, form, answers, *, repeats=0, restore=None):
+def _survey_run(core_runner, app, form, answers, *, restore=None):
     table = load_answer_table()
-    table["repeats"]["add"] = repeats
+    table["repeats"]["add"] = 0
     kinds = {path: f"retained-answer-{index}" for index, path in enumerate(answers)}
     for path, value in answers.items():
         table["novaKinds"][kinds[path]] = [value]
@@ -61,7 +61,7 @@ def test_retyped_case_updates_keep_the_actual_type(hq, core_runner, editor_drive
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
-        source = etree.fromstring(built.files["modules-0/forms-0.xml"])
+        source = etree.fromstring(form.source.encode())
         if variant == "save_to_case_update_under_earlier_type":
             (later,) = source.xpath("//*[local-name()='later']")
             assert later.get(f"{VELLUM}case_type") == "patient"
@@ -102,7 +102,7 @@ def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner
         assert "visit" not in {menu.case_type for menu in source_app.modules}
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
-        source = etree.fromstring(built.files["modules-0/forms-0.xml"])
+        source = etree.fromstring(form.source.encode())
         (guard,) = source.xpath("//*[local-name()='nova_guard_make_household_text']")
         assert guard.get(f"{VELLUM}case_type") == "household"
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
@@ -163,8 +163,8 @@ def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_cre
             for age in ("0", "7"):
                 run = _survey_run(core_runner, application["app"], form, {
                     "/data/age": age, "/data/full_name": "Outside the repeat",
-                    "/data/members/member_name": "One member",
-                }, repeats=2)
+                    "/data/household_size": "2", "/data/members/member_name": "One member",
+                })
                 assert run["end"] == "submitted", run.get("refusal")
                 submitted, _ = unmarked_submission(run)
                 creates = [
@@ -196,8 +196,8 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             assert application["admitted"], application["problems"]
             run = _survey_run(core_runner, application["app"], form, {
                 "/data/full_name": keyed, "/data/weight": "2.5",
-                "/data/members/member_name": member_name,
-            }, repeats=1, restore=etree.tostring(restore))
+                "/data/household_size": "1", "/data/members/member_name": member_name,
+            }, restore=etree.tostring(restore))
             assert run["end"] == "submitted", run.get("refusal")
             submitted, _ = unmarked_submission(run)
             effects = [

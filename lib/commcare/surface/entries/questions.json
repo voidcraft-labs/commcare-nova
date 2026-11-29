@@ -3497,6 +3497,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat",
+		"area": "questions",
+		"section": "Question types",
+		"item": "a Save to Case create inside a repeat keyed by one Whole number answer outside the repeat",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "shared-outer-whole-number-create-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: every row uses the same namespaced case id with the Whole number as signed decimal text. The field is outside all repeats.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the create's case id uses a guarded absolute reference to the Whole number answer",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
 		"area": "questions",
 		"section": "Question types",

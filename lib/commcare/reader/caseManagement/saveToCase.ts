@@ -27,6 +27,7 @@ import {
 	caseSelectionCardinality,
 	type Expression,
 	formFieldCanKeyCreate,
+	formFieldCanShareCreateKey,
 	isAuthoredCaseIdPrefix,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
@@ -277,6 +278,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  type change behind it (`index.ts::settleCaseChanges`). */
 	declaredType: refuse(
 		`${Q}/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches`,
+		MUG,
+	),
+	sharedWholeNumberKey: take(
+		`${Q}/a-repeat-create-with-one-whole-number-key-outside-the-repeat`,
 		MUG,
 	),
 	retypedEditorLabel: take(
@@ -1821,19 +1826,21 @@ function readBlock(
 			const field = path === undefined ? undefined : fieldAt(xform, path);
 			const keyRepeat =
 				field === undefined ? undefined : enclosingRepeat(xform, field);
-			// A root Text key explicitly preserved on a repeated create refers
+			// A root key explicitly preserved on a repeated create refers
 			// to the same namespaced case in every row of this submission.
 			const shareKeyAcrossRows =
 				keyRepeat === null &&
 				block.repeat !== null &&
-				field?.field.kind === "text";
+				field !== undefined &&
+				formFieldCanShareCreateKey(field.kind);
 			if (
 				field === undefined ||
 				keyedId === undefined ||
-				!formFieldCanKeyCreate({
-					kind: field.kind,
-					dataType: caseDataTypeForFieldKind(field.kind),
-				}) ||
+				(!shareKeyAcrossRows &&
+					!formFieldCanKeyCreate({
+						kind: field.kind,
+						dataType: caseDataTypeForFieldKind(field.kind),
+					})) ||
 				(keyRepeat !== block.repeat && !shareKeyAcrossRows)
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.authoredCreateId);
@@ -5195,12 +5202,27 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
 		for (const operation of operations) {
-			if (operation.action !== "update") continue;
+			if (operation.action !== "update" && operation.action !== "create")
+				continue;
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
 			)?.block;
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
+			if (operation.action === "create") {
+				const key = operation.target.idFrom;
+				if (
+					key !== undefined &&
+					operation.target.shareKeyAcrossRows &&
+					settled.fields[key]?.kind === "int"
+				)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.sharedWholeNumberKey,
+						[MUG],
+					);
+				continue;
+			}
 			if (
 				operation.target.kind === "op" &&
 				operation.placement?.kind === "save-to-case" &&

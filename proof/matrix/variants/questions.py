@@ -3399,7 +3399,7 @@ def save_to_case_keyed_from_outside_its_row(authoring, app_id):
 
 
 def save_to_case_keyed_by_number_from_outside_its_row(authoring, app_id):
-    """A repeated create still cannot key the same record with an unrelated numeric answer."""
+    """A repeated create keys every row from the same root Whole number answer."""
     _edit(
         authoring, app_id, "save-to-case-keyed-by-number-from-outside-its-row",
         lambda text: _transplanted(

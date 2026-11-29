@@ -437,6 +437,56 @@ describe("authored create identity", () => {
 		expect(visits[0]?.status).toBe("open");
 	});
 
+	it("merges repeated creates using the Core spelling of one outer whole number", async () => {
+		const store = makeStore();
+		const operationProgram = [
+			envOp(
+				operation({
+					uuid: VECTOR_OP_UUID,
+					id: "make_visit",
+					action: "create",
+					caseType: "visit",
+					target: { kind: "new", idFrom: KEY_FIELD, shareKeyAcrossRows: true },
+					name: term(formField(MEDS_FIELD)),
+					forEach: { repeat: REPEAT_UUID },
+				}),
+			),
+		];
+		for (const key of [0, "+000", -7]) {
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					formUuid: FORM_UUID,
+					operations: operationProgram,
+					formFieldTypes: new Map([[KEY_FIELD, "int"]]),
+					caseTypeSchemas: SCHEMAS,
+					scopes: [
+						{ iterations: [{ formFields: new Map([[KEY_FIELD, key]]) }] },
+						{
+							repeat: REPEAT_UUID,
+							iterations: [
+								{ formFields: new Map([[MEDS_FIELD, "First row"]]) },
+								{ formFields: new Map([[MEDS_FIELD, "Second row"]]) },
+							],
+						},
+					],
+				},
+			});
+		}
+		const visits = await store.query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+		});
+		expect(
+			visits.map(({ case_id, case_name }) => [case_id, case_name]).sort(),
+		).toEqual([
+			[`${PINNED_VECTOR_PREFIX}-7`, "Second row"],
+			[`${PINNED_VECTOR_PREFIX}0`, "Second row"],
+		]);
+	});
+
 	it("rejects a blank authored key without committing effects", async () => {
 		const store = makeStore();
 

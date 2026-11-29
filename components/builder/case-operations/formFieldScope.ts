@@ -18,6 +18,7 @@ import type { FormFieldEntry } from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperation,
 	formFieldCanKeyCreate,
+	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
 	operationCanReadFormField,
 	type Uuid,
@@ -62,7 +63,7 @@ export function operationFormFieldDecls(
 
 /**
  * The answers that can key an authored create: a scalar string the
- * author already collects. A root Text key can explicitly share a case across rows.
+ * author already collects. A root Text or Whole number key can explicitly share a case across rows.
  * A multi-select answer is an array in Nova and cannot be an identity.
  */
 export function identityKeyFieldDecls(
@@ -78,7 +79,7 @@ export function identityKeyFieldDecls(
 		if (
 			repeat !== undefined &&
 			entry.repeat === undefined &&
-			entry.kind === "text"
+			formFieldCanShareCreateKey(entry.kind)
 		)
 			return [{ ...declOf(entry), shareKeyAcrossRows: true as const }];
 		return [];

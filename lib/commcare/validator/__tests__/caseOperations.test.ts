@@ -1603,6 +1603,19 @@ describe("case-operation target and dependency safety", () => {
 				}),
 			]),
 		).toEqual([]);
+		expect(
+			codesFor([
+				create({
+					target: { kind: "new", idFrom: NUMBER, shareKeyAcrossRows: true },
+					forEach: { repeat: REPEAT_A },
+				}),
+			]),
+		).toEqual([]);
+		expectCode("CASE_OPERATION_REPEAT_CORRELATION", [
+			create({
+				target: { kind: "new", idFrom: NUMBER, shareKeyAcrossRows: true },
+			}),
+		]);
 		expectCode("CASE_OPERATION_AMBIGUOUS_REFERENCE", [
 			update({ owner: term(formField(REPEAT_A_TEXT)) }),
 		]);

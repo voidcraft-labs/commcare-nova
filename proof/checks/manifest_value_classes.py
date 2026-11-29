@@ -13039,6 +13039,38 @@ def live_create_id(use, manifest):
     return _creates(holder) and not form.in_repeat(form.paths[holder])
 
 
+
+def save_to_case_shared_whole_number_key(use):
+    """An authored create uses the guarded absolute path of an outer xsd:int answer."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase" or not _creates(block)
+            or not form.in_repeat(form.paths[block])):
+        return False
+    bind = form.bind(f"{form.paths[block]}/case/@case_id")
+    if bind is None:
+        return False
+    tree = expression_tree(bind.get("calculate") or "")
+    if not tree or tree[:2] != ["call", "if"] or len(tree[2]) != 3:
+        return False
+    result = tree[2][1]
+    if result[:2] != ["call", "concat"] or len(result[2]) != 2:
+        return False
+    prefix, key = result[2]
+    if (prefix[0] != "text"
+            or not re.fullmatch(r"nova-case-v1:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}:", prefix[1])):
+        return False
+    for path in form.nodes:
+        if form.in_repeat(path) or expression_tree(path) != key:
+            continue
+        source = form.bind(path)
+        if source is None or source.get("type", "").rsplit(":", 1)[-1] != "int":
+            return False
+        guard = f"if(string-length({path}) > 0 and string-length({path}) <= 205, concat('{prefix[1]}', {path}), '')"
+        return tree == expression_tree(guard)
+    return False
+
+
 def conditioned_aliased_create_owner(use, manifest):
     """An authored ID can reuse an existing case when the create owner is absent."""
     form, bind, node = _bind(use)
