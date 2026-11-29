@@ -26169,20 +26169,24 @@
 	{
 		"id": "hq-lookups/itemset-requires-multiple-available-case-properties",
 		"base": "hq-lookups",
-		"entry": "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Farm survey",
-			"formName": "Survey",
-			"path": "district"
-		},
+		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",
 		"change": {
 			"op": "named",
 			"name": "itemset_requires_multiple_available_case_properties"
-		}
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["district"]],
+				"pointer": "/optionsSource/propertyMatch",
+				"value": {
+					"property": "survey_ready",
+					"text": "yes",
+					"alternateProperty": "survey_phase",
+					"alternateText": "pending",
+					"requireBoth": true
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-lookups/itemset-filters-available-cases-by-multiple-values",

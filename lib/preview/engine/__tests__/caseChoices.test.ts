@@ -88,6 +88,17 @@ describe("case choices in the captured device world", () => {
 				alternateText: "pending",
 			},
 		},
+		...([false, true] as const).map((stagedAsync) => ({
+			stagedAsync,
+			status: "open" as const,
+			propertyMatch: {
+				property: "survey_ready",
+				text: "yes",
+				alternateProperty: "survey_phase",
+				alternateText: "pending",
+				requireBoth: true as const,
+			},
+		})),
 	] as const)(
 		"filters the restored choices where asked and keeps opaque IDs (worker=$stagedAsync status=$status)",
 		async (arm) => {
@@ -135,7 +146,7 @@ describe("case choices in the captured device world", () => {
 			const rows = [
 				{
 					...choiceRow("old service key", "former", "Former service"),
-					properties: { survey_ready: "yes" },
+					properties: { survey_ready: "yes", survey_phase: "pending" },
 				},
 				{
 					...choiceRow("closed host key", "former", "Closed host"),
@@ -144,20 +155,23 @@ describe("case choices in the captured device world", () => {
 				choiceRow("worker-profile-key", "commcare-user", "Worker profile"),
 				{
 					...choiceRow("pending-service", "outpost", "Pending service"),
-					properties: { survey_ready: "pending" },
+					properties: { survey_ready: "pending", survey_phase: "pending" },
 				},
 				{
 					...choiceRow("current outpost", "outpost", "Outpost"),
-					properties: { survey_ready: "yes" },
+					properties: { survey_ready: "yes", survey_phase: "complete" },
 				},
 			];
 			const available = rows.filter(
 				(row) =>
 					(status === undefined || row.status === status) &&
 					(propertyMatch === undefined ||
-						row.properties?.survey_ready === propertyMatch.text ||
-						("alternateText" in propertyMatch &&
-							row.properties?.survey_ready === propertyMatch.alternateText)),
+						("requireBoth" in propertyMatch
+							? row.case_id === "old service key"
+							: row.properties?.survey_ready === propertyMatch.text ||
+								("alternateText" in propertyMatch &&
+									row.properties?.survey_ready ===
+										propertyMatch.alternateText))),
 			);
 			const selectedId =
 				status === "closed" ? "closed host key" : "old service key";

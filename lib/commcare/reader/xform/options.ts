@@ -671,15 +671,17 @@ function availableCaseFilters(
 			continue;
 		}
 		if (source.propertyMatch !== undefined) return undefined;
-		const either =
-			predicate.kind === "binary" && predicate.op === "or"
+		const pair =
+			predicate.kind === "binary" &&
+			(predicate.op === "or" || predicate.op === "and")
 				? predicate
 				: undefined;
-		const first = availableCaseTextEquality(either?.left ?? predicate);
-		const other = either && availableCaseTextEquality(either.right);
-		if (!first || (either && !other)) return undefined;
+		const first = availableCaseTextEquality(pair?.left ?? predicate);
+		const other = pair && availableCaseTextEquality(pair.right);
+		if (!first || (pair && !other)) return undefined;
 		const match = availableCasePropertyMatchSchema.safeParse({
 			...first,
+			...(pair?.op === "and" && { requireBoth: true as const }),
 			...(other && {
 				alternateText: other.text,
 				...(other.property !== first.property && {

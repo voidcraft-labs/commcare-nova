@@ -12478,6 +12478,7 @@ def case_itemset_survey_readiness(use):
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes']"),
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' or survey_ready = 'pending']"),
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' or survey_phase = 'pending']"),
+                expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes' and survey_phase = 'pending']"),
             ))
 
 

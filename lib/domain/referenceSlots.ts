@@ -2291,6 +2291,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	"optionsSource.propertyMatch.alternateProperty": "config",
 	"optionsSource.propertyMatch.text": "data-literal",
 	"optionsSource.propertyMatch.alternateText": "data-literal",
+	"optionsSource.propertyMatch.requireBoth": "config",
 	"optionsSource.options[].uuid": "identity",
 	"optionsSource.options[].value": "data-literal",
 	"optionsSource.options[].media": "media",
