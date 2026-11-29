@@ -59,7 +59,7 @@ import {
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
-import { firstRestoredSearchProperty } from "@/lib/domain/expression/ruleSets";
+import { positionedRestoredSearchProperty } from "@/lib/domain/expression/ruleSets";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import {
 	expressionReferencesAnySearchInput,
@@ -360,23 +360,27 @@ export async function evaluateSearchCsqlRuntime(
 		else filterValues[filter.uuid] = xpathToString(result);
 	}
 	for (const [row, clause] of (clauses ?? []).entries()) {
-		let usesUnknownFirst = false;
+		let usesUnknownPosition = false;
 		walkExpression(clause.expression, {
 			visitExpression(node) {
-				const first = firstRestoredSearchProperty(node);
-				if (!first) return;
-				// The stored device order can differ from Preview’s synthetic
-				// restore order. Evaluate only when that difference cannot
-				// change the selected value.
-				const seen = new Set(
-					world.caseDatabase?.rows
-						.filter((one) => one.case_type === first.caseType)
-						.map((one) => one.properties[first.property] ?? ""),
+				const restored = positionedRestoredSearchProperty(node);
+				if (restored === undefined) return;
+				const candidates = world.caseDatabase?.rows.filter(
+					(row) => row.case_type === restored.caseType,
 				);
-				if (seen.size > 1) usesUnknownFirst = true;
+				// Device storage order can differ from Preview’s synthetic restore order.
+				// A missing position is always blank, and equal values are independent of order.
+				if (
+					candidates === undefined ||
+					(candidates.length >= restored.position &&
+						new Set(
+							candidates.map((row) => row.properties[restored.property] ?? ""),
+						).size > 1)
+				)
+					usesUnknownPosition = true;
 			},
 		});
-		if (usesUnknownFirst) {
+		if (usesUnknownPosition) {
 			unevaluated = true;
 			continue;
 		}

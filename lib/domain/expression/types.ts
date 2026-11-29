@@ -721,6 +721,7 @@ export type InstanceArm =
 			source: "casedb" | "search-results";
 			supplier?: Uuid;
 			first?: true;
+			restoredPosition?: number;
 			where: Expression[];
 	  }
 	| { kind: "table-rows"; tableId: LookupTableId; where: Expression[] }
@@ -732,6 +733,13 @@ export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
 	kind: K;
 };
+/** Preserve the stored spelling of the first position on existing documents. */
+export function restoredCasePosition(
+	expression: ExpressionOfKind<"cases">,
+): number | undefined {
+	return expression.first === true ? 1 : expression.restoredPosition;
+}
+
 export type TermOfKind<K extends Term["kind"]> = Term & { kind: K };
 const CONDITION_KINDS = new Set<string>([
 	...COMPARISON_KINDS,
@@ -1094,6 +1102,7 @@ const instanceSchemas = [
 			source: z.enum(["casedb", "search-results"]),
 			supplier: uuidSchema.optional(),
 			first: z.literal(true).optional(),
+			restoredPosition: z.number().int().min(2).max(2_147_483_647).optional(),
 			where: z.array(E),
 		})
 		.refine(
@@ -1106,7 +1115,16 @@ const instanceSchemas = [
 		.refine((rows) => rows.first === undefined || rows.source === "casedb", {
 			path: ["first"],
 			message: "A first restored case comes from the worker’s case database.",
-		}),
+		})
+		.refine(
+			(rows) =>
+				rows.restoredPosition === undefined ||
+				(rows.source === "casedb" && rows.first === undefined),
+			{
+				path: ["restoredPosition"],
+				message: "Choose one position in the worker’s case database.",
+			},
+		),
 	z.strictObject({
 		kind: z.literal("table-rows"),
 		tableId: lookupTableIdSchema,

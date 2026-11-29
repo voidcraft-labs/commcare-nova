@@ -47,6 +47,7 @@ import {
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
+	restoredCasePosition,
 	type SessionContextField,
 	type Term,
 } from "@/lib/domain/expression/types";
@@ -1130,6 +1131,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		}
 		case "cases": {
 			const child = queryContext(expr, ctx);
+			const position = restoredCasePosition(expr);
 			return caseNodes(child.root, [
 				...(expr.source === "search-results" &&
 				!readsProjectSearchResults(ctx.types, expr.supplier)
@@ -1143,7 +1145,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						]
 					: []),
 				...expr.where.map((where) => emitExpression(where, child)),
-				...(expr.first === true ? [w.num(1)] : []),
+				...(position === undefined ? [] : [w.num(position)]),
 			]);
 		}
 		case "table-rows": {

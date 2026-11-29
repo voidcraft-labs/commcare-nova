@@ -18,6 +18,7 @@ import {
 	type ItextUnit,
 	isExpression,
 	isRelationPath,
+	restoredCasePosition,
 	type Term,
 } from "./types";
 
@@ -764,7 +765,8 @@ function printWith(
 							: `instance('${id}')/results/case[not(commcare_is_related_case = true())]`,
 				);
 				predicates(node, path, ctx);
-				if (node.first === true) emit("[1]");
+				const position = restoredCasePosition(node);
+				if (position !== undefined) emit(`[${position}]`);
 				break;
 			}
 			case "table-rows":

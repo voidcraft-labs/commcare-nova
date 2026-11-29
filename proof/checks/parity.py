@@ -77,6 +77,7 @@ from proof.checks.manifest_value_classes import (
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
     case_search_closed_case_names,
+    case_search_later_restored_position,
     default_filter_index_fallback,
     direct_host_text_filter,
     tile_group_by_connected_case_type,
@@ -142,6 +143,7 @@ PARENT_PROMPT_SHAPES = {
     "case-search/prompt-key-matching-three-parent-links": three_parent_links_text_prompt_key,
 }
 ADDRESS_SAVED_TEXT = "case-search/address-picker-with-a-saved-text-default"
+LATER_RESTORED_SEARCH_VALUE = "case-search/search-value-from-later-restored-case"
 SEARCH_CLOSED_CASE_CHOICES = "case-search/itemset-reads-closed-record-names-with-an-editor-table"
 SEARCH_REQUIRED_CASE_COUNT = "case-search/required-condition-counts-restored-cases"
 ORDERED_SEARCH_DEFAULT = "case-search/default-value-ordering-the-worker-name"
@@ -1177,6 +1179,14 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if use.key == "schema:CaseSearchProperty.default_value"
                 and worker_name_order_in_text_default(use, held)
             )
+        if LATER_RESTORED_SEARCH_VALUE in entries:
+            entry = _entries_by_id(held)[LATER_RESTORED_SEARCH_VALUE]
+            decided.extend(
+                Decided(use, manifest_usage.HELD, (entry,))
+                for use in found.uses
+                if use.key == "schema:DefaultCaseSearchProperty.defaultValue"
+                and case_search_later_restored_position(use, held)
+            )
         if SEARCH_CLOSED_CASE_CHOICES in entries:
             entry = _entries_by_id(held)[SEARCH_CLOSED_CASE_CHOICES]
             decided.extend(
@@ -1280,7 +1290,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, LATER_OWNER_ON_FRESH_CREATE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
-        SEARCH_CLOSED_CASE_CHOICES,
+        SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting

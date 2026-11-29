@@ -49167,13 +49167,7 @@
 	{
 		"id": "hq-search/value-from-the-second-case-in-the-device-database",
 		"base": "hq-search",
-		"entry": "case-search/a-search-value-that-queries-cases-a-table-or-places",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/search-value-from-later-restored-case",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -49182,7 +49176,19 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "concat(\"village = '\", instance('casedb')/casedb/case[@case_type = 'client'][2]/village, \"'\")"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/right/of/restoredPosition",
+				"value": 2
+			}
+		]
 	},
 	{
 		"id": "hq-search/value-received",

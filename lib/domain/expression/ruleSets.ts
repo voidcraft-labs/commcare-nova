@@ -14,6 +14,7 @@ import {
 	type Literal,
 	MATCH_MODES,
 	type MatchMode,
+	restoredCasePosition,
 	type Term,
 } from "./types";
 import { walkExpression } from "./walk";
@@ -246,14 +247,17 @@ export function isRestoredCaseTypeQuery(expression: Expression): boolean {
 	);
 }
 
-/** A Search value reads one property from the first restored case of a type. */
-export function firstRestoredSearchProperty(
-	expression: Expression,
-): { readonly caseType: string; readonly property: string } | undefined {
+/** A Search value reads one property from one position among restored cases of a type. */
+export function positionedRestoredSearchProperty(expression: Expression):
+	| {
+			readonly caseType: string;
+			readonly property: string;
+			readonly position: number;
+	  }
+	| undefined {
 	if (
 		expression.kind !== "project" ||
 		expression.of.kind !== "cases" ||
-		expression.of.first !== true ||
 		expression.of.where.length !== 1 ||
 		expression.value.kind !== "prop" ||
 		expression.value.via !== undefined ||
@@ -261,8 +265,14 @@ export function firstRestoredSearchProperty(
 	)
 		return;
 	const caseType = restoredCaseType(expression.of);
-	if (caseType === undefined || expression.value.caseType !== caseType) return;
-	return { caseType, property: expression.value.property };
+	const position = restoredCasePosition(expression.of);
+	if (
+		caseType === undefined ||
+		position === undefined ||
+		expression.value.caseType !== caseType
+	)
+		return;
+	return { caseType, property: expression.value.property, position };
 }
 
 type RestoredCaseMatchValue =

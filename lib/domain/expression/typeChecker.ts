@@ -1,4 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
+import { restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -80,7 +81,6 @@ import {
 	countsOwnRestoredType,
 	describe,
 	type EqualityOperand,
-	firstRestoredSearchProperty,
 	isAnswerWriteAssignable,
 	isDateOrDatetime,
 	isNumeric,
@@ -93,6 +93,7 @@ import {
 	literalType,
 	MATCH_PROPERTY_TYPES_BY_MODE,
 	ORDERED_TYPES,
+	positionedRestoredSearchProperty,
 	type RecordPosition,
 	readsRestoredCaseTypeQuery,
 	recordPositionVerdict,
@@ -1142,13 +1143,13 @@ function admission(
 	const profile = ctx.profile;
 	if (
 		expression.kind === "cases" &&
-		expression.first === true &&
+		restoredCasePosition(expression) !== undefined &&
 		ctx.slot.slot !== "case_search_filter"
 	)
 		return refusal(
 			"arm-unavailable",
-			"The first restored case is only available as a value in Search.",
-			"first-restored-case-search-only",
+			"A restored case chosen by position is only available as a value in Search.",
+			"restored-case-position-search-only",
 		);
 	if (expression.kind === "call") {
 		const spec = FUNCTION_REGISTRY.get(expression.fn);
@@ -3057,7 +3058,8 @@ function inferNode(
 							? "worker-group"
 							: "location",
 				"string",
-				expression.kind === "cases" && expression.first === true
+				expression.kind === "cases" &&
+					restoredCasePosition(expression) !== undefined
 					? "one"
 					: "many",
 			);
@@ -3115,7 +3117,9 @@ function inferNode(
 					: value.held === "sequence"
 						? "string"
 						: value.held,
-				firstRestoredSearchProperty(expression) !== undefined ? "one" : "many",
+				positionedRestoredSearchProperty(expression) !== undefined
+					? "one"
+					: "many",
 				value.caseIdOf,
 			);
 			return value.dayText === undefined
@@ -4908,8 +4912,8 @@ function csqlFindings(
 		parent: { readonly node: Expression; readonly path: CheckPath } | undefined,
 	): void => {
 		const position = csqlPositionAt(positions, path);
-		if (node.kind === "cases" && node.first === true) {
-			const carrier = parent && firstRestoredSearchProperty(parent.node);
+		if (node.kind === "cases" && restoredCasePosition(node) !== undefined) {
+			const carrier = parent && positionedRestoredSearchProperty(parent.node);
 			const isText =
 				carrier !== undefined &&
 				ctx.facts.caseTypes
@@ -4923,8 +4927,8 @@ function csqlFindings(
 				found.push({
 					...refusal(
 						"arm-unavailable",
-						"Search can read one declared Text property from the first restored case of a type.",
-						"first-restored-case-projection",
+						"Search can read one declared Text property from a restored case of one type, selected by position.",
+						"restored-case-position-projection",
 					),
 					path,
 				});

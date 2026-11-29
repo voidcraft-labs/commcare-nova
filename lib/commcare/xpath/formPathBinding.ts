@@ -714,15 +714,19 @@ function instancePath(
 			);
 		predicates = rowsStep.where;
 		const last = predicates.at(-1);
-		const first =
+		const position =
 			id === "casedb" &&
 			context.ruleSet === "record" &&
 			binder.scope.reading !== undefined &&
 			predicates.length === 2 &&
 			last?.kind === "number" &&
-			last.value === 1 &&
-			steps.length === consumed + 1;
-		if (first) predicates = predicates.slice(0, -1);
+			Number.isInteger(last.value) &&
+			last.value >= 1 &&
+			last.value <= 2_147_483_647 &&
+			steps.length === consumed + 1
+				? last.value
+				: undefined;
+		if (position !== undefined) predicates = predicates.slice(0, -1);
 		const resultSupplier = form?.searchSuppliers?.find(
 			(search) => inlineSearchInstance(search.resultsName) === id,
 		);
@@ -767,7 +771,9 @@ function instancePath(
 				}),
 			source: id === "casedb" ? "casedb" : "search-results",
 			where: [],
-			...(first && { first: true }),
+			...(position === 1 && { first: true }),
+			...(position !== undefined &&
+				position > 1 && { restoredPosition: position }),
 		};
 		// First bind only the predicates that establish a row identity. The
 		// checker owns the same inference used when admitting the final tree.

@@ -24,8 +24,8 @@ import {
 } from "@/lib/domain/expression/csqlPositions";
 import {
 	canonicalIntegerText,
-	firstRestoredSearchProperty,
 	literalShape,
+	positionedRestoredSearchProperty,
 } from "@/lib/domain/expression/ruleSets";
 import {
 	searchIndexedComparison,
@@ -699,7 +699,10 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 			: bound.bound.candidate;
 	const query = deviceQuery(value);
 	if (query !== undefined) refuseWith(DEVICE_QUERY, query);
-	if (readsTableRow(value) || firstRestoredSearchProperty(value) !== undefined)
+	if (
+		readsTableRow(value) ||
+		positionedRestoredSearchProperty(value) !== undefined
+	)
 		state.tableReads.set(node, value);
 	return value;
 }
@@ -729,7 +732,7 @@ function deviceQuery(value: Expression): string | undefined {
 			if (expression.kind === "project") {
 				if (
 					readChosenCaseProperty(expression) !== undefined ||
-					firstRestoredSearchProperty(expression) !== undefined
+					positionedRestoredSearchProperty(expression) !== undefined
 				) {
 					chosen.add(expression.of);
 					return;
@@ -2512,20 +2515,20 @@ export function readSearchFilterRow(
 				rethrowWorkStop(error);
 				continue;
 			}
-			const firstRowReads = new Set(
+			const positionedReads = new Set(
 				[...tableReads].flatMap(([node, value]) =>
 					(value.kind === "table-lookup" && value.where.kind === "match-all") ||
-					firstRestoredSearchProperty(value) !== undefined
+					positionedRestoredSearchProperty(value) !== undefined
 						? [node]
 						: [],
 				),
 			);
-			// The typed first-row lookup or case read supplies exactly one
+			// The typed lookup or positional case read supplies at most one
 			// named value. Its print adds the guards missing in the source.
 			const level =
 				guards(row, tree, prefix) ??
-				(firstRowReads.size > 0
-					? guards(row, tree, prefix, firstRowReads)
+				(positionedReads.size > 0
+					? guards(row, tree, prefix, positionedReads)
 					: undefined);
 			if (level === undefined) {
 				if (
@@ -2628,7 +2631,8 @@ export function searchRowLevel(
 		const classes = searchRowRuntimeClasses(predicate);
 		if (
 			!classes.includes("first-lookup-cell") &&
-			!classes.includes("first-restored-case-property")
+			!classes.includes("first-restored-case-property") &&
+			!classes.includes("later-restored-case-property")
 		)
 			return undefined;
 		// Row placement must use the same narrow import allowance as binding.
@@ -2811,6 +2815,7 @@ export type SearchRowRuntimeClass =
 	| "case-or-datum-terms"
 	| "first-lookup-cell"
 	| "first-restored-case-property"
+	| "later-restored-case-property"
 	| "session-context-drift-term"
 	| "session-context-window-width-term"
 	| "session-context-applanguage-term";
@@ -2864,8 +2869,13 @@ export function searchRowRuntimeClasses(
 				expression.where.kind === "match-all"
 			)
 				found.add("first-lookup-cell");
-			if (firstRestoredSearchProperty(expression) !== undefined)
-				found.add("first-restored-case-property");
+			const restored = positionedRestoredSearchProperty(expression);
+			if (restored !== undefined)
+				found.add(
+					restored.position === 1
+						? "first-restored-case-property"
+						: "later-restored-case-property",
+				);
 			if (
 				expression.kind === "project" &&
 				readChosenCaseProperty(expression) !== undefined
@@ -2902,6 +2912,7 @@ export function searchRowRuntimeClasses(
 		"case-or-datum-terms",
 		"first-lookup-cell",
 		"first-restored-case-property",
+		"later-restored-case-property",
 		"session-context-drift-term",
 		"session-context-window-width-term",
 		"session-context-applanguage-term",

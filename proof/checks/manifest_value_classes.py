@@ -6069,6 +6069,31 @@ def case_search_case_itemset_without_editor_source(use, manifest):
     return False
 
 
+def case_search_later_restored_position(use, manifest):
+    """A simple CSQL Text comparison reads one position among restored cases."""
+    from proof.checks.xpath_tree import tree
+
+    at, config = _search(use)
+    entry = at.nearest("DefaultCaseSearchProperty") if config is not None else None
+    if entry is None or entry.get("property") != "_xpath_query" or at.key != "defaultValue":
+        return None
+    raw = entry.get("defaultValue")
+    if not isinstance(raw, str):
+        return False
+    match tree(raw):
+        case ("call", "concat", (("str", prefix), ("path", "SLASH", instance, (
+            ("step", "child", "casedb", ()),
+            ("step", "child", "case", (("EQ", type_attr, ("str", case_type)), ("num", position))),
+            ("step", "child", prop, ()),
+        )), ("str", delimiter))):
+            return (
+                instance == tree("instance('casedb')") and type_attr == tree("@case_type")
+                and bool(case_type) and position.is_integer() and 2 <= position <= 2_147_483_647
+                and delimiter in ('"', "'") and prefix == f"{prop} = {delimiter}"
+            )
+    return False
+
+
 def case_search_closed_case_names(use, manifest):
     """The editor's lookup source is separate from this closed-case itemset."""
     from proof.checks.xpath_tree import tree
@@ -15800,6 +15825,7 @@ VALUE_CLASSES = {
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/itemset-reads-closed-record-names-with-an-editor-table": case_search_closed_case_names,
+    "case-search/search-value-from-later-restored-case": case_search_later_restored_position,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,

@@ -91,3 +91,57 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
                 evidence("closed-search-choices", {
                     "stored": stored.to_json(), "prompt": prompt, "request": request.params,
                 })
+
+
+def test_search_sends_a_property_from_the_second_restored_case(hq, editor_driver, formplayer_runner, evidence):
+    row, = [variant for variant in load_variants()
+            if variant.id == "hq-search/value-from-the-second-case-in-the-device-database"]
+    source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
+    assert row.change["pointer"] == "/modules/1/search_config/default_properties/-"
+    source["modules"][1]["search_config"]["default_properties"].append(row.change["value"])
+    source["cloudcare_enabled"] = True
+    stamp = "2025-12-01T08:00:00.000Z"
+    config = Configuration(
+        flags={"CASE_SEARCH_ADVANCED", "CASE_SEARCH_RELATED_LOOKUPS", "FOLLOWUP_FORMS_AS_CASE_LIST_FORM",
+               "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE", "LOOKUP_TABLES"},
+        case_search_enabled=True,
+    )
+
+    def record(case_id, case_type, village):
+        return casedata.CaseRecord(
+            case_id, case_type, case_id, casedata.USER_ID, stamp, stamp, None,
+            (("village", village), ("standing", "active"), ("district", "d1")),
+        )
+
+    database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        record("a-household", "household", "Oak"),
+        record("b-client", "client", "Cedar"),
+        record("c-client", "client", "Pine"),
+        record("d-client", "client", "Birch"),
+    ))
+    with hq_check(config) as (unit, _):
+        with unit.operation("restored-case-position:import", row.id.encode()):
+            assert operations.upload_lookup_workbook(unit, _districts(), replace=False).errors == []
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Second restored case Search")])
+
+        module = operations.held_app(unit, app_id).modules[1]
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        defaults = operations.held_app(unit, app_id).modules[1].search_config.default_properties
+        assert defaults[-1].defaultValue == row.change["value"]["defaultValue"]
+
+        with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served:
+            with served.run("restored-case-position"):
+                web = apps.web(formplayer_runner, served)
+                screen = web.navigate(["1"])
+                if screen_kind(screen) == "commands":
+                    assert len(screen["commands"]) == 1, screen
+                    screen = web.navigate([*screen["selections"], "0"])
+                request, = served.hq.searches
+                evidence("restored-case-position", {"request": request.params, "screen": screen})
+                assert request.values("_xpath_query") == (
+                    "standing = 'active' and district = 'd1'", "village = 'Pine'",
+                )
+                assert screen_kind(screen) == "entities", screen
+                assert [entity["id"] for entity in screen["entities"]] == ["c-client"], screen

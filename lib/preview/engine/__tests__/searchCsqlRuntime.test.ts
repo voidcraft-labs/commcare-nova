@@ -118,6 +118,7 @@ async function searched(
 	answers: Record<string, string> = {},
 	lookup?: PreviewLookupData,
 	onDevice?: SearchCsqlDeviceEvaluator,
+	caseDatabase = device,
 ): Promise<{
 	readonly query: Expression | undefined;
 	readonly rejected: boolean;
@@ -128,7 +129,7 @@ async function searched(
 	if (caseListConfig === undefined) throw new Error("No case list.");
 	const step = caseListStepSession(doc, moduleUuid, {
 		menuSelections: choosingNorth,
-		caseDatabase: device,
+		caseDatabase,
 		session: SESSION,
 	});
 	const wire = await evaluateSearchCsqlRuntime(
@@ -139,7 +140,7 @@ async function searched(
 			answers: new Map(Object.entries(answers)),
 			session: SESSION,
 			sessionData: step.data,
-			caseDatabase: device,
+			caseDatabase,
 			...(lookup === undefined ? {} : { lookup }),
 		},
 		onDevice,
@@ -231,6 +232,48 @@ describe("a search's runtime values in Preview", () => {
 		holdsNoRuntimeLeaf(query);
 		expect(JSON.stringify(query)).toContain('"North"');
 	});
+
+	it.each([
+		{ villages: ["North", "North"], unevaluated: false, expected: "North" },
+		{ villages: ["North", "South"], unevaluated: true, expected: undefined },
+		{ villages: ["North"], unevaluated: false, expected: "" },
+	])(
+		"only folds an order-independent second restored case read ($villages)",
+		async ({ villages, unevaluated, expected }) => {
+			const selectedVillage: Expression = {
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					restoredPosition: 2,
+					where: [
+						eq(
+							term({ kind: "case-row-type" }),
+							term({ kind: "case-type", caseType: "household" }),
+						),
+					],
+				},
+				value: prop("household", "village"),
+			};
+			const { doc, moduleUuid } = withRule(
+				eq(term(prop("member", "home_village")), selectedVillage),
+				[],
+			);
+			const result = await searched(doc, moduleUuid, {}, undefined, undefined, {
+				rows: villages.map((village, index) =>
+					row(`household-${index}`, "household", { village }),
+				),
+				indices: [],
+			});
+			expect(result.unevaluated).toBe(unevaluated);
+			if (expected !== undefined) {
+				holdsNoRuntimeLeaf(result.query);
+				expect(JSON.stringify(result.query)).toContain(
+					JSON.stringify(expected),
+				);
+			}
+		},
+	);
 
 	it("gives a browse list's filter the case chosen before it", async () => {
 		const doc = chosenCase.doc();
