@@ -192,6 +192,10 @@ it("holds a literal prefix and applies the same numeric order in Preview", async
 
 it.each([
 	[
+		"if(concat('prefix', /data/code) > 'm', 'early', 'late')",
+		"expressions-and-data/a-form-expression-outside-what-nova-types",
+	],
+	[
 		"if(/data/code < '15:00', 'early', 'late')",
 		"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
 	],

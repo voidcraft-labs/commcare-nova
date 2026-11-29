@@ -24600,6 +24600,24 @@
 		]
 	},
 	{
+		"id": "hq-expressions/text-with-literal-prefix-greater-than-text",
+		"base": "hq-expressions",
+		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
+		"standing": "not-yet",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Checks",
+			"formName": "Survey",
+			"path": "language"
+		},
+		"change": {
+			"op": "named",
+			"name": "text_with_literal_prefix_greater_than_text"
+		}
+	},
+	{
 		"id": "hq-expressions/time-ordered-comparison",
 		"base": "hq-expressions",
 		"entry": "expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
