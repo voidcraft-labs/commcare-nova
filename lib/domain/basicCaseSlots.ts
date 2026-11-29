@@ -28,6 +28,7 @@
 
 import type { BlueprintDoc } from "./blueprint";
 import { caseWriteValueField } from "./caseWriteViews";
+import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
@@ -375,15 +376,24 @@ export function basicOwnPropertyCalendarDay(
 		for (const operation of form.caseOperations ?? []) {
 			for (const other of operation.writes ?? []) {
 				if (other.property !== write.property) continue;
-				const destination =
-					other.via?.at(-1)?.throughCaseType ??
-					operation.retype ??
-					operationCaseType(f.doc, form.uuid, operation);
-				const alternate =
-					operation.action === "create"
-						? operation.typeChoice?.otherwise
-						: undefined;
-				if (destination !== type && alternate !== type) continue;
+				const base =
+					operation.retype ?? operationCaseType(f.doc, form.uuid, operation);
+				if (base === undefined) continue;
+				if (other.via !== undefined) {
+					const reached = resolveRelationDestination(
+						{ kind: "ancestor", via: other.via },
+						base,
+						f.doc.caseTypes ?? [],
+					);
+					if (reached.ok && reached.caseType === type) return undefined;
+					continue;
+				}
+				const choice =
+					operation.action === "create" ? operation.typeChoice : undefined;
+				const alternate = choice?.reapplyPrimaryAtEnd
+					? undefined
+					: choice?.otherwise;
+				if (base !== type && alternate !== type) continue;
 				const field = bareRead(other.value);
 				if (field !== undefined && f.doc.fields[field]?.kind === "int") {
 					hasWholeNumber = true;

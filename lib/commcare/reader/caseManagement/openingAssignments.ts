@@ -203,6 +203,13 @@ export function recordLateAssignment(form: DraftForm, row: Pending): void {
 	else pending.set(form, [row]);
 }
 
+export function hasPendingOpeningAssignment(
+	form: DraftForm,
+	field: DraftField,
+): boolean {
+	return pending.get(form)?.some((entry) => entry.field === field) ?? false;
+}
+
 export function settleOpeningAssignments(
 	ctx: ReadContext,
 	form: DraftForm,

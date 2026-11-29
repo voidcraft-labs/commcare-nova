@@ -233,6 +233,33 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(
 			refused.kind === "account" && refused.findings.map(({ code }) => code),
 		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const opening = produce(mixed, (draft) => {
+			const action = (draft.modules as Modules)[0].forms[3].actions
+				.case_preload;
+			action.preload["/data/seen_at"] = "seen_at";
+		});
+		const opened = await readHqApp(
+			await inputFor(opening, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			opened.kind === "account" && opened.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
+		const linked = produce(mixed, (draft) => {
+			const memberVisit = (draft.modules as Modules)[1].forms[0].actions
+				.update_case.update;
+			memberVisit["parent/members"] = {
+				question_path: "/data/status_note",
+				update_mode: "always",
+				doc_type: "ConditionalCaseUpdate",
+			};
+		});
+		const linkedWriter = await readHqApp(
+			await inputFor(linked, { saveOnlyEditedApplied: true }),
+		);
+		expect(
+			linkedWriter.kind === "account" &&
+				linkedWriter.findings.map(({ code }) => code),
+		).toContain(`${F}/any-other-mixed-writer-pair`);
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {

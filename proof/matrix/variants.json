@@ -19714,7 +19714,7 @@
 	{
 		"id": "hq-case-management/members-written-as-number-and-datetime-day",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/writers-saved-as-text",
+		"entry": "forms-and-case-writes/update-case-update-property-question",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/3/actions/update_case/update/members",
@@ -19723,7 +19723,14 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 3] }],
+				"pointer": "/caseOperations/0/writes/1/value/kind",
+				"value": "date-coerce"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/members-written-as-number-and-text",

@@ -71,6 +71,7 @@ import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
+import { hasCaseManagementStartingValue } from "./preloads";
 import { saveToCaseReading } from "./saveToCase";
 
 type Catalog = NonNullable<BlueprintDoc["caseTypes"]>;
@@ -304,6 +305,7 @@ interface CatalogWrite {
 	/** The case write stores the day of a date-and-time answer. */
 	readonly day?: true;
 	readonly basicOwnDay?: CalendarDayWriter;
+	readonly linked?: true;
 	/** A preload reads the property and writes nothing. */
 	readonly read?: true;
 }
@@ -363,10 +365,13 @@ function retainBasicDaysBesideNumbers(
 		if (day === undefined) continue;
 		const others = writersOf(writes, write);
 		if (
-			!others.some((other) => other.field?.kind === "int") ||
+			!others.some(
+				(other) => other.field?.kind === "int" && other.linked !== true,
+			) ||
 			others.some(
 				(other) =>
-					other.basicOwnDay === undefined && other.field?.kind !== "int",
+					other.linked === true ||
+					(other.basicOwnDay === undefined && other.field?.kind !== "int"),
 			)
 		)
 			continue;
@@ -608,9 +613,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						field.parent === null &&
 						field.dataParent === null &&
 						!field.expressions.some((slot) => slot.slot === "default_value") &&
-						!form.form.openingAssignments?.some(
-							({ field: target }) => target === field.uuid,
-						) &&
+						!hasCaseManagementStartingValue(form, field) &&
 						write.via === undefined &&
 						write.onlyIfChanged === undefined &&
 						!isStandardCaseListProperty(write.property) &&
@@ -628,6 +631,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						...(boundDateTime(form, write.value.field) && { dateTime: true }),
 						...(write.value.day === true && { day: true }),
 						...(basicOwnDay !== undefined && { basicOwnDay }),
+						...(reached !== undefined && { linked: true }),
 					});
 				}
 				if (
@@ -647,14 +651,18 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
-				for (const write of op.writes)
-					writes.push({
-						caseType,
+				for (const write of op.writes) {
+					const reached = write.via?.at(-1)?.throughCaseType;
+					const collection = reached === undefined ? writes : linkedWrites;
+					collection.push({
+						caseType: reached ?? caseType,
 						property: write.property,
 						field: write.value.field,
 						...(boundDateTime(form, write.value.field) && { dateTime: true }),
 						...(write.value.day === true && { day: true }),
+						...(reached !== undefined && { linked: true }),
 					});
+				}
 				for (const link of op.links) {
 					if (link.relationshipQuestion !== undefined) {
 						noteType(caseTypes, link.targetType);
@@ -745,7 +753,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	// Day inference must see every basic writer for a reached property, even
 	// another menu that writes a different value through a case index.
 	const dayDestinations = new Set(
-		linkedWrites
+		[...writes, ...linkedWrites]
 			.filter((write) => write.day === true)
 			.map(({ caseType, property }) => JSON.stringify([caseType, property])),
 	);
