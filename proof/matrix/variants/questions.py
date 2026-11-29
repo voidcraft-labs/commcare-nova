@@ -2539,7 +2539,7 @@ def itemset_filters_available_cases_by_multiple_properties(authoring, app_id):
 
 
 def itemset_requires_multiple_available_case_properties(authoring, app_id):
-    """A conjunction remains outside the restored case source's alternate matches."""
+    """Both exact values must match distinct properties of one restored case."""
     return _filter_available_cases_in_vellum(authoring, app_id, "survey_ready = 'yes' and survey_phase = 'pending'")
 
 
