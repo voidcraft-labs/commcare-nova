@@ -109,6 +109,8 @@ describe("case-store harness — schema", () => {
 				"case_type",
 				"is_active",
 				"retired_seq",
+				"linked_properties",
+				"linked_only",
 				"schema",
 				"synced_seq",
 			]),

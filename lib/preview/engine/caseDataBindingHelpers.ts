@@ -2308,6 +2308,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
 	readonly createIds?: Readonly<Record<string, string>>;
 }
@@ -3107,6 +3108,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
 	return {
@@ -3158,8 +3160,10 @@ export function buildCaseOperationProgramFromDoc(args: {
 							: [],
 				),
 			),
+			...(openingDatums && {
+				entryDatums: new Map(Object.entries(openingDatums)),
+			}),
 			...(args.opening && {
-				entryDatums: new Map(Object.entries(args.opening.datums)),
 				openingReads: {
 					currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
 					...(args.opening.submittedCaseIds?.length && {

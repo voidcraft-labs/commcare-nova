@@ -27,7 +27,10 @@ import {
 	noMatchesWireFixture,
 	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
-import { readLinkedExample } from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
+import {
+	linkedExamples,
+	readLinkedExample,
+} from "@/lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { readAppTestSteps } from "@/lib/db/appTests";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -138,18 +141,20 @@ it("keeps the exact ID set when an App Test form opens after its answer changes"
 	await step({ kind: "finish" });
 });
 
-it.each([false, true])(
-	"saves an imported follow-up in App Test, including aliased connections (%s)",
-	{
-		timeout: 15_000,
-	},
-	async (aliases) => {
-		const imported = await readLinkedExample(
-			"hq-case-management/write-through-an-unfixed-parent",
-			scope.appId,
-		);
-		const moduleUuid = imported.moduleOrder[0];
-		const formUuid = imported.formOrder[moduleUuid][1];
+it.each([
+	...linkedExamples.map((example) => ({ example, aliases: false })),
+	{ example: linkedExamples[0], aliases: true },
+])(
+	"saves an imported follow-up in App Test: $example.0 (aliased connections: $aliases)",
+	{ timeout: 25_000 },
+	async ({
+		example: [id, menu, formIndex, identifier, property, path, answer],
+		aliases,
+	}) => {
+		const imported = await readLinkedExample(id, scope.appId);
+		const advanced = id.startsWith("hq-advanced/");
+		const moduleUuid = imported.moduleOrder[menu];
+		const formUuid = imported.formOrder[moduleUuid][formIndex];
 		const doc = aliases
 			? produce(imported, (draft) => {
 					const field = Object.values(draft.fields).find(
@@ -188,7 +193,12 @@ it.each([false, true])(
 			expectedBlueprintSeq: 0,
 			input: {
 				purpose: "Save to the district linked to the household",
-				scenario: { records: [{ id: "home", caseType: "household" }] },
+				scenario: {
+					records: [
+						{ id: "home", caseType: "household" },
+						{ id: "member", caseType: "member" },
+					],
+				},
 			},
 		});
 		const namespace = appTestNamespace(current.testId);
@@ -200,7 +210,7 @@ it.each([false, true])(
 			h.db(),
 		);
 		await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
-		VALUES ('home', 'district-one', 'district', 'parent', 'child', 1)`.execute(
+		VALUES (${!advanced && menu === 1 ? "member" : "home"}, 'district-one', 'district', ${identifier}, 'child', 1), ('member', 'home', 'household', 'parent', 'child', 1)`.execute(
 			h.db(),
 		);
 		if (aliases)
@@ -222,12 +232,33 @@ it.each([false, true])(
 		if (current.observation.screen === "device-home")
 			await step({ kind: "continue" });
 		await step({ kind: "menu", moduleUuid });
-		await step({ kind: "form", formUuid });
-		await step({ kind: "select", caseIds: ["home"] });
-		if (current.observation.screen === "details")
-			await step({ kind: "continue" });
-		await step({ kind: "answer", answers: [{ path: "members", value: "7" }] });
-		for (const _ of doc.fieldOrder[formUuid].slice(1))
+		// Advanced forms ask for their first load and then the member.
+		for (let n = 0; n < 7 && current.observation.screen !== "form"; n++) {
+			if (
+				current.observation.screen === "menu" ||
+				current.observation.screen === "home"
+			)
+				await step({ kind: "form", formUuid });
+			else if (current.observation.screen === "details")
+				await step({ kind: "continue" });
+			else if (current.observation.screen === "browse") {
+				const results = z
+					.object({ rows: z.array(z.object({ case_id: z.string() })) })
+					.parse(current.observation.results);
+				expect(results.rows).toHaveLength(1);
+				await step({ kind: "select", caseIds: [results.rows[0].case_id] });
+			} else throw new Error(JSON.stringify(current.observation));
+		}
+		expect(current.observation.screen).toBe("form");
+		await step({
+			kind: "answer",
+			answers: [{ path: path.slice("/data/".length), value: String(answer) }],
+		});
+		for (
+			let page = 0;
+			page < doc.fieldOrder[formUuid].length && !current.observation.canSubmit;
+			page++
+		)
 			await step({ kind: "pageNext" });
 		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
 		expect(
@@ -238,7 +269,7 @@ it.each([false, true])(
 					h.db(),
 				)
 			).rows,
-		).toEqual([{ properties: { members: 7 } }]);
+		).toEqual([{ properties: { [property]: answer } }]);
 		await step({ kind: "finish" });
 	},
 );

@@ -139,6 +139,7 @@ export async function submitAppTest(
 		testWorkerGroups: context.workerGroups,
 		...(retainsOpening && {
 			testOpening: {
+				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
 					cases: formContext.cases,
