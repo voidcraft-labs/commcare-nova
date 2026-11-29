@@ -487,6 +487,84 @@ describe("authored create identity", () => {
 		]);
 	});
 
+	it("keeps an existing case closed when a keyed repeat creates it again", async () => {
+		const store = makeStore();
+		const caseId = `${PINNED_VECTOR_PREFIX}shared`;
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: caseId,
+				case_type: "visit",
+				case_name: "Earlier name",
+				status: "open",
+				properties: "{}",
+			},
+		});
+		const close = operation({
+			uuid: OP_A,
+			id: "shut",
+			action: "close",
+			caseType: "visit",
+			target: { kind: "expression", expr: term(formField(FLAG_FIELD)) },
+		});
+		const renameFromRepeat = operation({
+			uuid: VECTOR_OP_UUID,
+			id: "make_visit",
+			action: "create",
+			caseType: "visit",
+			target: { kind: "new", idFrom: KEY_FIELD },
+			name: term(formField(MEDS_FIELD)),
+			forEach: { repeat: REPEAT_UUID },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				formUuid: FORM_UUID,
+				operations: [envOp(close), envOp(renameFromRepeat)],
+				caseTypeSchemas: SCHEMAS,
+				scopes: [
+					{ iterations: [{ formFields: new Map([[FLAG_FIELD, caseId]]) }] },
+					{
+						repeat: REPEAT_UUID,
+						iterations: [
+							{
+								formFields: new Map([
+									[KEY_FIELD, "shared"],
+									[MEDS_FIELD, "First row"],
+								]),
+							},
+							{
+								formFields: new Map([
+									[KEY_FIELD, "shared"],
+									[MEDS_FIELD, "Last row"],
+								]),
+							},
+						],
+					},
+				],
+			},
+		});
+		expect(result.operations.map(({ caseId: id }) => id)).toEqual([
+			caseId,
+			caseId,
+			caseId,
+		]);
+		const cases = await store.query({
+			appId: APP_ID,
+			reading: SEARCH_READING,
+			caseType: "visit",
+			includeHeld: true,
+		});
+		expect(cases).toEqual([
+			expect.objectContaining({
+				case_id: caseId,
+				case_name: "Last row",
+				status: "closed",
+			}),
+		]);
+	});
+
 	it("rejects a blank authored key without committing effects", async () => {
 		const store = makeStore();
 

@@ -1172,3 +1172,9 @@ A root survey create can also name two case types and keep the primary type
 label on the adjacent text guard. The guard preserves the chosen type during
 submission. The reader derives both types for the catalog and compares the
 original create and guard together when it checks emission.
+
+When a pure root close selects an existing case from the opening snapshot, a
+plain namespaced create inside a repeat can reach the same case of the same
+type. Both placements retain their order. The create updates its name and owner
+while keeping it closed. The order gate still rejects overlapping writes that
+change meaning when HQ sorts creates before other blocks.

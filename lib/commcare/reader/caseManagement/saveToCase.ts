@@ -15,7 +15,10 @@
 
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
-import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder";
+import {
+	caseOperationConditionalGuardUuids,
+	rootCloseCommutesWithKeyedRepeat,
+} from "@/lib/doc/caseOperationOrder";
 import {
 	AUTHORED_CASE_ID_VERSION,
 	type BlueprintDoc,
@@ -282,6 +285,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  type change behind it (`index.ts::settleCaseChanges`). */
 	declaredType: refuse(
 		`${Q}/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches`,
+		MUG,
+	),
+	keyedRepeatBesideClose: take(
+		`${Q}/a-repeat-keyed-create-after-a-root-close`,
 		MUG,
 	),
 	sharedWholeNumberKey: take(
@@ -5220,7 +5227,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	const settled = ctx.doc ?? doc;
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
-		for (const operation of operations) {
+		for (const [index, operation] of operations.entries()) {
 			if (operation.action !== "update" && operation.action !== "create")
 				continue;
 			const block = reading.proposals.find(
@@ -5229,6 +5236,16 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 			if (block === undefined || failed.some((one) => one.block === block))
 				continue;
 			if (operation.action === "create") {
+				if (
+					operations
+						.slice(0, index)
+						.some((close) => rootCloseCommutesWithKeyedRepeat(close, operation))
+				)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.keyedRepeatBesideClose,
+						[MUG],
+					);
 				if (operation.typeChoice?.keepPrimaryGuardLabel)
 					xform.cursor.within(
 						{ element: block.element },

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { addFixtureField, buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import { caseOperationWireOrderViolationDetails } from "@/lib/doc/caseOperationOrder";
 import { planFieldCaseWrite } from "@/lib/doc/fieldCaseWriteMutations";
 import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
@@ -807,6 +808,43 @@ describe("distinct targets of keyed creates", () => {
 				}),
 			]),
 		).toEqual([]);
+	});
+
+	it("keeps a pure root close before a same-type keyed repeat and rejects overlapping writes", () => {
+		const { doc, formUuid } = fixture();
+		const close = update({
+			action: "close",
+			caseType: "visit",
+			target: { kind: "expression", expr: term(formField(TEXT)) },
+			placement: { kind: "save-to-case", path: ["nova_operations", "shut"] },
+		});
+		const repeated = create({
+			forEach: { repeat: REPEAT_A },
+			target: { kind: "new", idFrom: REPEAT_A_TEXT },
+			placement: {
+				kind: "save-to-case",
+				repeat: REPEAT_A,
+				path: ["nova_operations", "create_visit"],
+			},
+		});
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [close, repeated]),
+		).toEqual([]);
+		const sameProperty = {
+			property: "source_id",
+			value: term(literal("one value")),
+		};
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				{ ...close, writes: [sameProperty] },
+				{
+					...repeated,
+					writes: [{ ...sameProperty, value: term(literal("another value")) }],
+				},
+			]),
+		).toEqual([
+			{ operationUuid: CREATE, kind: "authored-create-after-noncreate" },
+		]);
 	});
 
 	it("holds an update of a disjoint property on the same existing keyed case", () => {

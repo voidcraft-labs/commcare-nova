@@ -70,6 +70,7 @@ from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _guarded_lookup_count,
     lookup_with_affixed_result_key,
+    keyed_repeat_beside_root_close,
     bounded_flat_close_maximum,
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
@@ -905,6 +906,7 @@ def _unicode_primary_root(use, held):
 FIRST_ADVANCED_PARENT_WRITE = "forms-and-case-writes/loadupdateaction-first-load-writes-through-a-declared-parent-or-host"
 
 
+KEYED_REPEAT_BESIDE_ROOT_CLOSE = "questions/a-repeat-keyed-create-after-a-root-close"
 SHARED_WHOLE_NUMBER_KEY = "questions/a-repeat-create-with-one-whole-number-key-outside-the-repeat"
 
 def _forms_variant_uses(found, held, entries):
@@ -915,7 +917,7 @@ def _forms_variant_uses(found, held, entries):
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY,
+        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -943,6 +945,10 @@ def _forms_variant_uses(found, held, entries):
         if (AUTOMATIC_MULTI in wanted and use.key == "schema:Detail.auto_select"
                 and _automatic_multiple_case_selection(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[AUTOMATIC_MULTI],))
+        if (KEYED_REPEAT_BESIDE_ROOT_CLOSE in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
+                and keyed_repeat_beside_root_close(use)):
+            block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
+            yield Decided(block, manifest_usage.HELD, (by_id[KEYED_REPEAT_BESIDE_ROOT_CLOSE],))
         if (SHARED_WHOLE_NUMBER_KEY in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_shared_whole_number_key(use)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
@@ -1316,7 +1322,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         return record.standing == "not-yet", record.entry in resting
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
-        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY,
+        REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }

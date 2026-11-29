@@ -3541,6 +3541,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/a-repeat-keyed-create-after-a-root-close",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A plain keyed create inside a repeat follows a root close of an existing case of the same type",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "keyed-repeat-beside-pure-root-close",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the close selects an existing case when the form opens. A repeated create can update the name and owner of that same case without opening it again.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The root close stays before the repeat. The repeat keeps its keyed create and guard.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
 		"area": "questions",
 		"section": "Question types",

@@ -215,3 +215,7 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             assert applied.refusal is None
             result = applied.touched[keyed].case
             assert result.closed is True and result.name == member_name
+            casedb = etree.fromstring(form_step(run)["caseDb"].encode())
+            (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
+            assert device_case.get("status") == "closed"
+            assert device_case.findtext("case_name") == member_name

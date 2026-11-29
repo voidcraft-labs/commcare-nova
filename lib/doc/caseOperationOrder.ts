@@ -433,6 +433,37 @@ export function caseOperationWireOrderViolationDetails(
 	];
 }
 
+/** The root selects an existing case from the opening snapshot. A plain
+ * namespaced create of the same type can update its name and owner, and
+ * preserves its closed status. The close writes only that status. */
+export function rootCloseCommutesWithKeyedRepeat(
+	close: CaseOperation,
+	create: CaseOperation,
+): boolean {
+	return (
+		close.action === "close" &&
+		close.forEach === undefined &&
+		close.target.kind === "expression" &&
+		close.placement?.kind === "save-to-case" &&
+		!close.writes?.length &&
+		create.action === "create" &&
+		create.forEach !== undefined &&
+		create.target.kind === "new" &&
+		create.target.idFrom !== undefined &&
+		create.target.expr === undefined &&
+		create.target.shareKeyAcrossRows === undefined &&
+		create.placement?.kind === "save-to-case" &&
+		create.caseType === close.caseType &&
+		create.typeChoice === undefined &&
+		create.typeCalculation === undefined &&
+		create.ownerCondition === undefined &&
+		create.ownerAfterCreate === undefined &&
+		create.closeAfter !== true &&
+		!create.writes?.length &&
+		!create.links?.length
+	);
+}
+
 /** An earlier update of a distinct row or of disjoint ordinary properties
  * commutes with the keyed create. Update targets come from the entry casedb
  * or an earlier create's correlated row, so this never relies on the later
@@ -458,6 +489,7 @@ function keyedCreateOrderMatters(
 			operation.placement.slot === "usercase" &&
 			!operation.writes?.some((write) => write.via !== undefined)
 		);
+	if (rootCloseCommutesWithKeyedRepeat(operation, create)) return false;
 	const writes = operation.writes ?? [];
 	// An index write to an ancestor has a separate target and block.
 	if (writes.some((write) => (write.via?.length ?? 0) > 0)) return true;

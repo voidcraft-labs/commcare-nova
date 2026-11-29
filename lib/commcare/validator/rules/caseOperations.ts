@@ -49,6 +49,7 @@ import {
 	caseDataTypeForFieldKind,
 	caseOperationRunsPerSelectedCase,
 	caseSelectionCardinality,
+	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
 	dateRetypeOverwrite,
@@ -2399,6 +2400,16 @@ function validateCreateTypeChoice(
 ): void {
 	const choice = operation.typeChoice;
 	if (choice === undefined) return;
+	const runConditionReason = caseTypeChoiceRunConditionReason(choice);
+	if (runConditionReason !== undefined && operation.condition !== undefined)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_TYPE_CHOICE_INVALID",
+				runConditionReason,
+			),
+		);
 	if (choice.reapplyPrimaryAtEnd) {
 		if (
 			caseOperationCaseTypeNameProblem(choice.otherwise) !== undefined ||
@@ -2480,13 +2491,11 @@ function validateCreateTypeChoice(
 		(choice.reapplyPrimaryAtEnd &&
 			(ctx.form.type !== "survey" ||
 				operation.forEach !== undefined ||
-				operation.condition !== undefined ||
 				ctx.form.caseOperations?.length !== 1)) ||
 		(choice.keepPrimaryGuardLabel &&
 			(choice.reapplyPrimaryAtEnd ||
 				ctx.form.type !== "survey" ||
 				operation.forEach !== undefined ||
-				operation.condition !== undefined ||
 				operation.placement?.kind !== "save-to-case")) ||
 		choice.otherwise === operation.caseType ||
 		operation.target.kind !== "new" ||

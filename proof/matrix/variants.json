@@ -38885,19 +38885,23 @@
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-root-close",
 		"base": "hq-questions",
-		"entry": "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-repeat-keyed-create-after-a-root-close",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_keyed_beside_root_close"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/action",
+				"value": "close"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/action",
+				"value": "create"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-keyed-beside-worker",

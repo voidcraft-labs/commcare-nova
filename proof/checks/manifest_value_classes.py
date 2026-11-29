@@ -13040,6 +13040,64 @@ def live_create_id(use, manifest):
 
 
 
+
+def keyed_repeat_beside_root_close(use):
+    """A plain same-type create merges on a repeat key beside a pure root close."""
+    form, block = _form_element(use)
+    if (form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase"
+            or not form.in_repeat(form.paths[block])):
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["create"]:
+        return False
+    case_id = form.bind(f"{form.paths[block]}/case/@case_id")
+    if case_id is None:
+        return False
+    calc = expression_tree(case_id.get("calculate") or "")
+    if not calc or calc[:2] != ["call", "if"] or len(calc[2]) != 3:
+        return False
+    result = calc[2][1]
+    if result[:2] != ["call", "concat"] or len(result[2]) != 2:
+        return False
+    prefix, key = result[2]
+    if (prefix[0] != "text" or not prefix[1].startswith("nova-case-v1:")
+            or key[:2] != ["path", "call:current"]):
+        return False
+    key_path = key[2]
+    guard = f"if(string-length({key_path}) > 0 and string-length({key_path}) <= 205, concat('{prefix[1]}', {key_path}), '')"
+    if calc != expression_tree(guard):
+        return False
+    case_type = block.get(f"{{{VELLUM}}}case_type")
+    if not case_type or not MENU_PAGE_CASE_TYPE.fullmatch(case_type):
+        return False
+    created_type = form.bind(f"{form.paths[block]}/case/create/case_type")
+    if created_type is None or _quoted(created_type.get("calculate") or "") != case_type:
+        return False
+    for root_group in _children(form.data_root):
+        for close in _children(root_group):
+            if (close.get(f"{{{VELLUM}}}role") != "SaveToCase"
+                    or close.get(f"{{{VELLUM}}}case_type") != case_type):
+                continue
+            closed_case = close.find(f"{{{CASE}}}case")
+            if closed_case is None or [_local(child) for child in _children(closed_case)] != ["close"]:
+                continue
+            bind = form.bind(f"{form.paths[close]}/case/@case_id")
+            if bind is None:
+                continue
+            target = expression_tree(bind.get("calculate") or "")
+            for answer in _children(form.data_root):
+                source = form.bind(form.paths[answer])
+                if source is None or source.get("type") not in ("string", "xsd:string"):
+                    continue
+                expected = (
+                    f"instance('casedb')/casedb/case[@case_id = {form.paths[answer]} "
+                    f"and @case_type = '{case_type}']/@case_id"
+                )
+                if target == expression_tree(expected):
+                    return True
+    return False
+
+
 def save_to_case_shared_whole_number_key(use):
     """An authored create uses the guarded absolute path of an outer xsd:int answer."""
     form, block = _form_element(use)
