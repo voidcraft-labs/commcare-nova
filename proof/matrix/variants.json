@@ -32867,20 +32867,33 @@
 	{
 		"id": "hq-new-app/save-to-case-close-other-type",
 		"base": "hq-new-app",
-		"entry": "questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 1,
-			"menuName": "Case List",
-			"formName": "Followup Form",
-			"path": "nova_operations/again"
-		},
+		"entry": "questions/a-close-only-savetocase-block-with-a-close-condition",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_close_other_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/action",
+				"value": "close"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "case"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/placement/editorCaseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 1] }],
+				"pointer": "/caseOperations/1/closeCondition/kind",
+				"value": "gt"
+			}
+		]
 	},
 	{
 		"id": "hq-new-app/short-odk-url",

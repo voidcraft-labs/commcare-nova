@@ -3118,7 +3118,7 @@ def save_to_case_other_type(authoring, app_id):
 
 
 def save_to_case_close_other_type(authoring, app_id):
-    """A contradictory editor type label on a close is outside the update-only case."""
+    """A close keeps the editor label separately from the type of the selected case."""
     _followup(
         authoring,
         app_id,

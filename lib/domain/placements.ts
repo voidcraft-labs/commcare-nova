@@ -71,8 +71,8 @@ export const saveToCasePlacementSchema = z.strictObject({
 	/** Element names from that scope (the form root, or the repeat's row) to the
 	 *  element that carries `vellum:role="SaveToCase"`, every segment. */
 	path: z.tuple([xmlNameSchema], xmlNameSchema),
-	/** Vellum's saved case type label when a direct update targets a selected
-	 * case of a different, proven type. It never types the submitted update. */
+	/** Vellum's saved case type label when a direct update or close targets a
+	 * selected case of a different, proven type. */
 	editorCaseType: caseTypeNameSchema.max(255).optional(),
 });
 export type SaveToCasePlacement = z.infer<typeof saveToCasePlacementSchema>;

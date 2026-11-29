@@ -2942,11 +2942,16 @@ export function readSaveToCaseBlocks(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
 				true,
 			);
-		// The selected case ID decides where an update-only block lands.
-		// Vellum's type label remains in the editor. The write uses the type
-		// of the case chosen by the basic entry.
+		// The selected case ID decides where a direct update or close lands.
+		// Vellum's type label remains in the editor. The operation uses the
+		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
-		const selectedDirectUpdate =
+		const directEffect =
+			(proposal.kind === "update" &&
+				!proposal.closes &&
+				proposal.writes.length > 0) ||
+			(proposal.kind === "close" && proposal.writes.length === 0);
+		const selectedDirectEffect =
 			selectedType !== undefined &&
 			selectedType !== proposal.caseType &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
@@ -2957,7 +2962,7 @@ export function readSaveToCaseBlocks(
 				case_details: module.json.peek("case_details"),
 				search_config: module.json.peek("search_config"),
 			}) &&
-			proposal.kind === "update" &&
+			directEffect &&
 			proposal.target.kind === "session" &&
 			sameXPathText(
 				proposal.target.text,
@@ -2970,11 +2975,9 @@ export function readSaveToCaseBlocks(
 			proposal.retype === undefined &&
 			proposal.owner === undefined &&
 			proposal.rename === undefined &&
-			!proposal.closes &&
-			proposal.links.length === 0 &&
-			proposal.writes.length > 0;
+			proposal.links.length === 0;
 		proposed.push({
-			read: selectedDirectUpdate
+			read: selectedDirectEffect
 				? {
 						...proposal,
 						caseType: selectedType,

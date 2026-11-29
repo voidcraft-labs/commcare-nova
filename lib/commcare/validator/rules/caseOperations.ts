@@ -688,9 +688,15 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
+	const directEffect =
+		(operation.action === "update" &&
+			operation.closeAfter !== true &&
+			operation.writes?.length &&
+			operation.writes.every((write) => write.via === undefined)) ||
+		(operation.action === "close" && !operation.writes?.length);
 	if (
 		editorCaseType !== undefined &&
-		(operation.action !== "update" ||
+		(!directEffect ||
 			ctx.form.type !== "followup" ||
 			caseSelectionCardinality(ctx.module) !== "single" ||
 			menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) ||
@@ -701,10 +707,7 @@ function validateOperation(
 			operation.retype !== undefined ||
 			operation.owner !== undefined ||
 			operation.rename !== undefined ||
-			operation.closeAfter === true ||
 			(operation.links?.length ?? 0) > 0 ||
-			!operation.writes?.length ||
-			operation.writes.some((write) => write.via !== undefined) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)
@@ -713,7 +716,7 @@ function validateOperation(
 				ctx,
 				operation,
 				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
-				"This saved case type label belongs to a direct update of the case this form opens. Keep that target when editing the change.",
+				"This saved case type label belongs to a direct update or close of the case this form opens. Keep that target when editing the change.",
 				{ reason: "declared-type" satisfies TargetTypeMismatchReason },
 			),
 		);
