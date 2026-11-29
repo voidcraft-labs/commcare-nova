@@ -1,5 +1,6 @@
 """The retained own update that saves a datetime question straight as external_id."""
 
+from copy import deepcopy
 from datetime import datetime
 
 import pytest
@@ -110,7 +111,9 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
             applied = operations.process_case_blocks(unit, submission, cases=[entry.case for entry in initial.touched.values()])
             assert applied.refusal is None
             kept = applied.touched.get(RECORD) or initial.touched[RECORD]
+            processed_case = kept.case
             if property_name == "members" and label == "utc-clock":
+                processed_case = deepcopy(kept.case)
                 number_runs = [
                     run for run in trace["runs"]
                     if (step := form_step(run)) and step.get("xmlns") == number_form.xmlns
@@ -133,7 +136,7 @@ def test_datetime_question_stored_directly_in_a_case_text_facet(
                 values = next_case.touched[RECORD].case.case_json
                 assert values["members"] == "7"
                 assert datetime.fromisoformat(values["seen_at"]) == datetime.fromisoformat(MOMENT)
-            return payload, tokens.get(stored, stored), kept.case
+            return payload, tokens.get(stored, stored), processed_case
 
         def hq_value(case):
             if ordinary_property:
