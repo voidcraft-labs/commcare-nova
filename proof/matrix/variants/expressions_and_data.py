@@ -493,6 +493,12 @@ def text_with_literal_prefix_ordered_against_text(authoring, app_id):
               "text-with-literal-prefix-ordered-against-text")
 
 
+def text_with_literal_prefix_greater_than_text(authoring, app_id):
+    """The greater-than comparison remains outside the admitted hidden calculation shape."""
+    _language(authoring, app_id, "if(concat('prefix', /data/code) > 'm', 'early', 'late')",
+              "text-with-literal-prefix-greater-than-text")
+
+
 def choice_name_on_a_lookup_select(authoring, app_id):
     """``farmer_name`` shown where ``jr:choice-name`` of ``crop``, a select whose choices come from a table, is
     ``Maize``."""

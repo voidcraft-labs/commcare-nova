@@ -472,11 +472,12 @@ while the slots' other
 untyped properties stay text (a `date-add` of two of them), the try is made again with each of
 those at the first type its own position admits, typing only the property tried.
 
-**A Hidden Value that orders a direct text answer against a text literal.** A root calculation
+**A Hidden Value that orders text from root answers against a text literal.** A root calculation
 of the form `if(answer < 'text', 'early', 'late')` becomes the same comparison with `number()`
 around each operand. Core's ordered comparison and `number()` call the same conversion, and
 Preview shares its conversion between both paths. The parsed reader binds the answer to the
-same field UUID and keeps the literal and both branches. The independent XML comparison
+same field UUID and keeps the literal and both branches. The answer can appear with other root
+Text answers and literal text in a flat concatenation, including a literal prefix. The independent XML comparison
 requires the matching root text input and Hidden Value. Empty literals, clock-time and
 instant-shaped literals, form conditions, other operand shapes, and record and Search
 expressions are outside that form calculation rule.

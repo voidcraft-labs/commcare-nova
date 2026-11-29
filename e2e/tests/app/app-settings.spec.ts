@@ -352,7 +352,8 @@ test("the individual grid can be set while the app uses lists, then takes effect
 	await expect(section.getByText(/This choice takes effect/)).toBeVisible();
 	const saved = savedWith(page, caseWorkspace.appId, ['"menuLayout":"grid"']);
 	await individual.click();
-	await saved;
+	expect((await saved).ok()).toBe(true);
+	await expect(page.getByText("Saved just now", { exact: true })).toBeVisible();
 	await reloadBuilder(page);
 	await page
 		.getByRole("button", { name: "Module settings", exact: true })
@@ -366,7 +367,8 @@ test("the individual grid can be set while the app uses lists, then takes effect
 	await page
 		.getByRole("menuitem", { name: "Choose per menu", exact: true })
 		.click();
-	await applies;
+	expect((await applies).ok()).toBe(true);
+	await expect(page.getByText("Saved just now", { exact: true })).toBeVisible();
 	await openBuilder(page, caseWorkspace.routes.tileModule);
 	await page
 		.getByRole("button", { name: "Module settings", exact: true })
