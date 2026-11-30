@@ -184,3 +184,43 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         assert len(run.page_errors) == 1 and "reading 'split'" in str(run.page_errors[0]), run.page_errors
     else:
         assert run.page_errors == []
+
+
+@pytest.mark.parametrize("matched", [True, False], ids=["matched", "unmatched"])
+def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, matched,
+):
+    from corehq.apps.app_manager.models import CaseSearchProperty
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        source = app.to_json()
+        _geocoder_fields(source, "text")
+        fields = source["modules"][0]["search_config"]["properties"]
+        supplier = next(field for field in fields if field["name"] == "village")
+        receiver = ("home" if matched else "other") + "-region"
+        supplier.update(hidden=True, exclude=True, receiver_expression=receiver, default_value="'Opening value'",
+                        allow_blank_value=True)
+        menu.search_config.properties = [CaseSearchProperty.wrap(field) for field in fields]
+        app.cloudcare_enabled = True
+        app.save()
+        for _ in range(2):
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+            actual = next(p for p in held.search_config.properties if p.name == "village")
+            assert actual.hidden and actual.exclude and actual.allow_blank_value and actual.receiver_expression == receiver
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                TYPE_ADDRESS, {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                               "within": 8000}, steps.SETTLE, *steps.run_search(), steps.SCREEN,
+            ])
+            requests = [entry["inputs"] for req in _menu_requests(run) if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            evidence("hidden-address-receiver", {"requests": requests, "screens": run.screens})
+            assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
+            assert requests == [{"village": "Upper valley" if matched else "Opening value"}], requests

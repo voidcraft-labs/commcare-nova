@@ -1723,8 +1723,9 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
             assert requests == [{"village": "d2", "district": "d2"}], requests
 
 
+@pytest.mark.parametrize("clear", [False, True], ids=["edit", "clear"])
 def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, clear,
 ):
     from proof.hq import operations
 
@@ -1740,7 +1741,7 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
         supplier.default_value = "'#,#d2'"
         picker = fields["district"]
         field = "instance('search-input:results')/input/field[@name='village']"
-        picker.itemset.nodeset += f"[id = {field}]"
+        picker.itemset.nodeset += f"[if(count({field}) = 1, id = {field}, false())]"
         app.cloudcare_enabled = True
         app.save()
         for _ in range(2):
@@ -1758,7 +1759,10 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
             initial = len(walk)
             walk.extend([options, *steps.type_prompt(0, "Worker entry")])
             refreshed = len(walk)
-            run = Session(release, editor_driver).run([*walk, options, *steps.run_search(), steps.SCREEN])
+            walk.append(options)
+            if clear:
+                walk.extend([*steps.clear_prompts(), *steps.type_prompt(0, "After clear"), options])
+            run = Session(release, editor_driver).run([*walk, *steps.run_search(), steps.SCREEN])
             requests = _menu_requests(run)
             states = [run.value(initial), run.value(refreshed)]
             evidence("hidden-supplier-refresh", {"options": states, "requests": requests, "screens": run.screens})
@@ -1766,4 +1770,8 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
             assert states == [[], [["d2", "Lower valley"]]], states
             submitted = [entry["inputs"] for req in requests if req["searched"]
                          for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
-            assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
+            if clear:
+                assert submitted[-1] == {"client_name": "After clear"}, submitted
+                assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
+            else:
+                assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
