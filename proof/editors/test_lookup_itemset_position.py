@@ -283,4 +283,7 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
             result = _village_choices(unit, app_id, formplayer_runner, document, district, earlier=district, submit=True)
             assert result == {"choices": [name], "submitted": "shared"}, result
             observed[district] = result
+        from proof.editors.test_service_visit_journey import _reads
+
+        write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
     write_evidence("filtered-lookup-duplicate-code", observed)
