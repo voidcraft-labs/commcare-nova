@@ -31118,10 +31118,7 @@
 				"key": [
 					"form",
 					{
-						"$xmlns": [
-							1,
-							0
-						]
+						"$xmlns": [1, 0]
 					}
 				],
 				"pointer": "/formLinks/0/target/type",
@@ -50857,9 +50854,7 @@
 					}
 				],
 				"pointer": "/caseListConfig/searchInputs/1/addressReceiver/parts",
-				"value": [
-					"city"
-				]
+				"value": ["city"]
 			},
 			{
 				"key": [
@@ -50869,9 +50864,7 @@
 					}
 				],
 				"pointer": "/caseListConfig/searchInputs/2/addressReceiver/parts",
-				"value": [
-					"city"
-				]
+				"value": ["city"]
 			},
 			{
 				"key": [

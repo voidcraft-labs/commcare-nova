@@ -93,6 +93,29 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
             meta_saved, meta_query = saved_query([f"+priority:unknown,---{key}:"])
             assert [hit["_id"] for hit in meta_query.run().raw_hits] == ["c", "b"], meta_saved
 
+        # The receiver filters nested values by the literal key, even for a
+        # name absent from the index. A missing sort value ties all three
+        # cases and leaves the following date term to choose the capped set.
+        missing_key_results = {}
+        for key in ("location_id", "owner_id", "status", "unused.child", "part/name", "x" * 130, ""):
+            actual_saved, query = saved_query([f"+{key}:exact,-visit:date"])
+            ids = [hit["_id"] for hit in query.run().raw_hits]
+            assert ids == ["c", "a"], (actual_saved, ids)
+            missing_key_results[key] = ids
+
+        failed_comparisons = {}
+        for key, comparison, expected_error in [
+            ("case_name", "missing", r"(?i)No mapping found.+value\.missing"),
+            ("location_id", "phonetic", r"(?i)(fielddata|text fields).+phonetic"),
+        ]:
+            term = f"-{key}:{comparison}"
+            actual_saved, query = saved_query([f"priority:exact,{term}:unused"])
+            with pytest.raises(ESError, match=expected_error) as error:
+                query.run()
+            failed_comparisons[term] = str(error.value)
+            _, recovered = saved_query([term, "priority:", "-visit:date"])
+            assert [hit["_id"] for hit in recovered.run().raw_hits] == reset_ids
+
         single_saved, single = saved_query(["++priority:exact"])
         single_ids = [hit["_id"] for hit in single.run().raw_hits]
         assert len(single_ids) == 2 and single_ids[0] == "c" and single_ids[1] in {"a", "b"}
@@ -111,6 +134,8 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
         "ignoredSuffix": {"saved": suffix_saved, "caseIds": suffix_ids},
         "reset": {"saved": reset_saved, "caseIds": reset_ids, "sortColumns": reset_columns},
         "validSingle": {"saved": single_saved, "caseIds": single_ids},
+        "missingKeys": missing_key_results,
+        "failedComparisons": failed_comparisons,
         "invalid": {"saved": invalid_saved, "response": str(refused.value)},
         "maskedByReset": {"saved": masked_saved, "caseIds": masked_ids},
     })
