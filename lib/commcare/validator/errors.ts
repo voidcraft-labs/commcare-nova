@@ -529,6 +529,7 @@ export type ValidationErrorCode =
 	// rows CommCare HQ's importer takes in one workbook, and the sheet name
 	// its importer keeps for its own list of tables.
 	| "LOOKUP_CHOICE_INDEX_UNOBSERVED"
+	| "LOOKUP_SEARCH_ANDROID_DUPLICATE"
 	| "LOOKUP_SEARCH_ADDRESS_POSITION"
 	| "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
 	| "LOOKUP_CHOICE_FILTER_INVALID_PATH"

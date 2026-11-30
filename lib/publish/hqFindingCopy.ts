@@ -964,6 +964,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "The lookup table {name} in {space} holds a character CommCare can't carry in a value.",
 		next: "You can take that character out in CommCare HQ, then check again.",
 	},
+	"android-search-choice-duplicate": {
+		title: "Android cannot display the selected answer",
+		body: "The Search field {name} in {space} offers two rows with the same saved value. When a worker picks that value, Android tries to select both rows and stops.",
+		next: "You can change the saved values or filter the choices so the rows are offered separately.",
+	},
 	"table-choice-filter-unverified": {
 		title: "A choice filter needs verification",
 		body: "A question reads {name} in {space}. Nova could not verify which rows a worker can reach together.",

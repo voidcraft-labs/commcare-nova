@@ -190,6 +190,9 @@ async function searchSnapshot(
 			session,
 			environment,
 			heldRanges,
+			relevant && (initialStep !== "results" || answers !== undefined)
+				? rules.searchChoiceOrder
+				: undefined,
 		);
 		if (
 			!relevant ||
@@ -293,6 +296,7 @@ async function searchSnapshot(
 				changed,
 				session,
 				environment,
+				rules.searchChoiceOrder,
 			).answers;
 		}
 		const runtime = new XPathRuntime({

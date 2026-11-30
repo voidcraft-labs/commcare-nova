@@ -450,7 +450,7 @@ export function undrawnSearchAnswerKeys(
 /** Why an answer supplied from outside a Search screen (an App Test, a form
  *  check) for a field the platform does not draw is refused, or `undefined`
  *  where it is drawn. A Web Apps worker never sees a field marked hidden,
- *  so only its starting value, or a Clear, reaches the search; Android draws
+ *  so the widget supplies its value, including after an address message or a Clear. Android draws
  *  it, and takes the answer. */
 export function undrawnSearchAnswerRefusal(
 	searchInputs: readonly SearchInputDef[],
@@ -466,7 +466,7 @@ export function undrawnSearchAnswerRefusal(
 			input.kind !== "hidden" && searchInputAnswerKeys([input]).has(key),
 	);
 	const name = field?.name ?? key;
-	return `Web Apps doesn't show ${name} on the Search screen, so a Web Apps run takes no answer for it: the search sends its starting value as it stands. Leave ${key} out, or run on Android.`;
+	return `Web Apps doesn't show ${name} on the Search screen. You can leave ${key} out to use the value the screen supplies, or run on Android to enter an answer.`;
 }
 
 /** Every key a query's prompts answer by: the answers the worker gives
@@ -516,6 +516,7 @@ export function openSearchRunState(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>,
+	shownChoiceOrder?: PreviewPlatformRules["searchChoiceOrder"],
 ): SearchRunState {
 	const read = resolveSearchInputDefaults(
 		searchInputs,
@@ -529,6 +530,7 @@ export function openSearchRunState(
 		read,
 		session,
 		environment,
+		shownChoiceOrder,
 	);
 	const opened = buildSearchRunState(
 		scopeKey,
@@ -554,6 +556,7 @@ export function refreshSearchChoices(
 	draft: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
+	shownChoiceOrder?: PreviewPlatformRules["searchChoiceOrder"],
 ) {
 	const hidden =
 		session.hiddenSearchField === "editable"
@@ -599,6 +602,25 @@ export function refreshSearchChoices(
 				inputUuid: discarded.uuid,
 				input: discarded.label || discarded.name,
 			});
+	}
+	if (shownChoiceOrder === "rows") {
+		for (const input of searchInputs) {
+			if (!("options" in input) || input.type !== "select") continue;
+			const saved = (answers ?? draft).get(input.name);
+			if (!saved) continue;
+			const selected = new Set(
+				javaSplit(saved, MULTI_SELECT_SEARCH_ANSWER_DELIMITER),
+			);
+			const matches = choices
+				.get(input.uuid)
+				?.filter((row) => selected.has(row.value));
+			if (matches && matches.length > 1)
+				throw new PreviewDataRefusal({
+					kind: "ambiguous-spinner-answer",
+					input: input.label || input.name,
+					inputUuid: input.uuid,
+				});
+		}
 	}
 	return { answers: answers ?? draft, choices };
 }

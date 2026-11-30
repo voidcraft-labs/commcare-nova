@@ -1379,12 +1379,11 @@ def variant_differences(base_source: dict, variant_source: dict, claims, entries
                 continue
             uses.append(Decided(use, manifest_usage.HELD, (wire_entry,)))
             menu = int(use.where.split("/")[2])
+            prompt = use.at.nearest("CaseSearchProperty")
             actual = any(f.get("code") == defect and f.get("standing") == "fix-in-hq" and
-                         f.get("place", {}).get("menu") == menu for f in findings)
-            # One menu can have several receivers. Each broken receiver needs
-            # a finding; a menu whose every receiver is sound needs none.
-            peers = [p for p in address_options if p.split("/")[2] == str(menu)]
-            if broken != actual and (broken or len(peers) == 1):
+                         f.get("place", {}).get("menu") == menu and f.get("detail", {}).get("name") == prompt["name"]
+                         for f in findings)
+            if broken != actual:
                 data_differences.append(_difference(document, (use.key, "app.json", use.where), STANDING,
                                                     {"wrongAddressValue": broken}, {"wrongAddressValue": actual}))
     return uses, join(uses, claims, document=document) + data_differences

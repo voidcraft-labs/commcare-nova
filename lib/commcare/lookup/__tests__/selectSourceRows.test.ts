@@ -75,6 +75,7 @@ function carrierDoc(source: SelectOptionsSource = SOURCE): BlueprintDoc {
 function searchPromptDoc(
 	source: LookupOptionsSource = SOURCE,
 	address = false,
+	widget: "select" | "multi-select" | "checkboxes" = "select",
 ): BlueprintDoc {
 	return buildDoc({
 		appName: "Lookup search",
@@ -108,7 +109,7 @@ function searchPromptDoc(
 							testUuid("search-status"),
 							"status",
 							"Status",
-							"select",
+							widget,
 							"status",
 							{
 								options: source,
@@ -448,8 +449,10 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 	it("reports an empty Search answer on its module and accepts two labels for the same saved answer", () => {
 		// The carrier list names the prompt as its owner, so the finding
 		// lands on the module (there is no field) and says "Search field".
+		const doc = searchPromptDoc();
+		doc.appSettings.runsOnlyOn = "web-apps";
 		const errors = lookupSelectSourceRowFindings(
-			searchPromptDoc(),
+			doc,
 			snapshot(table(), [
 				row(vals({ [VALUE_COL]: "", [LABEL_COL]: "Open" })),
 				row(vals({ [VALUE_COL]: "closed", [LABEL_COL]: "Closed" })),
@@ -473,6 +476,46 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 			});
 		}
 	});
+
+	it.each([
+		["web-apps", "select", false],
+		["android", "select", true],
+		[undefined, "select", true],
+		["android", "checkboxes", false],
+		["web-apps", "multi-select", false],
+	] as const)(
+		"judges repeated saved values on %s for %s",
+		async (platform, widget, refused) => {
+			const doc = searchPromptDoc(SOURCE, false, widget);
+			doc.appSettings.runsOnlyOn = platform;
+			const definition = table();
+			const rows = ["Open", "Closed", "Archived"].map((label, i) =>
+				row(vals({ [VALUE_COL]: i ? "closed" : "open", [LABEL_COL]: label })),
+			);
+			const findings = lookupSelectSourceRowFindings(
+				doc,
+				snapshot(definition, rows),
+			);
+			expect(
+				findings.map((e) => [e.code, e.details?.offendingRowPositions]),
+			).toEqual(refused ? [["LOOKUP_SEARCH_ANDROID_DUPLICATE", "2,3"]] : []);
+			const receipt = await verifyWorkerChoices(
+				doc,
+				definition,
+				async function* () {
+					for (const row of rows) yield { row };
+				},
+				{
+					workerBinding: "search worker",
+					rowCount: rows.length,
+					reopenRow: async (i) => ({ row: rows[i - 1] }),
+				},
+			);
+			expect(receipt.issues.map((i) => [i.kind, i.firstPositions])).toEqual(
+				refused ? [["android-spinner-duplicate", [2, 3]]] : [],
+			);
+		},
+	);
 
 	it("passes a Search prompt whose rows are clean", () => {
 		expect(
@@ -644,6 +687,7 @@ it.each([
 	"judges the unique labels and saved positions on a Search picker, including streamed rows: $cells",
 	async ({ cells, wrong }) => {
 		const doc = searchPromptDoc(SOURCE, true);
+		doc.appSettings.runsOnlyOn = "web-apps";
 		const definition = table();
 		const rows = cells.map(([value, label]) =>
 			row(vals({ [VALUE_COL]: value, [LABEL_COL]: label })),

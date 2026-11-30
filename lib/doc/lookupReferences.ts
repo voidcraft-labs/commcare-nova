@@ -349,6 +349,7 @@ export type LookupOptionsSourceOwner =
 export interface LookupOptionsSourceCarrier {
 	readonly owner: LookupOptionsSourceOwner;
 	readonly singleAddressReceiver?: true;
+	readonly androidSpinner?: true;
 	readonly predicates: readonly Expression[];
 	readonly projections?: Partial<
 		Record<"value" | "label" | "sort", Expression>
@@ -422,6 +423,9 @@ export function collectLookupOptionsSourceCarriers(
 					inputLabel: input.label,
 				},
 				source: options,
+				...(doc.appSettings.runsOnlyOn !== "web-apps" &&
+					input.kind !== "hidden" &&
+					input.type === "select" && { androidSpinner: true as const }),
 				...(doc.appSettings.runsOnlyOn !== "android" &&
 					input.kind !== "hidden" &&
 					input.kind !== "address" &&

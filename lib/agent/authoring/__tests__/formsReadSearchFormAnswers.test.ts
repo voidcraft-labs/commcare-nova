@@ -430,7 +430,7 @@ it("refuses an answer for a hidden value, which the search works out itself", ()
 	expect(() =>
 		answers(searchWithHiddenRegion(), [{ name: "region", value: "north" }]),
 	).toThrow(
-		/Search answer region is a hidden value: the search works it out when the worker searches/,
+		"Web Apps doesn't show region on the Search screen. You can leave region out to use the value the screen supplies",
 	);
 });
 
@@ -512,7 +512,7 @@ it("refuses an answer for a field Web Apps doesn't draw, and takes it on Android
 			},
 		);
 	expect(() => read(webAppsDevice())).toThrow(
-		"Web Apps doesn't show region on the Search screen, so a Web Apps run takes no answer for it",
+		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
 	expect(read(androidDevice())).toEqual([{ name: "region", value: "south" }]);
 });

@@ -36,7 +36,10 @@ import {
 	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
-import { ADDRESS_CHOICE_POSITION_MESSAGE } from "@/lib/commcare/lookup/searchAddressChoices";
+import {
+	ADDRESS_CHOICE_POSITION_MESSAGE,
+	ANDROID_SPINNER_DUPLICATE_MESSAGE,
+} from "@/lib/commcare/lookup/searchAddressChoices";
 import {
 	type FixtureAtomBytes,
 	readFixtureSlotText,
@@ -82,6 +85,7 @@ type Issue =
 	| "blank"
 	| "whitespace"
 	| "ambiguous"
+	| "android-spinner-duplicate"
 	| "duplicate";
 interface Finding {
 	owner: string;
@@ -625,9 +629,17 @@ async function checkWorkerChoicePass(
 			options.workerBinding,
 			table,
 			sources.map(
-				({ owner, source, predicates, projections, singleAddressReceiver }) => [
+				({
+					owner,
+					source,
+					predicates,
+					projections,
+					singleAddressReceiver,
+					androidSpinner,
+				}) => [
 					owner,
 					singleAddressReceiver ?? false,
+					androidSpinner ?? false,
 					source,
 					predicates,
 					projections ?? null,
@@ -668,6 +680,17 @@ async function checkWorkerChoicePass(
 					possibleCoveringField,
 				)
 			: [undefined];
+		const androidOrder =
+			carrier.androidSpinner && orderDependent
+				? choiceTraversalColumns(
+						doc,
+						carrier,
+						table,
+						declaredCount ?? 0,
+						possibleCoveringField,
+						["android"],
+					)[0]
+				: undefined;
 		return orders.flatMap((orderField) => {
 			const staticFilter = fixtureMembershipTest(
 				doc,
@@ -722,6 +745,8 @@ async function checkWorkerChoicePass(
 					{
 						owner: id,
 						searchPrompt: owner.kind === "search-input",
+						androidSpinner:
+							carrier.androidSpinner && orderField === androidOrder,
 						orderField,
 						choose,
 						projection,
@@ -837,7 +862,7 @@ async function checkWorkerChoicePass(
 						issue(owner, role, "whitespace", position);
 						continue;
 					}
-					if (selector.searchPrompt) continue;
+					if (selector.searchPrompt && !selector.androidSpinner) continue;
 					for (const group of membership) {
 						const slot = keyPosition++;
 						if (slot < start) continue;
@@ -894,7 +919,14 @@ async function checkWorkerChoicePass(
 									represented = true;
 							} else represented = true;
 							for (const at of [prior, position])
-								issue(owner, role, "duplicate", at);
+								issue(
+									owner,
+									role,
+									selector.androidSpinner
+										? "android-spinner-duplicate"
+										: "duplicate",
+									at,
+								);
 						}
 					}
 				}
@@ -1075,6 +1107,10 @@ export function workerChoiceFindings(
 			ambiguous: [
 				"LOOKUP_SELECT_SOURCE_AMBIGUOUS",
 				"A selected detail supplies several values in the same row.",
+			],
+			"android-spinner-duplicate": [
+				"LOOKUP_SEARCH_ANDROID_DUPLICATE",
+				ANDROID_SPINNER_DUPLICATE_MESSAGE,
 			],
 			duplicate: [
 				"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",

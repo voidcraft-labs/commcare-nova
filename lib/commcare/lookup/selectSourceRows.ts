@@ -66,6 +66,7 @@ import { LookupFixtureShape, workerFixtureRow } from "./row";
 import {
 	ADDRESS_CHOICE_POSITION_MESSAGE,
 	type AddressChoiceRow,
+	ANDROID_SPINNER_DUPLICATE_MESSAGE,
 	addressPositionOffences,
 } from "./searchAddressChoices";
 import { lookupTableManagedInDomain } from "./xmlText";
@@ -147,6 +148,7 @@ export function lookupChoiceBaseFindings(args: {
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
 	/** Search prompt views key their options by the saved answer. */
 	readonly searchPrompt?: boolean;
+	readonly androidSpinner?: boolean;
 	readonly singleAddressReceiver?: boolean;
 	readonly unknownAddressSubsets?: boolean;
 	readonly addressOrdinals?: ReadonlyMap<number, number>;
@@ -219,7 +221,7 @@ export function lookupChoiceBaseFindings(args: {
 			blankValues.push(offence);
 		} else if (XML_WHITESPACE.test(value)) {
 			whitespaceValues.push(offence);
-		} else if (!args.searchPrompt) {
+		} else if (!args.searchPrompt || args.androidSpinner) {
 			const seen = positionsByValue.get(value);
 			if (seen === undefined) positionsByValue.set(value, [offence]);
 			else seen.push(offence);
@@ -391,9 +393,13 @@ export function lookupChoiceBaseFindings(args: {
 	if (duplicateOffences.length > 0) {
 		errors.push(
 			validationError(
-				"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
+				args.androidSpinner
+					? "LOOKUP_SEARCH_ANDROID_DUPLICATE"
+					: "LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
 				location.scope,
-				`${owner} builds its choices from lookup table "${table.name}", using "${valueColumn.label}" as the saved value, but ${duplicateValues.length} value(s) appear in more than one row (for example "${duplicateValues[0]}"). ${rowRemedy(managedInDomain, "Make the values unique", "another value column")}`,
+				args.androidSpinner
+					? ANDROID_SPINNER_DUPLICATE_MESSAGE
+					: `${owner} builds its choices from lookup table "${table.name}", using "${valueColumn.label}" as the saved value, but ${duplicateValues.length} value(s) appear in more than one row (for example "${duplicateValues[0]}"). ${rowRemedy(managedInDomain, "Make the values unique", "another value column")}`,
 				location,
 				{
 					...baseDetails,
@@ -575,15 +581,22 @@ function choiceFindingsForTable(
 ): ValidationError[] {
 	const findings = new Map<string, ValidationError>();
 	for (const entry of projectedChoiceEntries(doc, carrier)) {
-		for (const finding of choiceFindingsForEntry(
-			doc,
-			carrier,
-			table,
-			rows,
-			possibleCoveringField,
-			entry,
-		))
-			findings.set(JSON.stringify(finding), finding);
+		// The two workers can traverse an indexed table in different orders.
+		const readers =
+			carrier.androidSpinner && !doc.appSettings.runsOnlyOn
+				? (["android", "web-apps"] as const)
+				: [undefined];
+		for (const reader of readers)
+			for (const finding of choiceFindingsForEntry(
+				doc,
+				carrier,
+				table,
+				rows,
+				possibleCoveringField,
+				entry,
+				reader,
+			))
+				findings.set(JSON.stringify(finding), finding);
 	}
 	return [...findings.values()];
 }
@@ -595,6 +608,7 @@ function choiceFindingsForEntry(
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField?: string,
 	entry?: ChoiceFormEntry,
+	reader?: "android" | "web-apps",
 ): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
@@ -632,6 +646,7 @@ function choiceFindingsForEntry(
 			table,
 			rows.length,
 			possibleCoveringField,
+			reader ? [reader] : carrier.androidSpinner ? ["android"] : undefined,
 		).entries()) {
 			const column = field && table.columns.find((c) => c.wireName === field);
 			const resolved = column && resolveLookupRead(table, column.id);
@@ -758,7 +773,9 @@ function choiceFindingsForEntry(
 		source: carrier.source,
 		location: carrier.location,
 		searchPrompt: carrier.owner.kind === "search-input",
-		singleAddressReceiver: carrier.singleAddressReceiver,
+		singleAddressReceiver:
+			reader !== "android" && carrier.singleAddressReceiver,
+		androidSpinner: reader !== "web-apps" && carrier.androidSpinner,
 		unknownAddressSubsets: population.kind === "during-entry" && !testRow,
 		addressOrdinals,
 		projections,

@@ -885,20 +885,34 @@ function tableChoicesUnusable(
 	];
 	for (const error of errors) {
 		const tableId = error.details?.tableId as LookupTableId;
-		if (error.code === "LOOKUP_SEARCH_ADDRESS_POSITION") {
+		if (
+			error.code === "LOOKUP_SEARCH_ADDRESS_POSITION" ||
+			error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE"
+		) {
 			const id = error.location.moduleUuid;
 			const module = id && doc.modules[id];
-			if (!module) throw new Error("The address choice has no Search menu.");
+			const carrier = carriers.find(
+				(item) =>
+					item.location.moduleUuid === id &&
+					item.location.field === error.location.field,
+			);
+			if (!module || carrier?.owner.kind !== "search-input")
+				throw new Error("This choice has no Search field.");
+			const place = {
+				kind: "search" as const,
+				menu: doc.moduleOrder.indexOf(module.uuid),
+				name: module.name,
+			};
 			findings.push(
-				manifestFinding(
-					"case-search/address-receiver-single-choice-lookup-position",
-					{
-						kind: "search",
-						menu: doc.moduleOrder.indexOf(module.uuid),
-						name: module.name,
-					},
-					`the address-linked Search field using ${byId.get(tableId)?.name ?? "the lookup table"}`,
-				),
+				error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE"
+					? circumstanceFinding("android-search-choice-duplicate", place, {
+							name: carrier.owner.inputName,
+						})
+					: manifestFinding(
+							"case-search/address-receiver-single-choice-lookup-position",
+							place,
+							carrier.owner.inputName,
+						),
 			);
 			continue;
 		}

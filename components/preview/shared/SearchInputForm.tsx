@@ -358,9 +358,16 @@ export function SearchInputForm({
 							sourceDraft,
 							readSession,
 							environment,
+							platformRules.searchChoiceOrder,
 						),
 			),
-		[searchInputs, sourceDraft, readSession, environment],
+		[
+			searchInputs,
+			sourceDraft,
+			readSession,
+			environment,
+			platformRules.searchChoiceOrder,
+		],
 	);
 	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
 		setDraft(choicesRead.value.answers);

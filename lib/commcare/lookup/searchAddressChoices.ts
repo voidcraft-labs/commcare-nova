@@ -9,6 +9,9 @@ export interface AddressChoiceRow {
 	readonly ordinal: number;
 }
 
+export const ANDROID_SPINNER_DUPLICATE_MESSAGE =
+	"Android cannot reopen this Search picker after a worker chooses a saved value shared by two visible rows. You can give the rows different values or filter them so only one is offered at a time.";
+
 export const ADDRESS_CHOICE_POSITION_MESSAGE =
 	"Web Apps can fill a different answer or clear this Search field when a worker picks an address. Each uniquely matching label needs its displayed position as its saved value, starting at 0. A saved value of -1 can be selected when the address has no match.";
 
