@@ -624,16 +624,13 @@ def _lookup_reads(retained, export, member_name):
                  {"field_value": "Sud", "properties": {"lang": "fr"}}],
             ]
         with _operation(state, "fixture-rows-long-1"):
-            page = _body(
-                retained.keep("fixture-rows-long-1", operations.fixture_rows_read(state, tables["long"]["id"], member))
-            )
+            table_id = tables["long"]["id"]
+            first, later, all_rows = operations.lookup_pages(state, member, table_id)
+            page = _body(retained.keep("fixture-rows-long-1", first))
         with _operation(state, "fixture-rows-long-2"):
-            last = _body(
-                retained.keep(
-                    "fixture-rows-long-2",
-                    operations.fixture_rows_read(state, tables["long"]["id"], member, query=page["meta"]["next"]),
-                )
-            )
+            assert set(later) == {f"fixture-page-{table_id}-1000"}
+            last = _body(retained.keep("fixture-rows-long-2", later[f"fixture-page-{table_id}-1000"]))
+            assert all_rows == page["objects"] + last["objects"]
         plain = LookupTable.objects.get(domain=state.domain, tag="plain").id.hex
         with state.fork():
             with _operation(state, "column-added"):

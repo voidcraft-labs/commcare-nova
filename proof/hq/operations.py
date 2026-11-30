@@ -712,11 +712,12 @@ def lookup_tables_in_id_order():
         yield
 
 
-def lookup_tables_read(state, credential: ApiCredential) -> HqAnswer:
+def lookup_tables_read(state, credential: ApiCredential, *, offset=0, limit=100) -> HqAnswer:
     """``fixtures/resources/v0_1.py::LookupTableResource``'s list, as Nova's ``listHqLookupTables`` reads it, in the
     order of its tables' ids (``lookup_tables_in_id_order``)."""
     with lookup_tables_in_id_order():
-        return api_request(state, "GET", f"/a/{state.domain}/api/lookup_table/v1/?limit=100", credential=credential)
+        query = f"?limit={limit}" + (f"&offset={offset}" if offset else "")
+        return api_request(state, "GET", f"/a/{state.domain}/api/lookup_table/v1/{query}", credential=credential)
 
 
 def fixture_rows_read(state, table_id, credential: ApiCredential, *, query="") -> HqAnswer:
@@ -725,6 +726,40 @@ def fixture_rows_read(state, table_id, credential: ApiCredential, *, query="") -
     resolved against the first page's address."""
     path = f"/a/{state.domain}/api/fixture/v1/"
     return api_request(state, "GET", f"{path}{query or f'?fixture_type_id={table_id}'}", credential=credential)
+
+
+def lookup_pages(state, credential, table_id=None):
+    """Read HQ's definition or fixture list at the same successive offsets as the production reader.
+    Return its first answer, the individual continuation answers, and the objects for detail reads.
+    A refused continuation remains an actual retained answer at its offset.
+    """
+    pages, objects = {}, []
+    offset = 0
+    while True:
+        if table_id is None:
+            answer = lookup_tables_read(state, credential, offset=offset, limit=1000)
+            key = f"lookup-page-{offset}"
+        else:
+            query = f"?fixture_type_id={table_id}" + (f"&offset={offset}" if offset else "")
+            answer = fixture_rows_read(state, table_id, credential, query=query)
+            key = f"fixture-page-{table_id}-{offset}"
+        if offset:
+            pages[key] = answer
+        else:
+            first = answer
+        if answer.status != 200:
+            break
+        body = json.loads(answer.body)
+        rows, meta = body["objects"], body["meta"]
+        if meta.get("offset", offset) != offset:
+            raise AssertionError(f"HQ returned the wrong offset for {key}")
+        objects.extend(rows)
+        if not meta.get("next"):
+            break
+        if not rows or len(objects) >= meta["total_count"]:
+            raise AssertionError(f"HQ named another page without advancing its list at {key}")
+        offset = len(objects)
+    return first, pages, objects
 
 
 def global_lookup_restore(state, credential):

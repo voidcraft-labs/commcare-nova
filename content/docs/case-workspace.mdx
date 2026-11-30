@@ -542,7 +542,7 @@ forms save as text: the project space finds the cases whose saved text it reads
 as a date in that range, and Preview does the same.
 
 A text field can use project space matching for information on the parent
-case or follow a chain of parent links to a more distant ancestor. In Web Apps, a
+case or follow a chain of named links. For example, a field can search for a village on the caregiver linked to a household. In Web Apps, a
 single-date Search field can match a date saved on the case at the end of that chain. It matches
 the exact saved date, so a date and time on that day won't match. Changing the field’s name in Nova keeps
 the information it searches. Preview uses the settings you confirm for the project space. It shows
@@ -557,7 +557,7 @@ information is blank. In Web Apps a box appears under the field, and workers can
 tick it with or without an answer. Android shows the field without the box. The
 option is offered on a field that searches its own information under the same
 name, with exact matching or a date range, and on a field with project space
-matching on the current case, except one that searches the case owner. A form that
+matching on the current case or a linked case. The case owner has its own matching rule. A form that
 reads the search answer sees the blank before the answer, the way CommCare sends
 it.
 

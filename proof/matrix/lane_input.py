@@ -103,6 +103,10 @@ def project_data(members: Mapping[str, bytes]) -> dict:
                 )
             fixtures[tag] = _json(members, name)
     found = {"fixtureRows": fixtures, "media": media}
+    pages = {name.removesuffix(".json"): _json(members, name) for name in members
+             if name.startswith(("lookup-page-", "fixture-page-")) and name.endswith(".json")}
+    if pages:
+        found["lookupPages"] = pages
     # A base keeps the answers its reading asked for and no other (retain.py), so an answer it does not hold is
     # one the reading never asks for.
     for kind, prefix in (("lookupDefinitions", "lookup-definition-"), ("fixtureDetails", "fixture-detail-")):
