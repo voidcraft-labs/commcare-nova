@@ -2,9 +2,7 @@ import { ApiError } from "@/lib/apiError";
 import { withAppTx } from "@/lib/db/pg";
 import {
 	hasUnobservedFixtureShape,
-	indexSensitiveComparisons,
 	readInlineFixtureIndex,
-	readsUnobservedFixtureShape,
 } from "@/lib/deployment/lookupFixtureIndex";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 /**
@@ -31,6 +29,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import type { LookupWorkbook } from "@/lib/commcare/lookup/workbook";
 import {
 	type ValidationError,
@@ -57,7 +56,9 @@ import {
 import { getLookupFixtureData } from "@/lib/lookup/service";
 import type {
 	LookupFixtureDataSnapshot,
+	LookupFixtureRow,
 	LookupScope,
+	LookupTableDefinition,
 	LookupTableId,
 } from "@/lib/lookup/types";
 import {
@@ -270,6 +271,13 @@ export interface ExportBoundaryReads {
 		tableIds: readonly LookupTableId[],
 		mode: ExportMode,
 	) => Promise<LookupFixtureDataSnapshot>;
+	/** Resolve a global table's storage schema when its choices depend on it.
+	 * A snapshot-only caller without this evidence keeps the original finding. */
+	readonly lookupFixtureIndex?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+		rows: readonly LookupFixtureRow[],
+	) => Promise<LookupTableDefinition>;
 	/** The Project's rows for the requested uploaded media ids. */
 	readonly mediaRows: (
 		ids: readonly MediaAssetId[],
@@ -288,6 +296,11 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
+	lookupFixtureIndex: async (scope, table, rows) => {
+		const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
+		await withAppTx(verified.check);
+		return verified.definition;
+	},
 	lookupFixtureData: (scope, tableIds, mode) =>
 		getLookupFixtureData(
 			scope,
@@ -470,27 +483,31 @@ async function prepareWithRegistry(
 			? await readAssignmentCarriers(input.assignmentAccess, genericData)
 			: undefined;
 	let fixtureData = assignment?.snapshot ?? genericData;
-	if (
-		input.mode === "hq-upload" &&
-		input.lookupTarget &&
-		fixtureData.definitions.some(hasUnobservedFixtureShape)
-	) {
-		const comparisons = indexSensitiveComparisons(input.doc);
-		const definitions = [...fixtureData.definitions];
-		for (const [position, table] of definitions.entries()) {
-			if (
-				table.hq?.server !== input.lookupTarget.server ||
-				table.hq.domain !== input.lookupTarget.domain ||
-				!readsUnobservedFixtureShape(table, lookupTargets, comparisons)
-			)
-				continue;
-			const rows = fixtureData.rowsByTable.get(table.id);
-			if (!rows) continue;
-			const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
-			await withAppTx(verified.check);
-			definitions[position] = verified.definition;
+	const lookupTarget = input.lookupTarget;
+	if (input.mode === "hq-upload" && lookupTarget && reads.lookupFixtureIndex) {
+		const candidates = fixtureData.definitions.filter(
+			(table) =>
+				hasUnobservedFixtureShape(table) &&
+				table.hq?.server === lookupTarget.server &&
+				table.hq.domain === lookupTarget.domain,
+		);
+		if (candidates.length) {
+			const dependent = new Set(
+				lookupSelectSourceRowFindings(input.doc, {
+					...fixtureData,
+					definitions: candidates,
+				})
+					.filter((error) => error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+					.map((error) => error.details?.tableId),
+			);
+			const definitions = [...fixtureData.definitions];
+			for (const [i, table] of definitions.entries()) {
+				const rows = fixtureData.rowsByTable.get(table.id);
+				if (rows && dependent.has(table.id))
+					definitions[i] = await reads.lookupFixtureIndex(scope, table, rows);
+			}
+			fixtureData = { ...fixtureData, definitions };
 		}
-		fixtureData = { ...fixtureData, definitions };
 	}
 	const lookupSnapshot: LookupFixtureDataSnapshot = fixtureData;
 	if (lookupSnapshot.projectId !== input.access.projectId) {

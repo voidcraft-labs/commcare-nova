@@ -105,6 +105,8 @@ import type { InstallationProfileBinding } from "@/lib/commcare/wireIdentity";
  */
 
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { gunzipSync } from "node:zlib";
 import type { HqApplication, HqApplicationProfile } from "@/lib/commcare";
@@ -145,6 +147,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
 	type ExpectedLookupData,
 	inlineWorkbookReceipts,
@@ -463,6 +466,8 @@ export interface PublishDocument {
 	readonly doc: PersistableDoc;
 	/** The Project's lookup data: every table the document may reference, with complete ordered rows. */
 	readonly lookup?: LookupFixtureDataSnapshot;
+	/** The HQ editor capture that supplied this app and its tables. */
+	readonly retainedDirectory?: string;
 	/** Every uploaded asset the document references, by asset id. Built-in icons need no entry. */
 	readonly media?: ReadonlyMap<string, UploadedMedia>;
 	/** The app's `mutation_seq`, which a `.ccz` stamps into its profile. */
@@ -1034,6 +1039,48 @@ function exportBoundary(
 		{
 			lookupFixtureData: async (_scope, tableIds) =>
 				lookupFixtureData(source, tableIds),
+			lookupFixtureIndex: async (_scope, table) => {
+				const directory = source.retainedDirectory;
+				if (!directory)
+					throw new Error(
+						`No retained HQ table schema for ${source.id}/${table.tag}`,
+					);
+				const captured = async (name: string) =>
+					JSON.parse(await readFile(join(directory, name), "utf8"));
+				const listing = JSON.parse((await captured("lookup-tables.json")).body);
+				const entries = listing.objects.filter(
+					(item: { tag: string }) => item.tag === table.tag,
+				);
+				const schemas = (await captured("tables.json")).filter(
+					(item: { tag: string }) => item.tag === table.tag,
+				);
+				if (
+					entries.length !== 1 ||
+					entries[0].id !== table.hq?.remoteId ||
+					schemas.length !== 1 ||
+					schemas[0].is_global !== true
+				)
+					throw new Error(
+						`No matching global HQ table for ${source.id}/${table.tag}`,
+					);
+				const fields: { name: string; is_indexed: boolean }[] =
+					schemas[0].fields;
+				if (
+					fields.length !== table.columns.length ||
+					fields.some(
+						(field, i) =>
+							field.name !== table.columns[i].wireName ||
+							typeof field.is_indexed !== "boolean",
+					)
+				)
+					throw new Error(
+						`Different HQ field schema for ${source.id}/${table.tag}`,
+					);
+				return withFixtureIndex(
+					table,
+					new Set(fields.filter((f) => f.is_indexed).map((f) => f.name)),
+				);
+			},
 			mediaRows: async (ids) => mediaRows(source, ids),
 			mediaManifest: (manifestDoc, _projectId, held) =>
 				mediaManifest(source, manifestDoc, held),
