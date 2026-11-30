@@ -1721,3 +1721,49 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
                 {"chosen": "d2", "offered": [["d2", "Lower valley"]]},
             ]
             assert requests == [{"village": "d2", "district": "d2"}], requests
+
+
+def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.hq import operations
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        fields = {p.name: p for p in menu.search_config.properties}
+        supplier = fields["village"]
+        supplier.hidden = True
+        supplier.exclude = True
+        supplier.allow_blank_value = True
+        supplier.default_value = "'#,#d2'"
+        picker = fields["district"]
+        field = "instance('search-input:results')/input/field[@name='village']"
+        picker.itemset.nodeset += f"[id = {field}]"
+        app.cloudcare_enabled = True
+        app.save()
+        for _ in range(2):
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).modules[0]
+        actual = {p.name: p for p in held.search_config.properties}
+        assert actual["village"].hidden and actual["village"].exclude and actual["village"].allow_blank_value
+        assert actual["village"].default_value == supplier.default_value
+        assert actual["district"].itemset.nodeset == picker.itemset.nodeset
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            options = {"eval": """() => [...document.querySelector("select.query-field").options]
+                .filter(o => o.value).map(o => [o.value, o.text.trim()])"""}
+            walk = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+            initial = len(walk)
+            walk.extend([options, *steps.type_prompt(0, "Worker entry")])
+            refreshed = len(walk)
+            run = Session(release, editor_driver).run([*walk, options, *steps.run_search(), steps.SCREEN])
+            requests = _menu_requests(run)
+            states = [run.value(initial), run.value(refreshed)]
+            evidence("hidden-supplier-refresh", {"options": states, "requests": requests, "screens": run.screens})
+            assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
+            assert states == [[], [["d2", "Lower valley"]]], states
+            submitted = [entry["inputs"] for req in requests if req["searched"]
+                         for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted

@@ -73,6 +73,19 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
         reset_columns = [next(iter(term)) for term in reset.es_query["sort"]]
         assert [column.rsplit(".", 1)[-1] for column in reset_columns] == ["numeric", "date", "exact", "date"]
 
+        # The receiver splits every comma group and reads only the first
+        # comparison after the signs. Each empty comparison replaces all
+        # preceding sort terms, including a previous reset.
+        for terms in (
+            ["priority:", "-visit:date"],
+            ["---visit:date,+-priority::arbitrary:extra,-visit:date:again:ignored"],
+            ["-visit::one", "++priority:", "-visit:date"],
+            ["++priority:unknown", "priority::", "-visit:date"],
+        ):
+            actual_saved, query = saved_query(terms)
+            assert query.es_query["sort"] == reset.es_query["sort"], actual_saved
+            assert [hit["_id"] for hit in query.run().raw_hits] == reset_ids, actual_saved
+
         single_saved, single = saved_query(["++priority:exact"])
         single_ids = [hit["_id"] for hit in single.run().raw_hits]
         assert len(single_ids) == 2 and single_ids[0] == "c" and single_ids[1] in {"a", "b"}
