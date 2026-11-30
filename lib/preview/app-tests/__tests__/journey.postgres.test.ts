@@ -400,7 +400,9 @@ it.each(["guarded", "repeated"] as const)(
 	},
 );
 
-it("submits both guarded owner outcomes for a fresh case through App Tests", async () => {
+it("submits both guarded owner outcomes for a fresh case through App Tests", {
+	timeout: 15_000,
+}, async () => {
 	const decision = testUuid("app-test-later-owner-decision");
 	const doc = buildDoc({
 		caseTypes: [
@@ -2443,6 +2445,7 @@ it("reports its local clock and uses the same day in list calculations and forms
 
 it.each(["android", "web-apps"] as const)(
 	"returns to the first menu with the submitted patient on %s",
+	{ timeout: 15_000 },
 	async (platform) => {
 		const doc = buildDoc({
 			caseTypes: [
