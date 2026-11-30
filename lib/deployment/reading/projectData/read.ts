@@ -13,6 +13,7 @@ import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { readHqSourceFlag } from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
+import { HQ_LOOKUP_INLINE_READ_MAX_ROWS } from "@/lib/commcare/hq/bounds";
 import { classifyHqFailure, type HqFailure } from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { readHqPlaceInventory } from "@/lib/commcare/hq/locationInventory";
@@ -151,6 +152,18 @@ export function postgresProjectSide(input: {
 								.selectFrom("lookup_tables")
 								.select([
 									"id",
+									// Read only the bounded inline inventory. Row contents have a
+									// separate digest, but retain source IDs and ranks independently.
+									"row_count as rowCount",
+									sql<[string | null, number | null][] | null>`CASE WHEN
+										active_generation_id IS NULL AND row_count <= ${HQ_LOOKUP_INLINE_READ_MAX_ROWS}
+										THEN (
+											SELECT COALESCE(jsonb_agg(jsonb_build_array(r.hq_row_id, r.hq_sort_key)
+												ORDER BY r.order_key, r.id), '[]'::jsonb)
+											FROM lookup_rows r
+											WHERE r.project_id = lookup_tables.project_id AND r.table_id = lookup_tables.id
+										)
+									END`.as("rowIdentities"),
 									sql<string | null>`hq_canonical->>'digest'`.as("digest"),
 									sql<string | null>`hq_canonical->>'definitionDigest'`.as(
 										"definitionDigest",

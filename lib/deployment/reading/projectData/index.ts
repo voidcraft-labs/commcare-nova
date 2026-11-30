@@ -189,7 +189,17 @@ export interface ReadingProjectAnswers {
 	/** The Project's tables whose tag is a candidate's, each with its revisions. */
 	readonly definitions: readonly LookupTableDefinition[];
 	readonly managedDigests?: Readonly<
-		Record<string, { digest: string | null; definitionDigest: string | null }>
+		Record<
+			string,
+			{
+				digest: string | null;
+				definitionDigest: string | null;
+				rowCount: number;
+				rowIdentities:
+					| readonly (readonly [string | null, number | null])[]
+					| null;
+			}
+		>
 	>;
 	readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
 	readonly apps: Readonly<
@@ -378,13 +388,37 @@ export function assembleReadingProjectData(input: {
 			mayAdminister: project.mayAdminister,
 		});
 		const previous = existing && project.managedDigests?.[existing.id];
+		const priorSource = existing?.hq?.source;
+		const inventoryChanged = () => {
+			if (!previous) return false;
+			if (read.canonical.source?.inventory === "complete") {
+				const ids = previous.rowIdentities;
+				return (
+					previous.digest !== read.canonical.digest ||
+					!ids ||
+					ids.length !== read.rows.length ||
+					read.rows.some(
+						(row, i) =>
+							ids[i][0] !== row.id || ids[i][1] !== (row.sortKey ?? null),
+					)
+				);
+			}
+			if (priorSource?.inventory === "unavailable") return false;
+			// A paged generation routinely exceeds the interactive read limit.
+			// A changed count or a failed HQ row read invalidates it.
+			return (
+				priorSource?.storage !== "generation" ||
+				observed.kind === "rows-unreadable" ||
+				(observed.kind === "over-row-limit" &&
+					observed.totalCount !== previous.rowCount)
+			);
+		};
 		const refreshManaged =
 			standing.kind === "same-managed" &&
 			previous &&
 			(read.canonical.remoteId !== existing?.hq?.remoteId ||
-				(read.canonical.source?.inventory === "complete"
-					? previous.digest !== read.canonical.digest
-					: previous.definitionDigest !== read.canonical.definitionDigest));
+				previous.definitionDigest !== read.canonical.definitionDigest ||
+				inventoryChanged());
 		const [binding] = resolveLookupBindings(
 			[read],
 			recordFromEntries([[tag, standing]]),

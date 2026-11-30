@@ -72,6 +72,8 @@ their assigned rows when the app runs there.
 If your Project already has a lookup table by the same name, Nova asks which one
 this app should use and says what each answer does to your other apps.
 
+When you review changes from HQ, the review includes changes to the lookup tables this app reads, even if its forms still match. Bringing the changes in refreshes the table for the Project. If HQ can send a table to workers while its row API is unavailable, Preview uses the current worker copy. Nova keeps the earlier row identities so it can reconnect surviving rows when HQ can list them again.
+
 A question that uses a single fixed row number from a declared lookup table
 keeps that choice when you bring in the app and publish it again.
 

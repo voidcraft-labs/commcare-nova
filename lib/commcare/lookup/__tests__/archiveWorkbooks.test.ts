@@ -12,6 +12,7 @@ import {
 	MAX_LOOKUP_FIXTURE_CELLS,
 } from "../fixtures";
 import { lookupWireNaming } from "../naming";
+import { lookupRuntimeRowFindings } from "../runtimeStrings";
 import {
 	measureStreamedLookupFixtures,
 	plannedLookupFixtureBudget,
@@ -117,6 +118,37 @@ it("keeps the native string limit separate from aggregate fixture and workbook l
 	expect(workbook.files).toEqual([]);
 	expect(workbook.alternatives).toMatchObject([{ runtimeValueTooLong: true }]);
 });
+
+it.each([
+	{
+		description: "workbook",
+		text: "界".repeat(10922) + "\r\n\r\n" + "界".repeat(10922),
+	},
+	{
+		description: "JSON",
+		text: "a".repeat(32766) + "\r\n\r\n" + "z".repeat(32766),
+	},
+])(
+	"checks the actual worker string for a Nova-managed table delivered through $description",
+	async ({ description, text }) => {
+		const table = data("districts", text);
+		const { row } = await table.reader.reopenRow(1);
+		expect(lookupRuntimeRowFindings(table.definition, [row])).toMatchObject([
+			{ code: "LOOKUP_CELL_TEXT_UNREPRESENTABLE" },
+		]);
+		expect(lookupRuntimeRowFindings(table.definition, [row], true)).toEqual([]);
+		const { files, alternatives } = await planLargeWorkbooks([table]);
+		if (description === "workbook") {
+			expect(files).toHaveLength(1);
+			expect(alternatives).toEqual([]);
+		} else {
+			expect(files).toEqual([]);
+			expect(
+				alternatives.map((a) => [a.carrier.kind, a.runtimeValueTooLong]),
+			).toEqual([["json", undefined]]);
+		}
+	},
+);
 
 it("retains the exact reason when a destination workbook would change a row", async () => {
 	const table = data("areas", " 007 ");

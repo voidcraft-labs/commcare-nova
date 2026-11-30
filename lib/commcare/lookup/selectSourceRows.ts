@@ -410,6 +410,7 @@ export function lookupSelectSourceRowFindings(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
 	verifiedSources?: ReadonlyMap<string, readonly ValidationError[]>,
+	hqDelivery = false,
 ): ValidationError[] {
 	const tablesById = new Map(
 		snapshot.definitions.map((table) => [table.id, table]),
@@ -434,7 +435,7 @@ export function lookupSelectSourceRowFindings(
 		const table = tablesById.get(carrier.source.tableId);
 		if (table === undefined) continue;
 		let rows = snapshot.rowsByTable.get(carrier.source.tableId);
-		if (rows && table.hq?.managedBy === "commcare-hq") {
+		if (rows && (hqDelivery || table.hq?.managedBy === "commcare-hq")) {
 			const normalized =
 				delivered.get(table.id) ?? rows.map((row) => hqWorkerRow(table, row));
 			delivered.set(table.id, normalized);

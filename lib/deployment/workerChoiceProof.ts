@@ -396,11 +396,12 @@ export async function verifyWorkerChoices(
 	rows: () => AsyncIterable<WorkerChoiceRow>,
 	options: {
 		workerBinding: string;
+		hqDelivery?: boolean;
 		rowCount?: number;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
 ) {
-	if (table.hq?.managedBy === "commcare-hq") {
+	if (options.hqDelivery || table.hq?.managedBy === "commcare-hq") {
 		const sourceRows = rows,
 			reopen = options.reopenRow;
 		const worker = (item: WorkerChoiceRow): WorkerChoiceRow => ({

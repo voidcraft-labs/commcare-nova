@@ -72,6 +72,7 @@ import {
 } from "@/lib/db/mediaAssets";
 import { getAppDb } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type {
 	DeclarationChoice,
 	DeclarationChoices,
@@ -1404,14 +1405,22 @@ async function computeWith(
 			layoutReplacements.length,
 		);
 	mayOfferDiscard = !hiddenFiles;
+	let matchingReview: ReturnType<typeof reviewMatchingSource> = null;
 	if (
 		!unownedAndroidSelection &&
 		!legacyLocationDiffers &&
 		!profilesNeedReview &&
 		parts.length === 0
 	) {
-		const same = reviewMatchingSource(basis);
-		if (same) return answer(same, same.readingId === null ? null : basis);
+		matchingReview = reviewMatchingSource(basis);
+		if (
+			matchingReview &&
+			!extractLookupReferenceTargets(reference.doc).tableIds.length
+		)
+			return answer(
+				matchingReview,
+				matchingReview.readingId === null ? null : basis,
+			);
 	}
 
 	/* 8. The flag a write saved only if changed needs, where either source holds one. */
@@ -1497,6 +1506,14 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
+	if (
+		matchingReview &&
+		!projectData.data.gathered.tables.some((table) => table.refreshManaged)
+	)
+		return answer(
+			matchingReview,
+			matchingReview.readingId === null ? null : basis,
+		);
 	let fetched: FetchedHqChanges = {
 		...basis,
 		projectMedia: {
@@ -2292,6 +2309,7 @@ export async function checkHqChanges(
 	if (
 		!requiresReview &&
 		!reviewsSearch &&
+		built.tables.length === 0 &&
 		!installations?.length &&
 		(plan.kind === "nothing" ||
 			(plan.batch.length === 0 && plan.renamedInNova.length === 0))

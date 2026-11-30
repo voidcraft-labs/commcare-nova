@@ -24,15 +24,23 @@ import "server-only";
 
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import type { Transaction } from "kysely";
 import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { readAppChangeStreamRowsSince } from "@/lib/db/appChangeStream";
 import { applyBlueprintChange } from "@/lib/db/applyBlueprintChange";
+import { lookupContextForAuthoritativeWrite } from "@/lib/db/canonicalCommitKernel";
 import {
 	AppHeadMovedError,
 	BlueprintCommitRejectedError,
 	CommitReauthError,
 } from "@/lib/db/commitGuard";
-import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
+import type { AppDatabase } from "@/lib/db/pg";
+import {
+	describeCommitFindings,
+	evaluatePreparedMutationCandidate,
+	prepareMutationCandidate,
+} from "@/lib/doc/commitVerdicts";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
@@ -336,7 +344,7 @@ async function bringInInRoom(
 	try {
 		if (
 			(review.kind === "nothing" && review.reason === "reads-the-same") ||
-			checked?.plan.kind === "nothing"
+			(checked?.plan.kind === "nothing" && !checked.pendingTags.length)
 		)
 			return answered(await recordReadsTheSame(scope, target, basis, checked));
 		if (checked === null)
@@ -346,6 +354,7 @@ async function bringInInRoom(
 		if (
 			review.kind === "nothing" ||
 			(checked.plan.kind === "changes" &&
+				checked.pendingTags.length === 0 &&
 				checked.plan.batch.length === 0 &&
 				checked.plan.renamedInNova.length === 0)
 		)
@@ -578,11 +587,9 @@ async function bringChangesIn(
 
 	/* The files the app takes from CommCare HQ, published to the Project. */
 	const firstPlan = first.plan;
-	if (firstPlan.kind !== "changes")
-		throw new Error(
-			"A review that lists changes came back with a plan that holds none. Look at checkHqChanges.",
-		);
-	const taken = collectAssetRefs(firstPlan.target);
+	const taken = collectAssetRefs(
+		firstPlan.kind === "changes" ? firstPlan.target : fetched.head.doc,
+	);
 	const nowPlan = first.media.now;
 	const toPublish = {
 		...nowPlan,
@@ -650,10 +657,8 @@ async function bringChangesIn(
 		checked = again.checked;
 	}
 	const plan = checked.plan;
-	if (plan.kind !== "changes")
-		throw new Error(
-			"The check over the published files came back with a plan that holds no changes under the same digest. Look at checkHqChanges.",
-		);
+	const targetDoc = plan.kind === "changes" ? plan.target : fetched.head.doc;
+	const batch = plan.kind === "changes" ? plan.batch : [];
 
 	/* The tables the changed app introduces or refreshes, written in the commit below. */
 	const tables = pendingTableWrites(
@@ -664,13 +669,13 @@ async function bringChangesIn(
 
 	/* The explicit owner rule the person chose for each level the places cannot satisfy, and the
 	 * document the commit makes with it. */
-	const ownerAnswer = workerOwnerMutations(plan.target, ownerRules.levels);
+	const ownerAnswer = workerOwnerMutations(targetDoc, ownerRules.levels);
 	const answer =
 		ownerAnswer.length === 0
 			? undefined
 			: {
 					committed: prepareMutationCandidate(
-						plan.target,
+						targetDoc,
 						admitMutationBatch(ownerAnswer),
 					).nextDoc,
 					changes: ["owner-rule-given-to-worker" as const],
@@ -683,7 +688,7 @@ async function bringChangesIn(
 		target,
 		fetched,
 		checked,
-		newMediaFiles(checked, plan.target, fetched.head.doc),
+		newMediaFiles(checked, targetDoc, fetched.head.doc),
 		pieces,
 		answer,
 		tables,
@@ -691,52 +696,87 @@ async function bringChangesIn(
 	if (taking.kind === "refusal") return taking.outcome;
 
 	/* The commit, at the head the person reviewed. */
+	const mutations = admitMutationBatch([...batch, ...ownerAnswer]);
+	const writeProjectData = async (tx: Transaction<AppDatabase>) => {
+		const projectId = scope.projectId;
+		await writeBroughtInLookupTablesInTransaction(
+			tx,
+			{
+				projectId,
+				actorUserId: scope.actorUserId,
+				appId: scope.appId,
+			},
+			{
+				origin: answeredData.gathered.origin,
+				tables,
+				readAt: answeredData.gathered.tablesReadAt,
+			},
+		);
+	};
 	let seq: number;
 	try {
-		const committed = await applyBlueprintChange({
-			appId: scope.appId,
-			userId: scope.actorUserId,
-			expectedProjectId: scope.projectId,
-			batchId: hqChangesBatchId({
-				deploymentId: fetched.deployment.id,
-				reviewDigest: input.reviewDigest,
-				memberId: scope.actorUserId,
-			}),
-			kind: "hq-changes",
-			expectedHeadSeq: fetched.head.seq,
-			/* The explicit owner rule the person chose for each level the places cannot satisfy,
-			 * given in the same batch, so the commit's gate meets only rules that hold. */
-			guard: {
-				mutations: admitMutationBatch([...plan.batch, ...ownerAnswer]),
-			},
-			/* The tables the change introduces or refreshes are written in the commit's own
-			 * transaction, before its gate reads them: a change that is turned
-			 * back (a moved head, a refused gate, a moved baseline) creates,
-			 * refreshes and adopts no table. */
-			...(tables.length > 0 && {
-				projectDataWrite: ({ tx, projectId }) =>
-					writeBroughtInLookupTablesInTransaction(
-						tx,
-						{
-							projectId,
-							actorUserId: scope.actorUserId,
-							appId: scope.appId,
-						},
-						{
-							origin: answeredData.gathered.origin,
-							tables,
-							readAt: answeredData.gathered.tablesReadAt,
-						},
-					),
-			}),
-			inTransaction: async ({ tx, seq: at }) => {
-				await recordHqChangesTaken(
-					{ kind: "commit", tx, seq: at },
-					taking.taken,
-				);
-			},
-		});
-		seq = committed.seq;
+		if (mutations.length === 0) {
+			seq = fetched.head.seq;
+			await recordHqChangesTaken(
+				{
+					kind: "own",
+					headSeq: seq,
+					writeProjectData: async (tx) => {
+						await writeProjectData(tx);
+						const context = await lookupContextForAuthoritativeWrite(
+							tx,
+							scope.projectId,
+							extractLookupReferenceTargets(targetDoc),
+						);
+						const verdict = evaluatePreparedMutationCandidate(
+							prepareMutationCandidate(targetDoc, mutations),
+							context,
+						);
+						if (!verdict.ok)
+							throw new BlueprintCommitRejectedError(
+								describeCommitFindings(verdict.findings),
+								{
+									findingCodes: verdict.findings.map((f) => f.code),
+									findings: verdict.findings,
+								},
+							);
+					},
+				},
+				taking.taken,
+			);
+		} else {
+			const committed = await applyBlueprintChange({
+				appId: scope.appId,
+				userId: scope.actorUserId,
+				expectedProjectId: scope.projectId,
+				batchId: hqChangesBatchId({
+					deploymentId: fetched.deployment.id,
+					reviewDigest: input.reviewDigest,
+					memberId: scope.actorUserId,
+				}),
+				kind: "hq-changes",
+				expectedHeadSeq: fetched.head.seq,
+				/* The explicit owner rule the person chose for each level the places cannot satisfy,
+				 * given in the same batch, so the commit's gate meets only rules that hold. */
+				guard: {
+					mutations,
+				},
+				/* The tables the change introduces or refreshes are written in the commit's own
+				 * transaction, before its gate reads them: a change that is turned
+				 * back (a moved head, a refused gate, a moved baseline) creates,
+				 * refreshes and adopts no table. */
+				...(tables.length > 0 && {
+					projectDataWrite: ({ tx }) => writeProjectData(tx),
+				}),
+				inTransaction: async ({ tx, seq: at }) => {
+					await recordHqChangesTaken(
+						{ kind: "commit", tx, seq: at },
+						taking.taken,
+					);
+				},
+			});
+			seq = committed.seq;
+		}
 	} catch (error) {
 		if (error instanceof AppHeadMovedError)
 			return changedNow(await headMovedBy(scope, fetched.head.seq));
@@ -766,7 +806,7 @@ async function bringChangesIn(
 	log.info("[hq-changes] brought in", {
 		...scopeContext(scope, "bring-in"),
 		seq,
-		mutations: plan.batch.length,
+		mutations: batch.length,
 		tables: tables.length,
 		mediaPaths: taking.taken.targetIdentity.next.mediaPaths.length,
 		identityRows: taking.taken.targetIdentity.next.entities.length,

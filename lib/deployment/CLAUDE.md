@@ -1297,7 +1297,7 @@ move appears on another page.
 answers a review with a digest (`digest.ts::hqChangesReviewDigest`: the
 baseline's digest, the continuous claim’s mapping token, the stored and resolved target identities, CommCare HQ's source now, the head, the settled media
 standings, the target with each file CommCare HQ holds named by its content,
-and the tables the change newly reads). `bringIn.ts::bringInHqChanges`
+and the newly referenced or changed HQ-managed tables). `bringIn.ts::bringInHqChanges`
 (`POST /api/commcare/changes/bring-in`) computes all of it again and acts only
 where its digest is the one sent. Any other answer takes nothing and answers
 `changed` with the review as it now stands, and so do the kernel's
@@ -1338,9 +1338,8 @@ off the event loop.
 the deployment's state and its phase outcomes never change, since nothing was
 sent:
 
-- A change with a batch commits through `lib/db/applyBlueprintChange.ts` as
-  kind `hq-changes` at the reviewed head. The lookup tables the change newly
-  reads (a new copy, a refresh of one managed from this project space, an
+- An accepted document change commits through `lib/db/applyBlueprintChange.ts` as
+  kind `hq-changes` at the reviewed head. A lookup-only edit advances the Project data revision and records the HQ baseline at the same app revision in one transaction. The referenced lookup changes (a new copy, a refresh of one managed from this project space, an
   adoption answered `use-commcare-hq`) are written as its `projectDataWrite`
   (`reading/projectData/lookupTableStore.ts::writeBroughtInLookupTablesInTransaction`),
   in the commit's own transaction before its gate, each adoption held to the

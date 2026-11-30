@@ -991,7 +991,7 @@ describe("readHqAppForReview", () => {
 						source: fixtureSourceWithXml((xml) =>
 							xml.replace(
 								'/district_list/district"',
-								'/district_list/district[substr(/data/note, 0, string-length(name)) = name]"',
+								'/district_list/district[contains(/data/note, name)]"',
 							),
 						),
 						rows: changed(
@@ -1185,6 +1185,8 @@ describe("readHqAppForReview", () => {
 		it.each([
 			"name = concat(/data/note, &apos; District&apos;)",
 			"starts-with(/data/note, name)",
+			"substr(/data/note, 0, string-length(name)) = name",
+			"name = substr(/data/note, 0, string-length(name))",
 		])("brings in shared district codes separated by %s", async (predicate) => {
 			const { answer } = await read((peer) =>
 				serveFixtureApp(peer, {

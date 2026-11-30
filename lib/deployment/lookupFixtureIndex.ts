@@ -1,4 +1,7 @@
-import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
+import {
+	hqFixtureElementText,
+	hqWorkerRow,
+} from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
 import type { Transaction } from "kysely";
@@ -39,7 +42,10 @@ import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { LookupError } from "@/lib/lookup/errors";
-import { requiresLookupProjection } from "@/lib/lookup/source";
+import {
+	currentLookupSourceDefinition,
+	requiresLookupProjection,
+} from "@/lib/lookup/source";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
@@ -177,6 +183,8 @@ export function readsUnobservedFixtureShape(
 	if (reads.comparisons.has(table.id) || needsFixtureIndexWitness(table))
 		return true;
 	// A stable sort can expose the fixture iterator only through a tie.
+	// Compare the actual element texts used to build the HQ worker index.
+	rows = rows?.map((row) => hqWorkerRow(table, row));
 	const sortTies = reads.sorts.get(table.id)?.some((read) => {
 		const resolved = resolveLookupRead(table, read);
 		if (!rows || !resolved) return true;
@@ -289,6 +297,7 @@ export async function readInlineFixtureIndex(
 	definition: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
 ) {
+	definition = currentLookupSourceDefinition(definition);
 	const { origin, connection, table, unavailable, check } =
 		await globalFixtureSource(actorUserId, definition);
 	const observed = await readGlobalLookupRestoreWitness(
@@ -345,6 +354,7 @@ export async function readGlobalSourceChoices(
 	definition: LookupTableDefinition,
 	doc: BlueprintDoc,
 ) {
+	definition = currentLookupSourceDefinition(definition);
 	const { origin, connection, table, unavailable, check } =
 		await globalFixtureSource(actorUserId, definition);
 	const scratch = new DisposableStack();

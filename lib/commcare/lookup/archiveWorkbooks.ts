@@ -232,7 +232,7 @@ export async function planLargeWorkbooks(
 						lookupRuntimeSlotTooLong(
 							literal,
 							column.target.memberId !== undefined,
-							naming.hqManaged,
+							true,
 						)
 					) {
 						runtimeValueTooLong = true;
@@ -258,7 +258,7 @@ export async function planLargeWorkbooks(
 							lookupRuntimeSlotTooLong(
 								value,
 								column.target.memberId !== undefined,
-								naming.hqManaged,
+								true,
 							)
 						) {
 							runtimeValueTooLong = true;

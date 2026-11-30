@@ -311,6 +311,7 @@ export function exportCarrierFindings(
 		lookupRuntimeRowFindings(
 			table,
 			fixtureData.rowsByTable.get(table.id) ?? [],
+			mode !== "ccz",
 		),
 	);
 
@@ -802,6 +803,7 @@ function lookupExportFindings(
 			doc,
 			workerSnapshot,
 			lookupRows.verifiedSources,
+			mode !== "ccz",
 		),
 		...(lookupRows.fixtures === undefined
 			? []

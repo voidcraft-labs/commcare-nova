@@ -99,12 +99,15 @@ export function firstOversizedLookupSlot(
 export function lookupRuntimeRowFindings(
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
+	hqDelivery = false,
 ) {
 	const slots = [...lookupLexicalSlots(table)];
 	for (const row of rows) {
 		const slot = firstOversizedLookupSlot(
 			slots,
-			table.hq?.managedBy === "commcare-hq" ? hqWorkerRow(table, row) : row,
+			hqDelivery || table.hq?.managedBy === "commcare-hq"
+				? hqWorkerRow(table, row)
+				: row,
 		);
 		if (slot) return [lookupRuntimeValueFinding(table, slot.target)];
 	}

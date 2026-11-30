@@ -63,6 +63,7 @@ export async function prepareArchiveTables(
 				mode === "ccz" ? embeddedFixtureDefinition(definition) : definition,
 				reader.rows,
 				{
+					hqDelivery: mode !== "ccz",
 					workerBinding: canonicalJsonDigest([
 						"all-workers",
 						authority.projectId,

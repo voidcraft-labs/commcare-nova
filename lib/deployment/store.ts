@@ -5095,7 +5095,13 @@ export type HqChangesRecordAt =
 			readonly tx: Transaction<AppDatabase>;
 			readonly seq: number;
 	  }
-	| { readonly kind: "own"; readonly headSeq: number };
+	| {
+			readonly kind: "own";
+			readonly headSeq: number;
+			readonly writeProjectData?: (
+				tx: Transaction<AppDatabase>,
+			) => Promise<void>;
+	  };
 
 /**
  * Records a bring-in of changes made in CommCare HQ: moves the pair of the
@@ -5124,49 +5130,41 @@ export async function recordHqChangesTaken(
 	at: HqChangesRecordAt,
 	input: HqChangesTaken,
 ): Promise<DeploymentWithResources> {
-	if (at.kind === "own") {
-		return withDeploymentRow(
-			input.scope,
-			input.target,
-			{ ensure: false, expectedEndings: input.expectedEndings },
-			async (tx, row, role) => {
-				if (role !== input.scope.role)
-					throw new HqChangesBaselineMovedError(
-						"project-role",
-						input.scope.role,
-						role,
-					);
-				// The mutation-bearing path checks the head in the commit kernel.
-				// An empty take has no commit to do that for it. A fold advances
-				// this sequence even when the HQ source and claim are unchanged.
-				const head = await tx
-					.selectFrom("apps")
-					.select("mutation_seq")
-					.where("id", "=", input.scope.appId)
-					.executeTakeFirstOrThrow();
-				if (safePersistedSequence(head.mutation_seq) !== at.headSeq)
-					throw new HqChangesBaselineMovedError(
-						"app-head",
-						String(at.headSeq),
-						String(head.mutation_seq),
-					);
-				return recordHqChangesInTransaction(tx, row.id, at.headSeq, input);
-			},
-		);
-	}
-	const { tx } = at;
-	const role = await lockAppForDeploymentWrite(tx, input.scope, "edit");
-	if (role !== input.scope.role)
-		throw new HqChangesBaselineMovedError(
-			"project-role",
-			input.scope.role,
-			role,
-		);
-	const row = await lockDeploymentRow(tx, input.scope, input.target);
-	if (row.endings !== input.expectedEndings) {
-		throw new DeploymentEndedError(row.id, input.expectedEndings, row.endings);
-	}
-	return recordHqChangesInTransaction(tx, row.id, at.seq, input);
+	const record = async (tx: Transaction<AppDatabase>) => {
+		const role = await lockAppForDeploymentWrite(tx, input.scope, "edit");
+		if (role !== input.scope.role)
+			throw new HqChangesBaselineMovedError(
+				"project-role",
+				input.scope.role,
+				role,
+			);
+		const seq = at.kind === "commit" ? at.seq : at.headSeq;
+		if (at.kind === "own") {
+			// The app lock holds this head while the table changes and the paired
+			// baseline commit together. A lookup-only edit advances the Project clock.
+			const head = await tx
+				.selectFrom("apps")
+				.select("mutation_seq")
+				.where("id", "=", input.scope.appId)
+				.executeTakeFirstOrThrow();
+			if (safePersistedSequence(head.mutation_seq) !== seq)
+				throw new HqChangesBaselineMovedError(
+					"app-head",
+					String(seq),
+					String(head.mutation_seq),
+				);
+			await at.writeProjectData?.(tx);
+		}
+		const row = await lockDeploymentRow(tx, input.scope, input.target);
+		if (row.endings !== input.expectedEndings)
+			throw new DeploymentEndedError(
+				row.id,
+				input.expectedEndings,
+				row.endings,
+			);
+		return recordHqChangesInTransaction(tx, row.id, seq, input);
+	};
+	return at.kind === "own" ? withAppTx(record) : record(at.tx);
 }
 
 /** The mapping owns the highest taken save on this continuous claim. A later

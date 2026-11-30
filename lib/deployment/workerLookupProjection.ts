@@ -30,6 +30,7 @@ import {
 	DEVICE_FIXTURE_BYTES,
 } from "@/lib/lookup/fixtureValues";
 import {
+	currentLookupSourceDefinition,
 	requiresLookupProjection,
 	workerLookupUnavailable,
 } from "@/lib/lookup/source";
@@ -267,6 +268,7 @@ async function readRemoteWorkerTable(
 	definition: LookupTableDefinition,
 	remaining: { bytes: number },
 ) {
+	definition = currentLookupSourceDefinition(definition);
 	const target = access.target ?? definition.hq;
 	if (!target) return unavailable(definition.name);
 	const selected = { ...access, target };

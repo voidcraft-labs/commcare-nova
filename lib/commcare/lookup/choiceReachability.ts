@@ -60,6 +60,47 @@ export type ChoicePopulation =
 			possibleOnly?: true;
 	  };
 
+/** Core's substr uses zero-based UTF-16 offsets and an exclusive end.
+ * Project the equivalent prefix test only for reachability, keeping the
+ * parsed expression and its native spelling for Preview and publication. */
+function prefixTest(predicate: Expression) {
+	if (predicate.kind === "match" && predicate.mode === "starts-with")
+		return predicate;
+	if (predicate.kind !== "eq") return;
+	for (const [slice, prefix] of [
+		[predicate.left, predicate.right],
+		[predicate.right, predicate.left],
+	] as const) {
+		if (
+			slice.kind !== "call" ||
+			slice.fn !== "substr" ||
+			slice.args.length !== 3 ||
+			prefix.kind !== "term" ||
+			prefix.term.kind !== "table-column" ||
+			typeof prefix.term.columnId !== "string"
+		)
+			continue;
+		const [property, start, end] = slice.args;
+		if (
+			start.kind !== "term" ||
+			start.term.kind !== "literal" ||
+			start.term.value !== 0 ||
+			end.kind !== "call" ||
+			end.fn !== "string-length" ||
+			end.args.length !== 1
+		)
+			continue;
+		const [argument] = end.args;
+		if (
+			argument.kind === "term" &&
+			argument.term.kind === "table-column" &&
+			argument.term.tableId === prefix.term.tableId &&
+			argument.term.columnId === prefix.term.columnId
+		)
+			return { property, value: prefix };
+	}
+}
+
 export function choicePopulation(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -229,16 +270,16 @@ export function choicePopulation(
 		leadingIndex = indexedFirst;
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
+		const prefix = prefixTest(predicate);
 		if (
-			predicate.kind === "match" &&
-			predicate.mode === "starts-with" &&
-			predicate.property.kind === "term" &&
-			predicate.property.term.kind === "field" &&
-			predicate.value.kind === "term" &&
-			predicate.value.term.kind === "table-column"
+			!indexedFirst &&
+			prefix?.property.kind === "term" &&
+			prefix.property.term.kind === "field" &&
+			prefix.value.kind === "term" &&
+			prefix.value.term.kind === "table-column"
 		) {
-			const answer = predicate.property.term;
-			const column = predicate.value.term;
+			const answer = prefix.property.term;
+			const column = prefix.value.term;
 			const field = doc.fields[answer.uuid];
 			if (
 				!answer.filters &&
@@ -288,7 +329,15 @@ export function choicePopulation(
 				return false;
 			const read = column.term.columnId;
 			if (other.kind !== "term") {
-				if (allowTransforms && predicate.kind === "eq" && commonString(other)) {
+				// StorageBackedTreeRoot evaluates a leading indexed RHS once in
+				// the caller's context. Even a length read there has one value
+				// across the scan; the column then partitions rows by equality.
+				if (
+					allowTransforms &&
+					predicate.kind === "eq" &&
+					(commonString(other) ||
+						(indexedFirst && column === predicate.left && prefix !== undefined))
+				) {
 					conditions.push({
 						indexedFirst,
 						kind: "answer",

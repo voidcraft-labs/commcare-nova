@@ -15,6 +15,7 @@ import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchema
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
+import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
 import {
 	readManagedTableReview,
 	takeOverManagedLookupTableInTransaction,
@@ -22,6 +23,7 @@ import {
 import {
 	getLookupFixtureData,
 	getLookupTable,
+	getLookupTableWindow,
 	replaceLookupRows,
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
@@ -920,6 +922,7 @@ it.each([
 			peer: MockAgent,
 			reading: typeof retained,
 			stage: "original" | "introduce" | "refresh" = "original",
+			fixture = restore,
 		) {
 			const source = serveReading(
 				peer,
@@ -945,19 +948,28 @@ it.each([
 						function: "fields_without_attributes",
 					},
 				});
-				const table = (
-					body(retained.lookupTables).objects as { id: string; tag: string }[]
-				).find((t) => t.tag === "villages");
-				if (!table) throw new Error("The source did not list its villages.");
+				const errors = reading.fixtureListErrors ?? {};
+				const tables = body(reading.lookupTables).objects as {
+					id: string;
+					tag: string;
+				}[];
 				const serve = answersFrom(peer, key.server);
 				const root = `/a/${key.domain}`;
-				serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, {
-					status: 500,
-				});
-				const definition = capture.lookupDefinitions?.[table.id];
-				if (!definition) throw new Error("Missing native lookup definition.");
-				serve(`${root}/api/lookup_table/v1/${table.id}/`, definition);
-				serve(`${root}/phone/restore/?overwrite_cache=true`, restore);
+				for (const [tag, error] of Object.entries(errors)) {
+					expect(error).toMatchObject({
+						exception: "IndexError",
+						function: "fields_without_attributes",
+					});
+					const table = tables.find((t) => t.tag === tag);
+					const definition = table && reading.lookupDefinitions?.[table.id];
+					if (!table || !definition)
+						throw new Error("Missing native lookup definition for " + tag);
+					serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, {
+						status: 500,
+					});
+					serve(`${root}/api/lookup_table/v1/${table.id}/`, definition);
+				}
+				serve(`${root}/phone/restore/?overwrite_cache=true`, fixture);
 			}
 			return source;
 		}
@@ -1035,7 +1047,7 @@ it.each([
 		const runPreview = async (
 			reading: typeof retained,
 			fixture: ReturnType<typeof retainedWorkerRestore>,
-			laterSeason = false,
+			seasonLabel?: string,
 		) => {
 			const { doc, seq } = await head();
 			await materializeCaseStoreSchemas({
@@ -1051,9 +1063,7 @@ it.each([
 				module,
 				form,
 				run: crypto.randomUUID(),
-				entry: testUuid(
-					laterSeason ? "later-season-entry" : "village-visit-entry",
-				),
+				entry: crypto.randomUUID(),
 				blueprintDigest: await blueprintRevisionDigest(doc),
 			};
 			await withHttpPeer(async (peer) => {
@@ -1101,7 +1111,7 @@ it.each([
 						).toEqual([[village, code]]);
 						await controller.setValueAtAsync("/data/village", code);
 					}
-					if (laterSeason) {
+					if (seasonLabel) {
 						const crop = Object.values(doc.fields).find((f) => f.id === "crop");
 						if (!crop)
 							throw new Error("Missing crop choice from the reopened HQ form");
@@ -1110,8 +1120,8 @@ it.each([
 								.getState()
 								[crop.uuid].choices?.map((c) => [c.label, c.value]),
 						).toEqual([
-							["Season long", "long"],
-							["Season short", "short"],
+							[`${seasonLabel} long`, "long"],
+							[`${seasonLabel} short`, "short"],
 						]);
 						expect(
 							await controller.setValueAtAsync("/data/crop", "short"),
@@ -1280,8 +1290,10 @@ it.each([
 			async function applyLater(
 				file: string,
 				stage: "original" | "introduce" | "refresh" = "original",
+				base = retained,
+				fixture = restore,
 			) {
-				const later = JSON.parse(
+				const changes = JSON.parse(
 					readFileSync(
 						join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
 						"utf8",
@@ -1291,11 +1303,12 @@ it.each([
 					"application" | "currentVersion" | "source"
 				> &
 					Partial<typeof retained>;
+				const later = { ...base, ...changes };
 				expect(identities(body(later.application))).toEqual(
 					identities(body(retained.application)),
 				);
 				await withHttpPeer(async (peer) => {
-					serveVillageApp(peer, { ...retained, ...later }, stage);
+					serveVillageApp(peer, later, stage, fixture);
 					const scope = {
 						...appScope(appId),
 						dataGrant: {
@@ -1352,7 +1365,7 @@ it.each([
 					const applied = await applyWith(scope);
 					expect(applied.kind, JSON.stringify(applied)).toBe("brought-in");
 				});
-				return { ...retained, ...later };
+				return later;
 			}
 			await applyLater("indexed-villages-later.json");
 			const brought = (await head()).doc;
@@ -1416,8 +1429,88 @@ it.each([
 				await runPreview(
 					seasonReading,
 					retainedWorkerRestore("indexed-villages-season-restore.json"),
-					true,
+					"Season",
 				);
+				const formBefore = (await head()).doc;
+				const replaced = await applyLater(
+					"season-replacement.json",
+					"refresh",
+					seasonReading,
+				);
+				const rebound = await getLookupTable(projectScope, id);
+				expect(rebound.rows.map((r) => r.values)).toEqual(
+					refreshed.rows.map((r) => r.values),
+				);
+				expect(rebound.rows[0].id).not.toEqual(refreshed.rows[0].id);
+				expect(rebound.rows[1].id).toEqual(refreshed.rows[1].id);
+				let last = replaced;
+				for (const stage of ["sparse", "removed"] as const) {
+					const receipt = retainedWorkerRestore(`season-${stage}-restore.json`);
+					last = await applyLater(
+						`season-${stage}.json`,
+						"refresh",
+						last,
+						receipt,
+					);
+					const latest = await getLookupTableWindow(projectScope, id);
+					expect(latest.rowsUnavailable).toBe(true);
+					expect(latest.hq?.source?.inventory).toBe("unavailable");
+					const formerName = refreshed.columns.find(
+						(c) => c.wireName === "name",
+					);
+					if (!formerName) throw new Error("Missing original season name");
+					expect(latest.hq?.goneColumnIds.includes(formerName.id)).toBe(
+						stage === "removed",
+					);
+					expect(latest.rows).toEqual([]);
+					await runPreview(last, receipt, "Current");
+					if (stage === "removed") {
+						await withHttpPeer(async (peer) => {
+							const serve = answersFrom(peer, key.server);
+							const root = `/a/${key.domain}`;
+							serve(
+								`${root}/api/lookup_table/v1/?limit=1000`,
+								last.lookupTables,
+							);
+							for (const [id, definition] of Object.entries(
+								last.lookupDefinitions ?? {},
+							)) {
+								if (
+									["villages", "seasons"].includes(String(body(definition).tag))
+								) {
+									serve(`${root}/api/lookup_table/v1/${id}/`, definition);
+								}
+							}
+							serve(`${root}/phone/restore/?overwrite_cache=true`, receipt);
+							const current = await head();
+							const result = await prepareExportBoundary({
+								mode: "hq-upload",
+								access: appScope(appId),
+								doc: current.doc,
+								compiledAtSeq: current.seq,
+								lookupTarget: origin,
+								attachmentTarget: null,
+								archiveActor: () => ({
+									appId,
+									grant: { kind: "session", sessionId: "visit-editor-session" },
+								}),
+							});
+							if (!result.ok)
+								throw new Error(JSON.stringify(result.violations));
+						});
+					}
+				}
+				await applyLater("season-recovered.json", "refresh", last);
+				const recovered = await getLookupTable(projectScope, id);
+				expect(recovered.hq?.source?.inventory).toBe("complete");
+				expect(recovered.rows.map((r) => r.id)).toEqual(
+					rebound.rows.map((r) => r.id),
+				);
+				expect(recovered.rows.map((r) => r.values[local.id])).toEqual([
+					"Current long",
+					"Current short",
+				]);
+				expect((await head()).doc).toEqual(formBefore);
 			}
 		}
 	},
