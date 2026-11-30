@@ -291,11 +291,20 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
                        f"cond(/data/age > 20, /data/age, /data/age = 19, {lookup}, 12)")
         if choice == "hidden-cond":
             hidden, = root.xpath("//*[local-name()='bind' and @nodeset='/data/double_age']")
+            # Vellum edits its hashtag spelling of an existing calculate. A
+            # source upload that changes only the runtime XPath reopens with
+            # the previous editor value and restores it on Save.
             hidden.set("calculate", calculation)
+            shadow = next(key for key in hidden.attrib if key.endswith("}calculate"))
+            hidden.set(shadow, calculation.replace("/data/", "#form/"))
             calculation = "/data/double_age"
         writer.set("calculate", calculation)
     with hq_check(configuration) as (unit, _):
         app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=copy)
+        if choice == "hidden-cond":
+            source = operations.held_app(unit, app_id).modules[0].forms[0].source
+            saved, = etree.fromstring(source.encode()).xpath("//*[local-name()='bind' and @nodeset='/data/double_age']")
+            assert saved.get("calculate").startswith("cond(") and "]/kept" in saved.get("calculate")
         from corehq import privileges
         from proof.hq import redis as hq_redis
         from proof.hq.conftest import nova_shaped_upload
