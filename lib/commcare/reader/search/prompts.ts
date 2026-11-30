@@ -31,6 +31,7 @@ import {
 	SEARCH_INPUT_NAME_PATTERN,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	type SearchAddressReceiver,
+	savedAddressStartingExpression,
 	savedSearchAddressDefaultSchema,
 	UNMATCHED_ADDRESS_TOPIC_PATTERN,
 } from "@/lib/domain/modules";
@@ -95,7 +96,7 @@ import {
 } from "../heldText";
 import { interpolateHqXPath } from "../hqInterpolation";
 import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { isJsonObject, type JsonCursor, sameJson } from "../jsonCursor";
 import { manifestFindingOf } from "../languages";
 import { lookupNameRefusal, undiscoveredLookupName } from "../lookupNames";
 import { pendingPlaceholder } from "../pendingExpressions";
@@ -2200,7 +2201,18 @@ function readPrompt(
 				value: pendingPlaceholder("value"),
 			}),
 		};
-	else if (type === "address")
+	else if (type === "address") {
+		const knownDefault = ctx.input.knownAddressDefaults?.get(uuid);
+		const retained =
+			storedAddressDefault === undefined
+				? {}
+				: knownDefault &&
+						sameJson(
+							knownDefault,
+							savedAddressStartingExpression(storedAddressDefault),
+						)
+					? { default: knownDefault }
+					: { savedDefault: storedAddressDefault };
 		entry = {
 			kind: "address",
 			type,
@@ -2213,11 +2225,9 @@ function readPrompt(
 			...(defaultIndex !== undefined && {
 				default: pendingPlaceholder("value"),
 			}),
-			...(storedAddressDefault !== undefined && {
-				savedDefault: storedAddressDefault,
-			}),
+			...retained,
 		};
-	else {
+	} else {
 		const widget = {
 			...common,
 			type,

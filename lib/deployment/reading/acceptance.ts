@@ -47,6 +47,7 @@ import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import {
 	externalIdentityMap,
+	knownAddressDefaultsOf,
 	knownExplicitSearchRowsOf,
 	knownParentPathSearchNamesOf,
 } from "@/lib/commcare/reader/identityMap";
@@ -880,6 +881,7 @@ function* fixedPointCheck(
 					knownPositionedCaseOperationIds:
 						knownPositionedCaseOperationIdsOf(doc),
 					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
+					knownAddressDefaults: knownAddressDefaultsOf(doc),
 					knownExplicitSearchRows: knownExplicitSearchRowsOf(doc),
 					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 					knownProjectSearchNames: doc.appSettings.projectSearches,

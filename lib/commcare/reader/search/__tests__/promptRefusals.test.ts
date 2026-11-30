@@ -37,6 +37,7 @@ import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
 import {
 	externalIdentityMap,
+	knownAddressDefaultsOf,
 	knownParentPathSearchNamesOf,
 } from "../../identityMap";
 import { readHqApp } from "../../index";
@@ -417,6 +418,49 @@ it.each([
 		expect(promptsOf(exportedBody(doc)).at(-1)?.default_value).toBe(published);
 	},
 );
+
+it("reopens the authored address calculation and detects a later edit to the same HQ field", async () => {
+	const { doc } = await documentOf(addStoredAddressDefault);
+	const module = doc.moduleOrder[0];
+	const address = doc.modules[module].caseListConfig?.searchInputs.at(-1);
+	if (address?.kind !== "address")
+		throw new Error("Expected an address picker");
+	const { savedDefault: _saved, ...picker } = address;
+	const edited = produce(doc, (draft) => {
+		applyMutations(draft, [
+			searchInputUpdateMutation(module, address, {
+				...picker,
+				default: { kind: "term", term: literal("New address") },
+			}),
+		]);
+	});
+	const hints = {
+		resolver: matchingResolver(
+			edited.appId,
+			externalIdentityMap(edited, DERIVED_WIRE_IDENTITY),
+		),
+		knownAddressDefaults: knownAddressDefaultsOf(edited),
+	};
+	const exported = exportedBody(edited);
+	for (const value of ["New address", "Next address"]) {
+		const wire = promptsOf(exported).at(-1);
+		if (!wire) throw new Error("Expected the published picker");
+		wire.default_value = `'${value}'`;
+		const reopened = readHqApp(await inputFor(exported, hints));
+		if (reopened.kind !== "read")
+			throw new Error("Expected the HQ editor save to reopen");
+		const current =
+			reopened.draft.doc.modules[module].caseListConfig?.searchInputs.at(-1);
+		expect(current).toMatchObject(
+			value === "New address"
+				? {
+						uuid: address.uuid,
+						default: { kind: "term", term: literal(value) },
+					}
+				: { uuid: address.uuid, savedDefault: value },
+		);
+	}
+});
 
 it("preserves a Search condition that reads the picker’s manager value", async () => {
 	const { doc } = await documentOf((body) => {

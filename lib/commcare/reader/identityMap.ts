@@ -132,6 +132,21 @@ function canNameCalculation(
 	return available;
 }
 
+/** An edited starting expression and a legacy address setting can print identically. */
+export function knownAddressDefaultsOf(
+	doc: BlueprintDoc,
+): ReadonlyMap<Uuid, Expression> {
+	return new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchInputs ?? []).flatMap((input) =>
+				input.kind === "address" && input.default !== undefined
+					? [[input.uuid, input.default] as const]
+					: [],
+			),
+		),
+	);
+}
+
 /** Nova keeps the display/editor name, while HQ keeps the parent request key. */
 export function knownParentPathSearchNamesOf(
 	doc: BlueprintDoc,

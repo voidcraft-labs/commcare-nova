@@ -2345,7 +2345,12 @@ export function searchInputDefault(
 	if (input.kind !== "address" || input.savedDefault === undefined)
 		return "default" in input ? input.default : undefined;
 	// Older documents hold one of the original fixed starting values.
-	const held = input.savedDefault;
+	return savedAddressStartingExpression(input.savedDefault);
+}
+
+export function savedAddressStartingExpression(
+	held: SavedSearchAddressDefault,
+): Expression {
 	if (typeof held === "string") return term(literal(held));
 	return Array.isArray(held)
 		? concat(term(literal(held[0])), term(literal(held[1])))
