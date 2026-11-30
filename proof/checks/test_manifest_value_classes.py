@@ -9950,9 +9950,10 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
         "[1]/itemset[1]/@nodeset", "[2]/itemset[1]/@nodeset", "[3]/itemset[1]/@nodeset",
         "[4]/itemset[1]/@nodeset", "[5]/itemset[1]/@nodeset",
     ]
-    other, = parity._forms_variant_uses(found, manifest, {deferred})
-    assert other.standing == manifest_usage.HELD_NEW
-    assert [entry.id for entry in other.entries] == [deferred]
+    assert list(parity._forms_variant_uses(found, manifest, {deferred})) == []
+    other, = parity._forms_variant_uses(found, manifest, {parity.QUERIED_CHOICES})
+    assert other.standing == manifest_usage.HELD
+    assert [entry.id for entry in other.entries] == [parity.QUERIED_CHOICES]
     assert other.use.where.endswith("select1[6]/itemset[1]/@nodeset")
 
 

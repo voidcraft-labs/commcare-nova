@@ -1033,12 +1033,12 @@ def _forms_variant_uses(found, held, entries):
                 yield Decided(block, manifest_usage.HELD, (by_id[REPEATED_WORKER_UPDATE],))
             elif shape == "repeat-held" and HELD_REPEATED_WORKER_UPDATE in wanted:
                 yield Decided(block, manifest_usage.HELD_NEW, (by_id[HELD_REPEATED_WORKER_UPDATE],))
-        if wanted.intersection((ITEMSET_FILTER, ITEMSET_PREDICATE)) and use.key in ITEMSET_NODESETS:
+        if wanted.intersection((QUERIED_CHOICES, ITEMSET_PREDICATE)) and use.key in ITEMSET_NODESETS:
             shape = itemset_literal_row_index(use)
             if shape == "ordinal" and ITEMSET_PREDICATE in wanted:
                 yield Decided(use, manifest_usage.HELD, (by_id[ITEMSET_PREDICATE],))
-            elif shape == "other-number" and ITEMSET_FILTER in wanted:
-                yield Decided(use, manifest_usage.HELD_NEW, (by_id[ITEMSET_FILTER],))
+            elif shape == "other-number" and QUERIED_CHOICES in wanted:
+                yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
         if (QUERIED_CHOICES in wanted and use.key.startswith(("xform:select/itemset", "xform:select1/itemset"))
                 and queried_case_choice_value(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))

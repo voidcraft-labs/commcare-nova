@@ -17,6 +17,7 @@ import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
 import { isStandardCaseListProperty } from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
+import { XML_NCNAME_PATTERN } from "../xmlName";
 import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
@@ -402,7 +403,7 @@ export type SearchResultField = z.infer<typeof searchResultFieldSchema>;
 const restoredPropertySchema = z
 	.strictObject({
 		kind: z.literal("restored-property"),
-		name: readCasePropertyNameSchema,
+		name: z.string().regex(XML_NCNAME_PATTERN),
 		attribute: z.literal(true).optional(),
 	})
 	.refine(

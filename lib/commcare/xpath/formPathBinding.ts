@@ -331,6 +331,17 @@ function rowValue(
 				whole,
 				`${named.name} is a single value, so this path can't go past it. You can read the related record with its own query.`,
 			);
+		// A business property can share its name with a metadata attribute or
+		// with an HQ detail-screen alias. In an XForm these are literal child nodes.
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+				["name", "date-opened", "external-id"].includes(named.name))
+		) {
+			return { kind: "restored-property", name: named.name };
+		}
 		const property =
 			!named.attribute &&
 			named.name === "name" &&

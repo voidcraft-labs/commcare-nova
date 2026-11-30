@@ -1591,6 +1591,63 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		});
 	});
 
+	it.each(["@case_id", "@owner_id"])(
+		"keeps a typed case ordinal whichever identity the question saves (%s)",
+		async (ref) => {
+			const { outcome } = await questionFindings(undefined, {
+				xml: (xml) =>
+					xml
+						.replace(
+							"case[@case_type = &apos;clinic&apos;]",
+							"case[@case_type = &apos;clinic&apos;][2]",
+						)
+						.replace('<value ref="@case_id"/>', `<value ref="${ref}"/>`),
+			});
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			const question = Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "clinic",
+			);
+			expect(question).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rows: { kind: "cases", source: "casedb" },
+					rowValue: {
+						kind: "term",
+						term: { kind: "prop", property: ref.slice(1) },
+					},
+				},
+			});
+		},
+	);
+
+	it.each([
+		"case_id",
+		"case_type",
+		"owner_id",
+		"status",
+		"name",
+		"date-opened",
+		"external-id",
+	])(
+		"reads %s as the literal case child selected by the form",
+		async (name) => {
+			const { outcome } = await questionFindings(undefined, {
+				xml: (xml) =>
+					xml.replace('<label ref="case_name"/>', `<label ref="${name}"/>`),
+			});
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			const question = Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "clinic",
+			);
+			expect(question).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rowLabel: { kind: "term", term: { kind: "restored-property", name } },
+				},
+			});
+		},
+	);
+
 	it("holds a label Nova writes as a child step, and refuses one that reads the attribute of that name", async () => {
 		const held = await questionFindings(undefined, { labelProperty: "region" });
 		expect(held.atQuestion).toEqual([]);

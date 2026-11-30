@@ -19,6 +19,7 @@ import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
 	availableCasesOptionsSourceSchema,
+	caseOptionsSourceSchema,
 } from "@/lib/domain/fields";
 import { instanceScanRead } from "@/lib/domain/hqInstanceRead";
 import { questionChoiceReadIssue } from "@/lib/domain/lookupRead";
@@ -407,7 +408,13 @@ function readItemset(
 		id === undefined ? undefined : instanceForRead(id, input.instanceSources);
 	const readQuery = () => {
 		let rows: Expression;
-		if (bound?.kind === "native" && bound.id === "casedb") {
+		if (
+			bound?.kind === "native" &&
+			bound.id === "casedb" &&
+			chain?.steps.length === 2 &&
+			chain.steps[0] === "casedb" &&
+			chain.steps[1] === "case"
+		) {
 			rows = { kind: "cases", source: "casedb", where: [] };
 		} else if (bound?.kind === "table") {
 			const table = input.lookup.table(bound.tag);
@@ -425,7 +432,8 @@ function readItemset(
 			id === undefined ||
 			bound?.kind === "selected" ||
 			(bound?.kind === "native" &&
-				(bound.id === "commcaresession" ||
+				(bound.id === "casedb" ||
+					bound.id === "commcaresession" ||
 					bound.id === "search-input" ||
 					bound.id.startsWith("search-input:") ||
 					bound.id === "results" ||
@@ -476,8 +484,7 @@ function readItemset(
 		bound?.kind === "table" &&
 		bound.tag === tag &&
 		chain.steps.length === 2 &&
-		chain.steps[0] === `${tag}_list` &&
-		chain.predicates.length <= 1
+		chain.steps[0] === `${tag}_list`
 	) {
 		const table = input.lookup.table(tag);
 		if (table === undefined) {
@@ -566,6 +573,7 @@ function readItemset(
 			);
 			return undefined;
 		}
+		if (chain.predicates.length > 1) return readQuery();
 		const predicate = chain.predicates[0];
 		if (predicate !== undefined && positionOfNumber(predicate)) {
 			input.carrierRead(id);
@@ -707,7 +715,19 @@ function readItemset(
 		const first = chain.predicates[0];
 		const caseType = first && caseTypeTest(first);
 		if (caseType === undefined) return readQuery();
+		const compact = caseOptionsSourceSchema.safeParse({
+			kind: "cases",
+			caseType,
+			labelProperty,
+			...(sortProperty !== undefined && { sortProperty }),
+		});
+		if (!compact.success) return readQuery();
 		const filter = chain.predicates[1];
+		if (
+			filter !== undefined &&
+			lookupPredicateText(nodeset, filter, false) === undefined
+		)
+			return readQuery();
 		if (filter !== undefined)
 			field.expressions.push({
 				slot: "lookup_options_source",
@@ -719,12 +739,7 @@ function readItemset(
 						: "xform:select/itemset@nodeset",
 				mode: { target: "xform", constraint: false },
 			});
-		field.field.optionsSource = {
-			kind: "cases",
-			caseType,
-			labelProperty,
-			...(sortProperty !== undefined && { sortProperty }),
-		};
+		field.field.optionsSource = compact.data;
 		return {
 			itemset,
 			label,

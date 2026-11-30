@@ -14,7 +14,10 @@ import {
 } from "@/lib/domain";
 import { matchNone } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
-import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import {
+	lookupMemberIdSchema,
+	lookupRowIdSchema,
+} from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { validateLookupRowValues } from "@/lib/lookup/coercion";
 import type {
@@ -173,6 +176,63 @@ function findings(
 		).toBe(true);
 	return lookupSelectSourceRowFindings(doc, snapshot(definition, rows));
 }
+
+it.each(["rowValue", "rowLabel", "rowSort"] as const)(
+	"checks the known lookup's %s after multiple row filters",
+	(slot) => {
+		const member = lookupMemberIdSchema.parse(
+			"018f0000-0000-7000-8000-0000000000d1",
+		);
+		const definition = table();
+		const definitions = [
+			{
+				...definition,
+				columns: definition.columns.map((col) => ({
+					...col,
+					properties: [{ id: member, wireName: "lang", label: "Language" }],
+				})),
+			},
+		];
+		const rowCol = (columnId: LookupOptionsSource["valueColumnId"]) =>
+			({
+				kind: "term",
+				term: { kind: "table-column", tableId: TABLE, columnId },
+			}) as const;
+		const rows = {
+			kind: "table-rows" as const,
+			tableId: TABLE,
+			where: [matchNone(), matchNone()],
+		};
+		for (const [read, problem] of [
+			[{ columnId: LABEL_COL, propertyId: member }, "value-detail"],
+			[
+				{ columnId: LABEL_COL, where: { propertyId: member, equals: "[en]" } },
+				"bracket-filter",
+			],
+			[
+				{ columnId: LABEL_COL, where: { propertyId: member, equals: "en" } },
+				undefined,
+			],
+		] as const) {
+			const doc = carrierDoc({
+				kind: "query",
+				rows,
+				rowValue: rowCol(VALUE_COL),
+				rowLabel: rowCol(LABEL_COL),
+				[slot]: rowCol(read),
+			});
+			const errors = runValidation(doc, {
+				kind: "available",
+				projectId: "p",
+				projectRevision: "1" as LookupRevision,
+				definitions,
+			}).filter((error) => error.code === "LOOKUP_QUESTION_READ_UNEDITABLE");
+			expect(errors.map((error) => error.details?.problem)).toEqual(
+				problem ? [problem] : [],
+			);
+		}
+	},
+);
 
 it("checks the same worker-facing values for queried and direct Project columns", () => {
 	const column = (columnId: LookupColumnId) =>

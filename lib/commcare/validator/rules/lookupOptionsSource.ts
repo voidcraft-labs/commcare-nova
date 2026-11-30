@@ -6,7 +6,7 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
-import type { Term } from "@/lib/domain/expression/types";
+import type { Expression, Term } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import {
 	questionChoiceReadProblem,
@@ -19,6 +19,15 @@ import {
 	semanticCheckErrors,
 } from "../lookupTypeContext";
 
+/** HQ's form editor validates each of these references against the table
+ * definition independently of the expression that selects the rows. */
+function queryReadProblem(read: Expression | undefined) {
+	if (!read) return undefined;
+	return read.kind === "term" && read.term.kind === "table-column"
+		? questionChoiceReadProblem(read.term.columnId)
+		: "column-reference";
+}
+
 export function validateLookupOptionsSources(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -30,18 +39,26 @@ export function validateLookupOptionsSources(
 		const field = doc.fields[uuid];
 		if (
 			(field?.kind !== "single_select" && field?.kind !== "multi_select") ||
-			field.optionsSource.kind !== "lookup"
+			(field.optionsSource.kind !== "lookup" &&
+				field.optionsSource.kind !== "query")
 		)
 			continue;
 		const source = field.optionsSource;
-		for (const slot of [
-			"valueColumnId",
-			"labelColumnId",
-			"sortColumnId",
-		] as const) {
-			const read = source[slot];
-			const problem =
-				read === undefined ? undefined : questionChoiceReadProblem(read);
+		const reads =
+			source.kind === "lookup"
+				? (["valueColumnId", "labelColumnId", "sortColumnId"] as const).map(
+						(slot) =>
+							[
+								slot,
+								source[slot] && questionChoiceReadProblem(source[slot]),
+							] as const,
+					)
+				: source.rows.kind === "table-rows"
+					? (["rowValue", "rowLabel", "rowSort"] as const).map(
+							(slot) => [slot, queryReadProblem(source[slot])] as const,
+						)
+					: [];
+		for (const [slot, problem] of reads) {
 			if (problem)
 				errors.push(
 					validationError(
@@ -59,6 +76,7 @@ export function validateLookupOptionsSources(
 					),
 				);
 		}
+		if (source.kind !== "lookup") continue;
 		const filter = source.filter;
 		if (filter === undefined) continue;
 		const ctx = slotContext(

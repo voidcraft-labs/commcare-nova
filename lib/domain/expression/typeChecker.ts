@@ -3921,7 +3921,6 @@ function inferTerm(
 			return row?.kind === "case" &&
 				"root" in row &&
 				row.root === "casedb" &&
-				(term.attribute || !row.caseType) &&
 				"slot" in ctx &&
 				isQueriedChoiceSlot(ctx.slot.slot)
 				? nodes("text", "string")
