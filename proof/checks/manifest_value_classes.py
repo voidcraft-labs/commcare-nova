@@ -14842,10 +14842,19 @@ def four_parent_links_date_prompt_key(use, manifest):
     return _parent_path_prompt_key(use, "parent/parent/parent/parent/", "date")
 
 
+def _at_least_parent_links(use, minimum, widget=None):
+    prompt = _prompt_slot(use, "name")
+    if prompt is None:
+        return None
+    name = prompt.get("name")
+    if not isinstance(name, str):
+        return False
+    ancestors = name.count("/")
+    return ancestors >= minimum and _parent_path_prompt_key(use, "parent/" * ancestors, widget)
+
+
 def five_parent_links_date_prompt_key(use, manifest):
-    return (_parent_path_prompt_key(use, "parent/" * 5, "date")
-            or _parent_path_prompt_key(use, "parent/" * 6, "date")
-            or _parent_path_prompt_key(use, "parent/" * 7, "date"))
+    return _at_least_parent_links(use, 5, "date")
 
 
 def two_parent_links_text_prompt_key(use, manifest):
@@ -14853,7 +14862,7 @@ def two_parent_links_text_prompt_key(use, manifest):
 
 
 def three_parent_links_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/")
+    return _at_least_parent_links(use, 3)
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):

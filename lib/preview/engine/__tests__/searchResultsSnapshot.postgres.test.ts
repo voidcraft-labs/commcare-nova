@@ -619,7 +619,7 @@ describe("a completed search's snapshot", () => {
 		});
 	});
 
-	it.each([1, 2])(
+	it.each([1, 2, 12])(
 		"matches a scalar Search date over exactly %i parent links in Preview",
 		async (hops) => {
 			const requestKey = `${"parent/".repeat(hops)}village`;
@@ -646,7 +646,9 @@ describe("a completed search's snapshot", () => {
 					kind: "ancestor",
 					via: [
 						{ identifier: "parent" },
-						...(hops === 2 ? [{ identifier: "parent" }] : []),
+						...Array.from({ length: hops - 1 }, () => ({
+							identifier: "parent",
+						})),
 					],
 				},
 			};
@@ -675,11 +677,11 @@ describe("a completed search's snapshot", () => {
 				["timestamp-parent", `${day}T12:30:00Z`],
 			] as const) {
 				await insertHousehold(caseId, value);
-				if (hops === 2)
+				for (let level = 1; level < hops; level++)
 					await insertHousehold(
-						`middle-${caseId}`,
+						`middle-${level}-${caseId}`,
 						value === day ? earlier : day,
-						caseId,
+						level === 1 ? caseId : `middle-${level - 1}-${caseId}`,
 					);
 			}
 			for (const [caseId, parent, village] of [
@@ -692,14 +694,14 @@ describe("a completed search's snapshot", () => {
 				const row = patient(
 					caseId,
 					"open",
-					parent && hops === 2 ? `middle-${parent}` : parent,
+					parent && hops > 1 ? `middle-${hops - 1}-${parent}` : parent,
 				);
 				await store.insert({
 					...row,
 					row: { ...row.row, properties: { village } },
 				});
 			}
-			if (hops === 2)
+			if (hops > 1)
 				await store.insert(patient("direct-only", "open", "exact-parent"));
 			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 			config.searchInputs = [prompt];

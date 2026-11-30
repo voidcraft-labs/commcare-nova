@@ -2358,7 +2358,7 @@
 			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "`name` derived from the five to seven parent links and the property, with `input_: date`",
+			"cell": "`name` derived from the five or more parent links and the property, with `input_: date`",
 			"markers": []
 		},
 		"gates": [
@@ -2394,11 +2394,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "a labeled ordinary text prompt matched by a great-grandparent property key",
+		"item": "a labeled ordinary text prompt matched by a property three or more parent links away",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "three-parent-links-text-prompt-key",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three parent links",
+		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three or more parent links",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -2407,7 +2407,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "`name` derived from the three links and the property",
+			"cell": "`name` derived from all the links and the property",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_SEARCH_RELATED_LOOKUPS"]
