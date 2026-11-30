@@ -411,5 +411,5 @@ def test_followup_choices_take_the_requested_position_from_the_workers_selected_
             [submitted] = served.hq.submissions[start:]
             saved = etree.fromstring(submitted.instance).findtext("{*}visit_note")
             assert saved == (chosen[position-1] if position <= len(chosen) else "")
-            write_evidence("selected-worker-case-position", {"position": position, "chosen": chosen, "offered": offered,
+            write_evidence(f"selected-worker-case-position-{position}", {"position": position, "chosen": chosen, "offered": offered,
                                                             "choices": field.get("choices"), "submitted": saved})

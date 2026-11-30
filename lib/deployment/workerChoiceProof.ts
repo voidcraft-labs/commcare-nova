@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/apiError";
 import { fixtureFilterRefused } from "@/lib/commcare/lookup/choiceFixtureSelection";
 import { compileChoiceProjection } from "@/lib/commcare/lookup/choiceProjection";
 import {
+	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choicePartition,
@@ -21,6 +22,7 @@ import {
 	ordinalMembership,
 	possibleChoiceFixtures,
 	prepareChoiceMembership,
+	projectedChoiceEntries,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
 	lookupReadCandidates,
@@ -511,6 +513,24 @@ class ChoiceOffences {
 	}
 }
 
+/** Each assignment has a distinct set of co-offered values. Stream an
+ * entire assignment before advancing its form instance. Static questions
+ * share the existing bounded pass over large worker fixtures. */
+function* choicePasses(
+	doc: BlueprintDoc,
+	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
+) {
+	const ordinary = [];
+	for (const carrier of sources) {
+		for (const entry of projectedChoiceEntries(doc, carrier)) {
+			if (entry) yield { sources: [carrier], entry };
+			else ordinary.push(carrier);
+		}
+	}
+	if (ordinary.length || !sources.length)
+		yield { sources: ordinary, entry: undefined };
+}
+
 async function checkWorkerFixture(
 	doc: BlueprintDoc,
 	table: LookupTableDefinition,
@@ -546,31 +566,34 @@ async function checkWorkerFixture(
 		) {
 			const group = carriers.slice(start, start + groupSize);
 			const offences = new ChoiceOffences();
-			let from: number | undefined = 0;
-			let digest: string | undefined;
-			do {
-				const pass = await checkWorkerChoicePass(
-					doc,
-					table,
-					rows,
-					{ ...options, rowCount },
-					possibleCoveringField,
-					group,
-					from,
-					offences,
-				);
-				if (
-					(digest !== undefined && digest !== pass.digest) ||
-					(rowCount !== undefined && rowCount !== pass.rows)
-				)
-					throw new Error(
-						"The worker’s lookup rows changed during verification.",
+			for (const { sources, entry } of choicePasses(doc, group)) {
+				let from: number | undefined = 0;
+				let digest: string | undefined;
+				do {
+					const pass = await checkWorkerChoicePass(
+						doc,
+						table,
+						rows,
+						{ ...options, rowCount },
+						possibleCoveringField,
+						sources,
+						from,
+						offences,
+						entry,
 					);
-				digest = pass.digest;
-				rowCount = pass.rows;
-				from = pass.nextStart;
-			} while (from !== undefined);
-			digests.push(digest);
+					if (
+						(digest !== undefined && digest !== pass.digest) ||
+						(rowCount !== undefined && rowCount !== pass.rows)
+					)
+						throw new Error(
+							"The worker’s lookup rows changed during verification.",
+						);
+					digest = pass.digest;
+					rowCount = pass.rows;
+					from = pass.nextStart;
+				} while (from !== undefined);
+				digests.push(digest);
+			}
 			issues.push(...offences.findings.values());
 		}
 		return {
@@ -592,6 +615,7 @@ async function checkWorkerChoicePass(
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
 	start: number,
 	offences: ChoiceOffences,
+	entry?: ChoiceFormEntry,
 ) {
 	const receipt = createHash("sha256").update(
 		canonicalJsonDigest([
@@ -619,7 +643,9 @@ async function checkWorkerChoicePass(
 	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
-		const population = choicePopulation(doc, carrier, table);
+		const population = entry
+			? { kind: "fixture-filter" as const, predicates: carrier.predicates }
+			: choicePopulation(doc, carrier, table);
 		const workerMembership = prepareWorkerMembership(population, table);
 		const orderDependent =
 			population.kind === "ordinal"
@@ -642,6 +668,7 @@ async function checkWorkerChoicePass(
 				carrier,
 				table,
 				population,
+				entry,
 			);
 			const filterNode =
 				staticFilter && streamedFixtureNode(table, carrier.predicates);
@@ -673,7 +700,7 @@ async function checkWorkerChoicePass(
 				const expression = carrier.projections?.[role];
 				const projection =
 					expression &&
-					compileChoiceProjection(doc, carrier, table, role, expression);
+					compileChoiceProjection(doc, carrier, table, role, expression, entry);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);
 				const choose =

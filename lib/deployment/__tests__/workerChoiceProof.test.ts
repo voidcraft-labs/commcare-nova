@@ -4,7 +4,14 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { proseText } from "@/lib/domain";
-import { and, eq, formField, tableColumn, term } from "@/lib/domain/expression";
+import {
+	and,
+	eq,
+	formField,
+	ifExpr,
+	tableColumn,
+	term,
+} from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import {
@@ -1282,3 +1289,105 @@ it("checks two disjoint pages of duplicate representatives through the final dat
 		},
 	]);
 });
+
+it.each(["distinct", "duplicate", "filtered"] as const)(
+	"checks codes projected by the worker's earlier answer (%s)",
+	async (mode) => {
+		const { table, rows, context } = lookupAppFixture(false, true);
+		for (const col of table.columns) delete col.index;
+		const [code, alias, label] = table.columns;
+		const language = testUuid("projection-language");
+		const french = eq(formField(language), { kind: "literal", value: "fr" });
+		const alt = ifExpr(
+			french,
+			term({ kind: "literal", value: 2 }),
+			term({ kind: "literal", value: 1 }),
+		);
+		const where: Expression[] =
+			mode === "filtered"
+				? [
+						{
+							kind: "or",
+							clauses: [
+								{ kind: "not", clause: french },
+								eq(tableColumn(table.id, code.id), {
+									kind: "literal",
+									value: "0",
+								}),
+							],
+						},
+					]
+				: [];
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({ kind: "text", id: "language", uuid: language }),
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: { kind: "table-rows", tableId: table.id, where },
+										rowLabel: term(tableColumn(table.id, label.id)),
+										rowValue: {
+											kind: "filtered-nodes",
+											of: term(tableColumn(table.id, alias.id)),
+											where: [alt],
+										},
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		// A/B and B/A are distinct for each language. Reusing B in French
+		// conflicts only when both rows can actually be on the screen.
+		const source = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: { ...row.values, [code.id]: String(i) },
+				occurrences: {
+					...row.occurrences,
+					[alias.id]: [
+						["A", "B"],
+						["B", mode === "distinct" ? "A" : "B"],
+						["C", "D"],
+					][i].map((text) => ({ text, properties: {} })),
+				},
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((x) => x.row)]]),
+		});
+		const streamed = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "served fixture",
+				reopenRow: async (p) => source[p - 1],
+			},
+		);
+		expect(
+			ordinary.map((e) => [e.code, e.details?.offendingRowPositions]),
+		).toEqual(
+			mode === "duplicate"
+				? [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "1,2"]]
+				: [],
+		);
+		expect(streamed.issues.map((e) => [e.kind, e.firstPositions])).toEqual(
+			mode === "duplicate" ? [["duplicate", [1, 2]]] : [],
+		);
+	},
+);

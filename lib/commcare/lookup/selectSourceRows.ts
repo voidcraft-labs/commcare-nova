@@ -42,6 +42,7 @@ import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
+	type ChoiceFormEntry,
 	type ChoiceMembership,
 	choiceMemberships,
 	choicePartition,
@@ -51,6 +52,7 @@ import {
 	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
+	projectedChoiceEntries,
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
 import { hqWorkerRow } from "./hqFixtureText";
@@ -510,14 +512,39 @@ function choiceFindingsForTable(
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField?: string,
 ): ValidationError[] {
+	const findings = new Map<string, ValidationError>();
+	for (const entry of projectedChoiceEntries(doc, carrier)) {
+		for (const finding of choiceFindingsForEntry(
+			doc,
+			carrier,
+			table,
+			rows,
+			possibleCoveringField,
+			entry,
+		))
+			findings.set(JSON.stringify(finding), finding);
+	}
+	return [...findings.values()];
+}
+
+function choiceFindingsForEntry(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+	possibleCoveringField?: string,
+	entry?: ChoiceFormEntry,
+): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
-	const population = choicePopulation(doc, carrier, table);
+	const population = entry
+		? { kind: "fixture-filter" as const, predicates: carrier.predicates }
+		: choicePopulation(doc, carrier, table);
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
-	const testRow = fixtureMembershipTest(doc, carrier, table, population);
+	const testRow = fixtureMembershipTest(doc, carrier, table, population, entry);
 	const fixture = { ...table, rowElementName: table.tag };
 	const needsShape =
 		testRow || carrier.projections || population.kind === "filtered";
@@ -559,7 +586,7 @@ function choiceFindingsForTable(
 			const test =
 				strategy === 0
 					? testRow
-					: fixtureMembershipTest(doc, carrier, table, population);
+					: fixtureMembershipTest(doc, carrier, table, population, entry);
 			for (const [ordinal, i] of ordered.entries()) {
 				try {
 					const reached =
@@ -617,6 +644,7 @@ function choiceFindingsForTable(
 				table,
 				role,
 				expression,
+				entry,
 			);
 			projections[role] = (row) => {
 				const atom = projected(

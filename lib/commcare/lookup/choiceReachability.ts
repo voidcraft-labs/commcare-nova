@@ -55,7 +55,11 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 
 export type ChoicePopulation =
 	| { kind: "all" | "none" | "during-entry" }
-	| { kind: "fixture-filter"; predicates: Expression[]; possibleOnly?: true }
+	| {
+			kind: "fixture-filter";
+			predicates: readonly Expression[];
+			possibleOnly?: true;
+	  }
 	| {
 			kind: "closed-answers";
 			/** Each earlier answer is either a finite list or the column that a leading equality requires it to match. */
@@ -556,31 +560,10 @@ export function choiceTraversalColumns(
 	return [...new Set(orders)];
 }
 
-/** A positional predicate has a separate sequence after each earlier
- * answer. Use the same structural form instance as Preview so path operands
- * keep their nodeset type under count, position, and compound expressions. */
-export function fixtureMembershipTest(
+function choiceFormEntry(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
-	table: LookupTableDefinition,
-	population: ChoicePopulation,
 ) {
-	if (population.kind !== "closed-answers") {
-		if (
-			population.kind !== "fixture-filter" &&
-			!(population.kind === "during-entry" && fixtureDeterminesChoices(carrier))
-		)
-			return;
-		const matches = fixtureChoiceFilter(
-			doc,
-			carrier,
-			table,
-			population.kind === "fixture-filter"
-				? population.predicates
-				: carrier.predicates,
-		);
-		return (row: XPathNode) => (matches(row) ? ["all"] : undefined);
-	}
 	const form = carrier.location.formUuid;
 	if (!form || carrier.owner.kind !== "field")
 		throw new Error("A form supplies the answers to this choice filter.");
@@ -611,6 +594,163 @@ export function fixtureMembershipTest(
 		contextNode: question.nodes[0],
 		originalContextNode: question.nodes[0],
 	};
+	return { instance, projection, pathOf, context };
+}
+
+export type ChoiceFormEntry = ReturnType<typeof choiceFormEntry>;
+
+/** A row projection can read earlier answers. For a single-choice answer the
+ * choices give its domain. A text answer compared only to string literals
+ * has one equivalence class per literal and one for every other spelling.
+ * Select rows and project all three refs with the same real form instance. */
+export function* projectedChoiceEntries(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+): Generator<ChoiceFormEntry | undefined> {
+	const projections = Object.values(carrier.projections ?? {});
+	const projected = new Set<Uuid>();
+	for (const expr of projections)
+		walkExpressionTerms(expr, (t) => {
+			if (t.kind === "field") projected.add(t.uuid);
+		});
+	if (
+		!projected.size ||
+		carrier.owner.kind !== "field" ||
+		!carrier.location.formUuid
+	) {
+		yield undefined;
+		return;
+	}
+	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
+	if (facts?.get(carrier.owner.fieldUuid)?.repeats.length !== 0) {
+		yield undefined;
+		return;
+	}
+	const comparisons = new Map<Term, string>();
+	const uses = new Map<Uuid, Term[]>();
+	for (const expr of [...projections, ...carrier.predicates]) {
+		walkExpression(expr, {
+			visitExpression(node) {
+				if (node.kind !== "eq" && node.kind !== "neq") return;
+				for (const [a, b] of [
+					[node.left, node.right],
+					[node.right, node.left],
+				]) {
+					if (
+						a.kind === "term" &&
+						a.term.kind === "field" &&
+						b.kind === "term" &&
+						b.term.kind === "literal" &&
+						typeof b.term.value === "string" &&
+						!b.term.data_type
+					)
+						comparisons.set(a.term, b.term.value);
+				}
+			},
+			visitTerm(term) {
+				if (term.kind !== "field") return;
+				const refs = uses.get(term.uuid) ?? [];
+				refs.push(term);
+				uses.set(term.uuid, refs);
+			},
+		});
+	}
+	const choices = new Map<Uuid, readonly string[]>();
+	for (const [id, refs] of uses) {
+		const field = doc.fields[id];
+		if (
+			!field ||
+			facts?.get(id)?.repeats.length !== 0 ||
+			refs.some((t) => t.kind === "field" && (t.filters || t.role))
+		) {
+			yield undefined;
+			return;
+		}
+		if (field.kind === "text" && refs.every((t) => comparisons.has(t))) {
+			const values = new Set(refs.flatMap((t) => comparisons.get(t) ?? []));
+			values.add("");
+			let other = "a";
+			while (values.has(other)) other += "a";
+			values.add(other);
+			choices.set(id, [...values]);
+		} else if (
+			field.kind === "single_select" &&
+			field.optionsSource.kind === "inline" &&
+			!field.default_value &&
+			!field.receiveFrom &&
+			!Object.values(doc.fields).some(
+				(f) =>
+					"androidApp" in f &&
+					f.androidApp?.kind === "open-app" &&
+					f.androidApp.receive.some((r) => r.question === id),
+			)
+		) {
+			choices.set(id, ["", ...field.optionsSource.options.map((o) => o.value)]);
+		} else {
+			yield undefined;
+			return;
+		}
+	}
+	if (!fixtureDeterminesChoices(carrier, new Set(choices.keys()))) {
+		yield undefined;
+		return;
+	}
+	const questions = [...choices];
+	const entry = choiceFormEntry(doc, carrier);
+	function* add(i: number): Generator<ChoiceFormEntry> {
+		if (i === questions.length) {
+			yield entry;
+			return;
+		}
+		for (const value of questions[i][1]) {
+			entry.instance.set(entry.pathOf(questions[i][0]), value);
+			yield* add(i + 1);
+		}
+	}
+	yield* add(0);
+}
+
+/** A positional predicate has a separate sequence after each earlier
+ * answer. Use the same structural form instance as Preview so path operands
+ * keep their nodeset type under count, position, and compound expressions. */
+export function fixtureMembershipTest(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	population: ChoicePopulation,
+	entry?: ChoiceFormEntry,
+) {
+	if (entry) {
+		const matches = fixtureChoiceFilter(
+			doc,
+			carrier,
+			table,
+			carrier.predicates,
+			entry.projection,
+		);
+		return (row: XPathNode) =>
+			matches(row, entry.context) ? ["all"] : undefined;
+	}
+	if (population.kind !== "closed-answers") {
+		if (
+			population.kind !== "fixture-filter" &&
+			!(population.kind === "during-entry" && fixtureDeterminesChoices(carrier))
+		)
+			return;
+		const matches = fixtureChoiceFilter(
+			doc,
+			carrier,
+			table,
+			population.kind === "fixture-filter"
+				? population.predicates
+				: carrier.predicates,
+		);
+		return (row: XPathNode) => (matches(row) ? ["all"] : undefined);
+	}
+	const { instance, projection, pathOf, context } = choiceFormEntry(
+		doc,
+		carrier,
+	);
 	const matches = fixtureChoiceFilter(
 		doc,
 		carrier,

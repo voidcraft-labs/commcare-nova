@@ -650,22 +650,31 @@ def _repeated_village_source(unit, document, editor_driver, fields):
     return app_id, authoring
 
 
+def _answer_dependent_village_source(unit, document, editor_driver):
+    app_id, authoring = _repeated_village_source(unit, document, editor_driver, set())
+    _replace_village_filter(authoring, app_id, "[id = 'v3']", "one-repeated-row")
+    expression = "alias[if(/data/farmer_name = 'fr', 2, 1)]"
+    edited = ops.builder_save(authoring, app_id, 0, 0, edit={
+        "way": "itemset-property", "path": "/data/village", "property": "labelRef", "value": expression,
+    })
+    assert edited.saved, (edited.save_refusal, edited.question_errors())
+    reopened = ops.builder_save(authoring, app_id, 0, 0)
+    state = _state(reopened.stored_source)
+    write_evidence("dynamic-choice-label-designer", {"reopened": state, "findings": reopened.question_errors()})
+    assert reopened.saved and not reopened.question_errors() and state["label"] == [expression], (state, reopened.question_errors())
+    return app_id, authoring
+
+
 def test_a_workers_answer_selects_the_displayed_occurrence_of_a_repeated_lookup_field(
     hq, editor_driver, formplayer_runner,
 ):
+    from proof.editors.test_service_visit_journey import _reads
+
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        app_id, authoring = _repeated_village_source(unit, document, editor_driver, set())
-        _replace_village_filter(authoring, app_id, "[id = 'v3']", "one-repeated-row")
-        expression = "alias[if(/data/farmer_name = 'fr', 2, 1)]"
-        edited = ops.builder_save(authoring, app_id, 0, 0, edit={
-            "way": "itemset-property", "path": "/data/village", "property": "labelRef", "value": expression,
-        })
-        assert edited.saved, (edited.save_refusal, edited.question_errors())
-        reopened = ops.builder_save(authoring, app_id, 0, 0)
-        state = _state(reopened.stored_source)
-        write_evidence("dynamic-choice-label-designer", {"reopened": state, "findings": reopened.question_errors()})
-        assert reopened.saved and state["label"] == [expression], (state, reopened.question_errors())
+        app_id, _ = _answer_dependent_village_source(unit, document, editor_driver)
+        write_evidence("answer-dependent-villages-hq-source", _reads(unit, app_id, zero_occurrence_tables={"villages"}))
+        write_evidence("answer-dependent-villages-restore", {"xml": _signed_lookup_restore(unit)})
         for language, expected in (("en", "south"), ("fr", "east")):
             answer = _village_choices(unit, app_id, formplayer_runner, document, language, earlier=language, submit=True)
             write_evidence("dynamic-choice-label-" + language, answer)

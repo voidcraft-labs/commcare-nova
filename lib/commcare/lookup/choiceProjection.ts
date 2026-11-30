@@ -15,6 +15,7 @@ import {
 } from "@/lib/preview/xpath/runtimeValues";
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
+import type { ChoiceFormEntry } from "./choiceReachability";
 import { lookupWireNaming } from "./naming";
 import { lookupReadCandidates, resolveLookupRead } from "./read";
 import type { FixtureAtom } from "./row";
@@ -29,6 +30,7 @@ export function compileChoiceProjection(
 	table: LookupTableDefinition,
 	role: ChoiceRole,
 	expression: Expression,
+	entry?: ChoiceFormEntry,
 ) {
 	if (carrier.owner.kind !== "field")
 		throw new Error("A projected choice belongs to a form question.");
@@ -47,6 +49,7 @@ export function compileChoiceProjection(
 	const naming = lookupWireNaming([table]);
 	const wire = toWireNodes(expression, {
 		target: "preview",
+		form: entry?.projection,
 		types,
 		bindings: { lookup: { naming, instanceScope: "xform" } },
 	});
@@ -65,10 +68,11 @@ export function compileChoiceProjection(
 		contextNode: XPathNode,
 	): FixtureAtom | "ambiguous" | undefined => {
 		const selected = evaluateRuntime(xpath, {
-			contextNode,
-			originalContextNode: contextNode,
 			getValue: () => undefined,
 			contextPath: "",
+			...entry?.context,
+			contextNode,
+			originalContextNode: contextNode,
 			position: undefined,
 		});
 		if (!isXPathNodeSet(selected))
