@@ -32,9 +32,12 @@ def _database():
     ))
 
 
-def _worker(unit, app_id, document, runner, label, *, select=None, database=None):
+def _worker(unit, app_id, document, runner, label, *, select=None, database=None, prepare_cases=None):
     with formplayer.serve(unit, document, app_id, runner=runner, label=label,
                           database=database or _database()) as served, served.run(label):
+        if prepare_cases is not None:
+            with unit.committing():
+                prepare_cases(served.domain)
         web = apps.web(runner, served)
         screen = _opened(web)
         assert screen_kind(screen) == "form", screen
@@ -95,7 +98,7 @@ def test_vellum_filters_available_cases_by_survey_readiness(
     assert filtered["submitted"] == saved_id
 
 
-@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase"])
+@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "unassigned-parent"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -106,10 +109,12 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("cross_type_case_choice_columns")(authoring, app_id)
+        label_ref = {"restored-owner": "userid", "unassigned-parent": "userid", "stored-case-id": "case-id"}.get(projection, "survey_phase")
+        sort_ref = "survey_phase" if projection == "trimmed-phase" else "case_name"
         if projection != "phase":
             edited = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "itemset-property", "path": "/data/district", "property": "labelRef" if projection == "restored-owner" else "sortRef",
-                "value": "userid" if projection == "restored-owner" else "survey_phase",
+                "way": "itemset-property", "path": "/data/district", "property": "sortRef" if projection == "trimmed-phase" else "labelRef",
+                "value": sort_ref if projection == "trimmed-phase" else label_ref,
             })
             assert not edited.question_errors(), edited.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
@@ -119,7 +124,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         )
         assert itemset.get("nodeset") == QUERY
         assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
-            ("label", "userid" if projection == "restored-owner" else "survey_phase"), ("value", "@case_id"), ("sort", "survey_phase" if projection == "trimmed-phase" else "case_name"),
+            ("label", label_ref), ("value", "@case_id"), ("sort", sort_ref),
         ]
         database = _database()
         if projection == "trimmed-phase":
@@ -131,12 +136,34 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
                     for key, value in case.properties
                 )) if case.case_id in labels else case for case in database.cases
             ))
+        if projection == "stored-case-id":
+            from dataclasses import replace
+            database = replace(database, cases=tuple(
+                replace(case, properties=(*case.properties, ("case-id", "paper-code")))
+                if case.case_id == "ready-clinic" else case for case in database.cases
+            ))
+        prepare_cases = None
+        if projection == "unassigned-parent":
+            from dataclasses import replace
+            from corehq.form_processor.models import CommCareCase
+            database = replace(database, cases=tuple(
+                replace(case, indices=(("parent", "clinic", "ready-clinic", "child"),))
+                if case.case_id == "ready-outpost" else case for case in database.cases
+            ))
+            def prepare_cases(domain):
+                # Seed a historical unassigned parent, then let HQ choose and serialize the worker's restore.
+                parent = CommCareCase.objects.get_case("ready-clinic", domain)
+                parent.owner_id = ""
+                parent.modified_by = "last-editing-worker"
+                parent.save(update_fields=["owner_id", "modified_by"])
         choices, selected, submitted = {
             "phase": (["done", "pending"], "pending", "ready-clinic"),
             "restored-owner": ([casedata.USER_ID, casedata.USER_ID], casedata.USER_ID, "ready-outpost"),
             "trimmed-phase": (["Apple", "Zebra"], "Zebra", "ready-clinic"),
+            "stored-case-id": (["", "ready-clinic"], "ready-clinic", "ready-clinic"),
+            "unassigned-parent": ([casedata.USER_ID, "last-editing-worker"], "last-editing-worker", "ready-clinic"),
         }[projection]
         observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",
-                           select=selected, database=database)
+                           select=selected, database=database, prepare_cases=prepare_cases)
         assert observed == {"choices": choices, "submitted": submitted}
         write_evidence(f"cross-type-case-choice-order-{projection}", observed)

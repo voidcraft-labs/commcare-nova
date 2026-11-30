@@ -88,7 +88,7 @@ function store() {
 async function addCase(args: {
 	id: string;
 	caseType: string;
-	owner: string;
+	owner: string | null;
 	status?: string | null;
 	village?: string;
 	district?: string;
@@ -136,6 +136,30 @@ async function addEdge(args: {
 const RESTORE = { ownerIds: [WORKER] } as const;
 
 describe("the outer scan", () => {
+	it("restores an unassigned dependency with the last modifying worker", async () => {
+		await addCase({ id: "child", caseType: "patient", owner: WORKER });
+		for (const id of ["parent", "unrelated"])
+			await addCase({ id, caseType: "household", owner: null });
+		await h.pool.query(
+			"UPDATE cases SET modified_by = $1 WHERE case_type = 'household' AND app_id = $2 AND project_id = $3",
+			[OTHER, APP_ID, PROJECT_ID],
+		);
+		await addEdge({
+			caseId: "child",
+			ancestorId: "parent",
+			identifier: "parent",
+			relationship: "child",
+		});
+		const parents = await store().query({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "household",
+			restoreScope: RESTORE,
+		});
+		expect(
+			parents.map((row) => [row.case_id, row.owner_id, row.modified_by]),
+		).toEqual([["parent", null, OTHER]]);
+	});
 	it("shows the worker's own cases and nothing else, and counts what it shows", async () => {
 		await addCase({ id: "mine-1", caseType: "patient", owner: WORKER });
 		await addCase({ id: "mine-2", caseType: "patient", owner: WORKER });

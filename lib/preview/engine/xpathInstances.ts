@@ -444,18 +444,24 @@ function caseElement(
 	const properties = Object.entries(row.properties).map(
 		([name, value]): ElementSpec => ({
 			name,
-			value: normalizeCaseScalarTextValue(
-				jsonXPathValue(value, propertyTypes.get(name)),
-			),
+			// CaseChildElement enumerates the stored keys, then calls Case.getProperty.
+			// The hyphenated key reads the real ID only when the key exists.
+			value:
+				name === "case-id"
+					? row.case_id
+					: normalizeCaseScalarTextValue(
+							jsonXPathValue(value, propertyTypes.get(name)),
+						),
 		}),
 	);
 	// Core stores the restored owner under Case.USER_ID_KEY. A later
 	// <update><userid> writes that same entry in the device case map.
 	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
+	const restoreOwner = row.owner_id || row.modified_by;
 	const deviceOwner = normalizeCaseScalarTextValue(
 		hasStoredUserId
 			? jsonXPathValue(row.properties.userid, propertyTypes.get("userid"))
-			: (row.owner_id ?? ""),
+			: (restoreOwner ?? ""),
 	);
 	return {
 		name: "case",
@@ -483,7 +489,7 @@ function caseElement(
 				name: "last_modified",
 				value: caseDateValue(row.modified_on),
 			},
-			...(!hasStoredUserId && row.owner_id != null
+			...(!hasStoredUserId && restoreOwner != null
 				? [{ name: "userid", value: deviceOwner }]
 				: []),
 			// Core also copies external_id from Case.data into a child element.

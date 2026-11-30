@@ -117,8 +117,11 @@ export interface SearchClaimSelection {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id"
-> & { readonly location_id?: string | null };
+	PrivateCaseColumn | "location_id" | "modified_by"
+> & {
+	readonly location_id?: string | null;
+	readonly modified_by?: string | null;
+};
 
 /** One direct case-index edge whose source and ancestor both belong to the
  * bound app and Project. The target type is persisted on the edge because
@@ -154,7 +157,7 @@ export interface DeviceCaseDatabase {
  */
 export type CaseInsert = Omit<
 	Insertable<CasesTable>,
-	"app_id" | PrivateCaseColumn | "owner_id" | "properties"
+	"app_id" | PrivateCaseColumn | "owner_id" | "modified_by" | "properties"
 > & {
 	properties: JsonObject | string;
 };

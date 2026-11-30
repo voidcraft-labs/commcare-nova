@@ -146,6 +146,8 @@ import * as formOpeningData from "./20261208010000_form_opening_data";
 import * as casesLocationId from "./20261208030000_cases_location_id";
 import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 
+import * as caseModifier from "./20261210005000_case_modifier";
+
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
 
@@ -300,6 +302,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261208500000_preserve_empty_case_dates": preserveEmptyCaseDates,
 	"20261209000000_hq_round_trip_complete": hqRoundTripComplete,
 	"20261210000000_linked_case_properties": linkedCaseProperties,
+	"20261210005000_case_modifier": caseModifier,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
