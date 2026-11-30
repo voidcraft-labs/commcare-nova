@@ -452,7 +452,6 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 key: changed[key] for key in ("application", "source", "currentVersion")
             })
 
-
             from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
             with authoring.step("add-season-label"):
                 table = LookupTable.objects.get(domain=unit.domain, tag="seasons")
@@ -462,7 +461,7 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                     row.fields["local_name"] = [Field(value="Season " + row.fields["id"][0].value)]
                     row.save()
             reopened = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "itemset-property", "path": "/data/crop", "property": "label", "value": "local_name",
+                "way": "itemset-property", "path": "/data/crop", "property": "labelRef", "value": "local_name",
             })
             assert not reopened.question_errors() and 'ref="local_name"' in reopened.stored_source
             assert _identity(unit, app_id) == original
