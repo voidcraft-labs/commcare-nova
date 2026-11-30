@@ -112,7 +112,7 @@ from proof.checks.manifest_value_classes import (
     address_receiver_clears_text,
     address_receiver_unused_suffix,
     unmatched_address_receive_topic,
-    manual_address_with_saved_text,
+    address_with_retained_default,
     required_condition_counts_restored_cases,
 )
 from proof.observe.manifest import expression_tree
@@ -1270,7 +1270,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
             decided.extend(
                 Decided(use, manifest_usage.HELD, (entry,))
                 for use in found.uses
-                if use.key == "schema:CaseSearchProperty.default_value" and manual_address_with_saved_text(use, held)
+                if use.key == "schema:CaseSearchProperty.default_value" and address_with_retained_default(use, held)
             )
         if ORDERED_OWNER_EXCLUSION in entries:
             entry = _entries_by_id(held)[ORDERED_OWNER_EXCLUSION]

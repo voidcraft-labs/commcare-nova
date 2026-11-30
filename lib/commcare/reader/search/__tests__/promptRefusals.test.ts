@@ -399,35 +399,36 @@ it.each([
 );
 
 it.each([
-	"concat('Older ', 'street ', 'address')",
-	"concat('Old ','address')",
-	"concat('Old ', instance('commcaresession')/session/context/applanguage)",
+	[
+		"concat('Older ', 'street ', 'address')",
+		"concat('Older ', 'street ', 'address')",
+	],
+	["concat('Old ','address')", "concat('Old ', 'address')"],
+	[
+		"concat('Old ', instance('commcaresession')/session/context/applanguage)",
+		"concat('Old ', if(count(instance('commcaresession')/session/context/applanguage) > 0, instance('commcaresession')/session/context/applanguage, ''))",
+	],
 ])(
-	"keeps the refusal for an unverified saved address calculation %s",
-	async (wire) => {
-		expect(
-			await account((body) => addStoredAddressDefault(body, wire)),
-		).toContainEqual([
-			`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-			"search",
-			"village",
-		]);
+	"reads a calculated address default through its Search expression slot (%s)",
+	async (wire, published) => {
+		const { doc } = await documentOf((body) =>
+			addStoredAddressDefault(body, wire),
+		);
+		expect(promptsOf(exportedBody(doc)).at(-1)?.default_value).toBe(published);
 	},
 );
 
-it("refuses a Search condition that tries to read the stored address as an answer", async () => {
-	const findings = await account((body) => {
+it("preserves a Search condition that reads the picker’s manager value", async () => {
+	const { doc } = await documentOf((body) => {
 		addStoredAddressDefault(body);
 		const condition = promptsOf(body)[1].required as JsonObject;
 		const test = condition.test as string;
 		expect(test).toContain("'case_name'");
 		condition.test = test.replace("'case_name'", "'village'");
 	});
-	expect(findings).toContainEqual([
-		`${S}required-or-validation-test-outside-what-nova-types`,
-		"search",
-		String(promptsOf(exportedBody(PROMPTS))[1].name),
-	]);
+	expect(
+		(promptsOf(exportedBody(doc))[1].required as JsonObject).test,
+	).toContain("'village'");
 });
 
 it("reads a Search requirement that counts restored cases of a declared type", async () => {
@@ -475,7 +476,7 @@ it.each([
 	},
 );
 
-it("refuses to put a held address default into an automatic search or connect a receiver", async () => {
+it("keeps an address default when enabling automatic Search or connecting a receiver", async () => {
 	const { doc } = await documentOf(addStoredAddressDefault);
 	const module = doc.modules[doc.moduleOrder[0]];
 	const rejected = (candidate: typeof module) =>
@@ -485,7 +486,7 @@ it("refuses to put a held address default into an automatic search or connect a 
 	expect(rejected(module)).toEqual([]);
 	expect(
 		rejected({ ...module, caseSearchConfig: { workflow: "skipToResults" } }),
-	).toEqual(["saved-default"]);
+	).toEqual([]);
 	expect(
 		rejected(
 			produce(module, (draft) => {
@@ -505,7 +506,7 @@ it("refuses to put a held address default into an automatic search or connect a 
 				};
 			}),
 		),
-	).toEqual(["saved-default"]);
+	).toEqual([]);
 	expect(
 		requiredProjectSpaceCapabilities({
 			...doc,
@@ -516,7 +517,7 @@ it("refuses to put a held address default into an automatic search or connect a 
 			expect.objectContaining({
 				id: "case-search",
 				reasons: expect.arrayContaining([
-					"An address field keeps a value saved in CommCare HQ.",
+					"An address field has a starting value for Search calculations.",
 				]),
 			}),
 		]),
@@ -524,9 +525,9 @@ it("refuses to put a held address default into an automatic search or connect a 
 });
 
 it.each(["exclude", "linked", "computed", "blank", "skip", "inline", "clear"])(
-	"leaves %s outside the saved address default class",
+	"keeps the address starting value alongside %s",
 	async (different) => {
-		const findings = await account((body) => {
+		const { doc } = await documentOf((body) => {
 			const config = addStoredAddressDefault(body);
 			const picker = promptsOf(body).at(-1);
 			if (!picker) throw new Error("Expected an address picker.");
@@ -538,16 +539,53 @@ it.each(["exclude", "linked", "computed", "blank", "skip", "inline", "clear"])(
 					"concat('Old ', number(instance('commcaresession')/session/context/drift))";
 			if (different === "blank") picker.default_value = "''";
 			if (different === "skip") config.default_search = true;
-			if (different === "inline") config.inline_search = true;
+			if (different === "inline") {
+				config.inline_search = true;
+				// The query and sibling conditions must reference this inline search's instance.
+				Object.assign(
+					config,
+					JSON.parse(
+						JSON.stringify(config).replaceAll(
+							"search-input:results'",
+							"search-input:results:inline'",
+						),
+					),
+				);
+			}
 			if (different === "clear") config.search_on_clear = true;
 		});
-		expect(findings).toContainEqual([
-			`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-			"search",
-			"village",
-		]);
+		const address = promptsOf(exportedBody(doc)).find(
+			(prompt) => prompt.name === "village",
+		);
+		expect(address?.appearance).toBe("address");
+		expect(address?.default_value).toBe(
+			different === "computed"
+				? "concat('Old ', number(instance('commcaresession')/session/context/drift))"
+				: different === "blank"
+					? "''"
+					: "'Old address'",
+		);
 	},
 );
+
+it("keeps the findings for stale Search references when switching the source to inline Search", async () => {
+	const findings = await account((body) => {
+		addStoredAddressDefault(body).inline_search = true;
+	});
+	expect(findings).toEqual([
+		[
+			`${S}required-or-validation-test-outside-what-nova-types`,
+			"search",
+			"phone",
+		],
+		[
+			`${S}required-or-validation-test-outside-what-nova-types`,
+			"search",
+			"status",
+		],
+		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
+	]);
+});
 
 const CASES: readonly Case[] = [
 	// HQ leaves these unsearched or reads them as filters of their own

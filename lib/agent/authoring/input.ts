@@ -9,7 +9,6 @@ import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
 	fieldKinds,
-	isSearchAnswerInput,
 	languageTag,
 	menuWithInheritedCaseSettings,
 	moduleUuidOfForm,
@@ -308,13 +307,13 @@ async function prepareInput<S extends z.ZodType>(args: {
 			}));
 		root.inputs = [
 			...(moduleUuid
-				? (doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [])
-						.filter(isSearchAnswerInput)
-						.map((item) => ({
+				? (doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? []).map(
+						(item) => ({
 							uuid: item.uuid,
 							name: item.name,
 							data_type: searchInputRuntimeValueType(item),
-						}))
+						}),
+					)
 				: []),
 			...inputs,
 		];
@@ -339,7 +338,6 @@ async function prepareInput<S extends z.ZodType>(args: {
 		const current = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 		root.inputs = [
 			...current
-				.filter(isSearchAnswerInput)
 				.filter((item) => item.uuid !== uuid)
 				.map((item) => ({
 					uuid: item.uuid,

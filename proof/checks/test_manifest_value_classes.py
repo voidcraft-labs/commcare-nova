@@ -9549,9 +9549,9 @@ def _search_wire_shapes():
                      "prompt-input:address", "prompt[1]/@input", **outside),
             refused("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'),
                     "prompt-input:address", "prompt[1]/@input"),
-            accepted("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'
+            refused("suite", suite('<prompt key="village" input="address" default="&apos;Old address&apos;"/>'
                                     '<prompt key="where" receive="village-city"/>'),
-                     "prompt-input:address", "prompt[1]/@input", **outside),
+                     "prompt-input:address", "prompt[1]/@input"),
         ),
         "case-search/case-search-endpoint-id": (
             refused("suite", suite('<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'),
@@ -10377,19 +10377,19 @@ def test_the_pollsensor_hqs_build_writes_is_held_in_a_local_archive_and_refused_
     ("manual", "concat('Old ', instance('commcaresession')/session/context/appversion)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/drift)", True),
     ("manual", "concat('Old ', instance('commcaresession')/session/context/applanguage)", False),
-    ("linked", "concat('Old ', 'address')", False),
-    ("automatic", "concat('Old ', 'address')", False),
+    ("linked", "concat('Old ', 'address')", True),
+    ("automatic", "concat('Old ', 'address')", True),
     ("manual", "''", False),
     ("manual", '"Old address"', False),
-    ("linked", "'Old address'", False),
-    ("bare-topic", "'Old address'", False),
-    ("excluded", "'Old address'", False),
-    ("automatic", "'Old address'", False),
-    ("inline", "'Old address'", False),
-    ("clear", "'Old address'", False),
-    ("grouped", "'Old address'", False),
+    ("linked", "'Old address'", True),
+    ("bare-topic", "'Old address'", True),
+    ("excluded", "'Old address'", True),
+    ("automatic", "'Old address'", True),
+    ("inline", "'Old address'", True),
+    ("clear", "'Old address'", True),
+    ("grouped", "'Old address'", True),
 ])
-def test_saved_address_default_is_decided_only_for_the_manual_unlinked_shape(manifest, layout, stored, held):
+def test_retained_default_spellings_have_their_own_claim_across_search_layouts(manifest, layout, stored, held):
     from proof.checks import parity
 
     picker = _prompt("village", appearance="address", default_value=stored)

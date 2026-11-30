@@ -1,8 +1,5 @@
 import {
-	effectiveCaseSearchConfig,
 	type Module,
-	moduleFormsReadSearch,
-	moduleSearchWorkflow,
 	SEARCH_ADDRESS_RECEIVER_MESSAGES,
 	searchAddressReceiverProblem,
 	type Uuid,
@@ -15,34 +12,20 @@ export function searchAddressReceiverCompatibility(
 ) {
 	const inputs = module.caseListConfig?.searchInputs ?? [];
 	return inputs.flatMap((input, index) => {
-		const savedDefaultOutsideSearch =
-			input.kind === "address" &&
-			input.savedDefault !== undefined &&
-			(moduleSearchWorkflow(module) !== "searchFirst" ||
-				moduleFormsReadSearch(module) ||
-				effectiveCaseSearchConfig(module)?.searchOnClear === true ||
-				input.excludeFromRequest === true ||
-				input.group !== undefined ||
-				inputs.some(
-					(receiver) =>
-						receiver.kind !== "address" &&
-						(receiver.addressReceiver?.kind === "address" ||
-							receiver.addressReceiver?.kind === "address-clear") &&
-						receiver.addressReceiver.source === input.uuid,
-				));
-		const reason = savedDefaultOutsideSearch
-			? "saved-default"
-			: input.kind !== "address"
-				? searchAddressReceiverProblem(input, inputs)
-				: undefined;
+		const reason =
+			input.kind === "address"
+				? input.default !== undefined && input.savedDefault !== undefined
+					? "duplicate-default"
+					: undefined
+				: searchAddressReceiverProblem(input, inputs);
 		return reason === undefined
 			? []
 			: [
 					validationError(
 						"CASE_LIST_SEARCH_ADDRESS_FIELD",
 						"module",
-						reason === "saved-default"
-							? "Keep this address field on a Search screen that opens for the worker to enter their search, with no connected fields."
+						reason === "duplicate-default"
+							? "This address field already has a starting value. You can replace it with one calculation."
 							: SEARCH_ADDRESS_RECEIVER_MESSAGES[reason],
 						{ moduleUuid, moduleName: module.name },
 						{

@@ -148,6 +148,8 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
         source = app.to_json()
         _geocoder_fields(source, "text")
         fields = source["modules"][0]["search_config"]["properties"]
+        picker_start = "concat('Visit ', 'site ', 'area')"
+        next(field for field in fields if field["name"] == "home")["default_value"] = picker_start
         supplier = next(field for field in fields if field["name"] == "village")
         receiver = ("home" if matched else "other") + "-region"
         supplier.update(hidden=True, exclude=True, receiver_expression=receiver, default_value="'Opening value'",
@@ -159,12 +161,15 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
             held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+            assert next(p for p in held.search_config.properties if p.name == "home").default_value == picker_start
             actual = next(p for p in held.search_config.properties if p.name == "village")
             assert actual.hidden and actual.exclude and actual.allow_blank_value and actual.receiver_expression == receiver
         assert rebuild_reviewed_receivers(project, {"village": receiver}) == {"village": receiver}
         saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
         final = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+        picker = next(p for p in final.search_config.properties if p.name == "home")
+        assert picker.default_value == picker_start and picker.exclude
         field = next(p for p in final.search_config.properties if p.name == "village")
         assert field.hidden and field.exclude and field.allow_blank_value and field.receiver_expression == receiver
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
@@ -179,3 +184,60 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             evidence("hidden-address-receiver", {"requests": requests, "screens": run.screens})
             assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
             assert requests == [{"village": "Upper valley" if matched else "Opening value"}], requests
+
+
+def test_automatic_search_reads_the_address_start_and_manual_search_uses_its_receiver(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty, DefaultCaseSearchProperty
+
+    document = webapps_documents["hq-search"]
+    beginning = "concat('Visit ', 'site ', 'area')"
+    picker = "instance('search-input:results')/input/field[@name = 'home']"
+    predicate = f"""if({picker} = 'Visit site area', "case_name = 'Amina'", 'match-all()')"""
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        source = app.to_json()
+        _geocoder_fields(source, "text")
+        fields = source["modules"][0]["search_config"]["properties"]
+        next(f for f in fields if f["name"] == "home")["default_value"] = beginning
+        next(f for f in fields if f["name"] == "village")["receiver_expression"] = "home-region"
+        menu.search_config.properties = [CaseSearchProperty.wrap(f) for f in fields]
+        menu.search_config.default_search = True
+        menu.search_config.default_properties = [DefaultCaseSearchProperty.wrap({
+            "property": "_xpath_query", "defaultValue": predicate,
+        })]
+        app.cloudcare_enabled = True
+        app.save()
+        for stage in ("hq", "nova"):
+            if stage == "nova":
+                rebuild_reviewed_receivers(project, {"village": "home-region"})
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            held = operations.held_app(project.unit, project.app_id).modules[0]
+            assert held.search_config.default_search
+            assert next(f for f in held.search_config.properties if f.name == "home").default_value == beginning
+            with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+                opening = [
+                    {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    steps.SCREEN,
+                ]
+                run = Session(release, editor_driver).run([
+                    *opening, TYPE_ADDRESS,
+                    {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                     "within": 8000}, steps.SETTLE, *steps.run_search(), steps.SCREEN,
+                ])
+                requests = _menu_requests(run)
+                searches = [dict(search.params) for search in release.hq.searches]
+            evidence(f"address-start-automatic-and-manual-{stage}", {
+                "hqSearches": searches, "requests": requests, "screens": run.screens, "errors": run.page_errors,
+            })
+            assert not run.page_errors and not run.dialogs
+            assert any(request["searched"] and not request["queryData"] for request in requests), requests
+            manual = [item["inputs"] for request in requests if request["searched"]
+                      for item in request["queryData"].values() if isinstance(item, dict) and item.get("execute")]
+            assert manual == [{"village": "Upper valley"}], manual
+            assert len(searches) == 2 and "case_name = 'Amina'" in searches[0]["_xpath_query"], searches
+            assert "match-all()" in searches[1]["_xpath_query"] and all("home" not in q for q in searches), searches

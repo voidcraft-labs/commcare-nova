@@ -408,6 +408,8 @@ export function resolveSearchInputDefaults(
 	let ownedRanges: Set<Uuid> | undefined;
 
 	for (const input of searchInputs) {
+		if (input.kind === "address" && session.searchAddressPicker === false)
+			continue;
 		if (input.kind === "hidden" && session.hiddenSearchField === "editable") {
 			const start = resolveSearchHiddenValues(
 				[input],
@@ -490,6 +492,8 @@ export function resolveSearchInputDefaults(
 				dayNumberEpochOf(session),
 				deviceTimeZone,
 			);
+		} else if (input.kind === "address") {
+			values.set(input.name, value);
 		} else if (value.trim() !== "") {
 			values.set(input.name, value.trim());
 		}

@@ -91,6 +91,7 @@ import {
 	drawnSearchInputs,
 	openSearchRunState,
 	searchInputAnswerKeys,
+	webSearchOpeningState,
 } from "../engine/searchRunState";
 import { prepareEntryPointLaunch } from "../entryPointLaunch";
 import { labelPresentation } from "../labelPresentation";
@@ -1304,6 +1305,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			"saved-address",
 			inputs,
 			{
+				searchAddressPicker: rules.searchAddressPicker,
 				context: { userid: "worker" },
 				user: {},
 				userPropertySlugs: {},
@@ -1311,7 +1313,16 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ doc, moduleUuid: doc.moduleOrder[0] },
 		);
 		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["client_name"]));
-		expect(opened.defaults).toEqual(new Map([["client_name", "Amina"]]));
+		const visible = new Map([["client_name", "Amina"]]);
+		if (rules.searchAddressPicker) {
+			expect(opened.defaults.get("village")).toBe("Old address");
+			const web = webSearchOpeningState(inputs, opened);
+			expect(web.draft).toEqual(visible);
+			expect(web.resolveHidden(true).get("village")).toBe("Old address");
+			expect(web.resolveHidden(false, web.draft).has("village")).toBe(false);
+		} else {
+			expect(opened.defaults).toEqual(visible);
+		}
 		expect(drawnSearchInputs(inputs, rules)).toEqual(
 			on === "web-apps" ? inputs : [name],
 		);

@@ -569,18 +569,7 @@ worker's restored records of the menu's type. The saved optional
 `status: "closed"` selects closed records the worker still holds. An absent
 status selects open records.
 
-A Search address picker (`kind: "address"`) supplies address parts in Web
-Apps. It has its own field identity and no search answer. A brought-in picker
-can keep `savedDefault`, canonical text for the HQ and local archive
-carriers. The gate confines it to an ungrouped, non-excluded picker on an
-ordinary manual Search without a linked receiver or Search on clear. Preview
-does not seed an answer from the saved text. Ordinary input edits keep it by
-input identity, and HQ and history document diffs replay an exact change.
-A visible text
-or multiple-choice field can link to the picker by identity and list the parts
-it tries in order. Text fields can share an identical subscription. A
-multiple-choice field needs its own address parts or picker across the Search
-screen. A brought-in subscription with ordinary topic and component syntax
+A Search address picker (`kind: "address"`) has a field identity and an optional starting expression. Earlier documents can hold `savedDefault` as fixed text, a pair of text pieces, or a prefix and worker value. Both representations supply the manager's opening value and preserve the field across an ordinary edit. The browser sends the receiving fields after interaction. On Android the manager skips the address. A text or choice receiver links to its source by identity and tries the named address parts in order. Fields sharing an entire selector receive one update together. A brought-in subscription with ordinary topic and component syntax
 keeps its spelling when the topic has no picker. An edit may activate the
 subscription by linking the field to a picker by identity. A text or choice field can also keep an unmatched name or pipe-separated
 topic, such as `home||city||region`. A later edit checks the publisher names again. A bare subscription

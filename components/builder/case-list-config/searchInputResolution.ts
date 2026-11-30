@@ -36,14 +36,12 @@ import {
 	fuzzyDateMode,
 	fuzzyMode,
 	hiddenSearchFieldRefusal,
-	isSearchAnswerInput,
 	parentPathSearchRequestKey,
 	phoneticMode,
 	projectSpaceMatchingFits,
 	rangeMode,
 	SEARCH_INPUT_TYPE_PROPERTY_TYPES,
 	SEARCH_MODE_PROPERTY_TYPES,
-	type SearchAnswerInput,
 	type SearchInputDef,
 	type SearchInputMode,
 	type SearchInputType,
@@ -533,7 +531,7 @@ export function rowHasStructuralError(resolved: ResolvedRow): boolean {
 // columns use the case-list's configured search stage.
 
 export function deriveSearchInputDecl(
-	row: SearchAnswerInput,
+	row: SearchInputDef,
 ): EditorSearchInputDecl {
 	return {
 		uuid: row.uuid,
@@ -547,7 +545,6 @@ export function searchInputDecls(
 	rows: readonly SearchInputDef[],
 ): readonly EditorSearchInputDecl[] {
 	return rows
-		.filter(isSearchAnswerInput)
 		.filter((row) => parentPathSearchRequestKey(row) === undefined)
 		.map(deriveSearchInputDecl);
 }

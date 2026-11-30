@@ -66,8 +66,10 @@ export function searchInputDefaultTypeCheck(
 			);
 			continue;
 		}
-		if (input.kind === "address") continue;
-		const expectedType = SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES[input.type];
+		const expectedType =
+			input.kind === "address"
+				? "scalar"
+				: SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES[input.type];
 		const typeErrors = checked.filter(
 			(error) => error.code !== "search-answer-unavailable",
 		);

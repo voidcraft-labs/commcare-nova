@@ -19,7 +19,6 @@ import {
 	type CasePropertyDataType,
 	type CaseType,
 	DEFAULT_SEARCH_MODE_KIND,
-	isSearchAnswerInput,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	type SearchInputDef,
 	type SearchInputMode,
@@ -287,9 +286,7 @@ export function composeRuntimeFilter(
 		searchInputs,
 		inputValues,
 	);
-	const knownInputUuids = new Set(
-		searchInputs.filter(isSearchAnswerInput).map((input) => input.uuid),
-	);
+	const knownInputUuids = new Set(searchInputs.map((input) => input.uuid));
 	const clauses: Expression[] = [];
 	for (const input of searchInputs) {
 		const clause = clauseForInput(
@@ -577,7 +574,7 @@ function searchInputRuntimeBindings(
 	searchInputs: readonly SearchInputDef[],
 ): ReadonlyMap<Uuid, RuntimeInputBinding> {
 	return new Map(
-		searchInputs.filter(isSearchAnswerInput).map((input) => [
+		searchInputs.map((input) => [
 			input.uuid,
 			{
 				uuid: input.uuid,

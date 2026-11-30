@@ -379,6 +379,29 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 						ariaLabel="Address search hint"
 					/>
 				</FieldRow>
+				<DefaultValueSlot
+					slot={
+						props.moduleUuid
+							? {
+									entity: "module",
+									uuid: props.moduleUuid,
+									slot: "search_input_default",
+									member: { searchInputUuid: input.uuid },
+								}
+							: undefined
+					}
+					candidate={input}
+					value={searchInputDefault(input)}
+					inputType="text"
+					caseTypes={props.caseTypes}
+					currentCaseType={props.currentCaseType}
+					userProperties={props.userProperties ?? []}
+					rowIndex={props.index}
+					onChange={(next) => {
+						const { savedDefault: _saved, ...rest } = input;
+						props.onChange({ ...rest, default: next });
+					}}
+				/>
 				<SearchInputPlatformNotes
 					moduleUuid={props.moduleUuid}
 					inputUuid={input.uuid}
@@ -2919,7 +2942,11 @@ function DefaultValueSlot({
 	return (
 		<FieldRow
 			label="Starting value"
-			hint="Pre-fills the field, and people can change it before searching"
+			hint={
+				candidate.kind === "address"
+					? "Web Apps can read this value when Search opens. The address box opens empty."
+					: "Pre-fills the field, and people can change it before searching"
+			}
 		>
 			{value === undefined ? (
 				<Button

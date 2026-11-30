@@ -325,7 +325,8 @@ export function searchInputUpdateMutation(
 	const retainedDefault =
 		source === "editor" &&
 		current.kind === "address" &&
-		replacement.kind === "address"
+		replacement.kind === "address" &&
+		!Object.hasOwn(replacement, "default")
 			? current.savedDefault
 			: undefined;
 	const { uuid: _uuid, ...searchInput } = {

@@ -6169,71 +6169,37 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
-def manual_address_with_saved_text(use, manifest):
-    """The stored text survives for the ungrouped manual picker with no active subscription."""
-    if use.key == "prompt-input:address":
-        prompt = _suite_search_child(use, "prompt", "input")
-        if prompt is not None:
-            query = prompt.getparent()
-            return (
-                prompt.get("input") == "address" and _canonical_address_default(prompt.get("default"))
-                and not any(prompt.get(key) for key in ("exclude", "hidden", "receive", "group_key", "allow_blank_value"))
-                and query.get("default_search") != "true"
-                and not any(
-                    (other.get("receive") or "").split("-", 1)[0] == prompt.get("key")
-                    for other in query.iterchildren() if _local(other) == "prompt"
-                )
-            )
-
-    at, config = _search(use)
-    if config is None or project_search_endpoint_id(config.get("case_search_endpoint_id")):
-        return False
-    prompt = at.nearest("CaseSearchProperty")
-    if prompt is None or config.get("auto_launch") is not True:
-        return False
-    name = prompt.get("name")
-    return (
-        isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is not None
-        and prompt.get("appearance") == "address" and _canonical_address_default(prompt.get("default_value"))
-        and not any(config.get(key) is True for key in ("default_search", "inline_search", "search_on_clear"))
-        and not any(prompt.get(key) for key in (
-            "exclude", "hidden", "is_group", "group_key", "input_", "allow_blank_value", "receiver_expression",
-        ))
-        and not _required(prompt) and not _validations(prompt)
-        and not (isinstance(prompt.get("itemset"), dict) and prompt["itemset"].get("nodeset"))
-        and not any(
-            isinstance(other.get("receiver_expression"), str) and other["receiver_expression"].split("-", 1)[0] == name
-            for other in config.get("properties") or [] if isinstance(other, dict)
-        )
-    )
-
-
 def ordinary_address_search_marker(use, manifest):
-    """A stored ordinary Search address or HQ's native query input produced for it."""
-    if use.key in ("prompt-input:address", "prompt-appearance:address") and manual_address_with_saved_text(use, manifest):
-        return True
+    """The editor's address widget, independently of its registered default expression and subscriptions."""
     if use.key == "prompt-input:address":
         element = _suite_search_child(use, "prompt", "input")
-        return element is not None and not any(element.get(key) for key in (
-            "appearance", "hidden", "receive", "default", "allow_blank_value",
+        return element is not None and element.get("input") == "address" and not any(element.get(key) for key in (
+            "appearance", "hidden", "receive", "allow_blank_value",
         ))
     if use.key != "prompt-appearance:address":
         return True
     at, config = _search(use)
-    if config is None or project_search_endpoint_id(config.get("case_search_endpoint_id")):
-        return False
-    prompt = at.nearest("CaseSearchProperty")
-    name = prompt.get("name") if prompt is not None else None
-    if not isinstance(name, str) or SEARCH_INPUT_NAME.fullmatch(name) is None:
+    return config is not None and _ordinary_address_source(at.nearest("CaseSearchProperty"))
+
+
+def _ordinary_address_source(prompt):
+    if prompt is None or not isinstance(prompt.get("name"), str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prompt["name"]):
         return False
     itemset = prompt.get("itemset")
-    validations = prompt.get("validations")
     return (prompt.get("appearance") == "address"
             and not any(prompt.get(key) for key in (
-                "is_group", "hidden", "input_", "default_value", "allow_blank_value", "receiver_expression",
+                "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
             ))
-            and not _required(prompt) and not (isinstance(validations, list) and validations)
+            and not _required(prompt) and not _validations(prompt)
             and not (isinstance(itemset, dict) and itemset.get("nodeset")))
+
+
+def address_with_retained_default(use, manifest):
+    """The address starting spellings stored in older Nova documents; other defaults use expression claims."""
+    at, config = _search(use)
+    prompt = at.nearest("CaseSearchProperty") if config is not None else None
+    return _ordinary_address_source(prompt) and _canonical_address_default(prompt.get("default_value"))
+
 
 address_with_required_or_validations = _prompt_reader(
     lambda prompt: _address_field(prompt) and (_required(prompt) or bool(_validations(prompt)))
