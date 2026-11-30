@@ -1,4 +1,5 @@
 import type { CaseIndexRow } from "@/lib/case-store";
+import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
 import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
@@ -26,7 +27,6 @@ import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	walkExpressionNodes,
@@ -363,22 +363,6 @@ class StaticXPathNode implements XPathNode {
 	}
 }
 
-function jsonXPathValue(
-	value: JsonValue,
-	dataType: CasePropertyDataType | undefined,
-): string {
-	if (value === null) return "";
-	if (Array.isArray(value)) return value.map(String).join(" ");
-	if (typeof value === "object") return JSON.stringify(value);
-	/* Case XML stores custom properties as lexical element text. JSONB keeps
-	 * Nova's authored scalar type, but casedb is the post-serialization device
-	 * instance: numbers and booleans therefore arrive as strings just like
-	 * values parsed from an XML restore. */
-	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
-		: String(value);
-}
-
 function caseDateValue(value: Date | string | null): XPathValue {
 	if (value === null) return "";
 	const parsed = value instanceof Date ? value : new Date(value);
@@ -450,7 +434,7 @@ function caseElement(
 				name === "case-id"
 					? row.case_id
 					: normalizeCaseScalarTextValue(
-							jsonXPathValue(value, propertyTypes.get(name)),
+							restoredCasePropertyText(value, propertyTypes.get(name)),
 						),
 		}),
 	);
@@ -460,7 +444,10 @@ function caseElement(
 	const restoreOwner = row.owner_id || row.modified_by;
 	const deviceOwner = normalizeCaseScalarTextValue(
 		hasStoredUserId
-			? jsonXPathValue(row.properties.userid, propertyTypes.get("userid"))
+			? restoredCasePropertyText(
+					row.properties.userid,
+					propertyTypes.get("userid"),
+				)
 			: (restoreOwner ?? ""),
 	);
 	return {
@@ -838,7 +825,7 @@ function searchResultPropertyText(
 		const text = hqDatetimeText(value);
 		if (text !== "") return text;
 	}
-	return jsonXPathValue(value, dataType);
+	return restoredCasePropertyText(value, dataType);
 }
 
 /**

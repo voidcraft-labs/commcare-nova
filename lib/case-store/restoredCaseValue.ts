@@ -1,4 +1,6 @@
+import type { CasePropertyDataType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import type { JsonValue } from "./sql/database";
 import type { CaseRow } from "./store";
 
@@ -36,4 +38,20 @@ export function restoredCaseValue(
 	return typeof value === "string"
 		? normalizeCaseScalarTextValue(value)
 		: value;
+}
+
+export function restoredCasePropertyText(
+	value: JsonValue,
+	dataType: CasePropertyDataType | undefined,
+): string {
+	if (value === null) return "";
+	if (Array.isArray(value)) return value.map(String).join(" ");
+	if (typeof value === "object") return JSON.stringify(value);
+	/* Case XML stores custom properties as lexical element text. JSONB keeps
+	 * Nova's authored scalar type, but casedb is the post-serialization device
+	 * instance: numbers and booleans therefore arrive as strings just like
+	 * values parsed from an XML restore. */
+	return dataType === "decimal" && typeof value === "number"
+		? openJdk17DoubleToString(value)
+		: String(value);
 }
