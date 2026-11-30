@@ -2666,6 +2666,7 @@ export function parseIssueEntry(
 ): {
 	readonly entryId: string | "unrecognized" | "slot-default";
 	readonly reason: string;
+	readonly name?: string;
 } {
 	const reason = `parse:${issue.code}`;
 	const ref = pending.ref;
@@ -2836,7 +2837,10 @@ export function parseIssueEntry(
 					ref.slot === "project_search_parameter");
 			return entry === LEGACY_SEARCH_INPUT && queryBuild
 				? answer("slot-default")
-				: answer(entry);
+				: {
+						...answer(entry),
+						...(ref.slot === "choice_rows" && { name: strings[0] }),
+					};
 		}
 		case "unknown-table":
 		case "lookup-unavailable":

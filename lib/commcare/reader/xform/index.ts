@@ -486,7 +486,7 @@ function readForm(
 			});
 		}
 	}
-	const readSources = builtFormInstanceSources(
+	const { sources: readSources, scanned } = builtFormInstanceSources(
 		parsed,
 		ctx.input.source,
 		instanceSources,
@@ -547,6 +547,7 @@ function readForm(
 		formPlace,
 		lookup: ctx.input.lookup,
 		instanceSources: readSources,
+		scannedInstances: scanned,
 		intents,
 		unreadTable: (table) => ctx.facts.unreadTables.push(table),
 		carrierRead: (id) => carrierInstances.add(id),

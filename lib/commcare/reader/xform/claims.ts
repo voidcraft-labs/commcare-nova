@@ -913,6 +913,14 @@ export const X = {
 		"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
 		null,
 	),
+	undeclaredChoiceInstance: under(
+		"refuse",
+		Q("undeclared-choice-instance-outside-hq-scan"),
+		{
+			select1: "xform:select1/itemset@nodeset",
+			select: "xform:select/itemset@nodeset",
+		},
+	),
 	itemsetImplicitRepeat: under(
 		"refuse",
 		Q("itemset-introduces-an-unbound-repeat"),

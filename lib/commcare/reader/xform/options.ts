@@ -27,7 +27,11 @@ import { questionChoiceReadIssue } from "@/lib/domain/lookupRead";
 import { selectOptionValueProblemAmong } from "@/lib/domain/selectOptionValue";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { elementNamespace, splitName, XFORMS_NS } from "../../xmlNamespaces";
-import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	literalInstanceId,
+	rootInstance,
+} from "../../xpath/formSyntax";
 import { instanceForRead } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { casePropertyStep } from "../../xpath/wire/rowScope";
@@ -74,6 +78,7 @@ export interface ReadChoicesInput {
 	readonly place: HqPlace;
 	readonly lookup: ReaderLookupCatalog;
 	readonly instanceSources: ReadonlyMap<string, string>;
+	readonly scannedInstances: ReadonlySet<string>;
 	/** Appends a table the catalog does not hold, handed to project data. */
 	readonly unreadTable: (table: UnreadTable) => void;
 	/** Notes an instance a choice list's itemset reads, whose declaration the
@@ -221,21 +226,6 @@ function instanceChain(node: FormSyntax):
 	}
 	const id = literalInstanceId(at);
 	return id === undefined ? undefined : { id: id.value, steps, predicates };
-}
-
-/** The root instance of a path, including paths which select descendants
- * of a filtered row. The expression binder decides what each step reads. */
-function rootInstance(node: FormSyntax): string | undefined {
-	switch (node.kind) {
-		case "group":
-			return rootInstance(node.value);
-		case "filter":
-			return rootInstance(node.base);
-		case "child":
-			return node.left && rootInstance(node.left);
-		default:
-			return literalInstanceId(node)?.value;
-	}
 }
 
 function ungroupSyntax(node: FormSyntax): FormSyntax {
@@ -411,6 +401,21 @@ function readItemset(
 	const bound =
 		id === undefined ? undefined : instanceForRead(id, input.instanceSources);
 	const readQuery = () => {
+		if (
+			id !== undefined &&
+			!input.instanceSources.has(id) &&
+			!input.scannedInstances.has(id) &&
+			!parsed.instances.some((instance) => instance.id === id)
+		) {
+			cursor.refuseSubtreeAt(
+				itemset,
+				{ element: itemset, attribute: "nodeset" },
+				X.undeclaredChoiceInstance[select],
+				place,
+				{ name: id },
+			);
+			return undefined;
+		}
 		if (id === undefined && read.ok && read.node && control.node) {
 			const root = control.node.rootName;
 			const ref = readNodePath(nodeset, input.tree, control.node, "pass");
@@ -454,24 +459,14 @@ function readItemset(
 			rows = { kind: "locations", where: [] };
 		} else if (bound?.kind === "native" && bound.id === "groups") {
 			rows = { kind: "worker-groups", where: [] };
-		} else if (
-			id === undefined ||
-			bound?.kind === "selected" ||
-			(bound?.kind === "native" &&
-				(bound.id === "casedb" ||
-					bound.id === "commcaresession" ||
-					bound.id === "search-input" ||
-					bound.id.startsWith("search-input:") ||
-					bound.id === "results" ||
-					bound.id.startsWith("results:")))
-		) {
+		} else {
 			// A provisional session leaf. Binding the actual source resolves its
 			// supplier against the complete form and deployment identities.
 			rows = {
 				kind: "term",
 				term: { kind: "session-context", field: "userid" },
 			};
-		} else return other();
+		}
 		// Stage the row source before binding the projections. All three required
 		// members need a path while the next stage builds the provisional form.
 		field.field.optionsSource = {
@@ -499,7 +494,6 @@ function readItemset(
 				mode: { target: "xform", constraint: false },
 			});
 		}
-		if (id !== undefined) input.carrierRead(id);
 		return undefined;
 	};
 

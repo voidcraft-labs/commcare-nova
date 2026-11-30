@@ -7050,6 +7050,14 @@ def _data_binds_and_itext():
                        for tag, source in [("select1", "/data/s[true()]"), ("select", "/data/roster/member"), ("select1", "/data/hidden"),
                                            ("select1", "/data/*[1]"), ("select1", "/data/roster")]),
     )
+    unscanned_itemsets = form(
+        data="<q/>",
+        model='<instance id="declared.one" src="jr://fixture/item-list:items"/>',
+        body="".join(f'<{tag} ref="/data/q"><itemset nodeset="instance(&apos;{name}&apos;)/zones/zone">'
+                     f'<label ref="name"/><value ref="id"/></itemset></{tag}>'
+                     for tag, name in (("select1", "item-list:meeting.1"), ("select", "meeting 1"),
+                                       ("select1", "declared.one"), ("select1", "missing_name"))),
+    )
     positioned_itemsets = form(
         data="<s/><t/>",
         model='<instance id="items" src="jr://fixture/item-list:items"/>',
@@ -7550,6 +7558,12 @@ def _data_binds_and_itext():
                 "bind[1]/@readonly",
             ),
             accepted("form", _protected_form(), "xform:model/bind@readonly", "bind[2]/@readonly", readings=True),
+        ),
+        "questions/undeclared-choice-instance-outside-hq-scan": (
+            refused("form", unscanned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", unscanned_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", unscanned_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3)),
         ),
         "questions/itemset-introduces-an-unbound-repeat": (
             refused("form", main_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),

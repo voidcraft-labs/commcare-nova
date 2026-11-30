@@ -2444,6 +2444,29 @@ def itemset_filter_outside_predicate(authoring, app_id):
     )
 
 
+def choice_instance_source(authoring, app_id, source):
+    from lxml import etree
+
+    nodeset = f"instance('{source}')/zones/zone"
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in itemset.attrib:
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, nodeset)
+        if source == "unserved_fixture":
+            model, = root.xpath("//*[local-name()='model']")
+            etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance",
+                             id=source, src="jr://fixture/unserved_fixture")
+
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="choice-source-without-worker-data")
+    return nodeset
+
+
+def itemset_unscanned_instance(authoring, app_id):
+    choice_instance_source(authoring, app_id, "item-list:meeting.1")
+
+
 def itemset_over_bound_question(authoring, app_id):
     """A named main-instance itemset source reclassifies the visible question as a repeat."""
     from lxml import etree

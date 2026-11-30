@@ -137,6 +137,7 @@ export interface JoinInput {
 	readonly formPlace: FormPlace;
 	readonly lookup: ReaderLookupCatalog;
 	readonly instanceSources: ReadonlyMap<string, string>;
+	readonly scannedInstances: ReadonlySet<string>;
 	readonly intents: AppearanceForm;
 	readonly unreadTable: (table: UnreadTable) => void;
 	/** Notes an instance a choice list's itemset reads. */
@@ -790,6 +791,7 @@ export function joinForm(input: JoinInput): JoinedForm {
 				place,
 				lookup: input.lookup,
 				instanceSources: input.instanceSources,
+				scannedInstances: input.scannedInstances,
 				unreadTable: input.unreadTable,
 				carrierRead: input.carrierRead,
 			});

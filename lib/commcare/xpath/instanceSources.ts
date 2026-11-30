@@ -145,12 +145,14 @@ export function scannedInstances(
 	facts?: InstanceFactories,
 	declaredIds?: ReadonlySet<string>,
 	invalidPreset?: (id: string) => void,
+	observed?: Set<string>,
 ): Iterable<readonly [string, string]> {
 	return matchedFactories(
 		hqHtmlUnescape(rendered),
 		facts,
 		declaredIds,
 		invalidPreset,
+		observed,
 	);
 }
 
@@ -159,9 +161,11 @@ function* matchedFactories(
 	facts?: InstanceFactories,
 	declaredIds?: ReadonlySet<string>,
 	invalidPreset?: (id: string) => void,
+	observed?: Set<string>,
 ): Generator<readonly [string, string]> {
 	for (const match of text.matchAll(instancePattern)) {
 		const id = match[1];
+		observed?.add(id);
 		// HQ dispatches the scheme before checking declarations. Its preset
 		// factory indexes the fixed dictionary by the entire matched ID.
 		const colon = id.indexOf(":");

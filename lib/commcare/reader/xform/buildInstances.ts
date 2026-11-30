@@ -229,7 +229,8 @@ export function builtFormInstanceSources(
 	generated: ReadonlyMap<string, string>,
 	invalidPreset: (id: string) => void,
 	observe?: (profile?: string) => InstanceFactories["observe"],
-): ReadonlyMap<string, string> {
+): { sources: ReadonlyMap<string, string>; scanned: ReadonlySet<string> } {
+	const scanned = new Set<string>();
 	const declaredIds = new Set(form.instances.map(({ id }) => id));
 	const profiles = [
 		{ id: undefined, langs: source.langs },
@@ -252,6 +253,7 @@ export function builtFormInstanceSources(
 				at,
 				declaredIds,
 				invalidPreset,
+				scanned,
 			))
 				if (!declaredIds.has(id)) actual.set(id, src);
 		}
@@ -261,5 +263,5 @@ export function builtFormInstanceSources(
 	const sources = common ?? new Map(declared);
 	for (const [id, source] of generated)
 		if (!declaredIds.has(id) && !sources.has(id)) sources.set(id, source);
-	return sources;
+	return { sources, scanned };
 }

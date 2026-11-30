@@ -852,19 +852,8 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         app_id, authoring = _district_source(unit, document, editor_driver)
-        nodeset = f"instance('{source}')/zones/zone"
-
-        def change(root, _form):
-            itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
-            for key in itemset.attrib:
-                if key == "nodeset" or key.endswith("}nodeset"):
-                    itemset.set(key, nodeset)
-            if source == "unserved_fixture":
-                model, = root.xpath("//*[local-name()='model']")
-                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance",
-                                 id=source, src="jr://fixture/unserved_fixture")
-
-        ops.set_form_source(authoring, app_id, 0, 0, change, what="choice-source-without-worker-data")
+        from proof.matrix.variants.questions import choice_instance_source
+        nodeset = choice_instance_source(authoring, app_id, source)
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert reopened.saved, (reopened.save_refusal, reopened.question_errors())
         root, _item = _itemset(reopened.stored_source)

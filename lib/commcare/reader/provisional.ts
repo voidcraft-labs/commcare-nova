@@ -35,6 +35,7 @@ import {
 	type HqPlace,
 } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
+import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import { workerRecordWriteSlugs } from "./caseManagement";
@@ -65,6 +66,7 @@ import { appPlace, whereText } from "./place";
 import { searchRowUserFields } from "./search";
 import { refusedInstanceNameOf } from "./search/settings";
 import { sourceFormExpression } from "./syntaxCompare";
+import { sharedFormSyntax } from "./syntaxRead";
 import { worldEntitiesFromReads } from "./worldEntities";
 import {
 	type DraftField,
@@ -991,11 +993,12 @@ export function applyExpressionReading(
 	ctx.doc = freeze(reading.doc, true);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
-	const underInline = readsOfRefusedInlineInstances(ctx, reading);
+	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
+	const missingChoiceSources = new Map<Uuid, Finding>();
 	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`).
 	const deferred = new Map<number, (() => void)[]>();
 	const apply = (source: number, step: () => void) => {
-		if (underInline.has(source)) return;
+		if (covered.has(source)) return;
 		if (
 			source < 0 ||
 			pending[source]?.deferRefusal !== true ||
@@ -1015,9 +1018,47 @@ export function applyExpressionReading(
 			reading.bound[claim.source] !== undefined
 		)
 			continue;
+		const ref = pending[claim.source].ref;
+		const refusal = claim.refusal ?? claim;
+		if (
+			ref.entity === "field" &&
+			(ref.slot === "choice_row_label" ||
+				ref.slot === "choice_row_value" ||
+				ref.slot === "choice_row_sort") &&
+			refusal.entryId ===
+				"questions/itemset-over-casedb-or-another-instance-advanced-data-source"
+		) {
+			// These relative projections need the row binding. Report the missing
+			// source once, while retaining independent, specific projection findings.
+			const source = missingChoiceSources.get(ref.uuid);
+			if (source !== undefined) covered.set(claim.source, source);
+		}
 		apply(claim.source, () =>
 			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
 		);
+		if (
+			ref.entity === "field" &&
+			ref.slot === "choice_rows" &&
+			refusal.detail.reason === "parse:instance-unknown"
+		) {
+			const parsed = sharedFormSyntax(pending[claim.source].text);
+			if (
+				!parsed.ok ||
+				!parsed.node ||
+				rootInstance(parsed.node) !== refusal.detail.name
+			)
+				continue;
+			const source =
+				covered.get(claim.source) ??
+				ctx.accounting
+					.findings()
+					.find(
+						(finding) =>
+							finding.code === refusal.entryId &&
+							whereText(finding.place) === whereText(claim.place),
+					);
+			if (source !== undefined) missingChoiceSources.set(ref.uuid, source);
+		}
 	}
 	claimDeclarations(ctx, reading);
 	for (const row of reading.circumstances)
@@ -1028,7 +1069,7 @@ export function applyExpressionReading(
 				row.source >= 0 ? ctx.pending.site(row.source).at : undefined,
 			),
 		);
-	for (const [source, finding] of underInline)
+	for (const [source, finding] of covered)
 		ctx.accounting.cover(ctx.pending.site(source).at, finding);
 	// A tree a registrar's own read claims holds its slot only once the stage binds it: one the
 	// stage held no tree for and named no reason for is the reader's own gap, never a slot kept
@@ -1037,7 +1078,7 @@ export function applyExpressionReading(
 		if (
 			registration.readerClaimed !== true ||
 			reading.bound[index] !== undefined ||
-			underInline.has(index) ||
+			covered.has(index) ||
 			reading.claims.some(
 				(claim) =>
 					claim.source === index &&

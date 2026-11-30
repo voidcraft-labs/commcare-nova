@@ -927,6 +927,27 @@ describe("a select's choices", () => {
 			expect(outcome.defects).toEqual([]);
 		});
 
+		it("explains the source of a missing choice list once", async () => {
+			const outcome = await read((xml) =>
+				xml.replace(
+					"instance(&apos;hq_districts&apos;)",
+					"instance(&apos;missing_name&apos;)",
+				),
+			);
+			expect(outcome.defects).toEqual([]);
+			expect(
+				outcome.kind === "account" &&
+					outcome.findings.map((finding) => [
+						finding.code,
+						finding.detail.name,
+					]),
+			).toEqual([
+				[
+					"expressions-and-data/referenced-undeclared-instance-id-with-no-known-scheme-or-one",
+					"missing_name",
+				],
+			]);
+		});
 		it.each([true, false])(
 			"keeps the dotted fixture only when the form declares it (%s)",
 			async (declares) => {
@@ -948,9 +969,17 @@ describe("a select's choices", () => {
 				expect(readBack.defects).toEqual([]);
 				expect(readBack.kind).toBe(declares ? "read" : "account");
 				if (!declares && readBack.kind === "account")
-					expect(readBack.findings.map((finding) => finding.code)).toContain(
-						"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
-					);
+					expect(
+						readBack.findings.map((finding) => [
+							finding.code,
+							finding.detail.name,
+						]),
+					).toEqual([
+						[
+							"questions/undeclared-choice-instance-outside-hq-scan",
+							"item-list:meeting.1",
+						],
+					]);
 			},
 		);
 

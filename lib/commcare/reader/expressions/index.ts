@@ -687,6 +687,7 @@ function refusalOf(
 				? slotDefault(doc, pending.ref, () => M3)
 				: answer.entryId,
 		reason: answer.reason,
+		...(answer.name !== undefined && { name: answer.name }),
 	};
 }
 

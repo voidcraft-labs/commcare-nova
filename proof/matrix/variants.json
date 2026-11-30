@@ -26378,6 +26378,24 @@
 		]
 	},
 	{
+		"id": "hq-lookups/unscanned-choice-instance",
+		"base": "hq-lookups",
+		"entry": "questions/undeclared-choice-instance-outside-hq-scan",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Farm survey",
+			"formName": "Survey",
+			"path": "village"
+		},
+		"change": {
+			"op": "named",
+			"name": "itemset_unscanned_instance"
+		}
+	},
+	{
 		"id": "hq-lookups/itemset-over-bound-question",
 		"base": "hq-lookups",
 		"entry": "questions/itemset-introduces-an-unbound-repeat",

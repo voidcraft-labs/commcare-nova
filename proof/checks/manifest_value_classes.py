@@ -12552,6 +12552,24 @@ def _lookup_itemset_predicate(use):
     return form, tree[3][1]
 
 
+def itemset_undeclared_unscanned_source(use, manifest):
+    form, itemset = _form_element(use)
+    if form is None:
+        return None
+    source = expression_tree(itemset.get("nodeset") or "")
+    if not source or source[0] != "path" or not source[1].startswith("instance:"):
+        return False
+    name = source[1].removeprefix("instance:")
+    if name in dict(form.declared_instances):
+        return False
+    if form.app_form is None:
+        return name not in scanned_instance_names(etree.tostring(form.root, encoding="unicode"))
+    # Observe every installed language profile, whose itext can supply an
+    # instance used elsewhere even when the choice expression does not.
+    _ = form.scanned_instance_ids
+    return not any(name in scan.get("names", ()) for scan in form.scans.values()) and name not in form.working_instances
+
+
 def itemset_changes_repeat_ancestry(use, manifest):
     """Core's implicit repeat competes with the enclosing repeat of a bound body control."""
     from proof.checks.xpath_tree import tree
@@ -15897,6 +15915,7 @@ VALUE_CLASSES = {
     "questions/a-default-value-s-setvalue-whose-event-does-not-match-where-the": default_event_mismatching_placement,
     "questions/setvalue-event-xforms-value-changed-authored-xforms-revalidate": form_level_setvalue,
 
+    "questions/undeclared-choice-instance-outside-hq-scan": itemset_undeclared_unscanned_source,
     "questions/itemset-introduces-an-unbound-repeat": itemset_changes_repeat_ancestry,
     "questions/itemset-position-called-on-a-number": itemset_position_of_number,
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
