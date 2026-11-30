@@ -477,7 +477,7 @@ export function platformFeatureUses(
 					),
 				);
 			if (wanted("advanced-index-name-requires-android")) {
-				for (const operation of form.caseOperations ?? [])
+				for (const operation of form.caseOperations ?? []) {
 					for (const [index, link] of (operation.links ?? []).entries())
 						if (advancedCaseIndexNeedsAndroid(link.identifier))
 							formUses.push(
@@ -487,6 +487,10 @@ export function platformFeatureUses(
 									`caseOperations[${operation.uuid}].links[${index}]`,
 								),
 							);
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (write.via?.some(step => advancedCaseIndexNeedsAndroid(step.identifier)))
+							formUses.push(slotUse("advanced-index-name-requires-android", formOwner, `caseOperations[${operation.uuid}].writes[${index}]`));
+				}
 			}
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))

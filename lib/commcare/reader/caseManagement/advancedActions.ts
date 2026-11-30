@@ -1079,7 +1079,7 @@ function readProperties(
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			const route = linkedAnswerPath(indices);
+			const route = linkedAnswerPath(indices, "advanced");
 			if (slashes.kind === "elsewhere" || !route) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
 				continue;
@@ -1087,14 +1087,8 @@ function readProperties(
 			const mixedUserRoute = indices.includes("user") && !firstUserIndex;
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
 			fromLinkedRecord =
-				(steps === undefined || mixedUserRoute) &&
-				property !== "location_id" &&
-				property !== "external_id" &&
-				property !== "hq_user_id" &&
+				(steps === undefined || mixedUserRoute || indices.some(identifier => identifier !== "parent" && identifier !== "host" && identifier !== "user")) &&
 				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
-				slashes.kind === "first" &&
-				property !== "name" &&
-				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {

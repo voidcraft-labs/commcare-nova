@@ -1791,9 +1791,9 @@ export const SEARCH_ADDRESS_PARTS = [
 ] as const;
 
 /** A saved Web Apps subscription to one event name with no component separator.
- * An address picker cannot have this name, so the subscription is never invoked. */
+ * An address picker on the same screen must not publish to this name. */
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*\|\|[A-Za-z_][A-Za-z0-9_]*$/;
+	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
 
 const ADDRESS_SELECTOR_SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -3931,7 +3931,7 @@ export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
 	"receiver-type": "An address can fill a text or choice field.",
 	"unmatched-topic-type":
-		"A saved address topic without a picker can stay on a text field. Clear the topic to change the field’s type.",
+		"An unlinked address topic can stay on a text or choice field.",
 	"source-link":
 		"Choose an address field from this Search screen or clear the link.",
 };
@@ -3951,8 +3951,15 @@ export function searchAddressReceiverProblem(
 			? undefined
 			: "source-link";
 	}
-	if (receiver.kind === "unsubscribed-topic")
-		return type === "text" ? undefined : "unmatched-topic-type";
+	if (receiver.kind === "unsubscribed-topic") {
+		if (type !== "text" && type !== "select" && type !== "multi-select")
+			return "unmatched-topic-type";
+		return inputs.some(
+			(source) => source.kind === "address" && source.name === receiver.topic,
+		)
+			? "source-link"
+			: undefined;
+	}
 	if (
 		(input.kind !== "hidden" && input.hidden === true) ||
 		(type !== "text" && type !== "select" && type !== "multi-select")

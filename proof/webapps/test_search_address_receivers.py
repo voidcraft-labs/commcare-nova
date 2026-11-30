@@ -55,7 +55,7 @@ def test_search_address_fills_two_text_fields_with_the_same_subscription(
     assert sent[0]["village"] == sent[0]["client_name"] == "Upper valley"
 
 
-@pytest.mark.parametrize("expression", ["home", "home||city"], ids=["matching-topic", "unmatched-topic"])
+@pytest.mark.parametrize("expression", ["home", "home||city", "home||city||region", "absent"], ids=["matching-topic", "unmatched-topic", "three-parts", "unmatched-name"])
 def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, expression
 ):
@@ -105,8 +105,8 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         assert retained == {"client_name": "home-region", "village": expression}
 
-        if expression == "home||city":
-            emitted = rebuild_reviewed_receivers(project, {"client_name": "home-region", "village": "home||city"})
+        if expression != "home":
+            emitted = rebuild_reviewed_receivers(project, {"client_name": "home-region", "village": expression})
             evidence("search-address-reviewed-aliases", emitted)
             # The emitted result also has to survive the native editor again.
             resaved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu_id)

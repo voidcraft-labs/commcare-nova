@@ -680,7 +680,7 @@ def _unbound_write_uses(use, wanted, by_id):
     for key, update in at.value.items():
         *route, prop = key.split("/")
         if (not route or any(hop not in {"parent", "host", "user"} for hop in route)
-                or prop in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} or not prop
+                or not prop
                 or not isinstance(update, dict) or not update.get("question_path")):
             continue
         current = origin

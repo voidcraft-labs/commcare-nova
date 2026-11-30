@@ -108,7 +108,7 @@ export const linkedExamples = [
 ] as const;
 
 /** Apply the retained matrix variant's own edit to the exact retained HQ response. */
-export async function readLinkedExample(id: string, appId: string) {
+export async function readLinkedExample(id: string, appId: string, linkedKey?: string) {
 	const variants: {
 		id: string;
 		base: string;
@@ -126,7 +126,7 @@ export async function readLinkedExample(id: string, appId: string) {
 		.map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
 	const key = parts.pop();
 	if (!key) throw new Error(id);
-	parts.reduce((parent, part) => parent[part], body)[key] =
+	parts.reduce((parent, part) => parent[part], body)[linkedKey ?? key] =
 		variant.change.value;
 	const outcome = readHqApp(
 		await inputFor(body, {
