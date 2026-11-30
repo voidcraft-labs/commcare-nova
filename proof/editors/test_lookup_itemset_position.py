@@ -728,7 +728,7 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             assert code == expected[1]
 
 
-@pytest.mark.parametrize("source", ["named-question", "first-child", "repeat-rows"])
+@pytest.mark.parametrize("source", ["named-question", "first-child", "repeat-rows", "designer-roster"])
 def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner, source):
     """Vellum's advanced source and the worker both read a value in the open form."""
     document = corpus_document("hq-lookups")
@@ -742,6 +742,7 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             "named-question": ("/data/farmer_name[. != '']", "."),
             "first-child": ("/data/*[1][. != '']", "."),
             "repeat-rows": ("/data/roster", "member"),
+            "designer-roster": ("/data/roster", "member"),
         }[source]
         if source == "repeat-rows":
             def add_roster(root, _form):
@@ -762,6 +763,14 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
                 form_body.insert(0, group)
                 etree.SubElement(model, f"{{{xf}}}bind", {"nodeset": "/data/roster/member", "type":"xsd:string"})
             ops.set_form_source(authoring, app_id, 0, 0, add_roster, what="roster-choice-source")
+        if source == "designer-roster":
+            added = ops.builder_save(authoring, app_id, 0, 0, edit={"way": "add-questions", "questions": [
+                {"type": "Int", "id": "roster_size", "label": "Number of members", "properties": {"defaultValue": "1"}},
+                {"type": "Repeat", "id": "roster", "label": "Roster", "properties": {"repeat_count": "#form/roster_size"}},
+                {"type": "Text", "id": "member", "label": "Member", "parent": "#form/roster",
+                 "properties": {"defaultValue": "'visit_23'"}},
+            ]})
+            assert added.saved and not added.question_errors(), (added.save_refusal, added.question_errors())
         saved = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-query", "path": path, "value": nodeset,
         })
@@ -792,8 +801,8 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         result = _village_choices(unit, app_id, formplayer_runner, document, "roster-choice", submit=True)
         assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
         from proof.editors.test_service_visit_journey import _reads
-        write_evidence("roster-hq-source", _reads(unit, app_id))
+        write_evidence(f"{source}-hq-source", _reads(unit, app_id))
         edited = _village_choices(unit, app_id, formplayer_runner, document, "edited-roster-choice", submit=True,
                                   earlier="second_visit", answer_leaf="member")
         assert edited == {"choices": ["second_visit"], "submitted": "second_visit"}, edited
-        write_evidence("main-instance-choice", {"editor": held, "worker": result, "editedWorkerAnswer": edited})
+        write_evidence(f"main-instance-choice-{source}", {"editor": held, "worker": result, "editedWorkerAnswer": edited})

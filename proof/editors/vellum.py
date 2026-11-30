@@ -464,7 +464,7 @@ def open_and_save(
     property, value, way}``, that property of the question (its Default Value,
     ``defaultValue``) set to ``value``; ``way`` is one of ``EDIT_WAYS``
     (``driver/steps/vellum/edit.js``). An add-questions edit names the type, id, optional label and properties
-    of each new root question. The driver creates them through Vellum's own Add Question action. The run's
+    and optional parent path of each new question. The driver creates them through Vellum's own Add Question action. The run's
     spec names the edit, so a transcript of a run with no edit never stands for one with it. An edit
     that did not take fails the run before the save (``VellumEditRefused``).
 
