@@ -30,6 +30,7 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	CASEDB_READING,
 	type CaseReading,
@@ -133,6 +134,35 @@ async function seed(db: ExpressionCompileContext["db"]) {
 		.execute();
 }
 
+test("renders binary64 at the same boundaries as the device number printer", async ({
+	db,
+}) => {
+	const values = [
+		0,
+		1,
+		-7,
+		0.001,
+		0.0001,
+		1e7,
+		1e23,
+		Number.MIN_VALUE,
+		Number.MAX_VALUE,
+		Math.PI,
+		1.0000000000000002,
+	];
+	for (let power = -1074; power <= 1023; power += 13) {
+		values.push(2 ** power, -(1.375 * 2 ** power));
+	}
+	const rows = await sql<{
+		text: string;
+	}>`select public.nova_device_decimal_text(v) as text from unnest(${values}::float8[]) with ordinality as numbers(v,n) order by n`.execute(
+		db,
+	);
+	expect(rows.rows.map((row) => row.text)).toEqual(
+		values.map(openJdk17DoubleToString),
+	);
+});
+
 test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
 	db,
 }) => {
@@ -166,6 +196,11 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 						name: "visit",
 						properties: [
 							{ name: "case-id", label: proseText("ID"), data_type: dataType },
+							{
+								name: "userid",
+								label: proseText("User"),
+								data_type: "decimal",
+							},
 						],
 					},
 				],
@@ -190,6 +225,13 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	expect(await read("casedb", "owner_id")).toBe("device-owner");
 	expect(await read("results", "owner_id")).toBe("former");
 	expect(await read("search", "owner_id")).toBeNull();
+	await db
+		.updateTable("cases")
+		.where("case_id", "=", caseId)
+		.set({ properties: JSON.stringify({ userid: 7 }) })
+		.execute();
+	expect(await read("casedb", "owner_id")).toBe("7.0");
+	expect(await read("results", "owner_id")).toBe("former");
 });
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({

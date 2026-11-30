@@ -390,7 +390,15 @@ Case filters, signed form writes and save-only-if-changed comparisons read Core�
 links. The nullable column is added to the live ledger and existing app-test
 namespaces before application rollout. Older receipts and historical rows can
 lack a modifier. Recovery preserves the recorded identities and leaves unknown
-history empty. Rolling the application back leaves the additive column in place.
+history empty. A fresh close updates the closing time and modifier even when
+the case is already closed. A replay of the same receipt returns the original
+outcome and preserves intervening edits.
+
+The migration also installs the immutable `public.nova_device_decimal_text`
+function before rollout. SQL reads, case-list choices, and form preloads render
+numeric JSON according to the actual case type’s decimal declaration. Text
+copied from a case keeps its spelling. Both migrations leave existing case
+values in place. An application rollback can retain the column and function.
 
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 

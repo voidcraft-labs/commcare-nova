@@ -117,6 +117,8 @@ import {
 import {
 	restoredCasePropertyText,
 	restoredCaseValue,
+	schemaDecimalFields,
+	withDeviceDecimals,
 } from "../restoredCaseValue";
 import {
 	compileExpression,
@@ -2821,20 +2823,17 @@ async function resolveOperationProgram(
 				currentAccess,
 			));
 		const snapshots = new Map<string, StoredCaseValues | undefined>();
-		const storedValuesOf = async (
-			caseId: string,
-		): Promise<StoredCaseValues | undefined> => {
-			if (program.openingReads) {
-				const row = program.openingReads.cases.rows.find(
-					(row) => row.case_id === caseId,
-				);
-				return row;
-			}
+		const storedValuesOf = async (caseId: string): Promise<StoredCaseValues | undefined> => {
 			if (!snapshots.has(caseId)) {
-				snapshots.set(
-					caseId,
-					await readStoredCaseValues(trx, host, appId, caseId),
-				);
+				const captured = program.openingReads?.cases;
+				const row = captured
+					? captured.rows.find(row => row.case_id === caseId)
+					: await readStoredCaseValues(trx, host, appId, caseId);
+				const storedTypes = row && captured?.propertyTypes?.[row.case_type];
+				const decimals = storedTypes
+					? Object.keys(storedTypes).filter(key => storedTypes[key] === "decimal")
+					: row && schemaDecimalFields(program.caseTypeSchemas.get(row.case_type));
+				snapshots.set(caseId, row && withDeviceDecimals(row, decimals ?? []));
 			}
 			return snapshots.get(caseId);
 		};
@@ -4093,6 +4092,8 @@ function storedText(value: JsonValue | undefined): string {
 }
 
 interface StoredCaseValues {
+	readonly case_type: string;
+	readonly decimalProperties?: readonly string[];
 	readonly case_id: string;
 	readonly owner_id: string | null;
 	readonly modified_by?: string | null;
@@ -4113,6 +4114,7 @@ async function readStoredCaseValues(
 		.selectFrom("cases as c")
 		.select([
 			"c.case_id",
+			"c.case_type",
 			"c.owner_id",
 			"c.modified_by",
 			"c.case_name",
