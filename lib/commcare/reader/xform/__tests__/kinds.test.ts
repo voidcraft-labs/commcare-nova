@@ -823,7 +823,7 @@ describe("a select's choices", () => {
 			},
 		);
 
-		it("does not read a numeric ordinal from an implicitly supplied fixture", async () => {
+		it("reads the ordinal on an implicitly supplied fixture", async () => {
 			const outcome = await read((xml) =>
 				rowPredicate("[2]")(xml)
 					.replace(
@@ -835,7 +835,7 @@ describe("a select's choices", () => {
 						"instance(&apos;item-list:hq_districts&apos;)",
 					),
 			);
-			expect(outcome.kind).toBe("account");
+			expect(outcome.kind).toBe("read");
 			expect(outcome.defects).toEqual([]);
 		});
 
@@ -843,15 +843,25 @@ describe("a select's choices", () => {
 			"[-1]",
 			"[number(&apos;not a number&apos;)]",
 			"[(-2)]",
-			"[last() - 1]",
+			"[4 div 2]",
 		])(
-			"keeps the different numeric filter %s outside the held shape",
+			"reads and republishes the evaluated row predicate %s",
 			async (predicate) => {
 				const outcome = await read(rowPredicate(predicate));
-				expect(outcome.kind).toBe("account");
+				if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+				const output = JSON.stringify(
+					exportedBody(outcome.draft.doc, { expand: { lookupNaming: naming } }),
+				);
+				expect(output).toContain("/hq_districts_list/hq_districts[");
 				expect(outcome.defects).toEqual([]);
 			},
 		);
+
+		it("reports the unrecognized function in a calculated row ordinal", async () => {
+			const outcome = await read(rowPredicate("[last() - 1]"));
+			expect(outcome.kind).toBe("account");
+			expect(outcome.defects).toEqual([]);
+		});
 
 		it("keeps an ordinal applied after a row filter as two ordered predicates", async () => {
 			const outcome = await read(

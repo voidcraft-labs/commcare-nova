@@ -46,11 +46,16 @@ def _worker(unit, app_id, runner, document, label):
         return _opened(apps.web(runner, served))
 
 
-def _village_choices(unit, app_id, runner, document, label, *, submit=False):
+def _village_choices(unit, app_id, runner, document, label, *, submit=False, earlier=None):
     with formplayer.serve(unit, document, app_id, runner=runner, label=label) as served, served.run(label):
         web = apps.web(runner, served)
         screen = _opened(web)
         assert screen_kind(screen) == "form", (label, screen)
+        if earlier is not None:
+            farmer, = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/farmer_name"]
+            refreshed = web.answer(screen["session_id"], farmer["ix"], earlier)
+            assert refreshed["status"] == "accepted", refreshed
+            screen = {**screen, "tree": refreshed["tree"]}
         village, = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village"]
         result = {"choices": village.get("choices") or []}
         if submit:
@@ -218,3 +223,36 @@ def test_lookup_fixture_converts_decimal_text_into_an_ordinal(
             assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
             assert _state(saved.stored_source)["nodeset"].endswith("villages" + predicate)
             assert _village_choices(unit, app_id, formplayer_runner, document, label, submit=True) == expected
+
+def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_driver, formplayer_runner):
+    document = corpus_document("hq-lookups")
+    second = {"choices": ["Mbeya"], "submitted": "v2"}
+    samples = (
+        ("negative", "-1", None, {"choices": []}),
+        ("grouped-negative", "(-2)", None, {"choices": []}),
+        ("nan", "number('not a number')", None, {"choices": []}),
+        ("division", "4 div 2", None, second),
+        ("form-answer", "number(/data/farmer_name)", "2.75", second),
+    )
+    observed = {}
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("fixture-calculation:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        for label, predicate, earlier, expected in samples:
+            _replace_village_filter(authoring, app_id, f"[{predicate}]", label)
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith(f"[{predicate}]")
+            result = _village_choices(unit, app_id, formplayer_runner, document, label,
+                                      submit="submitted" in expected, earlier=earlier)
+            assert result == expected, (label, result)
+            observed[label] = result
+
+        _replace_village_filter(authoring, app_id, "[last() - 1]", "unavailable-last")
+        saved = ops.builder_save(authoring, app_id, 0, 0)
+        assert _state(saved.stored_source)["nodeset"].endswith("[last() - 1]")
+        result = _worker(unit, app_id, formplayer_runner, document, "unavailable-last")
+        assert screen_kind(result) != "form", result
+        observed["unavailable-last"] = result
+    write_evidence("calculated-fixture-predicates", observed)

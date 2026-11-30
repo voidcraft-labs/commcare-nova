@@ -294,18 +294,26 @@ function constantLookupPosition(syntax: FormSyntax): number | undefined {
 	}
 }
 
-/** Core truncates a finite numeric predicate and saturates to a Java int
- * before comparing it with the one-based row counter of a declared fixture. */
+/** Keep the compact lookup filter for comparisons and for the established
+ * fixture ordinal spelling. A calculated predicate runs in the full form
+ * context: Core decides between an ordinal and a boolean on each row. */
 function lookupPredicateText(
 	nodeset: string,
 	predicate: FormSyntax,
 	declared: boolean,
-): string {
-	const text = nodeset.slice(predicate.from, predicate.to);
-	if (!declared) return text;
+): string | undefined {
 	const value = constantLookupPosition(predicate);
-	if (value === undefined || !Number.isFinite(value) || value < 0) return text;
-	return `position() = ${Math.min(Math.trunc(value), 2_147_483_647)}`;
+	if (declared && value !== undefined && Number.isFinite(value) && value >= 0) {
+		return `position() = ${Math.min(Math.trunc(value), 2_147_483_647)}`;
+	}
+	const node = ungroupSyntax(predicate);
+	if (
+		node.kind === "binary" &&
+		["=", "!=", "<", "<=", ">", ">=", "and", "or"].includes(node.op)
+	) {
+		return nodeset.slice(predicate.from, predicate.to);
+	}
+	return undefined;
 }
 
 /** A ref that is one name step: the column's or the property's name. */
@@ -569,6 +577,17 @@ function readItemset(
 			);
 			return undefined;
 		}
+		const filter =
+			predicate &&
+			lookupPredicateText(
+				nodeset,
+				predicate,
+				parsed.instances.some(
+					({ id: name, src }) =>
+						name === id && src === `jr://fixture/item-list:${tag}`,
+				),
+			);
+		if (predicate && filter === undefined) return readQuery();
 		const labelSites =
 			typeof labelColumn === "string" ? X.lookupRefs : X.richLookupRefs;
 		const valueSites =
@@ -585,7 +604,7 @@ function readItemset(
 			place,
 		);
 		input.carrierRead(id);
-		if (predicate === undefined)
+		if (filter === undefined)
 			cursor.take(
 				{ element: itemset, attribute: "nodeset" },
 				one ? sites.select1Nodeset : sites.selectNodeset,
@@ -593,14 +612,7 @@ function readItemset(
 		else
 			field.expressions.push({
 				slot: "lookup_options_source",
-				text: lookupPredicateText(
-					nodeset,
-					predicate,
-					parsed.instances.some(
-						({ id, src }) =>
-							id === chain.id && src === `jr://fixture/item-list:${tag}`,
-					),
-				),
+				text: filter,
 				at: { element: itemset, attribute: "nodeset" },
 				key: one
 					? "xform:select1/itemset@nodeset"
