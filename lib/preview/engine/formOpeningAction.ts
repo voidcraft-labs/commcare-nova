@@ -40,7 +40,7 @@ import {
 	entrySessionData,
 	entryWalksChoices,
 } from "./entrySessionData";
-import { appReadsPlaces } from "./expressionCaseReads";
+import { appReadsPlaces, appReadsWorkerGroups } from "./expressionCaseReads";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import {
 	type FormOpeningAudience,
@@ -316,6 +316,14 @@ async function readOpening(
 				}))
 			)
 				return prior.primaryCaseIds.length ? unavailable : reopen;
+			if (appReadsWorkerGroups(doc)) {
+				const held = prior.cases.workerGroups;
+				const current = new Set(
+					context.restoreScope.groups.map((group) => group.id),
+				);
+				if (!held || held.some((group) => !current.has(group.id)))
+					return reopen;
+			}
 			if (prior.cases.locations?.length) {
 				const currentPlaces = new Set(
 					await workerPlaceIds(args.app, context.blueprint, args.persona),
@@ -408,7 +416,12 @@ async function readOpening(
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
-				cases: openingCaseData(cases),
+				cases: openingCaseData({
+					...cases,
+					...(appReadsWorkerGroups(doc) && {
+						workerGroups: context.restoreScope.groups,
+					}),
+				}),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
