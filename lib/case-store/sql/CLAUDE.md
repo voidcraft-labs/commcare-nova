@@ -367,3 +367,5 @@ casts, including constant operands in untaken branches. A nonempty malformed
 operand still fails. Submission evaluation attributes SQL temporal format and
 range failures to the operation, property slot and source field identities,
 retaining the original database cause and rolling back all effects.
+
+Core trims restored property text through U+0020 at either end. Queries over the device case database and signed form openings apply that rule before comparing or copying a leaf. A saved property named `case-id` reads as the opaque case ID. The effective owner comes from the restored `userid` entry. Online Search still reads indexed values with their stored spelling.

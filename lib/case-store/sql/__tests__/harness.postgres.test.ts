@@ -90,6 +90,7 @@ describe("case-store harness — schema", () => {
 				"owner_id",
 				"status",
 				"opened_on",
+				"modified_by",
 				"modified_on",
 				"closed_on",
 				"case_name",

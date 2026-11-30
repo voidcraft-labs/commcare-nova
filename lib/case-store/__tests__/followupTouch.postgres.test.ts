@@ -195,6 +195,55 @@ describe("a follow-up that writes nothing", () => {
 		});
 	});
 
+	it("keeps an unassigned parent's device owner until sync and assigns the submitted case in HQ", async () => {
+		const store = makeStore();
+		await seedPatient(store, ALICE, "Parent");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_id: BOB,
+				case_name: "Child",
+				status: "open",
+				parent_case_id: ALICE,
+				properties: "{}",
+			},
+		});
+		await sql`update cases set owner_id = null, modified_by = 'former-worker' where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+			dbHandle.db,
+		);
+		const restore = () =>
+			store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const before = await restore();
+		expect(before.rows.find((row) => row.case_id === ALICE)).toMatchObject({
+			owner_id: null,
+			modified_by: "former-worker",
+		});
+		const visit = await submit(store, {
+			kind: "followup",
+			caseIds: [ALICE],
+			selection: { kind: "single", maximum: 1 },
+			caseType: "patient",
+		});
+		expect(
+			visit.caseDatabasePatch?.rows.find((row) => row.case_id === ALICE)
+				?.owner_id,
+		).toBe("former-worker");
+		await submit(store, {
+			kind: "close",
+			caseIds: [BOB],
+			selection: { kind: "single", maximum: 1 },
+			caseType: "patient",
+		});
+		const after = await restore();
+		expect(
+			after.rows.map((row) => [row.case_id, row.owner_id, row.modified_by]),
+		).toEqual([[ALICE, ACTOR, ACTOR]]);
+	});
+
 	it("moves its case's modified_on when its only writes are child cases", async () => {
 		const store = makeStore();
 		await seedPatient(store, ALICE, "Alice");

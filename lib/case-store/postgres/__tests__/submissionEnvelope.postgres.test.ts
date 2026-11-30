@@ -5119,7 +5119,7 @@ describe("the form's own case", () => {
 		const first = "00000000-0000-7000-8000-000000001001";
 		const second = "00000000-0000-7000-8000-000000001002";
 		await seedSessionPatient(store);
-		await seedPatient(store, first, "First household", { notes: "A" });
+		await seedPatient(store, first, "First household", { notes: "\t A  " });
 		await seedPatient(store, second, "Second household", { notes: "neighbor" });
 		const link = (target: string) =>
 			submit(store, {
@@ -5177,6 +5177,15 @@ describe("the form's own case", () => {
 						onlyIfChanged: true,
 					},
 					{ property: "copy", value: term(literal(value)) },
+					{
+						property: "notes",
+						value: term(
+							prop("patient", "notes", {
+								kind: "ancestor",
+								via: [{ identifier: "parent", throughCaseType: "patient" }],
+							}),
+						),
+					},
 					{ property: "age", value: term(literal("42")), onlyIfChanged: true },
 				],
 			});
@@ -5192,6 +5201,9 @@ describe("the form's own case", () => {
 			});
 		};
 		await visit("A", entered);
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties.notes).toBe(
+			"A",
+		);
 		expect((await patientRow(store, first))?.properties.notes).toBe("B");
 		await visit("C", entered);
 		expect((await patientRow(store, first))?.properties.notes).toBe("C");

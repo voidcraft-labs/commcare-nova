@@ -1,5 +1,6 @@
 /** Shared worker-facing cell values for Preview and disposable app tests. */
 
+import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
 import type { ProseTemplate } from "@/lib/domain";
 import { workerDistanceValueId } from "@/lib/domain";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
@@ -297,7 +298,9 @@ function caseListDisplaySourceValue(
 	field: string,
 	reading: Extract<CaseReading, "casedb" | "results"> = "casedb",
 ) {
-	const source = caseRowDisplaySourceValue(row, field);
+	const raw = caseRowDisplaySourceValue(row, field);
+	const source =
+		reading === "casedb" ? restoredCaseValue(row, field, raw) : raw;
 	if (!isCalendarCaseProperty(field) || source === null || source === undefined)
 		return source;
 	const date = source instanceof Date ? source : new Date(String(source));
@@ -342,7 +345,8 @@ function caseListDisplayValue(
 	field: string,
 	reading?: Extract<CaseReading, "casedb" | "results">,
 ): string {
-	if (!isCalendarCaseProperty(field)) return caseRowDisplayValue(row, field);
+	if (!isCalendarCaseProperty(field))
+		return caseRowDisplayValue(row, field, reading ?? "casedb");
 	const source = caseListDisplaySourceValue(row, field, reading);
 	return source === null || source === undefined ? "" : String(source);
 }

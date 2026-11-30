@@ -789,6 +789,7 @@ public class CaseOperationRuntimeTest {
         unchanged.apply();
         assertEquals("Old nickname", unchanged.record("patient-1").getPropertyString("nickname"));
         assertEquals("Seen", unchanged.record("patient-1").getPropertyString("note"));
+        assertEquals("previous-owner", unchanged.record("patient-1").getUserId());
         Run changed = run("only-if-changed");
         changed.answer("/data/nickname", "New nickname");
         changed.answer("/data/note", "Seen again");
