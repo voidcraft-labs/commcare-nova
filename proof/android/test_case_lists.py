@@ -757,8 +757,9 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
 @pytest.mark.parametrize(("pairs", "widget", "expected"), [
     ((("0", "Plain"), ("1", "Upper valley")), "select1", "0"),
     ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None),
-    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "shared"),
-], ids=["positional", "single-duplicate", "multiple-duplicate"])
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "omitted"),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared"),
+], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate"])
 def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
     android_documents, hq, android_walk_evidence, pairs, widget, expected,
 ):
@@ -795,6 +796,9 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             assert "steps" in walk, walk
             (query,) = [s["query"] for s in walk["steps"] if "typed" in s.get("query", {})]
             assert "home" not in query["prompts"]
+            if expected == "omitted":
+                assert "district" not in query["prompts"] and "district" not in query["typed"]["RemoteQuerySessionManager.getRawQueryParams"], query
+                return
             assert [label for label in query["items"]["district"] if label in {"Plain", "Upper valley"}] == ["Plain", "Upper valley"]
             if widget == "select1":
                 assert query["typed"]["given"]["district"] == "Plain"
