@@ -416,14 +416,18 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	const app = "signed-bound-selection";
 	const doc = buildDoc({
 		appId: app,
-		caseTypes: [{ name: "person", properties: [] }],
+		caseTypes: ["person", "visitor", "facility"].map((name) => ({
+			name,
+			properties: [],
+		})),
 		modules: [
 			{
 				name: "Visits",
 				caseType: "person",
-				caseListConfig: caseListConfig([
-					{ field: "case_name", header: "Name" },
-				]),
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					additionalCaseTypes: ["visitor"],
+				},
 				forms: [
 					{
 						name: "Follow up",
@@ -449,7 +453,9 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'training-1','person','First record','open',$3,'{}'),
-		       ($1,$2,'training-2','person','Second record','open',$3,'{}')`,
+		       ($1,$2,'training-2','person','Second record','open',$3,'{}'),
+		       ($1,$2,'visiting','visitor','Visitor','open',$3,'{}'),
+		       ($1,$2,'building','facility','Building','open',$3,'{}')`,
 		[app, project, member.id],
 	);
 	const module = doc.moduleOrder[0];
@@ -483,6 +489,17 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 			throw new Error("Expected a signed opening.");
 		expect(allowed.projection.primaryCaseIds).toEqual(["training-2"]);
 		expect(readRestore).toHaveBeenCalledTimes(1);
+		const visitor = await readFormOpeningAction(
+			{ ...opening, bound: ["visiting"] },
+			device,
+		);
+		expect(visitor).toMatchObject({
+			kind: "opening",
+			projection: { primaryCaseIds: ["visiting"] },
+		});
+		expect(
+			await readFormOpeningAction({ ...opening, bound: ["building"] }, device),
+		).toEqual({ kind: "record-unavailable" });
 	} finally {
 		readRestore.mockRestore();
 	}

@@ -10,6 +10,7 @@ import {
 import {
 	type BlueprintDoc,
 	caseSelectionMaximum,
+	menuOffersRecordType,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -452,7 +453,9 @@ async function readOpening(
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some((id) => rows.get(id)?.case_type !== list.caseType)
+				ids.some(
+					(id) => !menuOffersRecordType(list, rows.get(id)?.case_type ?? ""),
+				)
 			)
 				return false;
 			const carried = boundAfterSubmit
