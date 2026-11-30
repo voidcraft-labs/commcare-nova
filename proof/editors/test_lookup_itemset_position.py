@@ -728,7 +728,7 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             assert code == expected[1]
 
 
-@pytest.mark.parametrize("source", ["named-question", "first-child"])
+@pytest.mark.parametrize("source", ["named-question", "first-child", "repeat-rows"])
 def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner, source):
     """Vellum's advanced source and the worker both read a value in the open form."""
     document = corpus_document("hq-lookups")
@@ -738,21 +738,41 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             body, content_type = ops.form_body([("advanced_itemsets", "on")])
             ops.post(authoring, "edit_add_ons", [app_id], body, content_type, "the advanced itemset add-on")
         path = "/data/village"
-        # Use the question node as the context for both label and submitted value.
-        nodeset = "/data/farmer_name[. != '']" if source == "named-question" else "/data/*[1][. != '']"
+        nodeset, projection = {
+            "named-question": ("/data/farmer_name[. != '']", "."),
+            "first-child": ("/data/*[1][. != '']", "."),
+            "repeat-rows": ("/data/roster", "member"),
+        }[source]
+        if source == "repeat-rows":
+            def add_roster(root, _form):
+                model, = root.xpath("//*[local-name()='model']")
+                data, = model.xpath("./*[local-name()='instance' and not(@src)]/*[1]")
+                xf = etree.QName(model).namespace
+                jr = "http://openrosa.org/javarosa"
+                roster = etree.SubElement(data, "roster", {f"{{{jr}}}template": ""})
+                etree.SubElement(roster, "member").text = "visit_23"
+                form_body, = root.xpath("//*[local-name()='body']")
+                group = etree.Element(f"{{{xf}}}group")
+                etree.SubElement(group, f"{{{xf}}}label").text = "Roster"
+                repeat = etree.SubElement(group, f"{{{xf}}}repeat", {"nodeset": "/data/roster", f"{{{jr}}}count": "1"})
+                member = etree.SubElement(repeat, f"{{{xf}}}input", {"ref": "/data/roster/member"})
+                etree.SubElement(member, f"{{{xf}}}label").text = "Member"
+                form_body.insert(0, group)
+                etree.SubElement(model, f"{{{xf}}}bind", {"nodeset": "/data/roster/member", "type":"xsd:string"})
+            ops.set_form_source(authoring, app_id, 0, 0, add_roster, what="roster-choice-source")
         saved = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-query", "path": path, "value": nodeset,
         })
         assert saved.saved, saved.save_refusal
         for prop in ("labelRef", "valueRef"):
             saved = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "itemset-property", "path": path, "property": prop, "value": ".",
+                "way": "itemset-property", "path": path, "property": prop, "value": projection,
             })
             assert saved.saved, saved.save_refusal
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors(), reopened.question_errors()
         held = _state(reopened.stored_source)
-        assert held["nodeset"] == nodeset and held["label"] == ["."] and held["value"] == ["."], held
+        assert held["nodeset"] == nodeset and held["label"] == [projection] and held["value"] == [projection], held
         if source == "named-question":
             from proof.webapps.hq import ReleaseRefused
             with pytest.raises(ReleaseRefused, match="not its closest containing") as refusal:
@@ -760,7 +780,13 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
                     pytest.fail("HQ built a form control inside an undeclared repeat")
             write_evidence("main-instance-bound-question", {"editor": held, "build": str(refusal.value)})
             return
-        result = _village_choices(unit, app_id, formplayer_runner, document, "prior-answer",
-                                  earlier="visit_23", submit=True)
+        if source == "first-child":
+            # Vellum keeps the wildcard, HQ builds it, and this re-answer
+            # produces an empty list in the open Formplayer session.
+            result = _village_choices(unit, app_id, formplayer_runner, document, "prior-answer-wildcard", earlier="visit_23")
+            assert result == {"choices": []}, result
+            write_evidence("main-instance-wildcard-choice", {"editor": held, "worker": result})
+            return
+        result = _village_choices(unit, app_id, formplayer_runner, document, "roster-choice", submit=True)
         assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
         write_evidence("main-instance-choice", {"editor": held, "worker": result})
