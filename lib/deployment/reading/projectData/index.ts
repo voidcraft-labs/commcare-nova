@@ -885,10 +885,7 @@ function tableChoicesUnusable(
 	];
 	for (const error of errors) {
 		const tableId = error.details?.tableId as LookupTableId;
-		if (
-			error.code === "LOOKUP_SEARCH_ADDRESS_POSITION" ||
-			error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE"
-		) {
+		if (error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE") {
 			const id = error.location.moduleUuid;
 			const module = id && doc.modules[id];
 			const carrier = carriers.find(
@@ -904,15 +901,9 @@ function tableChoicesUnusable(
 				name: module.name,
 			};
 			findings.push(
-				error.code === "LOOKUP_SEARCH_ANDROID_DUPLICATE"
-					? circumstanceFinding("android-search-choice-duplicate", place, {
+				circumstanceFinding("android-search-choice-duplicate", place, {
 							name: carrier.owner.inputName,
-						})
-					: manifestFinding(
-							"case-search/address-receiver-single-choice-lookup-position",
-							place,
-							carrier.owner.inputName,
-						),
+						}),
 			);
 			continue;
 		}

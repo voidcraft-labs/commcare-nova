@@ -2045,6 +2045,7 @@ async function checkWith(
 			playsOn: files.playsOn,
 			excludedTables: stage.lookupChoices.excludedTables,
 			permissionTables: stage.lookupChoices.permissionTables,
+		searchFindings: stage.lookupChoices.searchFindings,
 			choices,
 			accepted,
 			lookup,
@@ -2162,6 +2163,7 @@ function* reviewOf(input: {
 	readonly judgedPlan: HqMediaPlan;
 	readonly playsOn: readonly Platform[];
 	readonly excludedTables: ReadonlyMap<Platform, ReadonlySet<string>>;
+	readonly searchFindings: ReadonlyMap<Platform, readonly Finding[]>;
 	readonly permissionTables: ReadonlyMap<Platform, ReadonlySet<string>>;
 	readonly choices: Extract<DeclarationChoices, { kind: "choices" }>;
 	readonly accepted: Extract<AcceptedReading, { ok: true }>;
@@ -2253,6 +2255,7 @@ function* reviewOf(input: {
 			platform,
 			features: PLATFORM_FEATURE_IDS.filter((feature) => uses.has(feature)),
 			media: !input.playsOn.includes(platform),
+			...(input.searchFindings.has(platform) && { searchFindings: input.searchFindings.get(platform) }),
 			...(input.permissionTables.get(platform)?.size && {
 				workerAccessTables: [
 					...(input.permissionTables.get(platform) ?? []),

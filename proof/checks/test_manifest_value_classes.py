@@ -4747,14 +4747,15 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD,
                 address_options={f"{prompts}/receiver_expression": choices} if choices is not None else None,
             )
             for make, input_, receiver, choices in (
                 (refused, "select1", "home-region", [("d1", "Upper"), ("d2", "Lower")]),
-                (accepted, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
-                (accepted, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
+                (refused, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
+                (refused, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
                 (refused, "select1", "home-region", [("0", "Same"), ("-1", "Same")]),
-                (unsettled, "select1", "home-region", None),
+                (refused, "select1", "home-region", None),
                 (accepted, "select", "home-region", None),
                 (accepted, "select1", "away-region", None),
             )
@@ -9930,7 +9931,7 @@ def test_a_reader_places_each_shape_of_its_class(entry_id, manifest):
     ("parent/" * 7 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 8 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 12 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
-    ("host/parent/village", None, None),
+    ("host/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/location_id", None, None),
     ("parent/village", "date", "case-search/prompt-key-matching-a-direct-parent-date"),
     ("parent/parent/village", "date", "case-search/prompt-key-matching-two-parent-links-for-a-date"),

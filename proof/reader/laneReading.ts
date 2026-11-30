@@ -165,6 +165,7 @@ export interface LaneReadInput {
 			readonly answer: RetainedHqAnswer;
 		};
 		readonly lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
+		readonly lookupPages?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureDetails?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureRows: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly locationTypes?: RetainedHqAnswer;

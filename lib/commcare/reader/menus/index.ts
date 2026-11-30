@@ -16,6 +16,7 @@ import {
 } from "@/lib/domain";
 import { NO_ENTRIES } from "@/lib/domain/records";
 import { caseListMenuItemLabelUnit } from "../../emissionPlan";
+import { validEntryPoints } from "../../validator/rules/app";
 import {
 	firstMenuSharedCaseFrames,
 	linkCarriesFirstMenuCase,
@@ -316,6 +317,26 @@ export function* settleMenusSteps(
 	);
 	for (const module of app.modules)
 		for (const form of module.forms) acceptAfterSubmit(ctx, form, formOf(form));
+}
+
+/** A route can open on Web Apps even when Android reuses a case from the
+ * previous selection. The target command still has to accept the case it
+ * receives immediately on either platform. */
+export function firstMenuFramesNeedWebApps(doc: BlueprintDoc): boolean {
+	if (!Object.values(doc.modules).some((menu) => menu.formsInMenuAbove))
+		return false;
+	const conflicts = (candidate: BlueprintDoc) =>
+		firstMenuSharedCaseFrames(candidate).length > 0 ||
+		validEntryPoints(candidate).some(
+			(error) => error.details?.reason === "first-menu-shared-case",
+		);
+	return (
+		conflicts(doc) &&
+		!conflicts({
+			...doc,
+			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" },
+		})
+	);
 }
 
 /** Judge the first-menu routes on the platforms the source can run.

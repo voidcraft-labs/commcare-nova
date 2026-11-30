@@ -30,6 +30,7 @@ PLACE = {
 # after an address match and after clearing the picker.
 ADDRESS_LOOKUP_CASES = {
     "single-positional": ((("0", "Plain"), ("1", "Upper valley")), ("Upper valley", "1"), ""),
+    "single-duplicate": ((("shared", "Plain"), ("shared", "Upper valley")), ("", None), ""),
     "single-sparse": ((("0", "Plain"), ("2", "Upper valley")), ("", None), ""),
     "single-wrong-key": ((("1", "Plain"), ("2", "Upper valley")), ("Plain", "1"), ""),
     "single-clear-key": ((("-1", "Plain"), ("1", "Upper valley")), ("", None), "Plain"),
@@ -268,7 +269,7 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
         if mode in ADDRESS_LOOKUP_CASES:
             set_district_choices(project, ADDRESS_LOOKUP_CASES[mode][0])
         change = lambda app: _geocoder_fields(app, mode)
-        if mode in ("single-positional", "single-ambiguous", "duplicate-key"):
+        if mode in ADDRESS_LOOKUP_CASES or mode == "single":
             menu_id = save_search_prompts(project, change)
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts

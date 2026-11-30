@@ -761,12 +761,13 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
     ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared"),
 ], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate"])
 def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
-    android_documents, hq, android_walk_evidence, pairs, widget, expected,
+    android_documents, editor_driver, hq, android_walk_evidence, pairs, widget, expected,
 ):
+    from proof.editors import pages
     from proof.android import observe
     from proof.observe import casedata, services
     from proof.observe.record import Blobs
-    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
+    from proof.observe.search_address import enable_address_search, save_search_prompts, saved_receiver_source, set_district_choices
     from proof.webapps import hq as webapps_hq
 
     document = android_documents["hq-search"]
@@ -778,7 +779,11 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
         district.update(input_=widget, receiver_expression="home-region")
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         set_district_choices(project, pairs)
-        save_search_prompts(project, add_address)
+        menu = save_search_prompts(project, add_address)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        with saved_receiver_source(project) as (_, _, source):
+            assert source["source"]["status"] == 200 and source["projectData"]["fixtureRows"]["districts"]["status"] == 200
         with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
             blobs = Blobs()
             command = "search_command.m0"
@@ -787,7 +792,7 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             answer = blobs.get_json(record["answer"])
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
             walk = answer["walks"][command]
-            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"])})
+            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"]), "source": source})
             if expected is None:
                 stack = (walk.get("raised") or {}).get("stack", "")
                 assert "InvalidPromptValueException" in stack and "Can't set multiple values to Spinner" in stack, walk
