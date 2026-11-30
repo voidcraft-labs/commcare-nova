@@ -1008,3 +1008,66 @@ it("asks for the actual index when only one possible covering field puts a blank
 		);
 	}
 });
+
+it("checks two disjoint pages of duplicate representatives through the final data row of a full workbook", {
+	timeout: 90_000,
+}, async () => {
+	const { table, rows } = lookupAppFixture();
+	const [code, label] = table.columns;
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						name: "Village",
+						type: "survey",
+						fields: [
+							f({
+								kind: "single_select",
+								id: "village",
+								optionsSource: {
+									kind: "lookup",
+									tableId: table.id,
+									valueColumnId: code.id,
+									labelColumnId: label.id,
+								},
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const count = 499_997;
+	function rowAt(position: number): WorkerChoiceRow {
+		const first =
+			position === count ? 300_000 : position === count - 1 ? 1 : position;
+		return {
+			row: {
+				...rows[0],
+				values: { ...rows[0].values, [code.id]: String(first) },
+			},
+		};
+	}
+	const checked = await verifyWorkerChoices(
+		doc,
+		table,
+		async function* () {
+			for (let i = 1; i <= count; i++) yield rowAt(i);
+		},
+		{
+			rowCount: count,
+			reopenRow: async (p) => rowAt(p),
+			workerBinding: "complete worker fixture",
+		},
+	);
+	expect(checked.rows).toBe(count);
+	expect(checked.issues).toMatchObject([
+		{
+			kind: "duplicate",
+			count: 4,
+			firstPositions: [1, 300_000, count - 1, count],
+		},
+	]);
+});

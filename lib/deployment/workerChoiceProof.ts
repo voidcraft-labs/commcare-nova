@@ -416,49 +416,39 @@ export async function verifyWorkerChoices(
 	return { rows: initial.rows, digest: canonicalJsonDigest(digests), issues };
 }
 
-async function checkWorkerFixture(
-	doc: BlueprintDoc,
-	table: LookupTableDefinition,
-	rows: () => AsyncIterable<WorkerChoiceRow>,
-	options: {
-		workerBinding: string;
-		rowCount?: number;
-		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
-	},
-	possibleCoveringField?: string,
-) {
-	if (!options.workerBinding)
-		throw new Error("Choose a verified worker before checking their choices.");
-	const sources = collectLookupOptionsSourceCarriers(doc).filter(
-		(c) => c.source.tableId === table.id,
-	);
-	const receipt = createHash("sha256").update(
-		canonicalJsonDigest([
-			options.workerBinding,
-			table,
-			sources.map(({ owner, source, predicates, projections }) => [
-				owner,
-				source,
-				predicates,
-				projections ?? null,
-			]),
-		]),
-	);
-	const findings = new Map<string, Finding>();
-	const unverified = new Set<string>();
-	let firstIssue: ((key: string, position: number) => boolean) | undefined;
-	const severalOrders = new Set<string>();
-	function issue(owner: string, role: Role, kind: Issue, position: number) {
-		if (
-			unverified.has(owner) &&
-			kind !== "empty-source" &&
-			kind !== "unavailable"
-		)
-			kind = "filter-unverified";
+type WorkerFixtureProofOptions = {
+	workerBinding: string;
+	rowCount?: number;
+	reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
+};
+
+// Leave room in the 32 MiB workspace for B-tree pages. A larger table is
+// checked in overlapping passes. Every representative admitted in a pass
+// is compared with all later values, including those past its window.
+const REPRESENTATIVES_PER_PASS = 262_144;
+
+class ChoiceOffences {
+	readonly findings = new Map<string, Finding>();
+	private readonly positions = new Map<string, Map<number, Uint32Array>>();
+
+	add(owner: string, role: Role, kind: Issue, position: number) {
 		const key = JSON.stringify([owner, role, kind]);
-		if (severalOrders.has(owner) && firstIssue && !firstIssue(key, position))
-			return;
-		const finding = findings.get(key) ?? {
+		let chunks = this.positions.get(key);
+		if (!chunks) {
+			chunks = new Map();
+			this.positions.set(key, chunks);
+		}
+		const chunkNumber = Math.floor(position / 4096);
+		let bits = chunks.get(chunkNumber);
+		if (!bits) {
+			bits = new Uint32Array(128);
+			chunks.set(chunkNumber, bits);
+		}
+		const word = (position % 4096) >>> 5;
+		const mask = 1 << (position % 32);
+		if (bits[word] & mask) return;
+		bits[word] |= mask;
+		const finding = this.findings.get(key) ?? {
 			owner,
 			role,
 			kind,
@@ -471,16 +461,115 @@ async function checkWorkerFixture(
 			finding.firstPositions.sort((a, b) => a - b);
 			if (finding.firstPositions.length > 5) finding.firstPositions.pop();
 		}
-		findings.set(key, finding);
+		this.findings.set(key, finding);
 	}
-	let declaredCount = options.rowCount;
+}
+
+async function checkWorkerFixture(
+	doc: BlueprintDoc,
+	table: LookupTableDefinition,
+	rows: () => AsyncIterable<WorkerChoiceRow>,
+	options: WorkerFixtureProofOptions,
+	possibleCoveringField?: string,
+) {
+	if (!options.workerBinding)
+		throw new Error("Choose a verified worker before checking their choices.");
+	const carriers = collectLookupOptionsSourceCarriers(doc).filter(
+		(c) => c.source.tableId === table.id,
+	);
+	let rowCount = options.rowCount;
 	if (
-		declaredCount === undefined &&
-		table.columns.some((c) => c.index === "indexed")
+		rowCount === undefined &&
+		(carriers.length > 1 || table.columns.some((c) => c.index === "indexed"))
 	) {
-		declaredCount = 0;
-		for await (const _row of rows()) declaredCount++;
+		rowCount = 0;
+		for await (const _row of rows()) rowCount++;
 	}
+	const groupSize = Math.max(
+		1,
+		Math.floor(REPRESENTATIVES_PER_PASS / Math.max(1, rowCount ?? 1)),
+	);
+	const digests: string[] = [];
+	const issues: Finding[] = [];
+	const release = claimExportWorkspace("workerChoices");
+	try {
+		for (
+			let start = 0;
+			start < Math.max(1, carriers.length);
+			start += groupSize
+		) {
+			const group = carriers.slice(start, start + groupSize);
+			const offences = new ChoiceOffences();
+			let from: number | undefined = 0;
+			let digest: string | undefined;
+			do {
+				const pass = await checkWorkerChoicePass(
+					doc,
+					table,
+					rows,
+					{ ...options, rowCount },
+					possibleCoveringField,
+					group,
+					from,
+					offences,
+				);
+				if (
+					(digest !== undefined && digest !== pass.digest) ||
+					(rowCount !== undefined && rowCount !== pass.rows)
+				)
+					throw new Error(
+						"The worker’s lookup rows changed during verification.",
+					);
+				digest = pass.digest;
+				rowCount = pass.rows;
+				from = pass.nextStart;
+			} while (from !== undefined);
+			digests.push(digest);
+			issues.push(...offences.findings.values());
+		}
+		return {
+			rows: rowCount ?? 0,
+			digest: canonicalJsonDigest(digests),
+			issues,
+		};
+	} finally {
+		release();
+	}
+}
+
+async function checkWorkerChoicePass(
+	doc: BlueprintDoc,
+	table: LookupTableDefinition,
+	rows: () => AsyncIterable<WorkerChoiceRow>,
+	options: WorkerFixtureProofOptions,
+	possibleCoveringField: string | undefined,
+	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
+	start: number,
+	offences: ChoiceOffences,
+) {
+	const receipt = createHash("sha256").update(
+		canonicalJsonDigest([
+			options.workerBinding,
+			table,
+			sources.map(({ owner, source, predicates, projections }) => [
+				owner,
+				source,
+				predicates,
+				projections ?? null,
+			]),
+		]),
+	);
+	const unverified = new Set<string>();
+	function issue(owner: string, role: Role, kind: Issue, position: number) {
+		if (
+			unverified.has(owner) &&
+			kind !== "empty-source" &&
+			kind !== "unavailable"
+		)
+			kind = "filter-unverified";
+		offences.add(owner, role, kind, position);
+	}
+	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const population = choicePopulation(doc, carrier, table);
@@ -553,7 +642,6 @@ async function checkWorkerFixture(
 					{
 						owner: id,
 						orderField,
-						sharedOwner: orders.length > 1,
 						choose,
 						projection,
 						role,
@@ -567,33 +655,20 @@ async function checkWorkerFixture(
 			});
 		});
 	});
-	const release = claimExportWorkspace("workerChoices");
-	let db: DatabaseSync | undefined;
 	let position = 0;
+	let keyPosition = 0;
+	let added = 0;
+	let nextStart: number | undefined;
+	const db = new DatabaseSync("");
 	try {
-		db = new DatabaseSync("");
 		const secret = randomBytes(32);
 		db.exec(
-			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA temp.page_size=4096; PRAGMA temp.max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(owner TEXT,key BLOB,position INTEGER,PRIMARY KEY(owner,key,position)) WITHOUT ROWID; CREATE TABLE duplicates(owner TEXT,position INTEGER,PRIMARY KEY(owner,position)) WITHOUT ROWID",
+			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA temp.page_size=4096; PRAGMA temp.max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(key BLOB, position INTEGER, PRIMARY KEY(key,position)) WITHOUT ROWID",
 		);
 		const next = db.prepare(
-			"SELECT position FROM seen WHERE owner=? AND key=? AND position>? ORDER BY position LIMIT 1",
+			"SELECT position FROM seen WHERE key=? AND position>? ORDER BY position LIMIT 1",
 		);
-		const add = db.prepare(
-			"INSERT INTO seen(owner,key,position) VALUES(?,?,?)",
-		);
-		const recordDuplicate = db.prepare(
-			"INSERT OR IGNORE INTO duplicates(owner,position) VALUES(?,?)",
-		);
-		for (const selector of selectors)
-			if (selector.sharedOwner) severalOrders.add(selector.owner);
-		if (severalOrders.size) {
-			db.exec(
-				"CREATE TEMP TABLE reported(finding TEXT, pos INTEGER, PRIMARY KEY(finding,pos)) WITHOUT ROWID",
-			);
-			const mark = db.prepare("INSERT OR IGNORE INTO reported VALUES(?,?)");
-			firstIssue = (k, p) => !!mark.run(k, p).changes;
-		}
+		const add = db.prepare("INSERT INTO seen VALUES(?,?)");
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
 			selectors.some(
@@ -682,16 +757,24 @@ async function checkWorkerFixture(
 						continue;
 					}
 					for (const group of membership) {
-						const groupOwner = createHmac("sha256", secret)
+						const slot = keyPosition++;
+						if (slot < start) continue;
+						const key = createHmac("sha256", secret)
 							.update(JSON.stringify([owner, field ?? null]))
 							.update(group)
-							.digest("hex");
+							.update(value.key)
+							.digest();
 						let represented = false;
 						let prior = 0;
 						for (;;) {
-							const hit = next.get(groupOwner, value.key, prior);
+							const hit = next.get(key, prior);
 							if (!hit) {
-								if (!represented) add.run(groupOwner, value.key, position);
+								if (!represented) {
+									if (added < REPRESENTATIVES_PER_PASS) {
+										add.run(key, position);
+										added++;
+									} else nextStart ??= slot;
+								}
 								break;
 							}
 							prior = Number(hit.position);
@@ -710,8 +793,7 @@ async function checkWorkerFixture(
 								continue;
 							represented = true;
 							for (const at of [prior, position])
-								if (recordDuplicate.run(owner, at).changes)
-									issue(owner, role, "duplicate", at);
+								issue(owner, role, "duplicate", at);
 						}
 					}
 				}
@@ -729,7 +811,7 @@ async function checkWorkerFixture(
 		return {
 			rows: position,
 			digest: receipt.update(String(position)).digest("hex"),
-			issues: [...findings.values()],
+			nextStart,
 		};
 	} catch (error) {
 		if (
@@ -744,11 +826,7 @@ async function checkWorkerFixture(
 			);
 		throw error;
 	} finally {
-		try {
-			db?.close();
-		} finally {
-			release();
-		}
+		db.close();
 	}
 }
 
