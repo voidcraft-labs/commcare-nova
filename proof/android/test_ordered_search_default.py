@@ -72,3 +72,35 @@ def test_installed_search_uses_the_retained_ordered_default(android_documents, h
             if "case_name = 'Amina'" in request["params"].get("_xpath_query", [])
         )
         assert search["status"] == 200 and search["params"]["village"] == [expected], (label, observed)
+
+
+def test_installed_worker_can_replace_the_hidden_blank_search_default(android_documents, hq, android_walk_evidence):
+    from proof.hq import operations
+
+    document = android_documents["hq-search"]
+    command = "search_command.m0"
+    expression = "'#,#north'"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        village = next(prompt for prompt in app.modules[0].search_config.properties if prompt.name == "village")
+        village.default_value = expression
+        village.hidden = village.allow_blank_value = True
+        app.save()
+        with project.released(services.formplayer(), database=ordered_default_database(document)) as release:
+            archive = observe.release_archive(release)
+            storage, = {prompt["instance"] for prompt in query_scope(archive, expression)}
+            blobs = Blobs()
+            record = observe.app(
+                release, blobs, label="hidden-search-entered", archive=archive, commands=[command], views=True,
+                search_answers={storage: {"client_name": "Amina", "village": "south"}},
+            )
+            answer = blobs.get_json(record["answer"])
+            exchanges = blobs.get_json(record["hq"])
+    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    query, = [step["query"] for step in answer["walks"][command]["steps"] if "query" in step]
+    requests = [{"status": item["status"], "params": parse_qs(urlsplit(item["url"]).query, keep_blank_values=True)}
+                for item in exchanges if "/phone/search/" in item["url"]]
+    android_walk_evidence({"prompts": query["prompts"], "worker": query, "requests": requests})
+    assert query["RemoteQuerySessionManager.getRawQueryParams"]["village"] == ["south"], query
+    request, = [entry for entry in requests if "case_name = 'Amina'" in entry["params"].get("_xpath_query", [])]
+    assert request["status"] == 200 and request["params"]["village"] == ["south"], request
