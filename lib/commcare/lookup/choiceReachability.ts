@@ -53,7 +53,11 @@ export type ChoicePopulation =
 	| { kind: "fixture-filter"; predicates: Expression[] }
 	| { kind: "closed-answers"; questions: ReadonlyMap<Uuid, readonly string[]> }
 	| { kind: "ordinal"; positions?: ReadonlySet<number> }
-	| { kind: "filtered"; conditions: readonly ChoiceCondition[] };
+	| {
+			kind: "filtered";
+			conditions: readonly ChoiceCondition[];
+			possibleOnly?: true;
+	  };
 
 export function choicePopulation(
 	doc: BlueprintDoc,
@@ -179,6 +183,35 @@ export function choicePopulation(
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
 			return { kind: "fixture-filter", predicates: candidate };
 	}
+	// A pure string transform of form answers has one value throughout an
+	// itemset evaluation. Equalities to it partition the rows even when its
+	// image is unknown (e.g. locale-sensitive case conversion). That gives a
+	// sufficient uniqueness proof, but an overlap alone is not a witness.
+	function commonString(expr: Expression): boolean {
+		if (expr.kind === "concat") return expr.parts.every(commonString);
+		if (expr.kind === "call")
+			return (
+				["lower-case", "upper-case", "string", "normalize-space"].includes(
+					expr.fn,
+				) &&
+				expr.args.length === 1 &&
+				commonString(expr.args[0])
+			);
+		if (expr.kind !== "term") return false;
+		const term = expr.term;
+		if (term.kind === "literal")
+			return typeof term.value === "string" && !term.data_type;
+		if (term.kind === "session-context")
+			return ["userid", "username"].includes(term.field);
+		return (
+			term.kind === "field" &&
+			!term.filters &&
+			!term.role &&
+			sharedRow(term) &&
+			["text", "single_select"].includes(doc.fields[term.uuid]?.kind)
+		);
+	}
+	let allowTransforms = false;
 	let leadingIndex = indexed;
 	const visit = (predicate: Expression): boolean => {
 		const left =
@@ -203,8 +236,7 @@ export function choicePopulation(
 			if (
 				column.kind !== "term" ||
 				column.term.kind !== "table-column" ||
-				column.term.tableId !== source.tableId ||
-				other.kind !== "term"
+				column.term.tableId !== source.tableId
 			)
 				continue;
 			// Repeated reads use the device's scalar cardinality rule. A leading
@@ -219,8 +251,20 @@ export function choicePopulation(
 					"attributeId" in column.term.columnId)
 			)
 				return false;
-			const read = column.term.columnId,
-				term = other.term;
+			const read = column.term.columnId;
+			if (other.kind !== "term") {
+				if (allowTransforms && predicate.kind === "eq" && commonString(other)) {
+					conditions.push({
+						indexedFirst,
+						kind: "answer",
+						read,
+						answer: JSON.stringify(other),
+					});
+					return true;
+				}
+				continue;
+			}
+			const term = other.term;
 			if (term.kind === "literal" && typeof term.value === "string") {
 				conditions.push({
 					indexedFirst,
@@ -303,6 +347,11 @@ export function choicePopulation(
 			fixtureDeterminesChoices(carrier, new Set(questions.keys()))
 		)
 			return { kind: "closed-answers", questions };
+		allowTransforms = true;
+		conditions.length = 0;
+		leadingIndex = indexed;
+		if (predicates.every(visit) && conditions.length)
+			return { kind: "filtered", conditions, possibleOnly: true };
 		return { kind: "during-entry" };
 	}
 	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };

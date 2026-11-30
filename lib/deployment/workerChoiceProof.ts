@@ -517,7 +517,10 @@ async function checkWorkerFixture(
 						) => staticFilter(await filterNode(row, template))
 					: undefined;
 			const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
-			if (population.kind === "during-entry" && !fixtureFilter)
+			if (
+				(population.kind === "during-entry" && !fixtureFilter) ||
+				(population.kind === "filtered" && population.possibleOnly)
+			)
 				unverified.add(id);
 			const reads = [
 				["value", source.valueColumnId],

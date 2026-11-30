@@ -609,7 +609,11 @@ function choiceFindingsForTable(
 		valueColumn,
 		labelColumn,
 	});
-	if (population.kind === "during-entry" && !testRow && findings.length) {
+	if (
+		((population.kind === "during-entry" && !testRow) ||
+			(population.kind === "filtered" && population.possibleOnly)) &&
+		findings.length
+	) {
 		return [
 			validationError(
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",

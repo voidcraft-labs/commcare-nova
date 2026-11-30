@@ -873,7 +873,7 @@ describe("readHqAppForReview", () => {
 						source: fixtureSourceWithXml((xml) =>
 							xml.replace(
 								'/district_list/district"',
-								'/district_list/district[name = concat(/data/note, &apos; District&apos;)]"',
+								'/district_list/district[starts-with(/data/note, name)]"',
 							),
 						),
 						rows: changed(
@@ -972,6 +972,28 @@ describe("readHqAppForReview", () => {
 				expect(deleteAsset).not.toHaveBeenCalled();
 			},
 		);
+
+		it("brings in shared district codes separated by a transformed free-text answer", async () => {
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, {
+					source: fixtureSourceWithXml((xml) =>
+						xml.replace(
+							'/district_list/district"',
+							'/district_list/district[name = concat(/data/note, &apos; District&apos;)]"',
+						),
+					),
+					rows: changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							for (const row of body.objects as Body[])
+								(row.fields as Body).code = "shared";
+							return body;
+						},
+					),
+				}),
+			);
+			expect(answer.kind).toBe("review");
+		});
 
 		it("drives every code a read can raise, here or where its source is built", () => {
 			/* These codes are driven where their source is built: a source one byte over the
