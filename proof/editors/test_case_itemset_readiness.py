@@ -18,7 +18,7 @@ QUERY = "instance('casedb')/casedb/case[survey_ready = 'yes']"
 def _case(case_id, case_type, label, ready, *, phase="pending", owner_id=casedata.USER_ID):
     stamp = "2025-12-01T08:00:00.000Z"
     return casedata.CaseRecord(
-        case_id, case_type, label, owner_id, stamp, stamp, None, (("survey_ready", ready), ("survey_phase", phase)),
+        case_id, case_type, label, owner_id, stamp, stamp, None, (("survey_ready", ready), ("survey_phase", phase), ("service_code", f"code-{case_id}")),
     )
 
 
@@ -117,3 +117,44 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         observed = _worker(unit, app_id, document, formplayer_runner, "cross-type-label-sort", select="pending")
         assert observed == {"choices": ["done", "pending"], "submitted": "ready-clinic"}
         write_evidence("cross-type-case-choice-order", observed)
+
+def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq, editor_driver, formplayer_runner):
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-itemset:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("choices_for_answer_across_case_types")(authoring, app_id)
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+        itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
+            "//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']"
+        )
+        assert itemset.get("nodeset") == "instance('casedb')/casedb/case[survey_ready = /data/farmer_name]"
+        assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
+            ("label", "case_name"), ("value", "service_code"), ("sort", "survey_phase")
+        ]
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                              label="queried-choices", database=_database()) as served, served.run("queried-choices"):
+            web = apps.web(formplayer_runner, served)
+            screen = _opened(web)
+            session = screen["session_id"]
+            answer, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/farmer_name")
+            observed = {}
+            for text in ("yes", "no", "yes"):
+                reply = web.answer(session, answer["ix"], text)
+                assert reply["status"] == "accepted", reply
+                current = web.form_request("current", session)
+                district, = (q for q in _questions(current["tree"]) if q.get("binding") == "/data/district")
+                observed[text] = district["choices"]
+                assert observed[text] == (["Hill outpost", "North clinic"] if text == "yes" else ["Riverside clinic"])
+            at = len(served.hq.submissions)
+            reply = web.submit(session, {answer["ix"]: "yes", district["ix"]: 2})
+            assert reply.get("status") == "success", reply
+            submitted, = served.hq.submissions[at:]
+            saved = etree.fromstring(submitted.instance).findtext("{*}district")
+            assert saved == "code-ready-clinic"
+            write_evidence("queried-choice-service-code", {"choices": observed, "submitted": saved})

@@ -2553,6 +2553,16 @@ def cross_type_case_choice_columns(authoring, app_id):
         assert not saved.question_errors(), saved.question_errors()
 
 
+def choices_for_answer_across_case_types(authoring, app_id):
+    """Choose restored services matching a form answer, then save their service code."""
+    _filter_available_cases_in_vellum(authoring, app_id, "survey_ready = /data/farmer_name")
+    for prop, value in (("labelRef", "case_name"), ("valueRef", "service_code"), ("sortRef", "survey_phase")):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": prop, "value": value,
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
 def _filter_available_cases_in_vellum(authoring, app_id, predicate):
     itemset_over_cases(authoring, app_id)
     with authoring.step("variant:enable-advanced-itemsets"):
