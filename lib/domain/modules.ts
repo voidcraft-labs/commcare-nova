@@ -1795,12 +1795,22 @@ export const SEARCH_ADDRESS_PARTS = [
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
 	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
 
-const ADDRESS_SELECTOR_SEGMENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Web Apps splits at hyphens and at pairs of vertical bars. Inside the
+// quoted attribute selector it treats spaces, accents and punctuation as text.
+const ADDRESS_FIELDS = /^[^"\\\r\n\f-]*$/;
+const ADDRESS_SUFFIX = /^[^"\\\r\n\f]*$/;
+const addressComponentSchema = z
+	.string()
+	.regex(ADDRESS_FIELDS)
+	.refine(
+		(part) => !part.includes("||") && !Object.hasOwn(Object.prototype, part),
+	);
 
 /** A plain text receiver clears when its active publisher supplies no such component. */
 export function isSearchAddressClearComponent(component: string): boolean {
 	return (
-		ADDRESS_SELECTOR_SEGMENT.test(component) &&
+		ADDRESS_FIELDS.test(component) &&
+		!component.includes("||") &&
 		!(SEARCH_ADDRESS_PARTS as readonly string[]).includes(component) &&
 		!(component in Object.prototype)
 	);
@@ -1810,35 +1820,20 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("address"),
 		source: uuidSchema,
-		parts: z
-			.array(
-				z
-					.string()
-					.regex(ADDRESS_SELECTOR_SEGMENT)
-					.refine((part) => !Object.hasOwn(Object.prototype, part)),
-			)
-			.min(1),
-		suffix: z
-			.string()
-			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
-			.optional(),
+		parts: z.array(addressComponentSchema).min(1),
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("address-clear"),
 		source: uuidSchema,
 		component: z.string().refine(isSearchAddressClearComponent),
-		suffix: z.string().regex(ADDRESS_SELECTOR_SEGMENT).optional(),
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
 		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
-		suffix: z
-			.string()
-			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
-			.optional(),
-		fields: z
-			.string()
-			.regex(/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/),
+		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
+		fields: z.string().regex(ADDRESS_FIELDS),
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed-topic"),

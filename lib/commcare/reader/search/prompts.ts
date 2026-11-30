@@ -613,7 +613,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)(?:-([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*))?$/.exec(
+		? /^([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/.exec(
 				source,
 			)
 		: null;
@@ -1347,12 +1347,6 @@ function readPrompt(
 	let addressReceiver: SearchAddressReceiver | undefined;
 	if (holds("receiver_expression")) {
 		const wire = receiverSelector(canonicalReceiver ?? sourceReceiver);
-		const clearingSelector =
-			typeof sourceReceiver === "string"
-				? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*)(?:-([A-Za-z_][A-Za-z0-9_]*))?$/.exec(
-						sourceReceiver,
-					)
-				: null;
 		const parts = wire?.[2].split("||") ?? [];
 		const validSource = wire !== null && addressSources.has(wire[1]);
 		// A bare publisher name subscribes successfully in Web Apps, then
@@ -1362,17 +1356,17 @@ function readPrompt(
 		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
 			refuseWith("receiver_expression", P.receiverOther);
 		else if (
-			clearingSelector !== null &&
-			addressSources.has(clearingSelector[1]) &&
-			Object.hasOwn(Object.prototype, clearingSelector[2]) &&
+			wire !== null &&
+			addressSources.has(wire[1]) &&
+			Object.hasOwn(Object.prototype, wire[2]) &&
 			inputType === "" &&
 			!prompt.peek("input_")
 		) {
 			refuseWith("receiver_expression", P.addressReceiverReservedComponent);
 		} else if (
-			clearingSelector !== null &&
-			addressSources.has(clearingSelector[1]) &&
-			isSearchAddressClearComponent(clearingSelector[2]) &&
+			wire !== null &&
+			addressSources.has(wire[1]) &&
+			isSearchAddressClearComponent(wire[2]) &&
 			inputType === "" &&
 			!prompt.peek("input_")
 		) {
@@ -1381,11 +1375,11 @@ function readPrompt(
 			addressReceiver = {
 				kind: "address-clear",
 				source: ctx.input.resolver.uuidOf(
-					externalKey.searchInput(module.uniqueId, clearingSelector[1]),
+					externalKey.searchInput(module.uniqueId, wire[1]),
 				),
-				component: clearingSelector[2],
-				...(clearingSelector[3] !== undefined && {
-					suffix: clearingSelector[3],
+				component: wire[2],
+				...(wire[3] !== undefined && {
+					suffix: wire[3],
 				}),
 			};
 		} else if (bareTopic)

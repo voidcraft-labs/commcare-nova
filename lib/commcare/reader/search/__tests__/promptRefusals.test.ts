@@ -217,6 +217,30 @@ it.each(["home-region", "other-region"])(
 	},
 );
 
+it.each([
+	["home-city name", { kind: "address-clear", component: "city name" }],
+	["home-", { kind: "address-clear", component: "" }],
+	[
+		"home-école||region-field group",
+		{ kind: "address", parts: ["école", "region"], suffix: "field group" },
+	],
+	["home-region-", { kind: "address", parts: ["region"], suffix: "" }],
+] as const)(
+	"keeps the component spelling and recipient group in %s",
+	async (selector, expected) => {
+		const { doc } = await documentOf((body) => {
+			sharedAddress(body);
+			promptsOf(body)[1].receiver_expression = selector;
+		});
+		const [picker, receiver] =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+		expect(receiver).toMatchObject({
+			addressReceiver: { ...expected, source: picker.uuid },
+		});
+		expect(promptsOf(exportedBody(doc))[1].receiver_expression).toBe(selector);
+	},
+);
+
 it.each(["home||city", "home||city||region", "absent", "a||b||c||d||e"])(
 	"keeps the unmatched topic %s beside a live address subscription",
 	async (topic) => {

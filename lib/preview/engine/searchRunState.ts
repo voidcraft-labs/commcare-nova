@@ -250,7 +250,11 @@ export function applySearchAddressMessage(
 			continue;
 		const parts =
 			receiver.kind === "address" ? receiver.parts : [receiver.component];
-		const key = [parts.join("||"), receiver.suffix].join("-");
+		const fields = parts.join("||");
+		const key =
+			receiver.suffix === undefined
+				? fields
+				: [fields, receiver.suffix].join("-");
 		let group = groups.get(key);
 		if (!group) {
 			const part = parts.find(

@@ -6305,7 +6305,7 @@ receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on
 field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
 the expression is ``case-search/receiver-expression``'s."""
 
-ADDRESS_RECEIVE_SELECTOR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)(?:-([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*))?")
+ADDRESS_RECEIVE_SELECTOR = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?')
 ADDRESS_MESSAGE_PARTS = frozenset({
     "full", "geopoint", "street", "city", "district", "county", "zipcode", "postcode", "region",
     "state_long", "state_short", "us_state", "us_state_short", "country", "country_short",
@@ -6326,21 +6326,10 @@ def _address_receiver_widget(prompt):
 
 
 def _has_address_publisher(config, topic):
-    endpoint = config.get("case_search_endpoint_id")
-    if type(endpoint) is int and 0 < endpoint <= 2147483647:
-        return False
+    # The built prompt subscribes independently of default values or the service that receives the Search.
     return any(
-        row.get("name") == topic
-        and _address_field(row)
-        and not row.get("is_group")
-        and not row.get("hidden")
-        and not row.get("input_")
-        and not row.get("allow_blank_value")
-        and not row.get("receiver_expression")
-        and not row.get("default_value")
-        and not _required(row)
-        and not _validations(row)
-        and not (isinstance(row.get("itemset"), dict) and row["itemset"].get("nodeset"))
+        row.get("name") == topic and not row.get("is_group")
+        and (row.get("input_") == "address" or (row.get("appearance") == "address" and not row.get("input_")))
         for row in config.get("properties") or [] if isinstance(row, dict)
     )
 
@@ -6419,10 +6408,8 @@ def _subscribed_text_component(use):
     value = prompt.get("receiver_expression")
     if not isinstance(value, str):
         return None
-    selector = re.fullmatch(
-        r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*)(?:-[A-Za-z_][A-Za-z0-9_]*)?", value,
-    )
-    if selector is not None and _has_address_publisher(config, selector[1]):
+    selector = ADDRESS_RECEIVE_SELECTOR.fullmatch(value)
+    if selector is not None and "||" not in selector[2] and _has_address_publisher(config, selector[1]):
         return selector[2]
     return None
 

@@ -149,6 +149,7 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
 
 
 def test_a_worker_sort_prompt_can_reset_the_competing_default(hq, core_runner, formplayer_runner):
+    """Exercise an imported app before its first editor save. The editor refuses this name collision."""
     document = corpus_document("targeted-searched-shared-visit")
     key = "commcare_sort"
     answer = "+priority::ignored"
@@ -277,7 +278,7 @@ def test_standalone_sort_prompt_sends_the_workers_order(hq, core_runner, formpla
 def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_receiver(
     hq, core_runner, formplayer_runner, editor_driver, key,
 ):
-    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+    from corehq.apps.app_manager.models.case_search import CaseSearchCustomSortProperty, DefaultCaseSearchProperty
 
     document = corpus_document("targeted-searched-shared-visit")
     order = "concat('-case', '_name')"
@@ -292,17 +293,34 @@ def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_rec
             DefaultCaseSearchProperty(property="commcare_sort", defaultValue=order),
         ]
         app.save()
+        version = app.version
+        expected_request = "-case_name"
         saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
         if key == "commcare_sort":
             assert saved.save is None and saved.unsent["type"] == "alert", saved
             assert "can't have common properties" in saved.unsent["message"] and key in saved.unsent["message"]
             write_evidence("excluded-prompt-conflicts-with-default", {"field": key, "editor": saved.unsent})
-            return
+            app = operations.held_app(published.unit, published.app_id)
+            assert app.version == version
+            menu = app.modules[0]
+            menu.search_config.default_properties = []
+            menu.search_config.custom_sort_properties = [
+                CaseSearchCustomSortProperty(property_name="case_name", sort_type="exact", direction="descending"),
+            ]
+            app.save()
+            saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
+            expected_request = "-case_name:exact"
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
         after = operations.held_app(published.unit, published.app_id).modules[0].search_config
         held, = after.properties
-        held_order, = after.default_properties
-        assert (held.name, held.exclude, held_order.property, held_order.defaultValue) == (key, True, "commcare_sort", order)
+        assert (held.name, held.exclude) == (key, True)
+        if key == "commcare_sort":
+            dedicated, = after.custom_sort_properties
+            assert not after.default_properties
+            assert (dedicated.property_name, dedicated.sort_type, dedicated.direction) == ("case_name", "exact", "descending")
+        else:
+            held_order, = after.default_properties
+            assert (held_order.property, held_order.defaultValue) == ("commcare_sort", order)
         with apps.served(published, formplayer_runner) as served, served.run("local-prompt-with-order"):
             web = apps.web(formplayer_runner, served)
             served.hq.capture_search_fixtures = True
@@ -313,7 +331,7 @@ def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_rec
             }})
             request, = served.hq.searches
             ids = [row["id"] for row in results.get("entities", [])]
-            assert request.values("commcare_sort") == ("-case_name",), request.params
+            assert request.values("commcare_sort") == (expected_request,), request.params
             assert not request.values("x_commcare_endpoint_id") and not request.values("x_commcare_data_registry"), request.params
             assert screen_kind(results) == "entities" and len(ids) > 1, results
             from proof.observe import casedata
@@ -325,7 +343,7 @@ def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_rec
             assert [names[i] for i in ids] == ["10", "2", "proof text"], results
             assert set(ids) == set(fixture_ids)
             write_evidence("excluded-prompt-calculated-order-" + key, {
-                "editorStatus": saved.save.status, "workerPrompt": key, "order": order,
+                "editorStatus": saved.save.status, "workerPrompt": key, "order": expected_request,
                 "request": request.params, "resultIds": ids, "hqFixtureIds": fixture_ids,
             })
 

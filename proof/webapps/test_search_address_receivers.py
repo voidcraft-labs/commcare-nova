@@ -56,9 +56,13 @@ def test_search_address_fills_two_text_fields_with_the_same_subscription(
     assert sent[0]["village"] == sent[0]["client_name"] == "Upper valley"
 
 
-@pytest.mark.parametrize("expression", ["home", "home||city", "home||city||region", "absent"], ids=["matching-topic", "unmatched-topic", "three-parts", "unmatched-name"])
+@pytest.mark.parametrize(("expression", "result"), [
+    ("home", "typed value"), ("home||city", "typed value"), ("home||city||region", "typed value"),
+    ("absent", "typed value"), ("home-city name", ""), ("home-", ""),
+    ("home-école||region-field group", "Upper valley"), ("home-region-", "Upper valley"),
+])
 def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
-    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, expression
+    hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, expression, result
 ):
     from corehq.apps.app_manager.models.case_search import CaseSearchProperty
 
@@ -70,6 +74,7 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         *steps.choose("Clients"),
         *steps.choose("Followup Form"),
         steps.SCREEN,
+        *steps.fill('input.query-field[id="Village"]', "typed value"),
         TYPE_ADDRESS,
         {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"}, "within": 8000},
         steps.SETTLE,
@@ -123,7 +128,7 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
 
     values = run.value(len(opening))
     evidence("search-address-malformed-topic", {"values": values, "pageErrors": run.page_errors})
-    assert values == {"home-region": "Upper valley", expression: ""}
+    assert values == {"home-region": "Upper valley", expression: result}
     if expression == "home":
         assert len(run.page_errors) == 1 and "reading 'split'" in str(run.page_errors[0]), run.page_errors
     else:

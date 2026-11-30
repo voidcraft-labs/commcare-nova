@@ -4696,7 +4696,8 @@ def _search_and_menus():
                 (accepted, "home-wide-extra", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
-                (refused, "home-city name", "address"),
+                (accepted, "home-city name", "address"),
+                (refused, "space topic-region", "address"),
             )
         ) + (
             accepted("app", search(_search_module(properties=[
