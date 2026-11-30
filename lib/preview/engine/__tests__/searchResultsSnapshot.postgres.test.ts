@@ -619,6 +619,77 @@ describe("a completed search's snapshot", () => {
 		});
 	});
 
+	it("follows each named relationship and includes a blank terminal value on request", async () => {
+		const key = "host/caregiver/village";
+		const store = storeAs(WORKER, async () => ({
+			revision: "named",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: (name) =>
+				name === key ? { fuzzy: false, ignoreLiterals: ["!"] } : null,
+		}));
+		const prompt: SearchInputDef = {
+			uuid: testUuid("related-village"),
+			name: "related_village",
+			label: "Village",
+			kind: "simple",
+			type: "text",
+			property: "village",
+			matching: "project-space",
+			allowBlank: true,
+			via: {
+				kind: "ancestor",
+				via: [{ identifier: "host" }, { identifier: "caregiver" }],
+			},
+		};
+		for (const [id, village] of [
+			["match", "North"],
+			["blank", ""],
+			["opposite", "West"],
+		]) {
+			for (const [caseId, value] of [
+				[id, village],
+				[id + "-middle", "South"],
+			]) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: caseId,
+						case_type: "household",
+						case_name: caseId,
+						status: "open",
+						properties: { village: value },
+					},
+				});
+			}
+			await store.insert(patient(id + "-child"));
+			await sql`insert into case_indices(case_id, ancestor_id, identifier, depth, relationship, target_case_type)
+                values (${id + "-middle"}, ${id}, 'caregiver', 1, 'child', 'household'),
+                (${id + "-child"}, ${id + "-middle"}, 'host', 1, 'child', 'household')`.execute(
+				dbHandle.db,
+			);
+		}
+		await store.insert(patient("wrong-link", "open", "match-middle"));
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.searchInputs = [prompt];
+		const read = async (value: string) => {
+			const request = completedSearchRequest(
+				{ caseListConfig: config },
+				new Map([[prompt.name, value]]),
+				undefined,
+				{ revision: "named" },
+			);
+			const result = await readSearchResultsSnapshot(store, {
+				...SEARCH,
+				searchPopulation: { ...SEARCH.searchPopulation, request },
+			});
+			return result.rows.map((row) => row.case_id).sort();
+		};
+		expect(await read("No!rth")).toEqual(["match-child"]);
+		expect(await read("#,#No!rth")).toEqual(["blank-child", "match-child"]);
+	});
+
 	it.each([1, 2, 12])(
 		"matches a scalar Search date over exactly %i parent links in Preview",
 		async (hops) => {
@@ -1337,6 +1408,41 @@ describe("a completed search's snapshot", () => {
 			searchPopulation: { ...SEARCH.searchPopulation, request },
 		};
 		const fixture = await readSearchResultsSnapshot(store, args);
+		const calculatedType = testUuid("calculated-type");
+		const calculatedProperty = testUuid("calculated-property");
+		const computed = completedSearchRequest(
+			{
+				...doc.modules[moduleUuid],
+				caseListConfig: {
+					...primary,
+					searchFilters: [
+						{
+							uuid: calculatedType,
+							target: { kind: "requested-type" },
+							value: term(literal("document")),
+						},
+						{
+							uuid: calculatedProperty,
+							target: { kind: "related-id-property" },
+							value: term(literal("care_record")),
+						},
+					],
+				},
+				caseSearchConfig: { relatedRecords: "details" },
+			},
+			undefined,
+			{ [calculatedType]: "document", [calculatedProperty]: "care_record" },
+			{},
+			{ doc, moduleUuid, caseType: "patient" },
+		);
+		const computedFixture = await readSearchResultsSnapshot(store, {
+			...args,
+			searchPopulation: {
+				...args.searchPopulation,
+				request: { ...computed, configuration: undefined },
+			},
+		});
+		expect(computedFixture.rows).toEqual(fixture.rows);
 		expect(fixture.totalMatches).toBe(3);
 		expect(
 			fixture.rows

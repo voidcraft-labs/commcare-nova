@@ -490,7 +490,9 @@ Workers in CommCare use their device’s stored case order.
 a choice field can fill from part of that address. Its
 **Fill from an address** setting lets you pick the address field and the
 parts to try in order. A multiple-choice field adds a choice when exactly one label
-matches. A single-choice field uses the matched option’s displayed position as its saved value. For example, keys `0` and `1` work when both options appear. If a filter leaves only the second option, its position becomes `0`. Nova checks the choices each worker can reach and tells you when an address would clear the field or select a different value. In Web Apps, rows with the same choice value share one option and the last row supplies its label. Clearing the address keeps choices already added to a multiple-choice field. Workers can also enter or change those answers themselves.
+matches. A single-choice field uses the matched option’s displayed position as its saved value. For example, keys `0` and `1` work when both options appear. If a filter leaves only the second option, its position becomes `0`. Web Apps fills the option whose saved value is that position, which can select a different label or clear the field. If there is no unique match or the worker clears the address, Web Apps selects the option coded `-1` when present. Preview shows the same result. In Web Apps, rows with the same choice value share one option and the last row supplies its label. Clearing the address keeps choices already added to a multiple-choice field. Workers can also enter or change those answers themselves.
+
+When several fields use the same address field and parts, Web Apps updates them together. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
 On Android, a single-choice Search field can show only one selected row. If two rows a worker can see together have the same saved value, choosing that value stops the Search screen. The rows can share a value when a filter offers them separately. Web Apps can display shared values in its single-choice field.
 
 A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
@@ -542,7 +544,7 @@ forms save as text: the project space finds the cases whose saved text it reads
 as a date in that range, and Preview does the same.
 
 A text field can use project space matching for information on the parent
-case or follow a chain of parent links to a more distant ancestor. In Web Apps, a
+case or follow a chain of named links. For example, a field can search for a village on the caregiver linked to a household. In Web Apps, a
 single-date Search field can match a date saved on the case at the end of that chain. It matches
 the exact saved date, so a date and time on that day won't match. Changing the field’s name in Nova keeps
 the information it searches. Preview uses the settings you confirm for the project space. It shows
@@ -557,7 +559,7 @@ information is blank. In Web Apps a box appears under the field, and workers can
 tick it with or without an answer. Android shows the field without the box. The
 option is offered on a field that searches its own information under the same
 name, with exact matching or a date range, and on a field with project space
-matching on the current case, except one that searches the case owner. A form that
+matching on the current case or a linked case. The case owner has its own matching rule. A form that
 reads the search answer sees the blank before the answer, the way CommCare sends
 it.
 
@@ -1039,6 +1041,8 @@ switch stays on until the menu has a form.
 A broad search can match more records than the worker receives. Under **Search filters**, **Which matches arrive first** sets which records the server sends. Pick a property, how to compare its values and a direction. Comparing a priority as a number puts 2 before 10 in ascending order; compared as text, 10 comes first. You can choose a property that Search indexes from any record type this search requests. Search does not index the record’s location. Add a tie-breaker to decide between records that share a priority. Your list can still show the records it receives in its own order.
 
 This order uses advanced case search in your CommCare HQ project space. If your project space doesn't have it, **Add order as a search filter** sets the same kind of order among the search filters instead. When a search has both, the server applies the filters' orders first, then the one above. An app you bring in from CommCare HQ keeps each order where it was. If an older order repeats a direction sign, publishing keeps the same sort direction.
+
+A Search filter can calculate the result order, an additional record type to request, or the name of a property that holds a related record ID. The calculation runs when the worker searches, so the result can depend on their answers. An extra record type can supply data to the form even when the menu does not offer that type for selection. The order of the records returned by HQ can differ from the order displayed by the results list.
 
 In a built-in Search, choose **Numbers, dates, then text** to compare one property in that sequence, with missing values last. Each time this comparison appears it replaces every earlier ordering term, including earlier terms in the same filter. Later terms and the separate results order break ties.
 

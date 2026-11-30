@@ -4167,19 +4167,19 @@ def _search_and_menus():
             accepted("app", search(_search_module(instance_name="Recherche_été2")), "schema:CaseSearch.instance_name", f"{config}/instance_name"),
         ),
         "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": (
-            refused(
+            *(refused(
                 "app",
-                search(_search_module(default_properties=[_default("commcare_sort", "concat('a', 'b')")])),
+                search(_search_module(default_properties=[_default(key, "concat('a', 'b')")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
-            ),
+                standing=manifest_usage.HELD, readings=True,
+            ) for key in ("commcare_sort","case_type","x_commcare_custom_related_case_property")),
             accepted(
                 "app",
                 search(_search_module(default_properties=[_default("commcare_sort", "'name'")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
+                standing=manifest_usage.HELD, readings=True,
             ),
         ),
         "case-search/an-x-commcare-custom-related-case-property-entry-together-with": (
@@ -4747,14 +4747,15 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD,
                 address_options={f"{prompts}/receiver_expression": choices} if choices is not None else None,
             )
             for make, input_, receiver, choices in (
                 (refused, "select1", "home-region", [("d1", "Upper"), ("d2", "Lower")]),
-                (accepted, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
-                (accepted, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
+                (refused, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
+                (refused, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
                 (refused, "select1", "home-region", [("0", "Same"), ("-1", "Same")]),
-                (unsettled, "select1", "home-region", None),
+                (refused, "select1", "home-region", None),
                 (accepted, "select", "home-region", None),
                 (accepted, "select1", "away-region", None),
             )
@@ -4789,6 +4790,7 @@ def _search_and_menus():
                 search(_search_module(properties=fields)),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{config}/properties/1/receiver_expression",
+                standing=manifest_usage.HELD,
             )
             for make, fields in (
                 (refused, [
@@ -9930,7 +9932,7 @@ def test_a_reader_places_each_shape_of_its_class(entry_id, manifest):
     ("parent/" * 7 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 8 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 12 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
-    ("host/parent/village", None, None),
+    ("host/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/location_id", None, None),
     ("parent/village", "date", "case-search/prompt-key-matching-a-direct-parent-date"),
     ("parent/parent/village", "date", "case-search/prompt-key-matching-two-parent-links-for-a-date"),

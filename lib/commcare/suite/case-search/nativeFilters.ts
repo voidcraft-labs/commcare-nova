@@ -2,6 +2,7 @@ import type { ModuleExpressionContexts } from "@/lib/commcare/expressionContext"
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
@@ -27,6 +28,12 @@ const keyToAttribute = new Map<string, Attribute>(
 /** The native request key decides both the matcher and the grouping of values. */
 export function searchFilterKey(target: SearchFilterTarget): string {
 	switch (target.kind) {
+		case "requested-type":
+			return "case_type";
+		case "related-id-property":
+			return "x_commcare_custom_related_case_property";
+		case "result-order":
+			return "commcare_sort";
 		case "include-related-records":
 			return "x_commcare_include_all_related_cases";
 		case "record-id":
@@ -73,6 +80,12 @@ export function readSearchFilterTarget(
 	key: string,
 ): SearchFilterTarget | undefined {
 	switch (key) {
+		case "case_type":
+			return { kind: "requested-type" };
+		case "x_commcare_custom_related_case_property":
+			return { kind: "related-id-property" };
+		case "commcare_sort":
+			return { kind: "result-order" };
 		case "x_commcare_include_all_related_cases":
 			return { kind: "include-related-records" };
 		case "case_id":
@@ -95,7 +108,7 @@ export function readSearchFilterTarget(
 	if (isReservedSearchInputName(key)) return undefined;
 	const parts = key.split("/");
 	const property = parts.pop();
-	if (!property || !parts.every((step) => XML_ELEMENT_NAME_PATTERN.test(step)))
+	if (!property || !parts.every(isAdvancedCaseIndexIdentifier))
 		return undefined;
 	const [first, ...rest] = parts;
 	const path =

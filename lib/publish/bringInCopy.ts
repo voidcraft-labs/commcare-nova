@@ -19,7 +19,8 @@ import {
 	type Platform,
 	type PlatformFeatureId,
 } from "@/lib/domain/platforms";
-import type { FindingStanding } from "./hqFindings";
+import { findingLine, placeLine } from "./hqFindingCopy";
+import type { Finding, FindingStanding } from "./hqFindings";
 
 /** `"1 menu"`, `"2 menus"`: a count with its noun, singular at one. */
 function counted(n: number, singular: string, plural: string): string {
@@ -414,6 +415,7 @@ export function platformOutBlock(entry: {
 	readonly features: readonly PlatformFeatureId[];
 	readonly lookupTables?: readonly string[];
 	readonly workerAccessTables?: readonly string[];
+	readonly searchFindings?: readonly Finding[];
 	readonly media: boolean;
 }): {
 	/** The features' lead, where `entry.features` is not empty; null where only files keep it out. */
@@ -425,7 +427,9 @@ export function platformOutBlock(entry: {
 } {
 	const where = inPlatform(entry.platform);
 	const lead =
-		entry.features.length > 0 || entry.lookupTables?.length
+		entry.features.length > 0 ||
+		entry.lookupTables?.length ||
+		entry.searchFindings?.length
 			? `This app can't run ${where} because of what it uses:`
 			: entry.workerAccessTables?.length
 				? `Nova needs one more check for this app to run ${where}.`
@@ -439,6 +443,16 @@ export function platformOutBlock(entry: {
 		lead,
 		features: [
 			...entry.features.map((feature) => PLATFORM_FEATURES[feature].label),
+			...(entry.searchFindings ?? []).map((finding) => {
+				const field = finding.detail.name;
+				return [
+					placeLine(finding.place),
+					field && `“${field}”`,
+					findingLine(finding).sentence,
+				]
+					.filter(Boolean)
+					.join(" · ");
+			}),
 			...(entry.workerAccessTables ?? []).map(
 				(tag) =>
 					`Nova needs Mobile App Access in CommCare HQ to check choices from “${tag}” ${where}.`,

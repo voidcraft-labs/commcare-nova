@@ -15,6 +15,55 @@ import {
 	searchOf,
 } from "../../caseList/__tests__/listReading";
 
+it.each([
+	["commcare_sort", "result-order"],
+	["case_type", "requested-type"],
+	["x_commcare_custom_related_case_property", "related-id-property"],
+])(
+	"carries the calculated %s setting through the same editor row",
+	async (property, kind) => {
+		const value = "concat('-case', '_name')";
+		const result = await readLists(patients([], { search: {} }), {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property, defaultValue: value },
+				];
+			},
+		});
+		expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+		const filters = listOf(result).searchFilters;
+		expect(filters).toMatchObject([{ target: { kind } }]);
+		const again = await readLists(
+			patients([], { search: {}, list: { searchFilters: filters } }),
+		);
+		expect(closedCodes(again)).toEqual([]);
+		expect(again.app.modules[0].search_config.default_properties).toMatchObject(
+			[
+				{
+					property,
+					defaultValue: expect.stringContaining("concat("),
+				},
+			],
+		);
+	},
+);
+
+it.each([false, true])("retains a literal comparison beside a calculated reset, reversed=%s", async reverse => {
+    const values = ["'+priority:unknown'", "concat('+priority', ':')"];
+    if (reverse) values.reverse();
+    const result = await readLists(patients([], {search: {}}), {edit: app => {
+        app.modules[0].search_config.default_properties = values.map(defaultValue => ({property: "commcare_sort", defaultValue}));
+    }});
+    expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+    const filters = listOf(result).searchFilters;
+    expect(filters).toMatchObject(values.map(() => ({target:{kind:"result-order"}})));
+    const again = await readLists(patients([], {search:{},list:{searchFilters:filters}}));
+    expect(closedCodes(again)).toEqual([]);
+    const emitted = again.app.modules[0].search_config.default_properties;
+    expect(emitted[reverse ? 1 : 0].defaultValue).toBe("'+priority:unknown'");
+    expect(emitted[reverse ? 0 : 1].defaultValue).toContain("concat(");
+});
+
 it("keeps the order, comparison and editor placement of the server's sort and exclusion", async () => {
 	const primary = [
 		{ property: "notes", comparison: "number", direction: "descending" },

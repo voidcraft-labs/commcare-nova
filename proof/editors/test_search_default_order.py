@@ -151,3 +151,114 @@ def test_a_worker_sort_prompt_can_reset_the_competing_default(hq, core_runner, f
         "sent": request.params,
         "caseIds": returned,
     })
+
+@pytest.mark.parametrize("key", ["commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry"])
+def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_receiver(
+    hq, core_runner, formplayer_runner, editor_driver, key,
+):
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+
+    document = corpus_document("targeted-searched-shared-visit")
+    order = "concat('-case', '_name')"
+    with apps.published(document, core_runner) as published:
+        app = operations.held_app(published.unit, published.app_id)
+        menu = app.modules[0]
+        prompt, = menu.search_config.properties
+        prompt.name = key
+        prompt.exclude = True
+        prompt.label = {"en": "Local answer", "fra": "Réponse locale"}
+        menu.search_config.default_properties = [
+            DefaultCaseSearchProperty(property="commcare_sort", defaultValue=order),
+        ]
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
+        if key == "commcare_sort":
+            assert saved.save is None and saved.unsent["type"] == "alert", saved
+            assert "can't have common properties" in saved.unsent["message"] and key in saved.unsent["message"]
+            write_evidence("excluded-prompt-conflicts-with-default", {"field": key, "editor": saved.unsent})
+            return
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        after = operations.held_app(published.unit, published.app_id).modules[0].search_config
+        held, = after.properties
+        held_order, = after.default_properties
+        assert (held.name, held.exclude, held_order.property, held_order.defaultValue) == (key, True, "commcare_sort", order)
+        with apps.served(published, formplayer_runner) as served, served.run("local-prompt-with-order"):
+            web = apps.web(formplayer_runner, served)
+            served.hq.capture_search_fixtures = True
+            query = web.navigate(["0"])
+            assert screen_kind(query) == "query" and [p["id"] for p in query["displays"]] == [key], query
+            results = web.navigate(["0"], query_data={query["queryKey"]: {
+                "inputs": {key: "other-receiver-or-order"}, "execute": True,
+            }})
+            request, = served.hq.searches
+            ids = [row["id"] for row in results.get("entities", [])]
+            assert request.values("commcare_sort") == ("-case_name",), request.params
+            assert not request.values("x_commcare_endpoint_id") and not request.values("x_commcare_data_registry"), request.params
+            assert screen_kind(results) == "entities" and len(ids) > 1, results
+            from proof.observe import casedata
+            names = {row.case_id: row.name for row in casedata.document_case_database(document).cases}
+            fixture_ids = etree.fromstring(request.fixture).xpath("case[@case_type='household']/@case_id")
+            # Without a colon the HQ receiver compares exact text. The suite's
+            # list sorts the received cases independently for the worker.
+            assert [names[i] for i in fixture_ids] == ["proof text", "2", "10"], fixture_ids
+            assert [names[i] for i in ids] == ["10", "2", "proof text"], results
+            assert set(ids) == set(fixture_ids)
+            write_evidence("excluded-prompt-calculated-order-" + key, {
+                "editorStatus": saved.save.status, "workerPrompt": key, "order": order,
+                "request": request.params, "resultIds": ids, "hqFixtureIds": fixture_ids,
+            })
+
+def test_search_computes_an_additional_type_and_the_property_with_a_related_id(
+    hq, core_runner, formplayer_runner, editor_driver,
+):
+    from dataclasses import replace
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+    from proof.observe import casedata
+
+    document = corpus_document("targeted-searched-shared-visit")
+    database = casedata.document_case_database(document)
+    primary = next(row for row in database.cases if row.case_type == "household")
+    added = replace(primary, case_id="extra-primary", case_type="paper_record", name="Extra primary", properties=(), indices=())
+    supporting = replace(added, case_id="related-only", case_type="support_record", name="Supporting record")
+    database = replace(database, cases=(replace(primary, properties=(*primary.properties, ("care_record", supporting.case_id))), added, supporting))
+    values = {"case_type": "concat('paper', '_record')", "x_commcare_custom_related_case_property": "concat('care', '_record')"}
+    with apps.published(document, core_runner) as published:
+        app = operations.held_app(published.unit, published.app_id)
+        menu = app.modules[0]
+        prompt, = menu.search_config.properties
+        prompt.exclude = True
+        menu.search_config.default_properties = [DefaultCaseSearchProperty(property=k, defaultValue=v) for k,v in values.items()]
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        after = operations.held_app(published.unit, published.app_id).modules[0].search_config
+        assert {p.property:p.defaultValue for p in after.default_properties} == values
+        with apps.served(published, formplayer_runner, database=database) as served, served.run("calculated-primary-and-support"):
+            from corehq.apps.case_search.utils import QueryHelper
+            from corehq.form_processor.models import CommCareCase
+            helper = QueryHelper(published.unit.domain)
+            expected_ids = [primary.case_id, added.case_id, supporting.case_id]
+            records = {case.case_id: case.type for case in CommCareCase.objects.get_cases(expected_ids)}
+            hits = [helper.wrap_case(hit) for hit in helper.get_base_queryset().case_ids(expected_ids).run().hits]
+            write_evidence("calculated-search-cases-before-request", {
+                "saved": records, "indexed": {case.case_id: case.type for case in hits},
+                "properties": dict(primary.properties),
+            })
+            assert records == {row.case_id:row.case_type for row in database.cases}, records
+            assert {case.case_id:case.type for case in hits} == records, [(case.case_id, case.type) for case in hits]
+            web = apps.web(formplayer_runner, served)
+            served.hq.capture_search_fixtures = True
+            query = web.navigate(["0"])
+            assert screen_kind(query) == "query", query
+            results = web.navigate(["0"], query_data={query["queryKey"]: {"inputs": {}, "execute":True}})
+            request, = served.hq.searches
+            fixture = etree.fromstring(request.fixture)
+            ids = set(fixture.xpath("case/@case_id"))
+            offered = [row["id"] for row in results.get("entities", [])]
+            write_evidence("calculated-search-types-and-related-property", {
+                "editor": saved.save.status, "saved": values, "params": request.params, "fixture": sorted(ids), "offered": offered,
+            })
+            assert set(request.values("case_type")) == {primary.case_type, added.case_type}
+            assert request.values("x_commcare_custom_related_case_property") == ("care_record",)
+            assert ids == {primary.case_id, added.case_id, supporting.case_id}
+            assert offered == [primary.case_id]

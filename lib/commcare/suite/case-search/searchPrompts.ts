@@ -279,6 +279,7 @@ export function searchPromptWire(
 			allInputs,
 			receiver.source,
 			receiver.parts,
+            receiver.suffix,
 		);
 	else if (receiver?.kind === "address-clear") {
 		const selector =
@@ -287,7 +288,7 @@ export function searchPromptWire(
 				: `${receiver.component}-${receiver.suffix}`;
 		receive = addressReceiveExpression(allInputs, receiver.source, [selector]);
 	} else if (receiver?.kind === "unsubscribed")
-		receive = `${receiver.topic}-${receiver.fields}`;
+		receive = [receiver.topic, receiver.fields, receiver.suffix].filter(value => value !== undefined).join("-");
 	else if (receiver?.kind === "unsubscribed-topic") receive = receiver.topic;
 	// When `input.label` is empty the locale registers `input.name`
 	// — gives the runtime something readable to render rather than
@@ -353,10 +354,11 @@ function addressReceiveExpression(
 	inputs: readonly SearchInputDef[],
 	source: SearchInputDef["uuid"],
 	parts: readonly string[],
+    suffix?: string,
 ): string | undefined {
 	const input = inputs.find((candidate) => candidate.uuid === source);
 	return input?.kind === "address"
-		? `${input.name}-${parts.join("||")}`
+		? [input.name, parts.join("||"), suffix].filter(value => value !== undefined).join("-")
 		: undefined;
 }
 
