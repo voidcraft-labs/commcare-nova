@@ -152,6 +152,19 @@ def test_a_worker_sort_prompt_can_reset_the_competing_default(hq, core_runner, f
         "caseIds": returned,
     })
 
+def household_fixture_results(document, request, display):
+    """Check both parts of the HQ response: ordered matches and the cases returned with them."""
+    from proof.observe import casedata
+
+    expected = {row.case_id: row.case_type for row in casedata.document_case_database(document).cases}
+    fixture = etree.fromstring(request.fixture)
+    received = {row.get("case_id"): row.get("case_type") for row in fixture.findall("case")}
+    assert received == expected, (received, expected)
+    households = fixture.xpath("case[@case_type='household']/@case_id")
+    assert len(households) >= 2 and set(households) == {row["id"] for row in display["entities"]}, display
+    return households
+
+
 @pytest.mark.parametrize("reset_last", [True, False], ids=["last-reset", "last-unmapped"])
 def test_a_calculated_sort_resets_only_earlier_comparisons(hq, core_runner, formplayer_runner, editor_driver, reset_last):
     from corehq.apps.app_manager.models import DefaultCaseSearchProperty
@@ -185,9 +198,8 @@ def test_a_calculated_sort_resets_only_earlier_comparisons(hq, core_runner, form
             helper = QueryHelper(published.unit.domain)
             comparison = CaseSearchQueryBuilder(helper, config.case_types).build_query(config.criteria, config.commcare_sort)
             if reset_last:
-                ids = etree.fromstring(request.fixture).xpath("case/@case_id")
-                assert len(ids) >= 2 and ids == [hit["_id"] for hit in comparison.run().raw_hits], ids
-                assert set(ids) == {row["id"] for row in results["entities"]}
+                ids = household_fixture_results(document, request, results)
+                assert ids == [hit["_id"] for hit in comparison.run().raw_hits], ids
             else:
                 with pytest.raises(ESError) as error:
                     comparison.run()
@@ -221,9 +233,7 @@ def test_standalone_sort_prompt_sends_the_workers_order(hq, core_runner, formpla
                 results = web.navigate(["0"], query_data={query["queryKey"]:{"inputs":{"commcare_sort":value}, "execute":True}})
                 request = served.hq.searches[-1]
                 assert request.values("commcare_sort") == (value,), request.params
-                ids = etree.fromstring(request.fixture).xpath("case/@case_id")
-                assert len(ids) >= 2 and set(ids) == {row["id"] for row in results["entities"]}, results
-                orders[value] = ids
+                orders[value] = household_fixture_results(document, request, results)
             assert orders["+case_name"] == list(reversed(orders["-case_name"])), orders
             write_evidence("worker-request-order", {"editor":saved.save.status, "fixtures":orders})
 

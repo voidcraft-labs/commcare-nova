@@ -1360,8 +1360,6 @@ function readPrompt(
 		// A bare publisher name subscribes successfully in Web Apps, then
 		// the address message reaches a receiver with no component to split.
 		const bareTopic =
-			inputType === "" &&
-			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
 			addressSources.has(sourceReceiver);
 		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
@@ -1397,8 +1395,6 @@ function readPrompt(
 			refuseWith("receiver_expression", P.addressReceiverNoComponent);
 		else if (
 			wire === null &&
-			inputType === "" &&
-			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
 			UNMATCHED_ADDRESS_TOPIC_PATTERN.test(sourceReceiver) &&
 			!savedPublisherNames.has(sourceReceiver)

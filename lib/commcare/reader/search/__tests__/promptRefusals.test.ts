@@ -121,12 +121,7 @@ it.each([
 		entry: "address-receiver-uses-a-reserved-component-name",
 		standing: "fix-in-hq",
 	},
-	{
-		webAppsOn: true,
-		receive: "home||city||region",
-		entry: "receiver-expression",
-		standing: "not-yet",
-	},
+
 ])(
 	"accounts for $receive at its source with Web Apps enabled = $webAppsOn",
 	async ({ webAppsOn, receive, entry, standing }) => {
@@ -223,15 +218,15 @@ it.each(["home-region", "other-region"])(
 	},
 );
 
-it("keeps an unmatched topic byte for byte beside a live address subscription", async () => {
+it.each(["home||city", "home||city||region", "absent", "a||b||c||d||e"])("keeps the unmatched topic %s beside a live address subscription", async (topic) => {
 	const { doc } = await documentOf((body) => {
 		sharedAddress(body);
-		promptsOf(body)[1].receiver_expression = "home||city";
+		promptsOf(body)[1].receiver_expression = topic;
 	});
 	const [picker, unmatched, live] =
 		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
 	expect(unmatched).toMatchObject({
-		addressReceiver: { kind: "unsubscribed-topic", topic: "home||city" },
+		addressReceiver: { kind: "unsubscribed-topic", topic },
 	});
 	expect(live).toMatchObject({
 		addressReceiver: {
@@ -244,7 +239,7 @@ it("keeps an unmatched topic byte for byte beside a live address subscription", 
 		promptsOf(exportedBody(doc))
 			.slice(1, 3)
 			.map((field) => field.receiver_expression),
-	).toEqual(["home||city", "home-region"]);
+	).toEqual([topic, "home-region"]);
 
 	const runtimeTarget = {
 		server: "production",
@@ -255,14 +250,12 @@ it("keeps an unmatched topic byte for byte beside a live address subscription", 
 	const archive = new AdmZip(
 		compileCcz(expanded, doc.appName, doc, { runtimeTarget }),
 	);
-	expect(archive.readAsText("suite.xml")).toContain('receive="home||city"');
+	expect(archive.readAsText("suite.xml")).toContain(`receive="${topic}"`);
 	expect(archive.readAsText("suite.xml")).toContain('receive="home-region"');
 });
 
 it.each([
-	"home",
 	"home-city",
-	"home||city||region",
 	"home||city ",
 	"home.foo||city",
 	"instance('casedb')/casedb/case",

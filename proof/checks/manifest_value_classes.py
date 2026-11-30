@@ -6362,15 +6362,15 @@ def _active_address_receive(config, prompt):
 
 
 def unmatched_address_receive_topic(use, manifest):
-    """The pinned query subscribes to the entire two-part topic since it has no hyphen."""
+    """The pinned query subscribes to the entire topic since it has no hyphen."""
     at, config = _search(use)
     if config is None:
         return None
     prompt = at.nearest("CaseSearchProperty")
-    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) != "text":
+    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) not in ("text", "choice"):
         return False
     topic = prompt.get("receiver_expression")
-    if not isinstance(topic, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\|\|[A-Za-z_][A-Za-z0-9_]*", topic):
+    if not isinstance(topic, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*", topic):
         return False
     return not any(
         row.get("name") == topic and not row.get("is_group")
