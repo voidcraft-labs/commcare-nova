@@ -160,6 +160,7 @@ export interface ReadingReview {
 		readonly platform: Platform;
 		/** The distinct features of `platformUses.ts::unavailableUses` for that platform, in table order. */
 		readonly features: readonly PlatformFeatureId[];
+		readonly lookupTables?: readonly string[];
 		/** A referenced file does not play there. */
 		readonly media: boolean;
 	}[];

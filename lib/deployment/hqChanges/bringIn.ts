@@ -235,6 +235,7 @@ async function bringInInRoom(
 	const started = performance.now();
 	/* One count of synchronous pieces for the whole bring-in: the computation's,
 	 * the check over published files and the record's. */
+	using scratch = new DisposableStack();
 	const pieces = new Pieces(room.signal);
 	const computed = await computeHqChanges(
 		scope,
@@ -242,6 +243,7 @@ async function bringInInRoom(
 		{
 			readingId: input.readingId,
 			stageMedia: staging,
+			scratch,
 			onEvent: options.onEvent,
 			pieces,
 			cancel: room.signal,

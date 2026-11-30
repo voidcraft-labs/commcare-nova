@@ -3,6 +3,12 @@ import {
 	androidRequirementsPrivilegeLost,
 	changesUnownedAndroidApps,
 } from "@/lib/commcare/androidAppDependencies";
+import { verifiedGlobalChoiceFindings } from "../globalChoiceFixture";
+import {
+	readChoiceFixtures,
+	readingFixtureDigest,
+	readingLookupDeclarations,
+} from "../reading/projectData/choiceFixtures";
 import "server-only";
 
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
@@ -161,7 +167,6 @@ import {
 import {
 	adoptedMediaFiles,
 	type HqMediaVerdict,
-	narrowDeclarationsByMedia,
 	type ReadingMediaPlan,
 	readingMediaFindings,
 	readingMediaRows,
@@ -564,6 +569,7 @@ export interface HqChangesComputation {
 }
 
 export interface HqChangesComputeOptions {
+	readonly scratch?: DisposableStack;
 	/** Minted by a review; the one a bring-in was sent, so a newly read table's ids derive alike. */
 	readonly readingId: string;
 	/** Null in a review. In a bring-in: where the bytes of each held file CommCare HQ added
@@ -1049,7 +1055,15 @@ export async function computeHqChanges(
 	if (!roleAllowsApp(scope.role, "edit")) throw deploymentNotFound();
 	const pieces = options.pieces ?? new Pieces(options.cancel);
 	try {
-		return await computeWith(scope, target, options, operation, pieces);
+		using owned = new DisposableStack();
+		return await computeWith(
+			scope,
+			target,
+			options,
+			operation,
+			pieces,
+			options.scratch ?? owned,
+		);
 	} catch (error) {
 		/* A review whose caller cancelled it stops at its next step, and answers as a read of
 		 * CommCare HQ the same signal cut off answers. An app that went to recently deleted
@@ -1085,6 +1099,7 @@ async function computeWith(
 	options: HqChangesComputeOptions,
 	operation: HqChangesOperation,
 	pieces: Pieces,
+	scratch: DisposableStack,
 ): Promise<HqChangesComputation> {
 	const { onEvent, cancel } = options;
 	let sourceBytes: number | null = null;
@@ -1533,7 +1548,7 @@ async function computeWith(
 	}
 	const baseFirst = first.readings.base;
 	const nowFirst = first.readings.now;
-	const data = fetched.data;
+	let data = fetched.data;
 	if (nowFirst.kind === "account")
 		return answer(
 			accountReview([
@@ -1541,6 +1556,36 @@ async function computeWith(
 				...projectDataFindingsNow(fetched, data, nowFirst),
 			]),
 		);
+	const reads = projectDataReadsOf(data, nowFirst);
+	const observed = await readChoiceFixtures(
+		creds,
+		data,
+		reads,
+		nowFirst.draft,
+		scratch,
+		cancel,
+	);
+	if ("success" in observed) {
+		const index = observed.invalidFixtureIndex;
+		return answer(
+			index
+				? accountReview([
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					])
+				: failedRead(classifyHqFailure(observed, "lookup-rows")),
+		);
+	}
+	data = observed.data;
+	fetched = { ...fetched, data };
+	const lookupChoices = await readingLookupDeclarations(
+		data,
+		reads,
+		nowFirst.draft,
+	);
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const planned = await pieces.at("the media plan").run(() => ({
 		base: planChangeReadingMedia(
@@ -1557,7 +1602,12 @@ async function computeWith(
 			ownPathsNow(published),
 			runsOn,
 		),
-		projectFindings: projectDataFindingsNow(fetched, data, nowFirst),
+		projectFindings: projectDataFindingsNow(
+			fetched,
+			data,
+			nowFirst,
+			lookupChoices.findings,
+		),
 	}));
 	const beforeFiles = [
 		...planned.projectFindings,
@@ -1626,12 +1676,14 @@ export function projectDataFindingsNow(
 	fetched: HqChangesBasis,
 	data: ReadingProjectData,
 	now: HqChangeReadings["now"],
+	choiceFindings?: readonly Finding[],
 ): readonly Finding[] {
 	return readingProjectDataFindingsFor(
 		data,
 		projectDataReadsOf(data, now),
 		now.kind === "account" ? null : now.draft.doc,
 		resolverOf(fetched, data),
+		choiceFindings,
 	);
 }
 
@@ -1769,6 +1821,14 @@ export async function checkHqChanges(
 			: await pieces
 					.at("the readings")
 					.steps(readingsWith(fetched, pieces, media.base, media.now, data));
+	const lookupChoices =
+		made.kind === "readings" && made.readings.now.kind === "read"
+			? await readingLookupDeclarations(
+					data,
+					projectDataReadsOf(data, made.readings.now),
+					made.readings.now.draft,
+				)
+			: undefined;
 	const stage = await pieces.at("the stage").run(() => {
 		if (made.kind === "no-base")
 			return {
@@ -1792,6 +1852,9 @@ export async function checkHqChanges(
 				]),
 			};
 		const draft = now.draft;
+		if (!lookupChoices)
+			throw new Error("Missing lookup assessment for the changed app.");
+		const allowed = lookupChoices.declarations();
 		const hqPlan = planChangeReadingMedia(
 			fetched.source,
 			appId,
@@ -1804,13 +1867,14 @@ export async function checkHqChanges(
 			readsNow,
 			draft.doc,
 			resolverOf(fetched, data),
+			lookupChoices.findings,
 		);
 		const files = readingMediaFindings({
 			media: hqPlan,
 			plan: media.now,
 			runsOn:
-				draft.declaration.kind === "choices"
-					? offeredBy(draft.declaration.choices)
+				allowed.kind === "choices"
+					? offeredBy(allowed.choices)
 					: declaredBy(ref.appSettings.runsOnlyOn),
 		});
 		const findings = [...projectFindings, ...files.findings];
@@ -1824,6 +1888,7 @@ export async function checkHqChanges(
 			readsNow,
 			hqPlan,
 			projectFindings,
+			lookupChoices,
 			files,
 		};
 	});
@@ -1832,8 +1897,7 @@ export async function checkHqChanges(
 		stage;
 
 	/* The app's own declaration among the choices the files leave. */
-	const narrowed: DeclarationChoices = narrowDeclarationsByMedia(
-		draft.declaration,
+	const narrowed: DeclarationChoices = stage.lookupChoices.declarations(
 		files.playsOn,
 	);
 	const offered = narrowed.kind === "choices" ? narrowed.choices : [];
@@ -1880,6 +1944,12 @@ export async function checkHqChanges(
 				...files.findings,
 			]),
 			lookup: readingLookupSnapshot(data, readsNow),
+			verifiedSources: (doc) =>
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					readingLookupSnapshot(data, readsNow).definitions,
+				),
 			mediaClaims: judgedPlan.claims,
 			media: {
 				files: filesOfReading(
@@ -2068,6 +2138,7 @@ export async function checkHqChanges(
 				: [];
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
+			choiceFixtures: readingFixtureDigest(data),
 			approvedRemovals: approved,
 			removedFiles: unused.map((file) => file.digest),
 			...(requiresReview && {

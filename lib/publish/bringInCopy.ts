@@ -412,6 +412,7 @@ export const REVIEW_WEB_APPS_ASKS_ON =
 export function platformOutBlock(entry: {
 	readonly platform: Platform;
 	readonly features: readonly PlatformFeatureId[];
+	readonly lookupTables?: readonly string[];
 	readonly media: boolean;
 }): {
 	/** The features' lead, where `entry.features` is not empty; null where only files keep it out. */
@@ -423,7 +424,7 @@ export function platformOutBlock(entry: {
 } {
 	const where = inPlatform(entry.platform);
 	const lead =
-		entry.features.length > 0
+		entry.features.length > 0 || entry.lookupTables?.length
 			? `This app can't run ${where} because of what it uses:`
 			: null;
 	const files = !entry.media
@@ -433,7 +434,12 @@ export function platformOutBlock(entry: {
 			: "Some of its pictures, sounds or videos don't play there either.";
 	return {
 		lead,
-		features: entry.features.map((feature) => PLATFORM_FEATURES[feature].label),
+		features: [
+			...entry.features.map((feature) => PLATFORM_FEATURES[feature].label),
+			...(entry.lookupTables ?? []).map(
+				(tag) => `Choices from “${tag}” that cannot be used together ${where}.`,
+			),
+		],
 		files,
 	};
 }

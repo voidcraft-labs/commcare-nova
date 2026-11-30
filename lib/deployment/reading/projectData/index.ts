@@ -651,6 +651,7 @@ export function readingProjectDataFindingsFor(
 	reads: ReaderProjectDataReads,
 	doc: BlueprintDoc | null,
 	resolver: IdentityResolver,
+	choiceFindings?: readonly Finding[],
 ): readonly Finding[] {
 	const findings: Finding[] = [];
 	const listed = new Set(data.gathered.hqTags);
@@ -701,20 +702,7 @@ export function readingProjectDataFindingsFor(
 	findings.push(...unrepresentable);
 	if (doc !== null)
 		findings.push(
-			...tableChoicesUnusable(
-				doc,
-				snapshot,
-				verifiedGlobalChoiceFindings(
-					data.sourceWorkerFixtures,
-					doc,
-					snapshot.definitions,
-				),
-				new Set(
-					data.gathered.tables
-						.filter((table) => table.rowsUnreadable)
-						.map((table) => table.read.table.tag),
-				),
-			),
+			...(choiceFindings ?? readingChoiceFindings(data, doc, snapshot)),
 		);
 
 	if (reads.readsPlaces) {
@@ -741,6 +729,27 @@ export function readingProjectDataFindingsFor(
 		}
 	}
 	return findings;
+}
+
+export function readingChoiceFindings(
+	data: ReadingProjectData,
+	doc: BlueprintDoc,
+	snapshot: LookupFixtureDataSnapshot,
+) {
+	return tableChoicesUnusable(
+		doc,
+		snapshot,
+		verifiedGlobalChoiceFindings(
+			data.sourceWorkerFixtures,
+			doc,
+			snapshot.definitions,
+		),
+		new Set(
+			data.gathered.tables
+				.filter((table) => table.rowsUnreadable)
+				.map((table) => table.read.table.tag),
+		),
+	);
 }
 
 /** `"<tag> (the field <field name>)"`. */

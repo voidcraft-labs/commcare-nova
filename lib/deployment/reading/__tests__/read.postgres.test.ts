@@ -65,6 +65,7 @@ import {
 	createInputFor,
 	FIXTURE_DOMAIN,
 	FIXTURE_PATHS,
+	fixtureResource,
 	fixtureSourceWithXml,
 	serveAnswer,
 	serveFixtureApp,
@@ -786,6 +787,67 @@ describe("readHqAppForReview", () => {
 				},
 			},
 			{
+				code: "table-value-too-long",
+				serving: (peer) => {
+					const source = fixtureSourceWithXml((xml) =>
+						xml
+							.replace(
+								'<select1 ref="/data/district">',
+								'<input ref="/data/district">',
+							)
+							.replace(
+								/<itemset [^>]*>[\s\S]*?<\/itemset><\/select1>/,
+								"</input>",
+							)
+							.replace(
+								'nodeset="/data/note"/>',
+								'nodeset="/data/note" relevant="count(instance(&apos;district&apos;)/district_list/district) &gt; 0"/>',
+							),
+					);
+					const resource = changed(fixtureResource(source), (body) => {
+						const [menu] = body.modules as Body[];
+						const [form] = menu.forms as Body[];
+						const [district, note] = form.questions as Body[];
+						form.questions = [
+							{
+								...note,
+								id: district.id,
+								value: district.value,
+								label: district.label,
+								label_ref: district.label_ref,
+								translations: district.translations,
+								hashtagValue: district.hashtagValue,
+							},
+							note,
+						];
+						return body;
+					});
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, { source, resource, rows: failing });
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					const list = retainedGroupRead(
+						"targeted-hq-side-lookup/lookup-tables",
+					);
+					const [table] = retainedBodyJson(list).objects as Body[];
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/api/lookup_table/v1/${table.id}/`,
+						{ ...list, body: JSON.stringify(table) },
+					);
+					const xml = `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
+<Sync xmlns="http://commcarehq.org/sync"><restore_id>oversize</restore_id></Sync>
+<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>worker</uuid><user_data><data key="commcare_project">clinic</data><data key="commcare_user_type">web</data></user_data></Registration>
+<fixture id="item-list:district" user_id="worker"><district_list><district><code>one</code><name>${"z".repeat(65_536)}</name></district></district_list></fixture></OpenRosaResponse>`;
+					peer
+						.get(HOST)
+						.intercept({
+							method: "GET",
+							path: `/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						})
+						.reply(200, xml);
+				},
+			},
+			{
 				code: "table-index-unusable",
 				serving: (peer) => {
 					const failing = { status: 500, headers: {} };
@@ -965,6 +1027,15 @@ describe("readHqAppForReview", () => {
 				} else {
 					expect(answer.kind).toBe("account");
 					expect(codes(answer)).toContain(code);
+					if (code === "table-value-too-long")
+						expect(answer).toMatchObject({
+							findings: [
+								expect.objectContaining({
+									code,
+									detail: { name: "district (the field name)" },
+								}),
+							],
+						});
 				}
 				/* Whatever it answers, a read leaves no row, file or byte behind. */
 				expect(await rowCounts()).toEqual(counts);
