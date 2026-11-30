@@ -275,7 +275,7 @@ def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq
     ("metadata-status", "[@case_id = 'ready-clinic']", "status", "@status", "case_name",
      [("triaged", "open")]),
     ("metadata-name", "[@case_id = 'ready-clinic']", "name", "case_name", "case_name",
-     [("referral", "North clinic")]),
+     [("", "referral")]),
     ("empty-projection", "[false()]", "@survey_phase", "@case_id", "case_name", []),
 ])
 def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
@@ -287,7 +287,10 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
     document = corpus_document("hq-lookups")
     data = _database()
     # HQ receives each target before the case that references it.
-    cases = tuple(replace(row, properties=row.properties + (("status", "triaged"), ("name", "referral")))
+    # HQ stores update/name in its case-name column. The next restore
+    # emits case_name and no literal name property. update/status is independent.
+    added = {"metadata-name": (("name", "referral"),), "metadata-status": (("status", "triaged"),)}.get(variant, ())
+    cases = tuple(replace(row, properties=row.properties + added)
                   if row.case_id == "ready-clinic" else row for row in data.cases)
     ordered = sorted(cases, key=lambda row: row.case_id == "waiting-clinic")
     database = replace(data, cases=tuple(replace(row, indices=(
@@ -330,7 +333,7 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
                     field, = (q for q in _questions(opened["tree"]) if q.get("binding") == path)
                     assert (field.get("choices") or []) == [name for name, _ in expected], (
                         field, [etree.tostring(case, encoding="unicode") for restore in served.hq.restores[:1]
-                                for case in etree.fromstring(restore).xpath("//*[local-name()='case' and @case_id='waiting-clinic']")])
+                                for case in etree.fromstring(restore).xpath("//*[local-name()='case']")])
                     if expected:
                         start = len(served.hq.submissions)
                         result = web.submit(opened["session_id"], {field["ix"]: index + 1})
