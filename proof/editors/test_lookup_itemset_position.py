@@ -429,6 +429,11 @@ def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
             ("compound", "[alias = 'east' and true()]", "multiple"),
             ("missing", "[id != 'v3'][alias = '']", ["Mbeya"]),
             ("ordinal", "[alias[2] = 'east']", ["Rusumo"]),
+            ("number", "[id = 1]", "cast" if index == "id" else []),
+            ("boolean", "[id = true()]", "cast" if index == "id" else ["Kalama", "Mbeya", "Rusumo"]),
+            ("string-number", "[id = string(1)]", []),
+            ("selected", "[selected('south east', alias)]", "multiple"),
+            ("relative-right", "[id = id]", "valid question" if index == "id" else ["Kalama", "Mbeya", "Rusumo"]),
         )
         observed = {}
         for label, predicate, _ in controls:
