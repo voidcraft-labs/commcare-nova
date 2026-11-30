@@ -2,22 +2,18 @@ import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ApiError } from "@/lib/apiError";
-import {
-	fixtureChoiceFilter,
-	fixtureDeterminesChoices,
-	fixtureFilterRefused,
-} from "@/lib/commcare/lookup/choiceFixtureSelection";
+import { fixtureFilterRefused } from "@/lib/commcare/lookup/choiceFixtureSelection";
 import { compileChoiceProjection } from "@/lib/commcare/lookup/choiceProjection";
 import {
 	type ChoiceMembership,
 	type ChoicePopulation,
-	choiceGroupKeys,
 	choicePopulation,
-	offeredTogether,
+	comparisonPathPresent,
+	type FixtureTemplate,
+	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
 	prepareChoiceMembership,
-	sameMembership,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
 	lookupReadCandidates,
@@ -194,26 +190,34 @@ function prepareWorkerMembership(
 		return async (_row: WorkerChoiceRow, position: number) =>
 			ordinalMembership(population, position);
 	if (population.kind !== "filtered")
-		return async () => (population.kind === "none" ? undefined : []);
+		return async () => (population.kind === "none" ? undefined : ["all"]);
 	const membershipFor = prepareChoiceMembership(population.conditions, (text) =>
 		createHash("sha256").update(text).digest("hex"),
 	);
 	const selectors = population.conditions.map((condition) => ({
+		condition,
 		read: condition.read,
 		resolved: resolveLookupRead(table, condition.read),
 	}));
 	return async (
 		row: WorkerChoiceRow,
+		_position: number,
+		template?: FixtureTemplate,
 	): Promise<ChoiceMembership | undefined> => {
-		const values: string[][] = [];
-		for (const { read, resolved } of selectors) {
-			if (!resolved) return undefined;
+		const values: (string[] | undefined)[] = [];
+		for (const { condition, read, resolved } of selectors) {
+			if (!resolved || !comparisonPathPresent(condition, resolved, template)) {
+				values.push(undefined);
+				continue;
+			}
 			const keys: string[] = [];
 			for await (const atom of selectedAtoms(row, {
 				read,
 				resolved,
-			}))
+			})) {
 				keys.push(await comparedKey(atom, row, read));
+				if (condition.indexedFirst || keys.length === 2) break;
+			}
 			values.push(keys);
 		}
 		return membershipFor(values);
@@ -440,15 +444,8 @@ async function checkWorkerFixture(
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const population = choicePopulation(doc, carrier, table);
-		const groupKeys = choiceGroupKeys(population, table);
 		const workerMembership = prepareWorkerMembership(population, table);
-		const staticFilter =
-			population.kind === "fixture-filter"
-				? fixtureChoiceFilter(doc, carrier, table, population.predicates)
-				: population.kind === "during-entry" &&
-						fixtureDeterminesChoices(carrier)
-					? fixtureChoiceFilter(doc, carrier, table)
-					: undefined;
+		const staticFilter = fixtureMembershipTest(doc, carrier, table, population);
 		const filterNode =
 			staticFilter && streamedFixtureNode(table, carrier.predicates);
 		const fixtureFilter =
@@ -497,7 +494,6 @@ async function checkWorkerFixture(
 					population,
 					fixtureFilter,
 					workerMembership,
-					groupKeys,
 				},
 			];
 		});
@@ -523,7 +519,10 @@ async function checkWorkerFixture(
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
 			selectors.some(
-				(selector) => selector.fixtureFilter || selector.projection,
+				(selector) =>
+					selector.fixtureFilter ||
+					selector.projection ||
+					selector.population.kind === "filtered",
 			) &&
 			table.columns.some((column) => column.repeated)
 		) {
@@ -546,23 +545,16 @@ async function checkWorkerFixture(
 					let membership: ChoiceMembership | undefined;
 					try {
 						membership = selector.fixtureFilter
-							? (await selector.fixtureFilter(row, template))
-								? []
-								: undefined
-							: await selector.workerMembership(row, position);
+							? await selector.fixtureFilter(row, template)
+							: await selector.workerMembership(row, position, template);
 					} catch (error) {
-						if (!selector.fixtureFilter || !fixtureFilterRefused(error))
-							throw error;
+						if (!fixtureFilterRefused(error)) throw error;
 						issue(owner, role, "invalid-filter-path", position);
 						receipt.update("invalid-filter-path");
 					}
 					populations.set(selector.population, membership);
 					receipt.update(
-						canonicalJsonDigest([
-							position,
-							owner,
-							membership?.map((values) => [...values].sort()) ?? null,
-						]),
+						canonicalJsonDigest([position, owner, membership ?? null]),
 					);
 				}
 				const membership = populations.get(selector.population);
@@ -600,7 +592,7 @@ async function checkWorkerFixture(
 					issue(owner, role, "whitespace", position);
 					continue;
 				}
-				for (const group of selector.groupKeys(membership)) {
+				for (const group of membership) {
 					const groupOwner = createHmac("sha256", secret)
 						.update(owner)
 						.update(group)
@@ -624,17 +616,7 @@ async function checkWorkerFixture(
 							!(await sameBytes(body(atom, row), body(representative, earlier)))
 						)
 							continue;
-						// A saved representative already passed its fixture predicates at its original position.
-						const previousMembership = selector.fixtureFilter
-							? []
-							: await selector.workerMembership(earlier, prior);
-						if (
-							!previousMembership ||
-							!offeredTogether(membership, previousMembership)
-						)
-							continue;
-						if (sameMembership(membership, previousMembership))
-							represented = true;
+						represented = true;
 						for (const at of [prior, position])
 							if (recordDuplicate.run(owner, at).changes)
 								issue(owner, role, "duplicate", at);

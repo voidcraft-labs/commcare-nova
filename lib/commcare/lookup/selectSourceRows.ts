@@ -38,20 +38,14 @@ import type {
 } from "@/lib/lookup/types";
 import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
 import { type ValidationError, validationError } from "../validator/errors";
-import {
-	fixtureChoiceFilter,
-	fixtureDeterminesChoices,
-	fixtureFilterRefused,
-} from "./choiceFixtureSelection";
+import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
 	type ChoiceMembership,
-	choiceGroupKeys,
 	choiceMemberships,
 	choicePopulation,
-	offeredTogether,
+	fixtureMembershipTest,
 	possibleChoiceFixtures,
-	sameMembership,
 } from "./choiceReachability";
 import {
 	lookupReadNodes,
@@ -136,7 +130,6 @@ export function lookupChoiceBaseFindings(args: {
 	/** Zero-based fixture positions that the question offers together. */
 	readonly positions?: Iterable<number>;
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
-	readonly groupKeys?: (membership: ChoiceMembership) => string[];
 	readonly projections?: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
 	>;
@@ -218,30 +211,22 @@ export function lookupChoiceBaseFindings(args: {
 	const duplicateValues: string[] = [];
 	for (const [value, offences] of positionsByValue) {
 		if (offences.length < 2) continue;
-		if (!args.memberships || !args.groupKeys) {
+		if (!args.memberships) {
 			duplicateValues.push(value);
 			for (const offence of offences) duplicateOffences.push(offence);
 			continue;
 		}
-		const representatives = new Map<string, RowOffence[]>();
+		const representatives = new Map<string, RowOffence>();
 		const conflicts = new Set<RowOffence>();
 		for (const offence of offences) {
 			const membership = args.memberships.get(offence.position - 1);
 			if (!membership) continue;
-			for (const key of args.groupKeys(membership)) {
-				const bucket = representatives.get(key) ?? [];
-				let represented = false;
-				for (const prior of bucket) {
-					const other = args.memberships.get(prior.position - 1);
-					if (!other || !offeredTogether(membership, other)) continue;
+			for (const key of membership) {
+				const prior = representatives.get(key);
+				if (prior) {
 					conflicts.add(prior);
 					conflicts.add(offence);
-					if (sameMembership(membership, other)) represented = true;
-				}
-				if (!represented) {
-					bucket.push(offence);
-					representatives.set(key, bucket);
-				}
+				} else representatives.set(key, offence);
 			}
 		}
 		if (conflicts.size) {
@@ -465,76 +450,66 @@ function choiceFindingsForTable(
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
-	const memberships =
+	const testRow = fixtureMembershipTest(doc, carrier, table, population);
+	const fixture = { ...table, rowElementName: table.tag };
+	const needsShape =
+		testRow ||
+		carrier.projections ||
+		(population.kind === "filtered" && table.columns.some((c) => c.repeated));
+	const shape = new LookupFixtureShape(indexed.length !== 0);
+	if (needsShape) for (const row of rows) shape.observe(fixture, row);
+	const template = needsShape ? shape.template() : undefined;
+	const refused: RowOffence[] = [];
+	let memberships =
 		population.kind === "filtered" || population.kind === "ordinal"
-			? choiceMemberships(population, table, rows)
+			? choiceMemberships(population, table, rows, template, (i) =>
+					refused.push({ position: i + 1, rowId: rows[i].id }),
+				)
 			: undefined;
-	const testRow =
-		population.kind === "fixture-filter"
-			? fixtureChoiceFilter(doc, carrier, table, population.predicates)
-			: population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
-				? fixtureChoiceFilter(doc, carrier, table)
-				: undefined;
-	// If the filter also reads entry data, a clean whole fixture proves
-	// every subset. An unresolved filter cannot prove an empty selection.
 	let positions: Iterable<number> | undefined;
 	if (memberships) positions = memberships.keys();
 	else if (population.kind === "none") positions = [];
 	else if (testRow) {
-		const fixture = { ...table, rowElementName: table.tag };
-		const shape = new LookupFixtureShape(
-			table.columns.some((c) => c.index === "indexed"),
-		);
-		for (const row of rows) shape.observe(fixture, row);
-		const template = shape.template();
-		const selected: number[] = [],
-			refused: RowOffence[] = [];
+		const selected = new Map<number, ChoiceMembership>();
 		const plain = table.columns.every((c) => c.index === undefined);
 		for (const [index, row] of rows.entries()) {
 			try {
-				if (
-					testRow(
-						deviceLookupRowNode(
-							workerFixtureRow(fixture, row),
-							template,
-							plain,
-							indexed,
-						),
-					)
-				)
-					selected.push(index);
+				const membership = testRow(
+					deviceLookupRowNode(
+						workerFixtureRow(fixture, row),
+						template,
+						plain,
+						indexed,
+					),
+				);
+				if (membership) selected.set(index, membership);
 			} catch (error) {
 				if (!fixtureFilterRefused(error)) throw error;
 				refused.push({ position: index + 1, rowId: row.id });
 			}
 		}
-		if (refused.length) {
-			return [
-				validationError(
-					"LOOKUP_CHOICE_FILTER_INVALID_PATH",
-					carrier.location.scope,
-					`The filter on “${table.name}” cannot run on the delivered rows. You can check that each path supplies a single value and each indexed comparison uses text.`,
-					carrier.location,
-					{
-						tableId: table.id,
-						tableName: table.name,
-						...offenceDetails(refused),
-					},
-				),
-			];
-		}
-		positions = selected;
+		memberships = selected;
+		positions = selected.keys();
+	}
+	if (refused.length) {
+		return [
+			validationError(
+				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+				carrier.location.scope,
+				`The filter on “${table.name}” cannot run on the delivered rows. You can check that each path supplies a single value and each indexed comparison uses text.`,
+				carrier.location,
+				{
+					tableId: table.id,
+					tableName: table.name,
+					...offenceDetails(refused),
+				},
+			),
+		];
 	}
 	const projections: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
 	> = {};
 	if (carrier.projections) {
-		const fixture = { ...table, rowElementName: table.tag };
-		const shape = new LookupFixtureShape(
-			table.columns.some((c) => c.index === "indexed"),
-		);
-		for (const row of rows) shape.observe(fixture, row);
-		const template = shape.template();
 		for (const role of ["label", "value", "sort"] as const) {
 			const expression = carrier.projections[role];
 			if (!expression) continue;
@@ -568,7 +543,6 @@ function choiceFindingsForTable(
 		rows,
 		positions,
 		memberships,
-		groupKeys: choiceGroupKeys(population, table),
 		valueColumn,
 		labelColumn,
 	});

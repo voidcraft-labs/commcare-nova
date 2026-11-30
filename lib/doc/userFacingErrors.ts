@@ -2501,8 +2501,7 @@ const USER_MESSAGE_BY_CODE: Record<
 		const form = e.location.formName ? ` in ${q(e.location.formName)}` : "";
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
-	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
-		`The filter on “${det(e, "tableName", "this table")}” reads a path that does not supply a single value on the device. You can review the filter and its source rows.`,
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) => e.message,
 	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) => e.message,
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
 		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,

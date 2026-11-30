@@ -3,33 +3,49 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression, Term } from "@/lib/domain/expression/types";
+import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { DataInstance } from "@/lib/preview/engine/dataInstance";
+import { formFieldTrees } from "@/lib/preview/engine/fieldTree";
+import { previewFormNodeProjection } from "@/lib/preview/engine/formExpressionRuntime";
 import { toNumber } from "@/lib/preview/xpath/coerce";
+import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
-import { fixtureDeterminesChoices } from "./choiceFixtureSelection";
+import {
+	isXPathNodeSet,
+	XPathInvalidPathError,
+	type XPathNode,
+	XPathNodesetCardinalityError,
+} from "@/lib/preview/xpath/runtimeValues";
+import {
+	fixtureChoiceFilter,
+	fixtureDeterminesChoices,
+} from "./choiceFixtureSelection";
 import { lookupReadNodes, resolveLookupRead } from "./read";
-import { withFixtureIndex } from "./row";
+import { type LookupFixtureShape, withFixtureIndex } from "./row";
 
 /** In an equality between a row value and a single answer, the answer a
  * worker would have to give is also the partition of rows offered together.
  * Keep repeated predicates in order; ordinal predicates use the positions
  * left by their predecessors and cannot be treated as independent tests. */
-export type ChoiceCondition =
+export type ChoiceCondition = { indexedFirst: boolean } & (
 	| {
 			kind: "answer";
 			read: LookupRead;
 			answer: string;
 			allowed?: readonly string[];
 	  }
-	| { kind: "literal"; read: LookupRead; text: string; equal: boolean };
+	| { kind: "literal"; read: LookupRead; text: string; equal: boolean }
+);
 
 export type ChoicePopulation =
 	| { kind: "all" | "none" | "during-entry" }
 	| { kind: "fixture-filter"; predicates: Expression[] }
+	| { kind: "closed-answers"; questions: ReadonlyMap<Uuid, readonly string[]> }
 	| { kind: "ordinal"; positions?: ReadonlySet<number> }
 	| { kind: "filtered"; conditions: readonly ChoiceCondition[] };
 
@@ -39,7 +55,9 @@ export function choicePopulation(
 	table: LookupTableDefinition,
 ): ChoicePopulation {
 	const { source } = carrier;
-	const predicates = carrier.predicates;
+	const predicates = carrier.source.filter
+		? [simplifyForEmission(carrier.source.filter)]
+		: carrier.predicates;
 	if (!predicates.length) return { kind: "all" };
 	const conditions: ChoiceCondition[] = [];
 	const fieldFacts =
@@ -105,16 +123,6 @@ export function choicePopulation(
 				return { kind: "ordinal" };
 		}
 	}
-	const singleRead = (read: LookupRead) => {
-		const resolved = resolveLookupRead(table, read);
-		return (
-			resolved !== undefined &&
-			(!resolved.column?.repeated ||
-				(typeof read !== "string" &&
-					"columnId" in read &&
-					read.occurrence !== undefined))
-		);
-	};
 	const indexed = table.columns.some((column) => column.index === "indexed");
 	// An optional free-text prefix can be empty. The final conjunction for
 	// that entry evaluates the same column paths and contains every row a
@@ -165,7 +173,20 @@ export function choicePopulation(
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
 			return { kind: "fixture-filter", predicates: candidate };
 	}
+	let leadingIndex = indexed;
 	const visit = (predicate: Expression): boolean => {
+		const left =
+			predicate.kind === "eq" || predicate.kind === "neq"
+				? predicate.left
+				: undefined;
+		const column =
+			left?.kind === "term" && left.term.kind === "table-column"
+				? left.term.columnId
+				: undefined;
+		const indexedFirst =
+			leadingIndex &&
+			table.columns.some((c) => c.id === column && c.index === "indexed");
+		leadingIndex = indexedFirst;
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
 		if (predicate.kind !== "eq" && predicate.kind !== "neq") return false;
@@ -183,7 +204,10 @@ export function choicePopulation(
 			// Repeated reads use the device's scalar cardinality rule. A leading
 			// row-attribute predicate can use Core's numeric type inference.
 			if (
-				!singleRead(column.term.columnId) ||
+				!resolveLookupRead(table, column.term.columnId) ||
+				(typeof column.term.columnId !== "string" &&
+					"columnId" in column.term.columnId &&
+					column.term.columnId.where !== undefined) ||
 				(!indexed &&
 					typeof column.term.columnId !== "string" &&
 					"attributeId" in column.term.columnId)
@@ -193,6 +217,7 @@ export function choicePopulation(
 				term = other.term;
 			if (term.kind === "literal" && typeof term.value === "string") {
 				conditions.push({
+					indexedFirst,
 					kind: "literal",
 					read,
 					text: term.value,
@@ -206,6 +231,7 @@ export function choicePopulation(
 				if (!sharedRow(term)) return false;
 				if (field?.kind === "text" || field?.kind === "single_select") {
 					conditions.push({
+						indexedFirst,
 						kind: "answer",
 						read,
 						answer: term.uuid,
@@ -228,6 +254,7 @@ export function choicePopulation(
 				["username", "userid"].includes(term.field)
 			) {
 				conditions.push({
+					indexedFirst,
 					kind: "answer",
 					read,
 					answer: `session:${term.field}`,
@@ -238,8 +265,134 @@ export function choicePopulation(
 		return false;
 	};
 	if (predicates[0]?.kind === "match-none") return { kind: "none" };
-	if (!predicates.every(visit)) return { kind: "during-entry" };
+	if (!predicates.every(visit)) {
+		const questions = new Map<Uuid, readonly string[]>();
+		for (const predicate of predicates)
+			walkExpressionTerms(predicate, (term) => {
+				if (
+					term.kind !== "field" ||
+					questions.has(term.uuid) ||
+					term.filters ||
+					term.role ||
+					fieldFacts?.get(term.uuid)?.repeats.length !== 0
+				)
+					return;
+				const f = doc.fields[term.uuid];
+				if (
+					f?.kind === "single_select" &&
+					f.optionsSource.kind === "inline" &&
+					!f.default_value &&
+					!f.receiveFrom &&
+					!externalResults.has(f.uuid) &&
+					!f.validate &&
+					!f.relevant &&
+					!f.required &&
+					doc.fieldParent[f.uuid] === carrier.location.formUuid
+				)
+					questions.set(f.uuid, [
+						"",
+						...f.optionsSource.options.map((o) => o.value),
+					]);
+			});
+		if (
+			questions.size &&
+			carrier.owner.kind === "field" &&
+			fieldFacts?.get(carrier.owner.fieldUuid)?.repeats.length === 0 &&
+			fixtureDeterminesChoices(carrier, new Set(questions.keys()))
+		)
+			return { kind: "closed-answers", questions };
+		return { kind: "during-entry" };
+	}
 	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
+}
+
+/** A positional predicate has a separate sequence after each earlier
+ * answer. Use the same structural form instance as Preview so path operands
+ * keep their nodeset type under count, position, and compound expressions. */
+export function fixtureMembershipTest(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	population: ChoicePopulation,
+) {
+	if (population.kind !== "closed-answers") {
+		if (
+			population.kind !== "fixture-filter" &&
+			!(population.kind === "during-entry" && fixtureDeterminesChoices(carrier))
+		)
+			return;
+		const matches = fixtureChoiceFilter(
+			doc,
+			carrier,
+			table,
+			population.kind === "fixture-filter"
+				? population.predicates
+				: carrier.predicates,
+		);
+		return (row: XPathNode) => (matches(row) ? ["all"] : undefined);
+	}
+	const form = carrier.location.formUuid;
+	if (!form || carrier.owner.kind !== "field")
+		throw new Error("A form supplies the answers to this choice filter.");
+	const root = doc.forms[form].dataRootName ?? "data";
+	const instance = new DataInstance(undefined, root);
+	instance.initFromFields(
+		formFieldTrees(form, doc.fields, doc.fieldOrder, `/${root}`).submitted,
+	);
+	const projection = previewFormNodeProjection(doc, form);
+	const pathOf = (uuid: Uuid) => {
+		const path = projection.path({ kind: "field", uuid });
+		if (!path) throw new Error("The choice question has no form path.");
+		return path.toXPath();
+	};
+	const mainInstance = instance.asXPathInstance();
+	const contextPath = pathOf(carrier.owner.fieldUuid);
+	const outer = {
+		mainInstance,
+		contextPath,
+		getValue: (path: string) => instance.get(path),
+		position: undefined,
+	};
+	const question = evaluateRuntime(contextPath, outer);
+	if (!isXPathNodeSet(question) || question.nodes.length !== 1)
+		throw new Error("The choice question needs one form occurrence.");
+	const context = {
+		...outer,
+		contextNode: question.nodes[0],
+		originalContextNode: question.nodes[0],
+	};
+	const matches = fixtureChoiceFilter(
+		doc,
+		carrier,
+		table,
+		carrier.predicates,
+		projection,
+	);
+	const answers = [...population.questions].map(([uuid, values]) => ({
+		path: pathOf(uuid),
+		values,
+	}));
+	const sequences = new Map<number, number[]>();
+	return (row: XPathNode) => {
+		let key = 0;
+		const reached: string[] = [];
+		function choose(i: number) {
+			if (i === answers.length) {
+				const counts = sequences.get(key) ?? [];
+				sequences.set(key, counts);
+				if (matches(row, context, counts)) reached.push(String(key));
+				key++;
+				return;
+			}
+			const { path, values } = answers[i];
+			for (const value of values) {
+				instance.set(path, value);
+				choose(i + 1);
+			}
+		}
+		choose(0);
+		return reached.length ? reached : undefined;
+	};
 }
 
 /** A column element is trimmed on restore. An XML attribute retains its
@@ -255,11 +408,12 @@ export function choiceComparisonText(read: LookupRead, text: string): string {
 /** Different answers are independent. Multiple reads of the same answer
  * intersect. A repeated cell can make a row reachable for more than one
  * value of that answer. */
-export type ChoiceMembership = readonly ReadonlySet<string>[];
+export type ChoiceMembership = readonly string[];
 export function prepareChoiceMembership(
 	conditions: readonly ChoiceCondition[],
 	literal: (text: string) => string = (text) => text,
 ) {
+	const blank = literal("");
 	const allowed = conditions.map((condition) =>
 		condition.kind === "answer" && condition.allowed
 			? new Set(condition.allowed.map(literal))
@@ -269,94 +423,26 @@ export function prepareChoiceMembership(
 		condition.kind === "literal" ? literal(condition.text) : undefined,
 	);
 	return (
-		values: readonly (readonly string[])[],
+		values: readonly (readonly string[] | undefined)[],
 	): ChoiceMembership | undefined => {
-		const answers = new Map<string, Set<string>>();
+		const answers = new Map<string, string>();
 		for (const [i, condition] of conditions.entries()) {
-			let candidates = values[i];
-			const domain = allowed[i];
-			if (domain) {
-				candidates = candidates.filter((candidate) => domain.has(candidate));
-			}
+			const found = values[i];
+			if (!found) throw new XPathInvalidPathError(null);
+			if (!condition.indexedFirst && found.length > 1)
+				throw new XPathNodesetCardinalityError([String(i + 1)]);
+			const value = found[0] ?? blank;
 			if (condition.kind === "literal") {
-				const text = expected[i];
-				if (!candidates.some((value) => (value === text) === condition.equal))
-					return undefined;
+				if ((value === expected[i]) !== condition.equal) return undefined;
 			} else {
+				if (allowed[i] && !allowed[i].has(value)) return undefined;
 				const prior = answers.get(condition.answer);
-				const allowed = new Set(
-					prior ? candidates.filter((value) => prior.has(value)) : candidates,
-				);
-				if (!allowed.size) return undefined;
-				answers.set(condition.answer, allowed);
+				if (prior !== undefined && prior !== value) return undefined;
+				answers.set(condition.answer, value);
 			}
 		}
-		return [...answers.values()];
+		return [JSON.stringify([...answers.values()])];
 	};
-}
-
-/** Rows can share a choice list only if all single-valued answer bindings
- * match at once. Use a composite key so common province codes do not cause
- * re-reads of every district in that province. A repeated binding which
- * shares no value also separates rows, without taking a Cartesian product. */
-export function choiceGroupKeys(
-	population: ChoicePopulation,
-	table: LookupTableDefinition,
-) {
-	if (population.kind === "ordinal")
-		return (membership: ChoiceMembership) => [...membership[0]];
-	const scalar = new Map<string, boolean>();
-	if (population.kind === "filtered") {
-		for (const condition of population.conditions) {
-			if (condition.kind !== "answer") continue;
-			const { read, answer } = condition;
-			const single =
-				!resolveLookupRead(table, read)?.column?.repeated ||
-				(typeof read !== "string" &&
-					"columnId" in read &&
-					read.occurrence !== undefined);
-			scalar.set(answer, single || scalar.get(answer) === true);
-		}
-	}
-	const bindings = [...scalar.values()];
-	const multiple = bindings.indexOf(false);
-	return (membership: ChoiceMembership): string[] => {
-		const tuple: string[] = [];
-		for (const [index, single] of bindings.entries()) {
-			if (single) {
-				const [value] = membership[index];
-				tuple.push(value);
-			}
-		}
-		return multiple === -1
-			? [JSON.stringify(tuple)]
-			: [...membership[multiple]].map((member) =>
-					JSON.stringify([...tuple, member]),
-				);
-	};
-}
-
-/** Two rows can be offered together if every answer has at least one
- * value admitting both. Check each answer independently, even when several
- * repeated columns each offer many values. */
-export function offeredTogether(
-	left: ChoiceMembership,
-	right: ChoiceMembership,
-) {
-	return left.every((values, i) =>
-		[...values].some((value) => right[i].has(value)),
-	);
-}
-
-export function sameMembership(
-	left: ChoiceMembership,
-	right: ChoiceMembership,
-) {
-	return left.every(
-		(values, i) =>
-			values.size === right[i].size &&
-			[...values].every((value) => right[i].has(value)),
-	);
 }
 
 export function ordinalMembership(
@@ -364,14 +450,35 @@ export function ordinalMembership(
 	position: number,
 ): ChoiceMembership | undefined {
 	return !population.positions || population.positions.has(position)
-		? [new Set([String(position)])]
+		? [String(position)]
 		: undefined;
+}
+
+export type FixtureTemplate = ReturnType<LookupFixtureShape["template"]>;
+export function comparisonPathPresent(
+	condition: ChoiceCondition,
+	resolved: ReturnType<typeof resolveLookupRead>,
+	template?: FixtureTemplate,
+) {
+	if (!resolved) return false;
+	if (!template || condition.indexedFirst) return true;
+	if (!resolved.column)
+		return template.attributeTemplates.includes(
+			resolved.member?.wireName ?? "",
+		);
+	const members = template.propertiesByColumn.get(resolved.column.wireName);
+	return (
+		!!members &&
+		(!resolved.member || members.includes(resolved.member.wireName))
+	);
 }
 
 export function choiceMemberships(
 	population: ChoicePopulation,
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
+	template: FixtureTemplate | undefined,
+	onRefusal: (position: number) => void,
 ): Map<number, ChoiceMembership> {
 	const members = new Map<number, ChoiceMembership>();
 	if (population.kind === "ordinal") {
@@ -389,14 +496,23 @@ export function choiceMemberships(
 	}));
 	for (const [position, row] of rows.entries()) {
 		const values = bindings.map(({ condition, resolved }) =>
-			!resolved
-				? []
+			!resolved || !comparisonPathPresent(condition, resolved, template)
+				? undefined
 				: [...lookupReadNodes(row, condition.read, resolved)].map((atom) =>
 						choiceComparisonText(condition.read, atom.text),
 					),
 		);
-		const membership = membershipFor(values);
-		if (membership) members.set(position, membership);
+		try {
+			const membership = membershipFor(values);
+			if (membership) members.set(position, membership);
+		} catch (error) {
+			if (
+				!(error instanceof XPathInvalidPathError) &&
+				!(error instanceof XPathNodesetCardinalityError)
+			)
+				throw error;
+			onRefusal(position);
+		}
 	}
 	return members;
 }

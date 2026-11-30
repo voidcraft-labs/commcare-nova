@@ -476,7 +476,7 @@ it.each([false, true])(
 										kind: "inline",
 										options: ["2.5", "3", "outside"].map((value) => ({
 											value,
-											uuid: testUuid("index-" + value),
+											uuid: testUuid(`index-${value}`),
 											label: proseText(value),
 										})),
 									},
@@ -621,9 +621,13 @@ it.each(["first", "empty"] as const)(
 	},
 );
 
-it.each(["plain", "value", "label", "unknown"])(
-	"checks the same offered repeated values in ordinary and paged publication with %s index",
-	async (index) => {
+it.each(
+	["plain", "value", "label", "unknown"].flatMap((index) =>
+		[false, true].map((dynamic) => ({ index, dynamic })),
+	),
+)(
+	"checks the same offered repeated values in ordinary and paged publication with $index index and dynamic=$dynamic",
+	async ({ index, dynamic }) => {
 		const { table, rows, context } = lookupAppFixture(false, true);
 		const [code, alias, label] = table.columns;
 		for (const column of table.columns) {
@@ -635,10 +639,16 @@ it.each(["plain", "value", "label", "unknown"])(
 			kind: "term",
 			term: tableColumn(table.id, id),
 		});
-		const predicate = eq(tableColumn(table.id, alias.id), {
-			kind: "literal",
-			value: "south",
-		});
+		const selector = testUuid("repeated-field-answer");
+		const predicate = eq(
+			tableColumn(table.id, alias.id),
+			dynamic
+				? formField(selector)
+				: {
+						kind: "literal",
+						value: "south",
+					},
+		);
 		const survey = buildDoc({
 			modules: [
 				{
@@ -648,6 +658,7 @@ it.each(["plain", "value", "label", "unknown"])(
 							name: "Places",
 							type: "survey",
 							fields: [
+								f({ kind: "text", id: "filter", uuid: selector }),
 								f({
 									kind: "single_select",
 									id: "village",
@@ -703,5 +714,110 @@ it.each(["plain", "value", "label", "unknown"])(
 					: ["LOOKUP_CHOICE_FILTER_INVALID_PATH", "invalid-filter-path"];
 		expect(ordinary.map((e) => e.code)).toEqual([expected[0]]);
 		expect(streamed.issues.map((e) => e.kind)).toEqual([expected[1]]);
+	},
+);
+
+it.each([false, true])(
+	"evaluates a transformed earlier select for every answer before checking shared codes (overlap %s)",
+	async (overlap) => {
+		const { table, rows, context } = lookupAppFixture();
+		const [code, label, district] = table.columns;
+		const region = testUuid("finite-district-answer");
+		const survey = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Location",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "district",
+									uuid: region,
+									optionsSource: {
+										kind: "inline",
+										options: ["P1", "P2"].map((value) => ({
+											uuid: testUuid(`district-${value}`),
+											label: proseText(value),
+											value,
+										})),
+									},
+								}),
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: {
+											kind: "table-rows",
+											tableId: table.id,
+											where: [
+												{
+													kind: "eq",
+													left: {
+														kind: "term",
+														term: tableColumn(table.id, district.id),
+													},
+													right: {
+														kind: "call",
+														fn: "lower-case",
+														args: [{ kind: "term", term: formField(region) }],
+													},
+												},
+											],
+										},
+										rowValue: {
+											kind: "term",
+											term: tableColumn(table.id, code.id),
+										},
+										rowLabel: {
+											kind: "term",
+											term: tableColumn(table.id, label.id),
+										},
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const source = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: {
+					...row.values,
+					[code.id]: i === 2 ? "unused code" : "shared",
+					[district.id]:
+						i === 2 ? "retired" : i === 1 && !overlap ? "p2" : "p1",
+				},
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(survey, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+		});
+		expect(
+			ordinary.map((error) => [
+				error.code,
+				error.details?.offendingRowPositions,
+			]),
+		).toEqual(overlap ? [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "1,2"]] : []);
+		const paged = await verifyWorkerChoices(
+			survey,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "whole delivered fixture",
+				reopenRow: async (p) => source[p - 1],
+			},
+		);
+		expect(
+			paged.issues.map((issue) => [issue.kind, issue.firstPositions]),
+		).toEqual(overlap ? [["duplicate", [1, 2]]] : []);
 	},
 );

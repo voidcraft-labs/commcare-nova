@@ -1,5 +1,5 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { slotContext } from "@/lib/domain/expression/context";
 import {
 	type CallFunction,
@@ -25,8 +25,9 @@ import {
 	XPathNodeSet,
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
-
+import type { EvalContext } from "@/lib/preview/xpath/types";
 import { lookupOptionsNodeset } from "../lookupOptions";
+import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
@@ -107,6 +108,7 @@ const fixtureFunctions = new Set<CallFunction>([
 
 export function fixtureDeterminesChoices(
 	carrier: LookupOptionsSourceCarrier,
+	closedQuestions?: ReadonlySet<Uuid>,
 ): boolean {
 	let local = true;
 	for (const predicate of carrier.predicates)
@@ -121,6 +123,12 @@ export function fixtureDeterminesChoices(
 			visitTerm(term) {
 				if (
 					term.kind !== "literal" &&
+					!(
+						term.kind === "field" &&
+						!term.filters &&
+						!term.role &&
+						closedQuestions?.has(term.uuid)
+					) &&
 					!(
 						term.kind === "table-column" &&
 						term.tableId === carrier.source.tableId
@@ -145,6 +153,7 @@ export function fixtureChoiceFilter(
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	predicatesToCheck = carrier.predicates,
+	form?: FormNodeProjection,
 ) {
 	const { source, owner } = carrier;
 	const select =
@@ -174,6 +183,7 @@ export function fixtureChoiceFilter(
 	if (!types) throw new Error("The choice list has no evaluation context.");
 	const naming = lookupWireNaming([table]);
 	const scope = {
+		form,
 		target: "preview",
 		types,
 		naming,
@@ -202,29 +212,22 @@ export function fixtureChoiceFilter(
 			parseAdmittedXPath(source).topNode,
 		);
 		if (!predicate) throw new Error("The lookup row predicate is empty.");
-		return { source, predicate, reached: 0 };
+		return { source, predicate };
 	});
-	// One counter per predicate. position() counts candidates left by all
-	// preceding predicates, independently of page and transport boundaries.
-	return (row: XPathNode) => {
+	const counter = steps.map(() => 0);
+	const empty: EvalContext = {
+		contextPath: "",
+		position: undefined,
+		getValue: () => {
+			throw new XPathInvalidPathError(null);
+		},
+	};
+	return (row: XPathNode, outer: EvalContext = empty, counts = counter) => {
 		let eligible = true;
-		return steps.every((step) => {
-			const { source, predicate } = step;
-			const index = step.reached++;
-			const context = xpathPredicateContext(
-				{ contextPath: "", position: undefined, getValue: () => undefined },
-				row,
-				index,
-			);
-			// A question's own instance supplies the outer context. A row-relative
-			// field has no child at that question when the storage index reads it.
-			const outer = {
-				contextPath: "",
-				position: undefined,
-				getValue: () => {
-					throw new XPathInvalidPathError(null);
-				},
-			};
+		return steps.every(({ source, predicate }, i) => {
+			const index = counts[i] ?? 0;
+			counts[i] = index + 1;
+			const context = xpathPredicateContext(outer, row, index);
 			const batch = batchFixtureComparison(
 				new XPathNodeSet([row]),
 				eligible,
