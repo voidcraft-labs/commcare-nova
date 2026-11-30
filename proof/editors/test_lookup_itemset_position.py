@@ -740,7 +740,7 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             assert code == expected[1]
 
 
-@pytest.mark.parametrize("source", ["named-question", "first-child", "repeat-rows", "designer-roster"])
+@pytest.mark.parametrize("source", ["named-question", "named-group", "hidden", "first-child", "repeat-rows", "designer-roster"])
 def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner, source):
     """Vellum's advanced source and the worker both read a value in the open form."""
     document = corpus_document("hq-lookups")
@@ -753,9 +753,20 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         nodeset, projection = {
             "named-question": ("/data/farmer_name[. != '']", "."),
             "first-child": ("/data/*[1][. != '']", "."),
+            "named-group": ("/data/roster", "member"),
+            "hidden": ("/data/helper", "."),
             "repeat-rows": ("/data/roster", "member"),
             "designer-roster": ("/data/roster", "member"),
         }[source]
+        if source in {"named-group", "hidden"}:
+            questions = [
+                {"type": "Group", "id": "roster", "label": "Roster"},
+                {"type": "Text", "id": "member", "label": "Member", "parent": "#form/roster"},
+            ] if source == "named-group" else [
+                {"type": "DataBindOnly", "id": "helper", "properties": {"calculateAttr": "'visit_23'"}},
+            ]
+            saved = ops.builder_save(authoring, app_id, 0, 0, edit={"way": "add-questions", "questions": questions})
+            assert saved.saved and not saved.question_errors(), (saved.save_refusal, saved.question_errors())
         if source == "repeat-rows":
             def add_roster(root, _form):
                 model, = root.xpath("//*[local-name()='model']")
@@ -796,12 +807,17 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         assert not reopened.question_errors(), reopened.question_errors()
         held = _state(reopened.stored_source)
         assert held["nodeset"] == nodeset and held["label"] == [projection] and held["value"] == [projection], held
-        if source == "named-question":
+        if source in {"named-question", "named-group"}:
             from proof.webapps.hq import ReleaseRefused
             with pytest.raises(ReleaseRefused, match="not its closest containing") as refusal:
                 with formplayer.serve(unit, document, app_id, runner=formplayer_runner):
                     pytest.fail("HQ built a form control inside an undeclared repeat")
-            write_evidence("main-instance-bound-question", {"editor": held, "build": str(refusal.value)})
+            write_evidence("main-instance-bound-" + source.removeprefix("named-"), {"editor": held, "build": str(refusal.value)})
+            return
+        if source == "hidden":
+            result = _village_choices(unit, app_id, formplayer_runner, document, "hidden-source", submit=True)
+            assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
+            write_evidence("main-instance-hidden-source", {"editor": held, "worker": result})
             return
         if source == "first-child":
             # Vellum keeps the wildcard, HQ builds it, and this re-answer

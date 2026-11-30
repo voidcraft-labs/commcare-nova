@@ -1622,9 +1622,10 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
-@pytest.mark.parametrize("starting", [False, True], ids=["blank", "selected"])
+@pytest.mark.parametrize("starting, guard", [(False, False), (True, False), (False, True)],
+                         ids=["blank", "selected", "guarded-blank"])
 def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, starting,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, starting, guard,
 ):
     from proof.hq import operations
     from proof.editors.test_service_visit_journey import _reads
@@ -1639,7 +1640,11 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
         app = operations.held_app(project.unit, project.app_id)
         menu = app.modules[0]
         field = next(p for p in menu.search_config.properties if p.name == "district")
-        field.itemset.nodeset += "[id = instance('search-input:results')/input/field[@name='village']]"
+        rows = "instance('search-input:results')/input/field"
+        answer = f"{rows}[@name='village']"
+        if guard:
+            answer = f"if(count({rows}) > 0, {answer}, '')"
+        field.itemset.nodeset += f"[id = {answer}]"
         if starting:
             next(p for p in menu.search_config.properties if p.name == "village").default_value = "'d1'"
         original = field.itemset.nodeset
@@ -1656,6 +1661,11 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
             opening = Session(release, editor_driver).run([*walk, steps.SCREEN])
             responses = [exchange.json() for exchange in opening.answered("navigate_menu")]
             evidence("cascade-opening", {"responses": responses, "screens": opening.screens})
+            if not starting and not guard:
+                errors = [r["exception"] for r in responses if r.get("status") == "error"]
+                assert len(errors) == 1 and "not a valid question or value" in errors[0] and "village" in errors[0], responses
+                assert opening.screens[-1]["alerts"] == errors
+                return
             assert any(response.get("type") == "query" for response in responses), responses[-1]
             states = []
             for edit in (None, (1, "d1"), (5, "d1"), (1, "d2"), (5, "d2")):
