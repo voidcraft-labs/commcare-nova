@@ -689,3 +689,29 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             expected = ("Rusumo", "v3") if count == 1000 else ("Mbeya", "v2")
             assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [expected]
             assert code == expected[1]
+
+
+def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner):
+    """Vellum's advanced source and the worker both read a value in the open form."""
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _district_source(unit, document, editor_driver)
+        path = "/data/village"
+        # Use the question node as the context for both label and submitted value.
+        nodeset = "/data/farmer_name[. != '']"
+        for prop in ("labelRef", "valueRef"):
+            saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "itemset-property", "path": path, "property": prop, "value": ".",
+            })
+            assert not saved.question_errors(), saved.question_errors()
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-query", "path": path, "value": nodeset,
+        })
+        assert not saved.question_errors(), saved.question_errors()
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        held = _state(reopened.stored_source)
+        assert held["nodeset"] == nodeset and held["label"] == ["."] and held["value"] == ["."], held
+        result = _village_choices(unit, app_id, formplayer_runner, document, "prior-answer",
+                                  earlier="visit_23", submit=True)
+        assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
+        write_evidence("main-instance-choice", {"editor": held, "worker": result})
