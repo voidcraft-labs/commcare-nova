@@ -87,6 +87,7 @@ import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
 import { expressionRowScope } from "./typeChecker";
 import {
 	datumRefKey,
+	type Expression,
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
@@ -165,21 +166,40 @@ export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
 		);
 	});
 }
-/** The selected node retains link metadata only when it comes from a case index. */
-export function choiceRowsAreLinks(ctx: ExpressionContext): boolean {
-	if (ctx.slot.entity !== "field" || !isQueriedChoiceSlot(ctx.slot.slot))
-		return false;
-	const source = ctx.form?.expressionAt({
-		entity: "field",
-		uuid: ctx.slot.uuid,
-		slot: "choice_rows",
-	});
-	return (
-		source?.kind === "project" &&
-		(source.value.kind === "case-index" ||
-			(source.value.kind === "restored-links" &&
-				source.value.detail === undefined))
-	);
+/** Predicates select a subset of the same XML nodes, including their attributes. */
+export function projectedNodeKind(
+	source: Expression,
+): "link" | "group-detail" | "value" {
+	while (source.kind === "filtered-nodes") source = source.of;
+	const leaf =
+		source.kind === "project"
+			? source.value
+			: source.kind === "term"
+				? source.term
+				: undefined;
+	if (
+		leaf?.kind === "case-index" ||
+		(leaf?.kind === "restored-links" && !leaf.detail)
+	)
+		return "link";
+	if (
+		leaf?.kind === "worker-group-field" &&
+		typeof leaf.field === "object" &&
+		leaf.field.detail === "value"
+	)
+		return "group-detail";
+	return "value";
+}
+export function withProjectedNode(
+	ctx: ExpressionContext,
+	source: Expression,
+): ExpressionContext {
+	return {
+		...ctx,
+		rows: [],
+		contextNode: undefined,
+		projectedNode: projectedNodeKind(source),
+	};
 }
 
 export interface CaseRowScope {
@@ -304,6 +324,7 @@ function ancestorHopsUnresolvedOf(
 }
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
+	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
 	readonly profile: SlotProfile;
@@ -885,6 +906,7 @@ export function slotContext(
 	let profile: SlotProfile;
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
+	let projectedNode: ExpressionContext["projectedNode"];
 	let sourceNode: FormNodeRef | undefined;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
@@ -978,6 +1000,7 @@ export function slotContext(
 					slot: "choice_rows",
 				});
 				if (!source || !base) return undefined;
+				projectedNode = projectedNodeKind(source);
 				let nodes = source;
 				while (nodes.kind === "filtered-nodes") nodes = nodes.of;
 				// A projection selects the leaf. Filters retain that leaf's identity.
@@ -1620,6 +1643,7 @@ export function slotContext(
 				runsOnSearchResults: true,
 			}),
 		profile,
+		...(projectedNode && { projectedNode }),
 		facts,
 		...(form === undefined ? {} : { form }),
 		...(sourceNode === undefined

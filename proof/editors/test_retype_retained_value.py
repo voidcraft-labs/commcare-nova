@@ -241,6 +241,33 @@ def test_untyped_case_update_from_a_clock_preserves_presence_and_time_spelling(
             assert observed["final"] == {"type": "visit", "properties": {"kept": leaf[0] if leaf else "previous"}}
 
 
+@pytest.mark.parametrize(("expression", "answer", "expected"), [
+    ("/data/age + number(/data/full_name)", "Alice", ""),
+    ("/data/age + number(/data/full_name)", "3.5", "24.5"),
+    ("/data/visit_date", "retained", ""),
+])
+def test_active_calculated_update_with_a_missing_or_nonnumeric_operand(
+    hq, editor_driver, formplayer_runner, expression, answer, expected,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    def calculation(root, _form):
+        [writer] = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
+        writer.set("calculate", expression)
+        if expression == "/data/visit_date":
+            [source] = root.xpath("//*[local-name()='bind' and @nodeset='/data/visit_date']")
+            source.set("relevant", "false()")
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=calculation)
+        observed = _submitted(unit, document, app_id, formplayer_runner, full_name=answer,
+                              visit_date=None, age=21)
+        receipt["observed"] = observed
+        write_evidence("active-update-operand", receipt)
+        assert observed["changes"]["again"]["kept"] == [expected]
+        assert observed["final"] == {"type": "visit", "properties": {"kept": expected}}
+
+
 def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
     hq, editor_driver, formplayer_runner,
 ):

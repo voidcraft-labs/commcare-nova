@@ -45,7 +45,6 @@ import { readChosenCaseProperty } from "./chosenCase";
 import {
 	activeRowScope,
 	choiceRowsAlwaysEmpty,
-	choiceRowsAreLinks,
 	type ExpressionContext,
 	type FormExpressionFacts,
 	pushRowScope,
@@ -55,6 +54,7 @@ import {
 	readsProjectSearchResults,
 	type TypingContext,
 	withFormContextNode,
+	withProjectedNode,
 } from "./context";
 import { csqlPositionAt, csqlPositions } from "./csqlPositions";
 import {
@@ -2478,7 +2478,7 @@ export function expressionChildContext(
 		child.role.kind === "item" &&
 		"profile" in ctx
 	)
-		return { ...ctx, rows: [], contextNode: undefined };
+		return withProjectedNode(ctx, parent.of);
 	if (child.role.kind === "form-step-filter" && "profile" in ctx)
 		return withFormContextNode(ctx, child.role.step);
 	if (
@@ -3113,7 +3113,8 @@ function inferNode(
 			if (
 				!("profile" in ctx) ||
 				ctx.ruleSet !== "form" ||
-				!isQueriedChoiceSlot(ctx.slot.slot)
+				(!isQueriedChoiceSlot(ctx.slot.slot) &&
+					expression.of.kind !== "selected-cases")
 			) {
 				errors.push({
 					path: [],
@@ -3130,7 +3131,7 @@ function inferNode(
 				});
 				return undefined;
 			}
-			const scoped = { ...ctx, rows: [], contextNode: undefined };
+			const scoped = withProjectedNode(ctx, expression.of);
 			for (const [index, predicate] of expression.where.entries())
 				inferAt(predicate, scoped, errors, ["filtered-nodes", "where", index]);
 			return base;
@@ -3962,9 +3963,13 @@ function inferTerm(
 		}
 		case "choice-row-node":
 			return "slot" in ctx &&
-				(!term.linkDetail || choiceRowsAreLinks(ctx)) &&
-				ctx.slot.slot !== "choice_rows" &&
-				isQueriedChoiceSlot(ctx.slot.slot)
+				(!term.detail ||
+					(term.detail === "group-key"
+						? ctx.projectedNode === "group-detail"
+						: ctx.projectedNode === "link")) &&
+				(ctx.projectedNode ||
+					(ctx.slot.slot !== "choice_rows" &&
+						isQueriedChoiceSlot(ctx.slot.slot)))
 				? nodes("text", "string")
 				: fail("row-scope", "This expression reads one choice row.");
 		case "restored-property": {

@@ -476,10 +476,12 @@ function printWith(
 				break;
 			case "choice-row-node":
 				emit(
-					term.linkDetail === "record-type"
+					term.detail === "record-type"
 						? "@case_type"
-						: term.linkDetail
-							? "@relationship"
+						: term.detail
+							? term.detail === "group-key"
+								? "@key"
+								: "@relationship"
 							: ".",
 				);
 				break;

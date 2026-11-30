@@ -472,9 +472,13 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 			return [casePropertyStep(input.property)];
 		case "choice-row-node":
 			return [
-				input.linkDetail
+				input.detail
 					? w.attr(
-							input.linkDetail === "record-type" ? "case_type" : "relationship",
+							input.detail === "record-type"
+								? "case_type"
+								: input.detail === "group-key"
+									? "key"
+									: "relationship",
 						)
 					: w.self(),
 			];

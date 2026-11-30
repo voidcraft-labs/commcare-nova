@@ -270,6 +270,8 @@ def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq
      "@case_type", ".", "@relationship", [("outpost", "ready-outpost")]),
     ("filtered-link", "[@case_id = 'waiting-clinic']/index/*[@relationship = 'extension'][1]",
      "@case_type", ".", "@relationship", [("outpost", "ready-outpost")]),
+    ("group-details", "", ".", "@key", "@key", [("Monday", "day"), ("East", "region")]),
+    ("one-group-detail", "[@key = 'region']", ".", "@key", "@key", [("East", "region")]),
     ("filtered-leaf", "[@case_id = 'ready-clinic']",
      "case_name[1]", "service_code[position() = 1]", "case_name[1]", [("North clinic", "code-ready-clinic")]),
     ("sort-above-binding", "[@case_id = 'ready-clinic']",
@@ -304,12 +306,23 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
         ("host", "outpost", "ready-outpost", "extension"),
     )) if row.case_id == "waiting-clinic" else row for row in ordered))
     nodeset = "instance('casedb')/casedb/case" + steps
+    groups = variant in {"group-details", "one-group-detail"}
+    if groups:
+        nodeset = "instance('groups')/groups/group/group_data/data" + steps
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         with unit.operation("selected-choice-node:source", b"hq-lookups"):
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("itemset_filters_available_cases_by_survey_readiness")(authoring, app_id)
+        if groups:
+            from corehq.apps.groups.models import Group
+            from proof.matrix.variants.expressions_and_data import _declare
+            ops.set_form_source(authoring, app_id, 0, 0, lambda root, _: _declare(
+                root, "groups", "jr://fixture/user-groups"), what="declare-worker-groups")
+            group = Group(domain=unit.domain, name="Team", users=[database.user_id], case_sharing=True,
+                          metadata={"day": "Monday", "region": "East"}).to_json()
+            unit.couch.seed({**group, "_id": "choice-worker-group"})
         path = "/data/district"
         edits = [{"way": "itemset-query", "path": path, "value": nodeset}]
         edits.extend({"way": "itemset-property", "path": path, "property": prop, "value": text}

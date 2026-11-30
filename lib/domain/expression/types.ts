@@ -442,7 +442,7 @@ const restoredLinksSchema = z.strictObject({
 });
 const choiceRowNodeSchema = z.strictObject({
 	kind: z.literal("choice-row-node"),
-	linkDetail: linkDetailSchema.optional(),
+	detail: z.enum(["record-type", "relationship", "group-key"]).optional(),
 });
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),

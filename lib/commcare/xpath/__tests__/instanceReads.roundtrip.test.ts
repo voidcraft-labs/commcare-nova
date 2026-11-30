@@ -157,6 +157,15 @@ describe("secondary-instance reads in form logic", () => {
 		});
 	});
 
+	it("keeps the chosen case position on the supplied results instance", () => {
+		const path = "instance('selected_cases')/results/value[2]";
+		expect(roundTrip(path, BATCH, path)).toMatchObject({
+			kind: "filtered-nodes",
+			of: { kind: "selected-cases", module: INSTANCE_READS.batchModule },
+			where: [{ kind: "term", term: { kind: "literal", value: 2 } }],
+		});
+	});
+
 	it("round-trip what the search found, typed as the searched case type", () => {
 		const excluded =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";

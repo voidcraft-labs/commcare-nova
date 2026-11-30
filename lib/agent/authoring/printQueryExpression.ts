@@ -198,10 +198,12 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "restored-links":
 				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
 			case "choice-row-node":
-				return value.linkDetail === "record-type"
+				return value.detail === "record-type"
 					? "@case_type"
-					: value.linkDetail
-						? "@relationship"
+					: value.detail
+						? value.detail === "group-key"
+							? "@key"
+							: "@relationship"
 						: ".";
 			case "restored-property":
 				return (value.attribute ? "@" : "") + value.name;

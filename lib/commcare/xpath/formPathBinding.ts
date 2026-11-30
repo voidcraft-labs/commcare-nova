@@ -2,12 +2,12 @@ import {
 	activeRowScope,
 	type CaseRowScope,
 	choiceRowsAlwaysEmpty,
-	choiceRowsAreLinks,
 	type ExpressionContext,
 	pushRowScope,
 	type RowScope,
 	readsProjectSearchResults,
 	withFormContextNode,
+	withProjectedNode,
 } from "@/lib/domain/expression/context";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
@@ -533,11 +533,11 @@ function projectedExpression(
 			if (!(error instanceof FormParseRefusal)) throw error;
 		}
 	}
-	const selected = { ...context, rows: [], contextNode: undefined };
+	const base = term([...steps.slice(0, -1), { ...last, where: [] }], last.node);
+	const selected = withProjectedNode(context, base);
 	const [first, ...rest] = last.where.map((predicate) =>
 		binder.bind(predicate, selected),
 	);
-	const base = term([...steps.slice(0, -1), { ...last, where: [] }], last.node);
 	return binder.remember(
 		{ kind: "filtered-nodes", of: base, where: [first, ...rest] },
 		whole,
@@ -609,7 +609,8 @@ function instancePath(
 	if (
 		(source?.kind === "selected" || reading === undefined) &&
 		plain(steps[0], "results") &&
-		plain(steps[1], "value") &&
+		steps[1] &&
+		plain({ ...steps[1], where: [] }, "value") &&
 		steps.length === 2
 	) {
 		const chosen = entryDatums().find(
@@ -618,11 +619,18 @@ function instancePath(
 				row.id === (source?.kind === "selected" ? source.datum : localId),
 		);
 		const ref = chosen?.refs.find((ref) => ref.kind === "selected-case");
-		if (ref !== undefined && ref.kind === "selected-case")
+		if (ref?.kind === "selected-case") {
+			const values: Expression = { kind: "selected-cases", module: ref.module };
+			if (!steps[1].where.length) return binder.remember(values, whole);
+			const selected = withProjectedNode(context, values);
+			const [first, ...rest] = steps[1].where.map((predicate) =>
+				binder.bind(predicate, selected),
+			);
 			return binder.remember(
-				{ kind: "selected-cases", module: ref.module },
+				{ kind: "filtered-nodes", of: values, where: [first, ...rest] },
 				whole,
 			);
+		}
 	}
 	if (source?.kind === "selected")
 		refuse(
@@ -1230,8 +1238,9 @@ function bindFormNodePath(
 	const row = activeRowScope(context);
 	if (
 		path.root === undefined &&
-		context.slot.slot !== "choice_rows" &&
-		isQueriedChoiceSlot(context.slot.slot)
+		(context.projectedNode ||
+			(context.slot.slot !== "choice_rows" &&
+				isQueriedChoiceSlot(context.slot.slot)))
 	) {
 		if (
 			first?.node.kind === "self" &&
@@ -1244,18 +1253,25 @@ function bindFormNodePath(
 			path.steps.length === 1 &&
 			first &&
 			!first.where.length &&
-			choiceRowsAreLinks(context)
+			(context.projectedNode === "link" ||
+				context.projectedNode === "group-detail")
 		) {
 			const detail = name(first.node);
 			if (
 				detail?.attribute &&
-				(detail.name === "case_type" || detail.name === "relationship")
+				((context.projectedNode === "link" &&
+					(detail.name === "case_type" || detail.name === "relationship")) ||
+					(context.projectedNode === "group-detail" && detail.name === "key"))
 			)
 				return binder.term(
 					{
 						kind: "choice-row-node",
-						linkDetail:
-							detail.name === "case_type" ? "record-type" : "relationship",
+						detail:
+							detail.name === "key"
+								? "group-key"
+								: detail.name === "case_type"
+									? "record-type"
+									: "relationship",
 					},
 					whole,
 				);

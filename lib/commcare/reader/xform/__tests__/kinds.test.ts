@@ -1466,7 +1466,13 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
-	it.each(["parent", "*"])(
+	it.each([
+		"parent",
+		"*",
+		"*[1]",
+		"*[position() = 2]",
+		"*[@relationship = &apos;extension&apos;][1]",
+	])(
 		"resolves the label, saved ID and sorting at each selected case link (%s)",
 		async (link) => {
 			const { outcome } = await questionFindings(undefined, {
@@ -1487,28 +1493,70 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			const field = Object.values(outcome.draft.doc.fields).find(
 				(f) => f.kind === "single_select",
 			);
+			const projected = {
+				kind: "project",
+				value: link.startsWith("*")
+					? { kind: "restored-links" }
+					: { kind: "case-index", identifier: link },
+			};
 			expect(field).toMatchObject({
 				optionsSource: {
 					kind: "query",
-					rows: {
-						kind: "project",
-						value:
-							link === "*"
-								? { kind: "restored-links" }
-								: { kind: "case-index", identifier: link },
-					},
+					rows: link.includes("[")
+						? { kind: "filtered-nodes", of: projected }
+						: projected,
 					rowLabel: {
-						term: { kind: "choice-row-node", linkDetail: "record-type" },
+						term: { kind: "choice-row-node", detail: "record-type" },
 					},
 					rowValue: { term: { kind: "choice-row-node" } },
 					rowSort: {
-						term: { kind: "choice-row-node", linkDetail: "relationship" },
+						term: { kind: "choice-row-node", detail: "relationship" },
 					},
 				},
 			});
 			const wire = JSON.stringify(exportedBody(outcome.draft.doc));
-			expect(wire).toContain(`/casedb/case/index/${link}`);
+			expect(wire).toContain(`/casedb/case/index/${link.split("[")[0]}`);
+			if (link.includes("extension")) expect(wire).toContain("extension");
 			expect(wire).toContain("@relationship");
+		},
+	);
+
+	it.each(["data", "data[@key = &apos;meeting&apos;]", "data[position() = 1]"])(
+		"keeps the selected worker group detail and its key for %s",
+		async (detail) => {
+			const { outcome } = await questionFindings(undefined, {
+				allCases: true,
+				xml: (xml) =>
+					xml
+						.replace(
+							'src="jr://instance/casedb" id="casedb"',
+							'src="jr://fixture/user-groups" id="groups"',
+						)
+						.replace(
+							"instance(&apos;casedb&apos;)/casedb/case",
+							`instance(&apos;groups&apos;)/groups/group/group_data/${detail}`,
+						)
+						.replace('<label ref="case_name"/>', '<label ref="."/>')
+						.replace('<value ref="@case_id"/>', '<value ref="@key"/>'),
+			});
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected worker group details");
+			expect(
+				Object.values(outcome.draft.doc.fields).find(
+					(f) => f.kind === "single_select",
+				),
+			).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rowLabel: { term: { kind: "choice-row-node" } },
+					rowValue: { term: { kind: "choice-row-node", detail: "group-key" } },
+				},
+			});
+			const wire = JSON.stringify(exportedBody(outcome.draft.doc));
+			expect(wire).toContain("/group/group_data/data");
+			expect(wire).toContain("@key");
 		},
 	);
 
