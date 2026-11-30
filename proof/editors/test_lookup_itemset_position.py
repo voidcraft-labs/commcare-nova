@@ -426,28 +426,31 @@ def _repeated_village_source(unit, document, editor_driver, fields):
     return app_id, authoring
 
 
-@pytest.mark.parametrize("index", ["none", "id", "alias"])
+@pytest.mark.parametrize("index", ["none", "id", "alias", "id+alias"])
 def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
     hq, editor_driver, formplayer_runner, index,
 ):
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        app_id, authoring = _repeated_village_source(unit, document, editor_driver, {index})
-        order = ["Mbeya", "Rusumo", "Kalama"] if index == "alias" else ["Kalama", "Mbeya", "Rusumo"]
+        indexed = set(index.split("+"))
+        app_id, authoring = _repeated_village_source(unit, document, editor_driver, indexed)
+        order = ["Mbeya", "Rusumo", "Kalama"] if "alias" in indexed else ["Kalama", "Mbeya", "Rusumo"]
         controls = (
             ("natural", "[true()]", order),
             ("first-position", "[1]", order[:1]),
             ("second-position", "[2]", order[1:2]),
-            ("first", "[alias = 'south']", ["Rusumo"] if index == "alias" else "multiple"),
-            ("second", "[alias = 'east']", [] if index == "alias" else "multiple"),
+            ("first", "[alias = 'south']", ["Rusumo"] if "alias" in indexed else "multiple"),
+            ("second", "[alias = 'east']", [] if "alias" in indexed else "multiple"),
             ("compound", "[alias = 'east' and true()]", "multiple"),
             ("missing", "[id != 'v3'][alias = '']", ["Mbeya"]),
             ("ordinal", "[alias[2] = 'east']", ["Rusumo"]),
-            ("number", "[id = 1]", "cast" if index == "id" else []),
-            ("boolean", "[id = true()]", "cast" if index == "id" else order),
+            ("after-index", "[alias != 'south'][2]", ["Mbeya"] if "alias" in indexed else "multiple"),
+            ("after-index-first", "[alias != 'south'][1]", ["Kalama"] if "alias" in indexed else "multiple"),
+            ("number", "[id = 1]", "cast" if "id" in indexed else []),
+            ("boolean", "[id = true()]", "cast" if "id" in indexed else order),
             ("string-number", "[id = string(1)]", []),
             ("selected", "[selected('south east', alias)]", "multiple"),
-            ("relative-right", "[id = id]", "valid question" if index == "id" else order),
+            ("relative-right", "[id = id]", "valid question" if "id" in indexed else order),
         )
         observed = {}
         for label, predicate, _ in controls:
@@ -478,9 +481,10 @@ def test_android_opens_and_submits_the_second_row_of_an_indexed_lookup(hq, edito
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         app_id, authoring = _repeated_village_source(unit, document, editor_driver, {"alias"})
         for tag, predicate, expected in (
-            ("natural", "[true()]", [("Kalama", "v1"), ("Mbeya", "v2"), ("Rusumo", "v3")]),
-            ("ordinal", "[2]", [("Mbeya", "v2")]),
+            ("natural", "[true()]", [("Mbeya", "v2"), ("Rusumo", "v3"), ("Kalama", "v1")]),
+            ("ordinal", "[2]", [("Rusumo", "v3")]),
             ("indexed", "[alias = 'south']", [("Rusumo", "v3")]),
+            ("after-index", "[alias != 'south'][2]", [("Kalama", "v1")]),
         ):
             _replace_village_filter(authoring, app_id, predicate, tag)
             saved = ops.builder_save(authoring, app_id, 0, 0)
@@ -495,7 +499,43 @@ def test_android_opens_and_submits_the_second_row_of_an_indexed_lookup(hq, edito
                 form = _completed_walk(answer, FORM)
                 village, = (q for screen in form["screens"] for q in screen["questions"]
                             if q["reference"] == "/data/village[1]")
+                write_evidence("android-indexed-lookup-" + tag, village["control"]["choices"])
                 assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == expected
                 instance, = submissions
                 assert etree.fromstring(instance).findtext("{*}village") == expected[selected - 1][1]
-                write_evidence("android-indexed-lookup-" + tag, village["control"]["choices"])
+
+@pytest.mark.reader("android")
+@pytest.mark.parametrize("count", [1000, 1001])
+def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_driver, formplayer_runner, count):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
+    from proof.android import observe
+    from proof.android.test_form_reads import FORM, _app, _completed_walk
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _repeated_village_source(unit, document, editor_driver, {"alias"})
+        with authoring.step("table:fill"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            LookupTableRow.objects.bulk_create([
+                LookupTableRow(domain=unit.domain, table=table, sort_key=100 + i, fields={
+                    "id": [Field(value=f"extra_{i}")], "name": [Field(value=f"Village {i}")],
+                    "alias": [Field(value="zzz", properties={"lang": "en"})],
+                }) for i in range(count - 3)
+            ])
+            table.save()
+        _replace_village_filter(authoring, app_id, "[2]", "second")
+        saved = ops.builder_save(authoring, app_id, 0, 0)
+        assert _state(saved.stored_source)["nodeset"].endswith("[2]")
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="large-index") as served:
+            archive = observe.release_archive(served)
+            answer, submissions = _app(served, archive, "second", commands=[FORM], controls=True, delivered=True,
+                                       questions={"/data/village": ["1"]})
+            form = _completed_walk(answer, FORM)
+            village, = (q for screen in form["screens"] for q in screen["questions"]
+                        if q["reference"] == "/data/village[1]")
+            submitted, = submissions
+            code = etree.fromstring(submitted).findtext("{*}village")
+            write_evidence(f"android-indexed-boundary-{count}", {"choices": village["control"]["choices"], "code": code})
+            expected = ("Rusumo", "v3") if count == 1000 else ("Mbeya", "v2")
+            assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [expected]
+            assert code == expected[1]
