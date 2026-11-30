@@ -42,6 +42,7 @@ each on HQ's release of Nova's export:
 
 from __future__ import annotations
 
+import pytest
 from lxml import etree
 
 from proof.formplayer import apps
@@ -286,12 +287,23 @@ def test_shared_forms_keep_their_route_and_the_links_respect_each_routes_conditi
     assert entered["clinic_private"] == menus["Clinic"]
 
 
+@pytest.mark.parametrize("other_type", [False, True], ids=["same-type", "other-type"])
 def test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice(
-    hq, core_runner, formplayer_runner, formplayer_documents, evidence
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence, other_type
 ):
     document = formplayer_documents["targeted-forms-in-menu-above-one-case"]
+    from dataclasses import replace
+    from proof.observe import casedata
+    database = casedata.document_case_database(document)
+    def menus(app):
+        if other_type:
+            app["modules"][1].update(case_type="household", put_in_root=False)
+    if other_type:
+        household = replace(next(c for c in database.cases if c.case_type == "patient"), case_type="household",
+                            case_id="fresh-household", name="Fresh household")
+        database = replace(database, cases=(*database.cases, household))
     with apps.published(document, core_runner) as published:
-        with apps.served(published, formplayer_runner) as served, served.run("first-menu-patient"):
+        with apps.served(published, formplayer_runner, database=database, change=menus) as served, served.run("first-menu-patient"):
             web = apps.web(formplayer_runner, served)
             form = web.navigate([], route="get_endpoint", endpoint_id="patient_visit", endpoint_args={"case_id": "patient-2"})
             assert _landing(form)["title"] == "Visit", form
@@ -300,7 +312,14 @@ def test_previous_on_a_deep_linked_first_menu_form_rebuilds_a_fresh_case_choice(
             assert submitted["status"] == "success", submitted
             returned = submitted["nextScreen"]
             assert screen_kind(returned) == "commands", returned
-            check = next(index for index, row in enumerate(returned["commands"]) if row["displayText"] == "Check")
-            selected = web.navigate([str(check)])
+            caption = "Checks" if other_type else "Check"
+            check = next(index for index, row in enumerate(returned["commands"]) if row["displayText"] == caption)
+            path = [str(check)]
+            selected = web.navigate(path)
+            if screen_kind(selected) == "commands":
+                command = next(i for i, row in enumerate(selected["commands"]) if row["displayText"] == "Check")
+                selected = web.navigate([*path, str(command)])
+            if other_type:
+                assert [row["id"] for row in selected.get("entities", [])] == ["fresh-household"], selected
             assert screen_kind(selected) == "entities", selected
             evidence("first-menu-patient", {"opened": _landing(form), "returned": _landing(returned), "next": _landing(selected)})

@@ -4023,7 +4023,7 @@
 		],
 		"valueClass": "address-topic-and-ordered-parts",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Text or choice Search field with an address subscription. For a single choice, the verified worker options must preserve the label’s saved value.",
+		"dispositionCell": "**HELD**: Text or choice Search field with an address subscription. Web Apps applies the control’s own option-selection rule.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4046,27 +4046,32 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A single-choice Search address receiver whose offered keys can select a different answer",
-		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
-		"valueClass": "address-single-choice-selection-by-position",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: The worker's lookup choices can make Web Apps clear a uniquely matched label, fill another key, or select a saved -1 on a miss. A receiver whose reachable choices keep the selected key is held.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Web Apps can clear the choice or fill a different lookup value by assigning an option's position instead of its key."
-			}
+		"item": "A single-choice Search field filled by an address",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.receiver_expression"
 		],
+		"valueClass": "address-single-choice-selection-by-position",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps uses the zero-based position of a unique matching label as the saved value, including when that selects another option or clears the field. A missing or ambiguous label selects the value -1 if present. Android offers the ordinary manual field.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`receiver_expression`; privilege `geocoder` + CASE_SEARCH_ADVANCED",
 			"markers": []
 		},
-		"gates": []
+		"gates": [
+			"privilege/geocoder",
+			"toggle/CASE_SEARCH_ADVANCED"
+		]
 	},
 	{
 		"id": "case-search/address-receiver-shared-with-a-choice-field",

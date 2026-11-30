@@ -454,6 +454,8 @@ function searchFilterTargetText(target: SearchFilterTarget): string {
 				: "owners left out of the online matches (default filter)";
 		case "project-space":
 			return "the project space";
+		case "result-order":
+			return "the order in which Search returns records";
 		case "include-related-records":
 			return "include related records when the result is nonempty";
 		case "link":

@@ -26,6 +26,8 @@ import {
 	retainedGroupRead,
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
+import { readHqLookupTableRows } from "@/lib/commcare/hq/lookupTables";
+import { giveBackHeld } from "@/lib/commcare/hq/memoryMeter";
 import { READING_ID_PATTERN } from "@/lib/deployment/reading/types";
 import type { RetainedHqAnswer } from "@/proof/corpus/hqAuthored";
 import { PROOF_DOMAIN, PROOF_SERVER } from "@/proof/corpus/publish";
@@ -127,6 +129,61 @@ describe("withRetainedHq", () => {
 			"media:jr://file/commcare/image/menu.png",
 		]);
 		expect(connects).not.toHaveBeenCalled();
+	});
+
+	it("serves both observed offsets of the long table on both inventory passes", async () => {
+		const table = (
+			retainedBodyJson(retainedGroupRead("lookups/lookup-tables")).objects as {
+				id: string;
+				tag: string;
+			}[]
+		).find((row) => row.tag === "long");
+		if (!table)
+			throw new Error("The retained lookup inventory has no long table.");
+		const first = asRetained(retainedGroupRead("lookups/fixture-rows-long-1"));
+		const last = asRetained(retainedGroupRead("lookups/fixture-rows-long-2"));
+		const pageKey = `fixture-page-${table.id}-1000`;
+		const answers = {
+			...ANSWERS,
+			projectData: {
+				...ANSWERS.projectData,
+				fixtureRows: { long: first },
+				lookupPages: { [pageKey]: last },
+			},
+		};
+		await withRetainedHq(answers, async (peer) => {
+			const result = await readHqLookupTableRows(
+				peer.creds,
+				LANE_TARGET.domain,
+				table,
+				{ maxRows: 1005, maxBytes: 4_000_000 },
+			);
+			if (!("rows" in result)) throw new Error(JSON.stringify(result));
+			try {
+				const expected = [first, last].flatMap((page) =>
+					(JSON.parse(page.body ?? "").objects as { id: string }[]).map(
+						(row) => row.id,
+					),
+				);
+				expect(result.totalCount).toBe(1005);
+				expect(result.rows.map((row) => row.id)).toEqual(expected);
+				expect(peer.asked()).toEqual(["fixtureRows:long", pageKey]);
+			} finally {
+				giveBackHeld("text", result.bytes);
+			}
+		});
+		const missing = {
+			...answers,
+			projectData: { ...answers.projectData, lookupPages: {} },
+		};
+		await expect(
+			withRetainedHq(missing, (peer) =>
+				readHqLookupTableRows(peer.creds, LANE_TARGET.domain, table, {
+					maxRows: 1005,
+					maxBytes: 4_000_000,
+				}),
+			),
+		).rejects.toThrow(RetainedAnswerMissing);
 	});
 
 	it("refuses a request it holds no answer for, names its path and opens no socket", async () => {

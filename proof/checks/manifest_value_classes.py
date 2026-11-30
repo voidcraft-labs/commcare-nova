@@ -6481,7 +6481,7 @@ def wrong_address_positions(options):
 
 
 def single_choice_receives_from_address(use, manifest):
-    """The source holds the receiver. Whether its choices break it depends on the worker's actual keys and labels."""
+    """A single-choice control with a live subscription uses its Web Apps position semantics on any fixture."""
     at, config = _search(use)
     if config is None:
         return None
@@ -6489,8 +6489,8 @@ def single_choice_receives_from_address(use, manifest):
     if not (at.key == "receiver_expression" and prompt is not None
             and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None):
         return False
-    options = at.app.address_options.get(use.where)
-    return wrong_address_positions(options) if options is not None else None
+    selector = _active_address_receive(config, prompt)
+    return set(selector[2].split("||")) <= ADDRESS_MESSAGE_PARTS and not address_receiver_shared_with_choice(use, manifest)
 
 
 def address_receiver_shared_with_choice(use, manifest):
@@ -14865,83 +14865,59 @@ def _prompt_slot(use, key):
     return at.owner
 
 
-def _parent_path_prompt_key(use, prefix, widget=None):
-    """An unmodified native prompt on an ordinary related property."""
+def _parent_path_prompt_key(use, depth, widget=None, *, or_more=False):
+    """A native Search key follows each saved index identifier to its terminal property."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
-    name = prompt.get("name")
-    if not isinstance(name, str) or not name.startswith(prefix):
+    key = prompt.get("name")
+    if not isinstance(key, str):
         return False
-    prop = name.removeprefix(prefix)
+    *links, prop = key.split("/")
+    if len(links) < depth or (not or_more and len(links) != depth):
+        return False
+    if not all(_index_is_xml_name(link) and all(_worker_name_acceptance(link)) for link in links):
+        return False
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prop) or not _authored_property_name(prop):
         return False
     if prop in {"case_id", "case_name", "date_opened", "last_modified", "owner_id", "external_id",
                 "status", "name", "case_type", "closed_on", "location_id", "commcare_search_score"}:
         return False
-    at = _json(use)
-    config = at.nearest("CaseSearch")
-    if config and (config.get("case_search_endpoint_id") or any(
-        item.get("is_group") or item.get("group_key")
-        for item in (config.get("properties") or ()) if isinstance(item, dict)
-    )):
-        return False
-    label = prompt.get("label") or {}
-    itemset = prompt.get("itemset") or {}
-    required = prompt.get("required") or {}
-    return (
-        isinstance(label, dict) and any(isinstance(text, str) and text.strip() for text in label.values())
-        and isinstance(itemset, dict) and not (itemset.keys() - {"doc_type"})
-        and isinstance(required, dict) and not required.get("test")
-        and (prompt.get("input_") or None) == widget
-        and not any(prompt.get(key) for key in (
-            "hidden", "exclude", "allow_blank_value", "group_key", "appearance",
-            "receiver_expression", "default_value", "validations",
-        ))
-    )
+    config = _json(use).nearest("CaseSearch") or {}
+    return (not config.get("case_search_endpoint_id") and not prompt.get("exclude")
+            and not prompt.get("is_group") and (prompt.get("input_") or None) == widget)
 
 
 def direct_parent_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/")
+    return _parent_path_prompt_key(use, 1)
 
 
 def direct_parent_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/", "date")
+    return _parent_path_prompt_key(use, 1, "date")
 
 
 def two_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/", "date")
+    return _parent_path_prompt_key(use, 2, "date")
 
 
 def three_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/", "date")
+    return _parent_path_prompt_key(use, 3, "date")
 
 
 def four_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/parent/", "date")
-
-
-def _at_least_parent_links(use, minimum, widget=None):
-    prompt = _prompt_slot(use, "name")
-    if prompt is None:
-        return None
-    name = prompt.get("name")
-    if not isinstance(name, str):
-        return False
-    ancestors = name.count("/")
-    return ancestors >= minimum and _parent_path_prompt_key(use, "parent/" * ancestors, widget)
+    return _parent_path_prompt_key(use, 4, "date")
 
 
 def five_parent_links_date_prompt_key(use, manifest):
-    return _at_least_parent_links(use, 5, "date")
+    return _parent_path_prompt_key(use, 5, "date", or_more=True)
 
 
 def two_parent_links_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/")
+    return _parent_path_prompt_key(use, 2)
 
 
 def three_parent_links_text_prompt_key(use, manifest):
-    return _at_least_parent_links(use, 3)
+    return _parent_path_prompt_key(use, 3, or_more=True)
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
@@ -16168,7 +16144,6 @@ VALUE_CLASSES = {
     "case-search/input-select1-select-commcare-reports-itemset-mobile-ucr": mobile_ucr_reports,
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
-    "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
@@ -16388,6 +16363,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (

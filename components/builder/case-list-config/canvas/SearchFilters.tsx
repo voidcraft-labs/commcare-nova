@@ -111,6 +111,7 @@ export function SearchFilters({
 			label: "Include related records when a value is present",
 			target: { kind: "include-related-records" },
 		},
+		{ label: "Calculated result order", target: { kind: "result-order" } },
 		{ label: "Record ID", target: { kind: "record-id" } },
 		{ label: "Record owner", target: { kind: "owner" } },
 		{

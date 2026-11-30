@@ -348,7 +348,9 @@ export function entryPointSharesFirstMenuCase(
 	if (!frameLeadsWithSelection(frame)) return undefined;
 	return [...homeSelectionConsumers(doc, projection.ctx, frame).values()].some(
 		(row) =>
-			doc.appSettings?.runsOnlyOn === "web-apps"
+			// An external form launch ends on submit or exit on Android.
+			// Only its destination consumes this frame before the session ends.
+			target.kind === "form" || doc.appSettings?.runsOnlyOn === "web-apps"
 				? row.destinationConflict
 				: row.conflict,
 	)
