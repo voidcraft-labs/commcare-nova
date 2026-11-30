@@ -231,7 +231,7 @@ it("keeps the assigned owner rule when a menu has a dormant online exclusion", a
 	);
 });
 
-it("refuses an order naming a property Nova reserves, and reads the record's own state by its @ key", async () => {
+it("distinguishes a saved index key from the record's own state", async () => {
 	const saved = await readLists(patients([], { search: {} }), {
 		edit: (app) => {
 			(
@@ -242,9 +242,18 @@ it("refuses an order naming a property Nova reserves, and reads the record's own
 			).push({ property: "commcare_sort", defaultValue: "'-status:exact'" });
 		},
 	});
-	expect(closedCodes(saved)).toEqual([
-		"case-search/a-server-order-naming-a-property-nova-reserves",
-	]);
+	expect(closedCodes(saved)).toEqual([]);
+	expect(listOf(saved).searchFilters?.[0]).toMatchObject({
+		kind: "order",
+		order: [
+			{
+				property: "status",
+				literalKey: true,
+				comparison: "text",
+				direction: "descending",
+			},
+		],
+	});
 	const dedicated = await readLists(patients([], { search: {} }), {
 		edit: (app) => {
 			app.modules[0].search_config.custom_sort_properties = [
@@ -257,8 +266,14 @@ it("refuses an order naming a property Nova reserves, and reads the record's own
 			];
 		},
 	});
-	expect(closedCodes(dedicated)).toEqual([
-		"case-search/a-server-order-naming-a-property-nova-reserves",
+	expect(closedCodes(dedicated)).toEqual([]);
+	expect(searchOf(dedicated)?.requestOrder).toMatchObject([
+		{
+			property: "owner_id",
+			literalKey: true,
+			comparison: "text",
+			direction: "ascending",
+		},
 	]);
 	const state = await readLists(
 		patients([], {
@@ -409,50 +424,47 @@ it("discards an unused suffix without moving a sort term or filter", async () =>
 });
 
 it.each([
-	...["date-opened", "external-id", "p".repeat(256)].map((key) => [
-		`'+${key}:exact:obsolete'`,
-		"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
-	]),
-	[
-		"'+priority:unknown:obsolete'",
-		"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
-	],
-	[
-		"'+status:exact:obsolete'",
-		"case-search/a-server-order-naming-a-property-nova-reserves",
-	],
-	[
-		"'+location_id:exact:obsolete'",
-		"case-search/a-server-order-naming-a-property-only-devices-hold",
-	],
-	[
-		"'++priority:unknown'",
+	...["date-opened", "external-id", "p".repeat(256)].map(
+		(key) => "+" + key + ":exact:obsolete",
+	),
+	"+status:exact:obsolete",
+	"+location_id:exact:obsolete",
+	"--status:exact",
+	"+-location_id:exact",
+])("keeps the literal index key and original spelling for %s", async (text) => {
+	const reading = await readLists(patients([], { search: {} }), {
+		edit(app) {
+			app.modules[0].search_config.default_properties = [
+				{ property: "commcare_sort", defaultValue: "'" + text + "'" },
+			];
+		},
+	});
+	expect(closedCodes(reading)).toEqual([]);
+	const [row] = listOf(reading).searchFilters ?? [];
+	expect(row && "order" in row && requestOrderText(row.order)).toBe(text);
+	expect(
+		reading.ctx.facts.sameStateRewrites.map((row) => row.register),
+	).not.toContain("search-order-direction-signs-respelled");
+});
+
+it.each([
+	"+priority:unknown:obsolete",
+	"++priority:unknown",
+	"case_name:unknown",
+	"location_id:phonetic",
+	"priority:exact,visit:missing",
+])("identifies the effective unsortable comparison in %s", async (text) => {
+	const reading = await readLists(patients([], { search: {} }), {
+		edit(app) {
+			app.modules[0].search_config.default_properties = [
+				{ property: "commcare_sort", defaultValue: "'" + text + "'" },
+			];
+		},
+	});
+	expect(closedCodes(reading)).toEqual([
 		"case-search/default-order-with-an-unmapped-comparison",
-	],
-	[
-		"'--status:exact'",
-		"case-search/a-server-order-naming-a-property-nova-reserves",
-	],
-	[
-		"'+-location_id:exact'",
-		"case-search/a-server-order-naming-a-property-only-devices-hold",
-	],
-])(
-	"keeps the refusal for %s with unsupported sort terms",
-	async (defaultValue, finding) => {
-		const reading = await readLists(patients([], { search: {} }), {
-			edit: (app) => {
-				app.modules[0].search_config.default_properties = [
-					{ property: "commcare_sort", defaultValue },
-				];
-			},
-		});
-		expect(closedCodes(reading)).toEqual([finding]);
-		expect(
-			reading.ctx.facts.sameStateRewrites.map((row) => row.register),
-		).not.toContain("search-order-direction-signs-respelled");
-	},
-);
+	]);
+});
 
 it.each(["-date_opened:date,+priority::obsolete", "++priority:exact:obsolete"])(
 	"keeps the untouched spelling of the newly admitted literal order %s",
@@ -549,6 +561,12 @@ it.each([
 			expect(
 				rows.map((row) => "order" in row && requestOrderText(row.order)),
 			).toEqual(["++priority:unknown", "+priority::ignored"]);
+			return;
+		}
+		if (control === "dedicated order" || control === "phonetic") {
+			expect(findings).toEqual([
+				"case-search/default-order-with-an-unmapped-comparison",
+			]);
 			return;
 		}
 		expect(findings).toContain(
@@ -673,11 +691,8 @@ it("keeps an order bound to the requested record type that declares its property
 	).toMatchObject([{ name: "priority", data_type: "int" }]);
 });
 
-const deviceOnlyOrderCode =
-	"case-search/a-server-order-naming-a-property-only-devices-hold";
-
 it.each(["default filter", "dedicated setting"] as const)(
-	"refuses a device-only property and keeps an indexed worker property in the %s",
+	"keeps a literal location key and an indexed worker property in the %s",
 	async (carrier) => {
 		const useDefault = carrier === "default filter";
 		const readOrder = (property: string) =>
@@ -704,9 +719,23 @@ it.each(["default filter", "dedicated setting"] as const)(
 				},
 			});
 		const location = await readOrder("location_id");
-		expect(closedCodes(location), JSON.stringify(location.findings)).toEqual([
-			deviceOnlyOrderCode,
-		]);
+		expect(closedCodes(location), JSON.stringify(location.findings)).toEqual(
+			[],
+		);
+		const locationOrder = [
+			{
+				property: "location_id",
+				literalKey: true,
+				comparison: "text",
+				direction: "ascending",
+			},
+		];
+		if (useDefault)
+			expect(listOf(location).searchFilters).toMatchObject([
+				{ kind: "order", order: locationOrder },
+			]);
+		else
+			expect(searchOf(location)).toMatchObject({ requestOrder: locationOrder });
 		const worker = await readOrder("hq_user_id");
 		expect(closedCodes(worker), JSON.stringify(worker.findings)).toEqual([]);
 		const order = [
@@ -720,9 +749,10 @@ it.each(["default filter", "dedicated setting"] as const)(
 			expect(searchOf(worker)).toMatchObject({ requestOrder: order });
 		}
 
-		const authoredFindings = (property: string) => {
+		const authoredFindings = (property: string, literalKey?: true) => {
 			const term = {
 				property,
+				...(literalKey && { literalKey }),
 				comparison: "text",
 				direction: "ascending",
 			} as const;
@@ -761,6 +791,7 @@ it.each(["default filter", "dedicated setting"] as const)(
 				details: { reason: "order-device-only", property: "location_id" },
 			}),
 		]);
+		expect(authoredFindings("location_id", true)).toEqual([]);
 		expect(authoredFindings("hq_user_id")).toEqual([]);
 	},
 );

@@ -2699,6 +2699,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchFilters[].target.placement": "config",
 	"caseSearchConfig.requestOrder[].comparison": "config",
 	"caseSearchConfig.requestOrder[].recordName": "config",
+	"caseSearchConfig.requestOrder[].literalKey": "config",
 	"caseSearchConfig.requestOrder[].implicitComparison": "config",
 	"caseSearchConfig.requestOrder[].implicitDirection": "config",
 	"caseSearchConfig.requestOrder[].direction": "config",

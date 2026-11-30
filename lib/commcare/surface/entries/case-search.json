@@ -283,19 +283,19 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "one literal `commcare_sort` term on a custom case property with an unmapped comparison, in a basic menu's built-in Search with no competing sort or routing prompt and no other sort or request control",
+		"item": "an effective literal order on the built-in Search whose comparison names an unsortable or missing index subfield after the final reset",
 		"surfaceKeys": [
 			"schema:DefaultCaseSearchProperty.property",
 			"schema:DefaultCaseSearchProperty.defaultValue"
 		],
 		"valueClass": "single-default-order-with-unmapped-comparison",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: the built-in Search receiver tries to sort on a missing index field and cannot return results",
+		"dispositionCell": "**REFUSED**: the built-in receiver cannot sort its results on this index subfield.",
 		"subject": "search-default-filters",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "The built-in Case Search receiver tries to sort on a missing index field and cannot return results."
+				"named": "The built-in Search receiver cannot sort this comparison. Choose text, number or date, or use the index fallback."
 			}
 		],
 		"platforms": {
@@ -319,27 +319,28 @@
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"schema:CaseSearch.custom_sort_properties",
 			"schema:CaseSearchCustomSortProperty",
-			"schema:CaseSearchCustomSortProperty.property_name"
+			"schema:CaseSearchCustomSortProperty.property_name",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "server-order-reserved-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: unrepresentable identity: HQ's search sorts by the property a form saved under that name (`es/case_search.py::sort_by_case_property` filters the case's properties by the key; the record's own facts are the `@` keys of `case_search/const.py::INDEXED_METADATA_BY_KEY`), and Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), so no property of Nova's catalog is it",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "unrepresentable-identity",
-				"named": "HQ's search sorts by the property a form saved under that name (`es/case_search.py::sort_by_case_property` filters the case's properties by the key; the record's own facts are the `@` keys of `case_search/const.py::INDEXED_METADATA_BY_KEY`), and Nova reserves the name for a case's own facts or as one of CommCare HQ's reserved words (`standardCaseProperties.ts::FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES`), so no property of Nova's catalog is it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a literal index key preserves the ordinary property separately from the record attribute. The saved property status and the open or closed state can order the same records differently.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original index key in its default filter or dedicated sort row",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/a-server-order-naming-a-property-only-devices-hold",
@@ -352,27 +353,28 @@
 			"schema:DefaultCaseSearchProperty.defaultValue",
 			"schema:CaseSearch.custom_sort_properties",
 			"schema:CaseSearchCustomSortProperty",
-			"schema:CaseSearchCustomSortProperty.property_name"
+			"schema:CaseSearchCustomSortProperty.property_name",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "server-order-device-only-property",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: HQ's Search index uses case_json and its indexed metadata, which both omit the case's location column. An order by location sees a missing value in every result.",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ's Search index uses case_json and its indexed metadata, which both omit the case's location column. An order by location sees a missing value in every result."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved order compares the named key in the search index. A missing key ties with other missing values, leaving the following terms to order those matches. The device location is absent from the index.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original index key in its default filter or dedicated sort row",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case",
@@ -2228,8 +2230,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the parent's property",
@@ -2251,8 +2257,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the parent's property, with `input_: date`",
@@ -2277,8 +2287,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the two parent links and the property, with `input_: date`",
@@ -2303,8 +2317,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the three parent links and the property, with `input_: date`",
@@ -2329,8 +2347,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the four parent links and the property, with `input_: date`",
@@ -2355,8 +2377,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "unavailable" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the five or more parent links and the property, with `input_: date`",
@@ -2381,8 +2407,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from the two links and the property",
@@ -2404,8 +2434,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "`name` derived from all the links and the property",
@@ -3284,8 +3318,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "An itemset over the restored case database with case-name label, value and sort",
@@ -3315,8 +3353,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "An itemset over the restored case database with case-name label, value and sort",
@@ -3432,8 +3474,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "`default_value`; CASE_SEARCH_ADVANCED",
@@ -3650,9 +3696,15 @@
 				"reading": "runs",
 				"note": "the saved checkbox is hidden with the prompt"
 			},
-			"android": { "reading": "ignored", "note": "no blank-search checkbox" }
+			"android": {
+				"reading": "ignored",
+				"note": "no blank-search checkbox"
+			}
 		},
-		"emission": { "cell": "`allow_blank_value: true`", "markers": [] },
+		"emission": {
+			"cell": "`allow_blank_value: true`",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -3914,8 +3966,14 @@
 				"named": "Without a check of the Name answer that excludes the unrepresentable spelling, the stock worker screen submits it and CommCare HQ rejects the query."
 			}
 		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -4140,8 +4198,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "IGNORED / IGNORED",
-			"webApps": { "reading": "ignored" },
-			"android": { "reading": "ignored" }
+			"webApps": {
+				"reading": "ignored"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
 			"cell": "Stored `receiver_expression`",
@@ -4166,8 +4228,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / IGNORED",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "ignored" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
 			"cell": "address receiver with only the publisher and component",
@@ -4189,8 +4255,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / IGNORED",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "ignored" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
 			"cell": "Stored component and suffix with the linked publisher’s current key",
@@ -4215,8 +4285,14 @@
 				"named": "The selected name does not identify an address part. In CommCare HQ, choose an address part such as city or region."
 			}
 		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -4359,8 +4435,14 @@
 				"named": "one generated locale supplies two distinct Search controls"
 			}
 		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -5290,8 +5372,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "The first row’s selected column inside the device’s Search value guards",
@@ -5313,8 +5399,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "The declared case type, first-row position, and named property in a runtime Search value",
@@ -5336,8 +5426,12 @@
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
-			"webApps": { "reading": "runs" },
-			"android": { "reading": "runs" }
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
 			"cell": "The declared case type, one-based position, and named property in a runtime Search value",

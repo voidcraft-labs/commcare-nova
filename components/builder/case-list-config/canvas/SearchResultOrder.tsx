@@ -139,7 +139,12 @@ export function SearchResultOrder({
 							value={item.property}
 							options={options}
 							onChange={(property) =>
-								change({ ...item, property, recordName: undefined })
+								change({
+									...item,
+									property,
+									recordName: undefined,
+									literalKey: undefined,
+								})
 							}
 						/>
 						<Choice
@@ -155,6 +160,7 @@ export function SearchResultOrder({
 									change({
 										property: item.property,
 										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
 										comparison: value,
 										direction: item.direction,
 									});
@@ -167,6 +173,7 @@ export function SearchResultOrder({
 									change({
 										property: item.property,
 										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
 										direction: item.direction,
 										...(!fallback && {
 											implicitDirection: item.implicitDirection,

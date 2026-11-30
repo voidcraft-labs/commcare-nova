@@ -89,7 +89,7 @@ export function nativeSearchFilters(
 			.filter((type) => requested.includes(type.name))
 			.flatMap((type) => type.properties);
 		for (const term of order) {
-			if (term.comparison === "discarded") continue;
+			if (term.comparison === "discarded" || term.literalKey) continue;
 			if (isDeviceOnlyCaseProperty(term.property)) {
 				errors.push(
 					validationError(

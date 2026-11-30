@@ -228,11 +228,11 @@ export const SETTING_CLAIMS = defineClaims("search.settings", {
 		`${S}custom-sort-properties-property-name-sort-type-exact-date`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
-	customSortReserved: refuse(
+	customSortReserved: take(
 		`${S}a-server-order-naming-a-property-nova-reserves`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
-	customSortDeviceOnly: refuse(
+	customSortDeviceOnly: take(
 		`${S}a-server-order-naming-a-property-only-devices-hold`,
 		"schema:CaseSearch.custom_sort_properties",
 	),
@@ -1185,13 +1185,7 @@ export function readSearchSettings(
 		const stored = cursor.peek("custom_sort_properties");
 		const order = readDedicatedOrder(stored);
 		const refusal = dedicatedOrderRefusal(stored);
-		if (order === undefined && refusal !== undefined) {
-			cursor.refuse(
-				"custom_sort_properties",
-				refusal === "reserved" ? T.customSortReserved : T.customSortDeviceOnly,
-			);
-			ok = false;
-		} else if (order === undefined) {
+		if (order === undefined) {
 			const detail = { name: "schema:CaseSearch.custom_sort_properties" };
 			ctx.accounting.circumstance("unrecognized", place, detail);
 			ctx.accounting.cover(
@@ -1203,7 +1197,11 @@ export function readSearchSettings(
 			const members = cursor.list(
 				"custom_sort_properties",
 				"CaseSearchCustomSortProperty",
-				T.customSort,
+				refusal === "reserved"
+					? T.customSortReserved
+					: refusal === "device-only"
+						? T.customSortDeviceOnly
+						: T.customSort,
 			);
 			for (const row of members) {
 				row.takeClass(T.sortTerm).value;
