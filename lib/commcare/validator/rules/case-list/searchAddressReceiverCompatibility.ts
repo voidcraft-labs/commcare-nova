@@ -3,7 +3,6 @@ import {
 	type Module,
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
-	projectSearchOf,
 	SEARCH_ADDRESS_RECEIVER_MESSAGES,
 	searchAddressReceiverProblem,
 	type Uuid,
@@ -15,7 +14,6 @@ export function searchAddressReceiverCompatibility(
 	moduleUuid: Uuid,
 ) {
 	const inputs = module.caseListConfig?.searchInputs ?? [];
-	const projectSearch = projectSearchOf(module) !== undefined;
 	return inputs.flatMap((input, index) => {
 		const savedDefaultOutsideSearch =
 			input.kind === "address" &&
@@ -33,9 +31,7 @@ export function searchAddressReceiverCompatibility(
 						receiver.addressReceiver.source === input.uuid,
 				));
 		const reason =
-			input.kind === "address" && projectSearch
-				? "project-search"
-				: savedDefaultOutsideSearch
+			savedDefaultOutsideSearch
 					? "saved-default"
 					: input.kind !== "address"
 						? searchAddressReceiverProblem(input, inputs)

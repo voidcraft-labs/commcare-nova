@@ -118,7 +118,7 @@ test("reports stored changes using their actual select identity and leaves rows 
 					toType: "int",
 					fromSpec: '{"type":"string","x-novaDataType":"single_select"}',
 					toSpec:
-						'{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}',
+						'{"anyOf":[{"maximum":2147483647,"minimum":-2147483648,"type":"integer"},{"const":""}]}',
 				},
 			],
 		},

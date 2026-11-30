@@ -170,8 +170,8 @@ it("binds the case chosen in a menu, and reads its property from that case's row
 		chosenId,
 		"app",
 		"project",
-		"household",
 		chosenId,
+		"household",
 		1,
 	]);
 	expect(compiled.sql).not.toContain("household-1");

@@ -545,7 +545,7 @@ function infer(
 		inferNode(expression, ctx, errors, position, whole, copiedInto),
 	);
 	const type =
-		copiedInto && inferred && copiesCaseProperty(expression)
+		copiedInto && inferred && copiedNumericOutput(expression, ctx, copiedInto)
 			? { ...inferred, data: copiedInto }
 			: inferred;
 	if (ctx.ruleSet === "record" && position !== undefined) {
@@ -827,8 +827,76 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
-/** With no destination declaration yet, a numeric answer branch can supply
- * the declaration while another branch copies the case's lexical value. */
+/** Follow the values a calculation can return. Reading a case in a condition
+ * or an arithmetic operand does not copy that case value to the destination. */
+function visitCalculatedOutputs(
+	expression: Expression,
+	calculation: (id: Uuid) => Expression | undefined,
+	visit: (output: Expression) => void,
+) {
+	const visiting = new Set<Uuid>();
+	function inspect(value: Expression) {
+		visitAssignmentOutputs(value, [], (output) => {
+			if (output.kind === "term" && output.term.kind === "field" && !output.term.role && !output.term.filters) {
+				const id = output.term.uuid;
+				const nested = calculation(id);
+				if (nested && !visiting.has(id)) {
+					visiting.add(id);
+					inspect(nested);
+					visiting.delete(id);
+					return;
+				}
+			}
+			visit(output);
+		});
+	}
+	inspect(expression);
+}
+
+export function hasCaseCopyOutput(
+	expression: Expression,
+	calculation: (id: Uuid) => Expression | undefined,
+	acceptsFresh?: (output: Expression) => boolean,
+): boolean {
+	let copied = false;
+	let compatible = true;
+	visitCalculatedOutputs(expression, calculation, (output) => {
+		if (copiesCaseProperty(output)) copied = true;
+		else if (acceptsFresh && !acceptsFresh(output)) compatible = false;
+	});
+	return copied && compatible;
+}
+
+function hiddenCalculation(ctx: TypingContext, id: Uuid): Expression | undefined {
+	if (!("form" in ctx) || !ctx.form || ctx.form.fields.get(id)?.hiddenValueSource !== "calculate") return;
+	return ctx.form.expressionAt({ entity: "field", uuid: id, slot: "calculate" });
+}
+
+function copiedNumericOutput(
+	output: Expression,
+	ctx: TypingContext,
+	destination: "int" | "decimal",
+) {
+	if (copiesCaseProperty(output)) return true;
+	if (
+		!("form" in ctx) ||
+		!ctx.form ||
+		output.kind !== "term" ||
+		output.term.kind !== "field"
+	)
+		return false;
+	return hasCaseCopyOutput(
+		output,
+		(id) => hiddenCalculation(ctx, id),
+		(fresh) => {
+			const type = scalarDataType(typeOf(fresh, ctx)?.data);
+			return (
+				type === "int" || (destination === "decimal" && type === "decimal")
+			);
+		},
+	);
+}
+
 export function numericCopyDestination(
 	expression: Expression,
 	ctx: TypingContext,
@@ -838,16 +906,11 @@ export function numericCopyDestination(
 		return destination === "int" || destination === "decimal"
 			? destination
 			: undefined;
-	if (
-		!["if", "switch", "coalesce"].includes(expression.kind) &&
-		!(expression.kind === "call" && expression.fn === "cond")
-	)
-		return;
 	let copied = false,
 		other = false,
 		integer = false,
 		decimal = false;
-	visitAssignmentOutputs(expression, [], (output) => {
+	visitCalculatedOutputs(expression, (id) => hiddenCalculation(ctx, id), (output) => {
 		if (copiesCaseProperty(output)) {
 			copied = true;
 			return;
@@ -3224,7 +3287,11 @@ function inferNode(
 		}
 		case "project": {
 			const restored = restoredPropertyById(expression);
-			if (restored && ctx.ruleSet === "record") {
+			if (
+				restored &&
+				(ctx.ruleSet === "record" ||
+					("slot" in ctx && ctx.slot.slot === "calculate"))
+			) {
 				const path = [
 					"project",
 					"of",
@@ -3247,7 +3314,11 @@ function inferNode(
 						code: "expected-value",
 						message: "A case ID for this read needs a text value.",
 					});
-				return nodes("text", "string", "one");
+				return nodes(
+					restored.data,
+					restored.data === "date" ? "date" : "string",
+					"one",
+				);
 			}
 			const chosen =
 				ctx.ruleSet === "record" && "profile" in ctx
@@ -4573,7 +4644,7 @@ function assignmentErrors(
 					: !(
 							ctx.slot.slot === "case_operation_write_value" &&
 							(destination === "int" || destination === "decimal") &&
-							copiesCaseProperty(output)
+							copiedNumericOutput(output, ctx, destination)
 						) &&
 						!isWriteAssignable(type, destination, isoDateText) &&
 						!(answerType === type && isAnswerWriteAssignable(type, destination))

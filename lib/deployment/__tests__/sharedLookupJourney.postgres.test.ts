@@ -647,6 +647,34 @@ async function seedSignedPreview() {
 	);
 }
 
+async function acceptLaterEdit(
+	appId: string,
+	key: ReadingKey,
+	later: ReturnType<typeof loadRetainedHqApp>,
+	description: RegExp,
+) {
+	await withHttpPeer(async (peer) => {
+		serveReading(peer, key, later, false);
+		const scope = appScope(appId);
+		const offered = await reviewHqChanges(scope, origin, options);
+		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
+		expect(offered.novaChanges).toEqual([]);
+		expect(offered.hqChanges.join(" ")).toMatch(description);
+		const accepted = await bringInHqChanges(
+			scope,
+			origin,
+			{
+				readingId: offered.readingId,
+				reviewDigest: offered.reviewDigest,
+				tableChoices: {},
+				discardNovaChanges: false,
+			},
+			options,
+		);
+		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
+	});
+}
+
 it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
 	await seedSignedPreview();
 	const captures = JSON.parse(
@@ -833,26 +861,7 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	expect(identities(body(later.application))).toEqual(
 		identities(body(retained.application)),
 	);
-	await withHttpPeer(async (peer) => {
-		serveReading(peer, key, later, false);
-		const scope = appScope(appId);
-		const offered = await reviewHqChanges(scope, origin, options);
-		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
-		expect(offered.novaChanges).toEqual([]);
-		expect(offered.hqChanges.join(" ")).toMatch(/visit/i);
-		const accepted = await bringInHqChanges(
-			scope,
-			origin,
-			{
-				readingId: offered.readingId,
-				reviewDigest: offered.reviewDigest,
-				tableChoices: {},
-				discardNovaChanges: false,
-			},
-			options,
-		);
-		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
-	});
+	await acceptLaterEdit(appId, key, later, /visit/i);
 	const refreshed = (await head()).doc;
 	const fromHq = Object.values(refreshed.fields).find(
 		(f) => f.id === "visit_name",
@@ -868,13 +877,13 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
-it("copies an HQ case leaf by its entered ID and validates the numeric branch in signed Preview", async () => {
+it.each(["copy-restored-case", "copy-restored-case-hidden"])("imports %s, checks the selected case leaf in signed Preview, and publishes the edit", async (fixture) => {
 	await seedSignedPreview();
 	const captured = JSON.parse(
 		readFileSync(
 			join(
 				process.cwd(),
-				"proof/hq-reads/worker-choice-journeys/copy-restored-case.json",
+				`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
 			),
 			"utf8",
 		),
@@ -1048,13 +1057,46 @@ it("copies an HQ case leaf by its entered ID and validates the numeric branch in
 		);
 		expect(JSON.stringify(received)).toContain(label);
 		const published = await publishedApplication(peer, remoteAppId);
-		const file = join(
+		const {writeFileSync} = await import("node:fs");
+        writeFileSync(`/tmp/${fixture}-update.json`, JSON.stringify(published,null,2));
+        const file = join(
 			process.cwd(),
-			"proof/hq-reads/worker-choice-journeys/copy-restored-case-update.json",
+			`proof/hq-reads/worker-choice-journeys/${fixture}-update.json`,
 		);
 		expect(published).toEqual(JSON.parse(readFileSync(file, "utf8")));
 		expect(peer.unexpected).toEqual([]);
 	});
+	const later = {
+		...retained,
+		...JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					`proof/hq-reads/worker-choice-journeys/${fixture}-later.json`,
+				),
+				"utf8",
+			),
+		),
+	};
+	expect(body(later.application).id).toBe(remoteAppId);
+	expect(identities(body(later.application))).toEqual(
+		identities(body(retained.application)),
+	);
+	await acceptLaterEdit(appId, key, later, /Survey.*Questions/i);
+	const refreshed = (await head()).doc;
+	const numeric = Object.values(doc.fields).find((f) => f.id === "age");
+	if (numeric?.kind !== "int")
+		throw new Error("The HQ form lost its numeric question.");
+	expect(refreshed.fields).toEqual({
+		...doc.fields,
+		[numeric.uuid]: {
+			...numeric,
+			label: {
+				parts: [{ kind: "text", text: "Number recorded at the visit" }],
+			},
+		},
+	});
+	expect(refreshed.forms).toEqual(doc.forms);
 });
 
 it.each([

@@ -146,8 +146,11 @@ describe("explicit case-property rename storage", () => {
 		expect((schema.schema.properties as JsonObject).b).toMatchObject({
 			type: "string",
 		});
-		expect((schema.schema.properties as JsonObject).c).toMatchObject({
-			type: "integer",
+		expect((schema.schema.properties as JsonObject).c).toEqual({
+			anyOf: [
+				{ type: "integer", minimum: -2147483648, maximum: 2147483647 },
+				{ const: "" },
+			],
 		});
 		expect(Number(schema.synced_seq)).toBe(1);
 	});
