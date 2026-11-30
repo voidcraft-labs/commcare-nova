@@ -1,13 +1,14 @@
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { proseText } from "@/lib/domain/prose";
 
-/** No custom declaration of platform metadata; own and parent reads must work. */
+/** Both cases declare an ordinary property called userid. Platform metadata needs no declaration. */
 export function standardCaseReadsFixture() {
+	const properties = [{ name: "userid", label: "Worker", data_type: "text" as const }];
 	return buildDoc({
 		appName: "Record metadata",
 		caseTypes: [
-			{ name: "household", properties: [] },
-			{ name: "visit", parent_type: "household", properties: [] },
+			{ name: "household", properties },
+			{ name: "visit", parent_type: "household", properties },
 		],
 		modules: [
 			{
@@ -27,6 +28,7 @@ export function standardCaseReadsFixture() {
 									"case_id",
 									"case_name",
 									"owner_id",
+									"userid",
 									"status",
 									"external_id",
 									"date_opened",
