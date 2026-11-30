@@ -3870,7 +3870,7 @@ export class PostgresCaseStore implements CaseStore {
 		const failingCaseIds: string[] = [];
 		const samples: JsonValue[] = [];
 		for (const row of rows) {
-			if (hasNoDataToKeep(row.value)) continue;
+			if (row.value == null) continue;
 			totalWithValue++;
 			const cast = tryCastValue(row.value, args.toType);
 			if (cast.ok) continue;
@@ -4865,14 +4865,6 @@ export class PostgresCaseStore implements CaseStore {
 						? Array.isArray(value)
 						: !Array.isArray(value);
 				if (conforms) continue;
-				if (typeof value === "string" && value.trim() === "") {
-					// A blank scalar has no selection to lift — the key drops
-					// (absent ≡ nothing selected, the form-completion
-					// convention), keeping the flip total without minting a
-					// one-empty-string selection.
-					next = withoutKey(source, flip.property);
-					continue;
-				}
 				const cast = tryCastValue(value, flip.toType);
 				if (!cast.ok) continue; // unreachable — both arms are total for non-blank values
 				next = { ...source, [flip.property]: cast.value as JsonValue };
@@ -4897,9 +4889,8 @@ export class PostgresCaseStore implements CaseStore {
 	 * rewrites the value in place; an uncastable value PARKS: its key
 	 * drops from the row (merged-document validation would reject it
 	 * under the new declaration) and a `parked_case_values` entry
-	 * preserves it. The row itself always stays. A JSON `null` or
-	 * blank-string value drops with its key silently — nothing to
-	 * keep, same rule as the rename arm.
+	 * preserves it. The row itself always stays. A JSON `null` drops with its key. A present empty answer stays
+	 * present in the destination shape.
 	 *
 	 * Classification runs in TypeScript because the Postgres-side cast
 	 * produces a transaction-fatal exception on the first bad value,
@@ -4954,7 +4945,7 @@ export class PostgresCaseStore implements CaseStore {
 				const source = next ?? row.properties;
 				if (!Object.hasOwn(source, retype.property)) continue;
 				const value = source[retype.property];
-				if (hasNoDataToKeep(value)) {
+				if (value == null) {
 					next = withoutKey(source, retype.property);
 					continue;
 				}
@@ -5241,8 +5232,7 @@ export class PostgresCaseStore implements CaseStore {
 			const current = nextByCaseId.get(entry.case_id) ?? row.properties;
 			if (
 				Object.hasOwn(current, entry.property) &&
-				current[entry.property] !== null &&
-				current[entry.property] !== ""
+				current[entry.property] !== null
 			) {
 				continue; // a real value occupies the key — the entry stays
 			}
@@ -5390,8 +5380,7 @@ export class PostgresCaseStore implements CaseStore {
 			const occupant = Object.hasOwn(current, entry.property)
 				? current[entry.property]
 				: undefined;
-			const occupied =
-				occupant !== undefined && occupant !== null && occupant !== "";
+			const occupied = occupant !== undefined && occupant !== null;
 			if (!opts.overwriteExisting && occupied) {
 				// Automatic caller + a real value under the key: keep the
 				// entry rather than clobber without a human decision.
@@ -6164,6 +6153,7 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
 	return (
 		Array.isArray(occupant) &&
 		Array.isArray(original) &&
+		occupant.length > 0 &&
 		occupant.every((element) => original.includes(element))
 	);
 }
@@ -6317,22 +6307,6 @@ function withoutKey(source: JsonObject, key: string): JsonObject {
 const CONVERSION_IMPACT_SAMPLE_CAP = 3;
 
 /**
- * A value with nothing worth keeping through a migration: JSON
- * `null`, a blank string, or an EMPTY selection array (a cleared
- * multi-select). Such a key drops silently — parking it would fill
- * the review surface (and the couldn't-convert toast count) with
- * valueless entries.
- */
-function hasNoDataToKeep(value: unknown): boolean {
-	return (
-		value === null ||
-		value === undefined ||
-		(typeof value === "string" && value.trim() === "") ||
-		(Array.isArray(value) && value.length === 0)
-	);
-}
-
-/**
  * Per-data-type conformance validators for cast outputs, compiled
  * once from the SAME `schemaForDataType` shapes the row validator
  * embeds. `tryCastValue`'s contract is that an `ok` value ALWAYS
@@ -6399,6 +6373,9 @@ function normalizeValueForType(
 	value: unknown,
 	toType: CasePropertyDataType,
 ): CastResult {
+	if (value === "" || (Array.isArray(value) && value.length === 0)) {
+		return { ok: true, value: toType === "multi_select" ? [] : "" };
+	}
 	// A multi-select value is a JSONB array of selected option values; its
 	// string projection is the XForms wire convention — space-separated —
 	// not JS's default comma join. Every string-target arm below reads this.
@@ -6473,12 +6450,6 @@ function normalizeValueForType(
 		case "multi_select": {
 			if (Array.isArray(value)) {
 				return { ok: true, value: value.map(String) };
-			}
-			if (stringValue.trim() === "") {
-				return {
-					ok: false,
-					reason: "a blank value has nothing to carry into a selection list",
-				};
 			}
 			// Scalar → one-element array (the lift used when retyping
 			// any scalar data type to multi_select).

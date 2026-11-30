@@ -533,3 +533,12 @@ It also checks saved records and values set aside by earlier conversions in
 the same transaction as the change. If any values remain, Nova keeps the
 definition and explains that a reviewed data migration is needed. This cleanup
 never deletes collected data or built-in record metadata.
+
+
+## Recovering a previous answer
+
+If a record value needs review after a property changes type, you can dismiss
+it and let workers continue editing the record. When a worker clears the
+property, the empty answer stays on the record through later type changes.
+If you move the earlier value back to review and choose **Put back**, Nova
+restores it and keeps the displaced answer under **Dismissed**.
