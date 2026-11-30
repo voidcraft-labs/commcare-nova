@@ -1,17 +1,17 @@
 /**
  * The case chosen in an earlier menu, as a record slot reads it.
  *
- * Its id is the `selected-case` datum of that menu's module. Its property is
- * the one `project` shape a record slot admits: the casedb row of the menu's
- * case type whose `case_id` is that datum, projected by a property of the same
- * type. The record dialect spells them `chosen-case('<menu>')` and
- * `chosen-case-property('<menu>', '<property>')`; the checker, the record
- * printer and the Postgres compiler all recognize the property read through
- * `readChosenCaseProperty`, so each reads exactly the shape `chosenCaseProperty`
- * builds and no other `cases` or `project` tree.
+ * The menu supplies a selected-case datum. A form can also read a record by
+ * its unique ID across all restored types. The checker, printer and server
+ * compiler use the same project shapes for both reads.
  */
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	isCalendarCaseProperty,
+} from "../standardCaseProperties";
 import type { Uuid } from "../uuid";
 import type { Expression, Term } from "./types";
+import { restoredCaseAttribute } from "./types";
 
 export type ChosenCaseDatum = Extract<Term, { kind: "session-datum" }> & {
 	readonly datum: { readonly kind: "selected-case"; readonly module: Uuid };
@@ -141,15 +141,32 @@ export function restoredCaseKey(of: Expression) {
 	}
 }
 
+/** Core's CaseChildElement exposes three built-in children alongside dynamic
+ * properties. Its two containers are trees and each metadata attribute is
+ * distinct from a child with the same name. */
+export function restoredLeafType(
+	name: string,
+	attribute: boolean,
+): "date" | "text" | undefined {
+	if (attribute)
+		return CASE_NODE_ATTRIBUTE_PROPERTIES.has(name) ||
+			restoredCaseAttribute(name)
+			? "text"
+			: undefined;
+	if (name === "index" || name === "attachment") return;
+	return isCalendarCaseProperty(name) ? "date" : "text";
+}
+
 export function restoredPropertyById(expression: Expression) {
 	if (
 		expression.kind !== "project" ||
-		expression.value.kind !== "restored-property" ||
-		expression.value.attribute
+		expression.value.kind !== "restored-property"
 	)
 		return;
+	const leaf = expression.value;
+	const data = restoredLeafType(leaf.name, !!leaf.attribute);
 	const key = restoredCaseKey(expression.of);
-	return key && { ...key, property: expression.value.name };
+	return key && data ? { ...key, leaf, data } : undefined;
 }
 
 /** A final case read copies the selected leaf; a function of that read
@@ -160,7 +177,7 @@ export function copiesCaseProperty(expression: Expression) {
 			expression.term.property,
 		);
 	return (
-		restoredPropertyById(expression) !== undefined ||
+		restoredPropertyById(expression)?.data === "text" ||
 		readChosenCaseProperty(expression) !== undefined
 	);
 }

@@ -82,7 +82,7 @@ import {
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
-import { type SlotProfile, serverOnlySearchSlot } from "./profiles";
+import { serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
 	ANY_TYPE,
@@ -103,6 +103,7 @@ import {
 	literalType,
 	MATCH_PROPERTY_TYPES_BY_MODE,
 	ORDERED_TYPES,
+	ordersSearchText,
 	positionedRestoredSearchProperty,
 	type RecordPosition,
 	readsRestoredCaseTypeQuery,
@@ -112,14 +113,10 @@ import {
 	restoredSearchIndexMatch,
 	sameTypeRestoredScaledComparison,
 	sameTypeRestoredThreshold,
-	searchChoiceColumnOrder,
-	searchChoiceLengthColumn,
-	searchChoiceSuffixedColumn,
-	searchSessionContextPairOrder,
-	searchSessionTextOrder,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
+	workerSearchValue,
 } from "./ruleSets";
 import { searchIndexedComparison } from "./searchIndexedComparison";
 import { walkSearchRuntimeValues } from "./searchRuntimeValues";
@@ -498,7 +495,6 @@ function infer(
 	ctx: TypingContext,
 	position?: RecordPosition,
 	whole = false,
-	choiceLengthOperand = false,
 	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
 	let byNode = cached.get(ctx);
@@ -513,11 +509,9 @@ function infer(
 	}
 	const key = copiedInto
 		? `copied-into-${copiedInto}:${position ?? ""}:${whole}`
-		: choiceLengthOperand
-			? "choice-length-operand"
-			: whole
-				? `whole:${position ?? ""}`
-				: position;
+		: whole
+			? `whole:${position ?? ""}`
+			: position;
 	const present = byPosition.get(key);
 	if (present !== undefined) return present;
 	const errors: CheckError[] = [];
@@ -525,13 +519,7 @@ function infer(
 	// being validated. The dependency checker reports the cycle; inference
 	// remains unknown rather than recursively manufacturing a type.
 	byPosition.set(key, { type: undefined, errors: [] });
-	const refusal = admission(
-		expression,
-		ctx,
-		position,
-		whole,
-		choiceLengthOperand,
-	);
+	const refusal = admission(expression, ctx, position, whole);
 	if (refusal !== undefined) {
 		const outcome = { type: undefined, errors: [refusal] };
 		byPosition.set(key, outcome);
@@ -545,7 +533,7 @@ function infer(
 		inferNode(expression, ctx, errors, position, whole, copiedInto),
 	);
 	const type =
-		copiedInto && inferred && copiesCaseProperty(expression)
+		copiedInto && inferred && copiedNumericOutput(expression, ctx, copiedInto)
 			? { ...inferred, data: copiedInto }
 			: inferred;
 	if (ctx.ruleSet === "record" && position !== undefined) {
@@ -589,17 +577,9 @@ function inferAt(
 	errors: CheckError[],
 	path: CheckPath,
 	position?: RecordPosition,
-	choiceLengthOperand = false,
 	copiedInto?: "int" | "decimal",
 ): NodeType | undefined {
-	const outcome = infer(
-		expression,
-		ctx,
-		position,
-		false,
-		choiceLengthOperand,
-		copiedInto,
-	);
+	const outcome = infer(expression, ctx, position, false, copiedInto);
 	for (const error of outcome.errors)
 		errors.push({ ...error, path: [...path, ...error.path] });
 	childTypes.get(errors)?.set(pathKey(path), outcome.type);
@@ -827,8 +807,89 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
-/** With no destination declaration yet, a numeric answer branch can supply
- * the declaration while another branch copies the case's lexical value. */
+/** Follow the values a calculation can return. Reading a case in a condition
+ * or an arithmetic operand does not copy that case value to the destination. */
+function visitCalculatedOutputs(
+	expression: Expression,
+	calculation: (id: Uuid) => Expression | undefined,
+	visit: (output: Expression) => void,
+) {
+	const visiting = new Set<Uuid>();
+	function inspect(value: Expression) {
+		visitAssignmentOutputs(value, [], (output) => {
+			if (
+				output.kind === "term" &&
+				output.term.kind === "field" &&
+				!output.term.role &&
+				!output.term.filters
+			) {
+				const id = output.term.uuid;
+				const nested = calculation(id);
+				if (nested && !visiting.has(id)) {
+					visiting.add(id);
+					inspect(nested);
+					visiting.delete(id);
+					return;
+				}
+			}
+			visit(output);
+		});
+	}
+	inspect(expression);
+}
+
+export function hasCaseCopyOutput(
+	expression: Expression,
+	calculation: (id: Uuid) => Expression | undefined,
+	acceptsFresh?: (output: Expression) => boolean,
+): boolean {
+	let copied = false;
+	let compatible = true;
+	visitCalculatedOutputs(expression, calculation, (output) => {
+		if (copiesCaseProperty(output)) copied = true;
+		else if (acceptsFresh && !acceptsFresh(output)) compatible = false;
+	});
+	return copied && compatible;
+}
+
+function hiddenCalculation(
+	ctx: TypingContext,
+	id: Uuid,
+): Expression | undefined {
+	if ("kind" in ctx && ctx.kind === "record-query")
+		return ctx.bindings.calculationOf?.(id);
+	if (
+		!("form" in ctx) ||
+		!ctx.form ||
+		ctx.form.fields.get(id)?.hiddenValueSource !== "calculate"
+	)
+		return;
+	return ctx.form.expressionAt({
+		entity: "field",
+		uuid: id,
+		slot: "calculate",
+	});
+}
+
+export function copiedNumericOutput(
+	output: Expression,
+	ctx: TypingContext,
+	destination: "int" | "decimal",
+) {
+	if (copiesCaseProperty(output)) return true;
+	if (output.kind !== "term" || output.term.kind !== "field") return false;
+	return hasCaseCopyOutput(
+		output,
+		(id) => hiddenCalculation(ctx, id),
+		(fresh) => {
+			const type = scalarDataType(typeOf(fresh, ctx)?.data);
+			return (
+				type === "int" || (destination === "decimal" && type === "decimal")
+			);
+		},
+	);
+}
+
 export function numericCopyDestination(
 	expression: Expression,
 	ctx: TypingContext,
@@ -838,25 +899,24 @@ export function numericCopyDestination(
 		return destination === "int" || destination === "decimal"
 			? destination
 			: undefined;
-	if (
-		!["if", "switch", "coalesce"].includes(expression.kind) &&
-		!(expression.kind === "call" && expression.fn === "cond")
-	)
-		return;
 	let copied = false,
 		other = false,
 		integer = false,
 		decimal = false;
-	visitAssignmentOutputs(expression, [], (output) => {
-		if (copiesCaseProperty(output)) {
-			copied = true;
-			return;
-		}
-		const data = scalarDataType(typeOf(output, ctx)?.data);
-		if (data === "int") integer = true;
-		else if (data === "decimal") decimal = true;
-		else other = true;
-	});
+	visitCalculatedOutputs(
+		expression,
+		(id) => hiddenCalculation(ctx, id),
+		(output) => {
+			if (copiesCaseProperty(output)) {
+				copied = true;
+				return;
+			}
+			const data = scalarDataType(typeOf(output, ctx)?.data);
+			if (data === "int") integer = true;
+			else if (data === "decimal") decimal = true;
+			else other = true;
+		},
+	);
 	if (copied && !other)
 		return decimal ? "decimal" : integer ? "int" : undefined;
 }
@@ -882,7 +942,6 @@ export function checkExpression(
 		ctx,
 		expectation.kind === "condition" ? "condition" : "value",
 		true,
-		false,
 		numericDestination || undefined,
 	);
 	const errors = [
@@ -1161,7 +1220,7 @@ export function inferRecordQuery(
 	position: RecordPosition = "value",
 	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
-	return infer(expression, ctx, position, false, false, copiedInto);
+	return infer(expression, ctx, position, false, copiedInto);
 }
 
 function refusal(
@@ -1199,36 +1258,11 @@ function effectiveBooleanOfAnswer(
 	);
 }
 
-/** Search evaluates number() over these device strings before any request. */
-function searchDefaultNumber(
-	expression: Expression,
-	profile: SlotProfile,
-): boolean {
-	if (
-		!profile.searchTextDefault ||
-		expression.kind !== "call" ||
-		expression.fn !== "number"
-	)
-		return false;
-	const value = expression.args[0];
-	return (
-		value?.kind === "term" &&
-		((value.term.kind === "literal" &&
-			value.term.data_type === undefined &&
-			typeof value.term.value === "string") ||
-			(value.term.kind === "session-context" &&
-				(value.term.field === "username" ||
-					value.term.field === "userid" ||
-					value.term.field === "deviceid")))
-	);
-}
-
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
 	position?: RecordPosition,
 	whole = false,
-	choiceLengthOperand = false,
 ): CheckError | undefined {
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
@@ -1539,8 +1573,11 @@ function admission(
 			return undefined;
 		if (
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
-				!choiceLengthOperand &&
-				!searchDefaultNumber(expression, profile) &&
+				!(
+					expression.kind === "call" &&
+					workerSearchValue(ctx.slot.slot) &&
+					(expression.fn === "number" || expression.fn === "string-length")
+				) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||
@@ -2681,7 +2718,7 @@ function inferNode(
 		value: Expression,
 		path: CheckPath,
 		at: RecordPosition | undefined = "value",
-	) => inferAt(value, ctx, errors, path, at, false, copiedInto);
+	) => inferAt(value, ctx, errors, path, at, copiedInto);
 	const readScalar = (
 		value: Expression,
 		path: CheckPath,
@@ -3224,7 +3261,11 @@ function inferNode(
 		}
 		case "project": {
 			const restored = restoredPropertyById(expression);
-			if (restored && ctx.ruleSet === "record") {
+			if (
+				restored &&
+				(ctx.ruleSet === "record" ||
+					("slot" in ctx && ctx.slot.slot === "calculate"))
+			) {
 				const path = [
 					"project",
 					"of",
@@ -3247,7 +3288,11 @@ function inferNode(
 						code: "expected-value",
 						message: "A case ID for this read needs a text value.",
 					});
-				return nodes("text", "string", "one");
+				return nodes(
+					restored.data,
+					restored.data === "date" ? "date" : "string",
+					"one",
+				);
 			}
 			const chosen =
 				ctx.ruleSet === "record" && "profile" in ctx
@@ -4573,7 +4618,7 @@ function assignmentErrors(
 					: !(
 							ctx.slot.slot === "case_operation_write_value" &&
 							(destination === "int" || destination === "decimal") &&
-							copiesCaseProperty(output)
+							copiedNumericOutput(output, ctx, destination)
 						) &&
 						!isWriteAssignable(type, destination, isoDateText) &&
 						!(answerType === type && isAnswerWriteAssignable(type, destination))
@@ -4633,28 +4678,7 @@ function checkComparison(
 	checkCaseStatusComparison(left, right, errors, path);
 	const leftNode = inferAt(left, ctx, errors, [...path, "left"], "value");
 	const leftType = scalarDataType(leftNode?.data);
-	// Only this comparison's right operand may call string-length in a
-	// Search choice filter. Other calls still take the record refusal.
-	const lengthColumn =
-		"profile" in ctx &&
-		ctx.slot.slot === "search_input_options" &&
-		leftType === "text"
-			? searchChoiceLengthColumn(kind, left, right)
-			: undefined;
-	const choiceLengthOperand =
-		lengthColumn !== undefined &&
-		lookupReadType(
-			ctx.lookupTables.get(lengthColumn.tableId),
-			lengthColumn.columnId,
-		) === "text";
-	const rightNode = inferAt(
-		right,
-		ctx,
-		errors,
-		[...path, "right"],
-		"value",
-		choiceLengthOperand,
-	);
+	const rightNode = inferAt(right, ctx, errors, [...path, "right"], "value");
 	const rightType = scalarDataType(rightNode?.data);
 	if (leftType === undefined || rightType === undefined) return;
 	const serverCompares =
@@ -4680,6 +4704,11 @@ function checkComparison(
 			errors.push(caseTypeOrderingError(path));
 			return;
 		}
+		if (
+			"profile" in ctx &&
+			ordersSearchText(ctx.slot.slot, kind, leftType, rightType)
+		)
+			return;
 		if (leftType === "time" || rightType === "time") {
 			errors.push({
 				path,
@@ -4703,43 +4732,6 @@ function checkComparison(
 			});
 			return;
 		}
-		// Core and Preview coerce both operands in these session
-		// comparisons for a Search starting value, its action, or a shared owner rule.
-		if (
-			"profile" in ctx &&
-			(ctx.profile.searchTextDefault === true ||
-				ctx.slot.slot === "excluded_owner_ids" ||
-				ctx.slot.slot === "search_button_display_condition") &&
-			(searchSessionTextOrder(kind, left, right) ||
-				searchSessionContextPairOrder(
-					kind,
-					left,
-					right,
-					ctx.slot.slot === "excluded_owner_ids" ||
-						ctx.slot.slot === "search_button_display_condition",
-				))
-		)
-			return;
-		// A Search choice filter orders its own text values by device numeric coercion.
-		if (
-			"profile" in ctx &&
-			ctx.slot.slot === "search_input_options" &&
-			leftType === "text" &&
-			left.kind === "term" &&
-			left.term.kind === "table-column" &&
-			((rightType === "text" &&
-				(searchChoiceColumnOrder(kind, left, right) ||
-					searchChoiceSuffixedColumn(kind, left, right))) ||
-				(rightType === "int" && choiceLengthOperand) ||
-				(kind === "gt" &&
-					right.kind === "term" &&
-					right.term.kind === "literal" &&
-					typeof right.term.value === "string" &&
-					right.term.value.trim() !== "" &&
-					right.term.data_type === undefined &&
-					literalShape(right.term.value) === undefined))
-		)
-			return;
 		const leftOrdered = leftType === ANY_TYPE || ORDERED_TYPES.has(leftType);
 		const rightOrdered = rightType === ANY_TYPE || ORDERED_TYPES.has(rightType);
 		if (!leftOrdered || !rightOrdered) {

@@ -503,5 +503,9 @@ describe("preview case-search expression evaluation", () => {
 			parseExcludedOwnerIds(" \towner-a  owner-b\nowner-a id3,id4\t "),
 		).toEqual(["owner-a", "owner-b", "id3,id4"]);
 		expect(parseExcludedOwnerIds(" \t\n ")).toEqual([]);
+		expect(parseExcludedOwnerIds("\u00a0north\u00a0south east")).toEqual([
+			"\u00a0north\u00a0south",
+			"east",
+		]);
 	});
 });

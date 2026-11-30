@@ -605,7 +605,7 @@ export function resolveSearchInputChoices(
 	);
 }
 
-/** CCHQ splits this one niche value on whitespace only; commas remain ids. */
+/** The emitted shared owner expression normalizes XML whitespace to spaces. HQ splits its result on spaces. */
 export function parseExcludedOwnerIds(value: string): readonly string[] {
-	return [...new Set(value.trim().split(/\s+/).filter(Boolean))];
+	return [...new Set(value.split(/[ \t\r\n]+/).filter(Boolean))];
 }

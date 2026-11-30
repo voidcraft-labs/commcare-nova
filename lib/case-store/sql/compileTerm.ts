@@ -69,7 +69,11 @@ import {
 	readingCaseMetadataType,
 } from "@/lib/domain/expression/temporalType";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
-import type { RelationPath, Term } from "@/lib/domain/expression/types";
+import type {
+	Expression as DomainExpression,
+	RelationPath,
+	Term,
+} from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
 import { compileLiteral } from "./compileLiteral";
@@ -276,6 +280,7 @@ export interface TermCompileContext {
 	caseTypeSchemas: ReadonlyMap<string, CaseType>;
 	/** Declared types survive binding values such as the form answer "10". */
 	formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
+	formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	/**
 	 * What CommCare holds each form answer as, where its type does not say:
 	 * a Hidden Value calculated by a condition holds a yes or no
@@ -734,21 +739,47 @@ export function compileChosenCaseProperty(
 	);
 }
 
-/** A lookup by the case's unique id can reach any restored type. Render the
- * actual row's raw business property exactly as it appears in a device restore. */
+/** An ID selects one case in the worker restore. Attribute and child names
+ * address different data even when the two spellings coincide. */
 export function compileRestoredCaseLeaf(
-	property: string,
+	leaf: Extract<Term, { kind: "restored-property" }>,
 	id: AliasableExpression<unknown>,
 	ctx: TermCompileContext,
 ) {
-	const json = sql`${sql.ref(`${CHOSEN_CASE_ALIAS}.properties`)} -> ${property}::text`;
-	const text = storedJsonbText(
-		`${CHOSEN_CASE_ALIAS}.properties`,
-		property,
-		true,
-	);
-	const value = sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
-	return restoredCaseValue(ctx, eb.cast<string>(id, "text"), value);
+	const raw = (property: string) => {
+		const json = sql`${sql.ref(`${CHOSEN_CASE_ALIAS}.properties`)} -> ${property}::text`;
+		const text = storedJsonbText(
+			`${CHOSEN_CASE_ALIAS}.properties`,
+			property,
+			true,
+		);
+		return sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
+	};
+	const { name, attribute } = leaf;
+	const read = () => {
+		if (attribute && (name === "category" || name === "state"))
+			return eb.fn("coalesce", [
+				raw(name),
+				raw(name === "category" ? "patient_type" : "current_status"),
+			]);
+		const column = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(name);
+		if (
+			column &&
+			(attribute ||
+				[
+					"case_name",
+					"date_opened",
+					"last_modified",
+					"external_id",
+					"location_id",
+				].includes(name))
+		) {
+			const value = scalarColumnRef(CHOSEN_CASE_ALIAS, column.column);
+			return compileReadingDate(value, name, ctx);
+		}
+		return raw(name);
+	};
+	return restoredCaseValue(ctx, eb.cast<string>(id, "text"), read());
 }
 
 function restoredCaseValue(

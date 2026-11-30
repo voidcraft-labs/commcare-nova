@@ -647,6 +647,34 @@ async function seedSignedPreview() {
 	);
 }
 
+async function acceptLaterEdit(
+	appId: string,
+	key: ReadingKey,
+	later: ReturnType<typeof loadRetainedHqApp>,
+	description: RegExp,
+) {
+	await withHttpPeer(async (peer) => {
+		serveReading(peer, key, later, false);
+		const scope = appScope(appId);
+		const offered = await reviewHqChanges(scope, origin, options);
+		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
+		expect(offered.novaChanges).toEqual([]);
+		expect(offered.hqChanges.join(" ")).toMatch(description);
+		const accepted = await bringInHqChanges(
+			scope,
+			origin,
+			{
+				readingId: offered.readingId,
+				reviewDigest: offered.reviewDigest,
+				tableChoices: {},
+				discardNovaChanges: false,
+			},
+			options,
+		);
+		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
+	});
+}
+
 it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
 	await seedSignedPreview();
 	const captures = JSON.parse(
@@ -833,26 +861,7 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	expect(identities(body(later.application))).toEqual(
 		identities(body(retained.application)),
 	);
-	await withHttpPeer(async (peer) => {
-		serveReading(peer, key, later, false);
-		const scope = appScope(appId);
-		const offered = await reviewHqChanges(scope, origin, options);
-		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
-		expect(offered.novaChanges).toEqual([]);
-		expect(offered.hqChanges.join(" ")).toMatch(/visit/i);
-		const accepted = await bringInHqChanges(
-			scope,
-			origin,
-			{
-				readingId: offered.readingId,
-				reviewDigest: offered.reviewDigest,
-				tableChoices: {},
-				discardNovaChanges: false,
-			},
-			options,
-		);
-		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
-	});
+	await acceptLaterEdit(appId, key, later, /visit/i);
 	const refreshed = (await head()).doc;
 	const fromHq = Object.values(refreshed.fields).find(
 		(f) => f.id === "visit_name",
@@ -868,194 +877,246 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
-it("copies an HQ case leaf by its entered ID and validates the numeric branch in signed Preview", async () => {
-	await seedSignedPreview();
-	const captured = JSON.parse(
-		readFileSync(
-			join(
-				process.cwd(),
-				"proof/hq-reads/worker-choice-journeys/copy-restored-case.json",
+it.each(["copy-restored-case", "copy-restored-case-hidden"])(
+	"imports %s, checks the selected case leaf in signed Preview, and publishes the edit",
+	async (fixture) => {
+		await seedSignedPreview();
+		const captured = JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
+				),
+				"utf8",
 			),
-			"utf8",
-		),
-	) as Pick<
-		ReturnType<typeof loadRetainedHqApp>,
-		| "application"
-		| "source"
-		| "currentVersion"
-		| "lookupTables"
-		| "projectSpaces"
-	>;
-	const retained = { ...loadRetainedHqApp("hq-questions"), ...captured };
-	const remoteAppId = String(body(retained.application).id);
-	const key = { ...origin, projectId, remoteAppId };
-	const actor = await authorizeBringIn(actorId, projectId);
-	if (!actor) throw new Error("The editor could not open the project.");
-	const { appId, source } = await withHttpPeer(async (peer) => {
-		const source = serveReading(peer, key, retained, false);
-		const review = reviewOf(await readHqAppForReview(actor, key, options));
-		const created = await createFromReview(
-			actor,
-			createInputFor(key, review),
-			options,
-		);
-		if (created.kind !== "created") throw new Error(JSON.stringify(created));
-		return { appId: created.receipt.appId, source };
-	});
-	const head = reloadHeadFor(appId, actorId);
-	const original = (await head()).doc;
-	const module = original.moduleOrder[0],
-		form = original.formOrder[module][0];
-	const sourceId = Object.values(original.fields).find(
-		(f) => f.id === "full_name",
-	);
-	if (sourceId?.kind !== "text")
-		throw new Error("The HQ form has no source record ID question.");
-	const label = "Which restored record should supply the value?";
-	await applyBlueprintChangeProposal({
-		appId,
-		userId: actorId,
-		expectedProjectId: projectId,
-		batchId: crypto.randomUUID(),
-		kind: "autosave",
-		guard: {
-			mutations: [
-				{
-					kind: "updateField",
-					uuid: sourceId.uuid,
-					targetKind: "text",
-					patch: { label: { parts: [{ kind: "text", text: label }] } },
-				},
-			],
-		},
-	});
-	const { doc, seq } = await head();
-	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
-	const cases = await withProjectContext(projectId, actorId, actorId);
-	for (const [id, kept] of [
-		["held-number", "007"],
-		["held-blue", "blue"],
-	]) {
-		// This is the case data in the HQ restore. Seed its retained text even
-		// when the current form declares the destination as a number.
-		await cases.insert({
-			appId,
-			row: { case_id: id, case_type: "visit", case_name: id, properties: {} },
-		});
-		await h
-			.pool()
-			.query(
-				"UPDATE cases SET properties=$1::jsonb WHERE app_id=$2 AND project_id=$3 AND case_id=$4",
-				[JSON.stringify({ kept }), appId, projectId, id],
+		) as Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			| "application"
+			| "source"
+			| "currentVersion"
+			| "lookupTables"
+			| "projectSpaces"
+		>;
+		const retained = { ...loadRetainedHqApp("hq-questions"), ...captured };
+		const remoteAppId = String(body(retained.application).id);
+		const key = { ...origin, projectId, remoteAppId };
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor) throw new Error("The editor could not open the project.");
+		const { appId, source } = await withHttpPeer(async (peer) => {
+			const source = serveReading(peer, key, retained, false);
+			const review = reviewOf(await readHqAppForReview(actor, key, options));
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
 			);
-	}
-	const store = createBlueprintDocStore();
-	store.getState().load(doc);
-	const device = webAppsDevice();
-	const blueprintDigest = await blueprintRevisionDigest(doc);
-	const trialRows = async () =>
-		(
+			if (created.kind !== "created") throw new Error(JSON.stringify(created));
+			return { appId: created.receipt.appId, source };
+		});
+		const head = reloadHeadFor(appId, actorId);
+		const original = (await head()).doc;
+		const module = original.moduleOrder[0],
+			form = original.formOrder[module][0];
+		const sourceId = Object.values(original.fields).find(
+			(f) => f.id === "full_name",
+		);
+		if (sourceId?.kind !== "text")
+			throw new Error("The HQ form has no source record ID question.");
+		const label = "Which restored record should supply the value?";
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: actorId,
+			expectedProjectId: projectId,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: [
+					{
+						kind: "updateField",
+						uuid: sourceId.uuid,
+						targetKind: "text",
+						patch: { label: { parts: [{ kind: "text", text: label }] } },
+					},
+				],
+			},
+		});
+		const { doc, seq } = await head();
+		await materializeCaseStoreSchemas({
+			appId,
+			blueprint: doc,
+			syncedSeq: seq,
+		});
+		const cases = await withProjectContext(projectId, actorId, actorId);
+		for (const [id, kept] of [
+			["held-number", "007"],
+			["held-blue", "blue"],
+		]) {
+			// This is the case data in the HQ restore. Seed its retained text even
+			// when the current form declares the destination as a number.
+			await cases.insert({
+				appId,
+				row: { case_id: id, case_type: "visit", case_name: id, properties: {} },
+			});
 			await h
 				.pool()
 				.query(
-					"SELECT case_id,case_type,properties FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id",
-					[appId, projectId],
-				)
-		).rows;
-	for (const [id, age, expected] of [
-		["held-number", 19, "007"],
-		["held-blue", 19, "blue"],
-		["held-blue", 21, 21],
-		["held-blue", 20, 12],
-	] as const) {
-		const run = crypto.randomUUID(),
-			entry = testUuid(crypto.randomUUID());
-		const opened = await readFormOpeningAction(
-			{ app: appId, module, form, run, entry, blueprintDigest },
-			device,
-		);
-		if (opened.kind !== "opening" || !opened.projection.complete)
-			throw new Error(JSON.stringify(opened));
-		const snapshot = restoreOpeningCases(opened.projection.cases);
-		const before = await trialRows();
-		expect(
-			snapshot.rows.find((row) => row.case_id === id)?.properties.kept,
-		).toBe(id === "held-number" ? "007" : "blue");
-		const controller = new EngineController();
-		try {
-			controller.setDocStore(store);
-			controller.setPreviewDevice(device);
-			controller.setPreviewIdentity(previewAsMe(user, doc));
-			await controller.activateFormAsync(form, undefined, snapshot, undefined, {
-				appId,
-				boundCases: [],
-				menuSelections: {},
-				openedEntryKey: entry,
-				heldEntryValues: opened.projection.resolvedEntries,
-				openingLookup: restoreOpeningLookup(opened.projection.lookup),
-			});
-			expect(await controller.setValueAtAsync("/data/full_name", id)).toBe(
-				true,
-			);
-			expect(await controller.setValueAtAsync("/data/age", String(age))).toBe(
-				true,
-			);
-			const ready = await controller.computeSubmissionMutationAsync({}, entry);
-			if (!ready) throw new Error("The case copy produced no submission.");
-			await submitFormAction(
-				{
-					...ready.mutation,
-					formOpening: { run, module, evidence: opened.evidence },
-				},
-				appId,
-				blueprintDigest,
-				undefined,
-				undefined,
-				undefined,
+					"UPDATE cases SET properties=$1::jsonb WHERE app_id=$2 AND project_id=$3 AND case_id=$4",
+					[JSON.stringify({ kept }), appId, projectId, id],
+				);
+		}
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const device = webAppsDevice();
+		const blueprintDigest = await blueprintRevisionDigest(doc);
+		const trialRows = async () =>
+			(
+				await h
+					.pool()
+					.query(
+						"SELECT case_id,case_type,properties FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id",
+						[appId, projectId],
+					)
+			).rows;
+		for (const [id, age, expected] of [
+			["held-number", 19, "007"],
+			["held-blue", 19, "blue"],
+			["held-blue", 21, 21],
+			["held-blue", 20, 12],
+		] as const) {
+			const run = crypto.randomUUID(),
+				entry = testUuid(crypto.randomUUID());
+			const opened = await readFormOpeningAction(
+				{ app: appId, module, form, run, entry, blueprintDigest },
 				device,
 			);
-		} finally {
-			controller.dispose();
-			await controller.awaitSettled();
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(JSON.stringify(opened));
+			const snapshot = restoreOpeningCases(opened.projection.cases);
+			const before = await trialRows();
+			expect(
+				snapshot.rows.find((row) => row.case_id === id)?.properties.kept,
+			).toBe(id === "held-number" ? "007" : "blue");
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(previewAsMe(user, doc));
+				await controller.activateFormAsync(
+					form,
+					undefined,
+					snapshot,
+					undefined,
+					{
+						appId,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: entry,
+						heldEntryValues: opened.projection.resolvedEntries,
+						openingLookup: restoreOpeningLookup(opened.projection.lookup),
+					},
+				);
+				expect(await controller.setValueAtAsync("/data/full_name", id)).toBe(
+					true,
+				);
+				expect(await controller.setValueAtAsync("/data/age", String(age))).toBe(
+					true,
+				);
+				const ready = await controller.computeSubmissionMutationAsync(
+					{},
+					entry,
+				);
+				if (!ready) throw new Error("The case copy produced no submission.");
+				await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: { run, module, evidence: opened.evidence },
+					},
+					appId,
+					blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+				);
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
+			const rows = await trialRows();
+			const previous = new Set(before.map((row) => row.case_id));
+			const created = rows.filter((row) => !previous.has(row.case_id));
+			expect(created).toEqual([
+				{
+					case_id: expect.any(String),
+					case_type: "visit",
+					properties: { kept: expected },
+				},
+			]);
+			expect(rows.filter((row) => previous.has(row.case_id))).toEqual(before);
+			expect(rows.find((r) => r.case_id === "held-number")?.properties).toEqual(
+				{
+					kept: "007",
+				},
+			);
+			expect(rows.find((r) => r.case_id === "held-blue")?.properties).toEqual({
+				kept: "blue",
+			});
 		}
-		const rows = await trialRows();
-		const previous = new Set(before.map((row) => row.case_id));
-		const created = rows.filter((row) => !previous.has(row.case_id));
-		expect(created).toEqual([
-			{
-				case_id: expect.any(String),
-				case_type: "visit",
-				properties: { kept: expected },
+		await withTargetPeer(
+			targetPeer(origin.domain, remoteAppId),
+			async (peer) => {
+				peer.holdSource(source);
+				const sent = await publish(appId, origin);
+				if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+				expect(sent.hqAppAction).toBe("updated");
+				const received = peer.snapshot().source;
+				if (!received) throw new Error("The app was not uploaded.");
+				expect(identities(received)).toEqual(
+					identities(body(retained.application)),
+				);
+				expect(JSON.stringify(received)).toContain(label);
+				const published = await publishedApplication(peer, remoteAppId);
+				const file = join(
+					process.cwd(),
+					`proof/hq-reads/worker-choice-journeys/${fixture}-update.json`,
+				);
+				expect(published).toEqual(JSON.parse(readFileSync(file, "utf8")));
+				expect(peer.unexpected).toEqual([]);
 			},
-		]);
-		expect(rows.filter((row) => previous.has(row.case_id))).toEqual(before);
-		expect(rows.find((r) => r.case_id === "held-number")?.properties).toEqual({
-			kept: "007",
-		});
-		expect(rows.find((r) => r.case_id === "held-blue")?.properties).toEqual({
-			kept: "blue",
-		});
-	}
-	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
-		peer.holdSource(source);
-		const sent = await publish(appId, origin);
-		if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
-		expect(sent.hqAppAction).toBe("updated");
-		const received = peer.snapshot().source;
-		if (!received) throw new Error("The app was not uploaded.");
-		expect(identities(received)).toEqual(
+		);
+		const later = {
+			...retained,
+			...JSON.parse(
+				readFileSync(
+					join(
+						process.cwd(),
+						`proof/hq-reads/worker-choice-journeys/${fixture}-later.json`,
+					),
+					"utf8",
+				),
+			),
+		};
+		expect(body(later.application).id).toBe(remoteAppId);
+		expect(identities(body(later.application))).toEqual(
 			identities(body(retained.application)),
 		);
-		expect(JSON.stringify(received)).toContain(label);
-		const published = await publishedApplication(peer, remoteAppId);
-		const file = join(
-			process.cwd(),
-			"proof/hq-reads/worker-choice-journeys/copy-restored-case-update.json",
-		);
-		expect(published).toEqual(JSON.parse(readFileSync(file, "utf8")));
-		expect(peer.unexpected).toEqual([]);
-	});
-});
+		await acceptLaterEdit(appId, key, later, /Survey.*Questions/i);
+		const refreshed = (await head()).doc;
+		const numeric = Object.values(doc.fields).find((f) => f.id === "age");
+		if (numeric?.kind !== "int")
+			throw new Error("The HQ form lost its numeric question.");
+		expect(refreshed.fields).toEqual({
+			...doc.fields,
+			[numeric.uuid]: {
+				...numeric,
+				label: {
+					parts: [{ kind: "text", text: "Number recorded at the visit" }],
+				},
+			},
+		});
+		expect(refreshed.forms).toEqual(doc.forms);
+	},
+);
 
 it.each([
 	{ platform: "android", sourceKind: "district" },

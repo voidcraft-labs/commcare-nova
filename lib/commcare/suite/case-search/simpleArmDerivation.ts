@@ -99,8 +99,10 @@ import {
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
-import { takesMultipleSearchChoices } from "@/lib/domain/modules";
-import { emitCasePropertyWirePath } from "../../casePropertyWire";
+import {
+	searchInputSendsAnswer,
+	takesMultipleSearchChoices,
+} from "@/lib/domain/modules";
 
 /**
  * Returns `true` if the simple-arm input's
@@ -164,42 +166,7 @@ import { emitCasePropertyWirePath } from "../../casePropertyWire";
 export function simpleArmNeedsXPathQueryEmission(
 	authored: SimpleSearchInputDef,
 ): boolean {
-	if (authored.matching === "project-space") return false;
-	const modeKind = authored.mode?.kind ?? defaultModeKind(authored.type);
-	const via = authored.via;
-	const viaIsSelfOrAbsent = via === undefined || via.kind === "self";
-	const nameMatchesProperty = authored.name === authored.property;
-	if (modeKind === "exact") {
-		// A calendar-day prompt cannot faithfully ride CCHQ's implicit exact
-		// matcher. Date properties need an explicit typed comparison, while a
-		// datetime property would otherwise match only values exactly at midnight.
-		// Both lower through the canonical half-open same-day predicate.
-		if (authored.type === "date") return true;
-		// Bare prompt is faithful only when CCHQ's auto-match against
-		// `<prompt key>` IS the authored comparison: self-walk on the
-		// current case AND the prompt key names the same property the
-		// author targeted AND that property is already the runtime's
-		// searchable key. Attribute-backed metadata (`status`, `owner_id`)
-		// need the explicit predicate so the shared wire mapper can emit
-		// `@status` / `@owner_id`.
-		// Any constraint missing means the
-		// auto-match queries the wrong case property (or no case
-		// property at all); the explicit `_xpath_query` route + the
-		// prompt's `exclude="true()"` together carry the author intent.
-		return (
-			!viaIsSelfOrAbsent ||
-			!nameMatchesProperty ||
-			emitCasePropertyWirePath(authored.property) !== authored.property
-		);
-	}
-	if (modeKind === "range") {
-		// Date-range is the one prompt-native two-value widget and has no
-		// explicit-predicate equivalent.
-		return !viaIsSelfOrAbsent || !nameMatchesProperty;
-	}
-	// `fuzzy` / `starts-with` / `phonetic` / `fuzzy-date` always need
-	// the explicit XPath function call.
-	return true;
+	return !searchInputSendsAnswer(authored);
 }
 
 /**

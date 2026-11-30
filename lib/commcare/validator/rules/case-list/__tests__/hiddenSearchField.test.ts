@@ -129,7 +129,6 @@ describe("hidden Search field admission", () => {
 		["a hint", { hint: "Never seen" }],
 		["a requirement", { required: {} }],
 		["a check", { validation: { rule: matchAll(), message: "No" } }],
-		["a search for blank", { allowBlank: true }],
 	])("refuses %s on a hidden field", (_name, slots) => {
 		const field = searchInputDefSchema.parse({
 			uuid: testUuid("hidden-shown"),
@@ -144,5 +143,19 @@ describe("hidden Search field admission", () => {
 		expect(refusals(field)).toHaveLength(1);
 		const { hidden: _hidden, ...shown } = field;
 		expect(refusals(shown as VisibleSearchInputDef)).toEqual([]);
+	});
+	it("keeps the blank-search setting of a hidden text input", () => {
+		const field = searchInputDefSchema.parse({
+			uuid: testUuid("hidden-blank"),
+			kind: "simple",
+			name: "region",
+			label: "Region",
+			type: "text",
+			property: "region",
+			hidden: true,
+			allowBlank: true,
+		}) as VisibleSearchInputDef;
+		expect(refusals(field)).toEqual([]);
+		expect(field.allowBlank).toBe(true);
 	});
 });

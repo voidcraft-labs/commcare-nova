@@ -167,26 +167,29 @@ it.each([
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
-		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${items.map((_, index) => `$${index + 1}`).join(", ")})`,
-		);
-		expect(compiled.sql).not.toContain("cast(");
+		const list = items.map((_, index) => `$${index + 1}`).join(", ");
+		expect(compiled.sql).toContain(` in (${list})`);
+		if (property === "bmi") {
+			expect(compiled.sql).toContain(`"c"."properties"->'bmi'`);
+			expect(compiled.sql).toContain("public.nova_case_number_text");
+			expect(compiled.sql).toContain("else v #>> '{}'");
+		} else {
+			expect(compiled.sql).toContain(`"c"."properties"->>'${property}'`);
+			expect(compiled.sql).not.toContain("cast(");
+		}
 		expect(compiled.parameters).toEqual(items);
 	},
 );
 
-it("matches a blank item against a property absent or empty, on any type", () => {
-	// A device's blank answer is stored as the key's absence, and HQ's terms
-	// [''] finds the case holding it blank.
+it("matches an empty stored key in an exact list and leaves absent properties out", () => {
 	const compiled = compiledWhere(
 		eq(prop("patient", "age"), valueList("", null, "3")),
 	);
-	expect(compiled.sql).toContain(
-		`("c"."properties"->>'age' in ($1) or coalesce("c"."properties"->>'age', cast($2 as text)) = cast($3 as text))`,
-	);
-	expect(compiled.parameters).toEqual(["3", "", ""]);
+	expect(compiled.sql).toContain(`"c"."properties"->>'age' in ($1, $2)`);
+	expect(compiled.parameters).toEqual(["", "3"]);
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
-	expect(blankOnly.sql).not.toContain(" in (");
+	expect(blankOnly.parameters).toEqual([""]);
+	expect(blankOnly.sql).not.toContain("coalesce");
 });
 
 it("compares the case type and system text properties by their column's text", () => {

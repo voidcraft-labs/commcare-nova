@@ -375,7 +375,11 @@ export function formsReadSearchFormAnswers(
 			? defaults
 			: new Map(form.searchAnswers.map(({ name, value }) => [name, value]));
 	const unedited = new Map(hidden);
-	if (world.device.platform === "android" && form.searchAnswers !== undefined) {
+	if (
+		previewPlatformRules(world.device.platform).hiddenSearchField ===
+			"editable" &&
+		form.searchAnswers !== undefined
+	) {
 		for (const field of module.caseListConfig?.searchInputs ?? []) {
 			const start = defaults.get(field.name);
 			if (
