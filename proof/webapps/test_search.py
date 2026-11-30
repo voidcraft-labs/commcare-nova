@@ -1621,8 +1621,10 @@ def test_standalone_search_detail_displays_the_submitted_date(
     expected = f"Entered [{submitted_value if answer else ''}]"
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
+
+@pytest.mark.parametrize("starting", [False, True], ids=["blank", "selected"])
 def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, starting,
 ):
     from proof.hq import operations
     from proof.editors.test_service_visit_journey import _reads
@@ -1638,6 +1640,8 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
         menu = app.modules[0]
         field = next(p for p in menu.search_config.properties if p.name == "district")
         field.itemset.nodeset += "[id = instance('search-input:results')/input/field[@name='village']]"
+        if starting:
+            next(p for p in menu.search_config.properties if p.name == "village").default_value = "'d1'"
         original = field.itemset.nodeset
         app.cloudcare_enabled = True
         app.save()
@@ -1649,6 +1653,10 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
         evidence("cascading-search-hq-source", _reads(project.unit, project.app_id))
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
             walk = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+            opening = Session(release, editor_driver).run([*walk, steps.SCREEN])
+            responses = [exchange.json() for exchange in opening.answered("navigate_menu")]
+            evidence("cascade-opening", {"responses": responses, "screens": opening.screens})
+            assert any(response.get("type") == "query" for response in responses), responses[-1]
             states = []
             for edit in (None, (1, "d1"), (5, "d1"), (1, "d2"), (5, "d2")):
                 if edit:
@@ -1662,7 +1670,7 @@ def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
             evidence("cascading-search", {"states": actual, "requests": requests, "screens": run.screens})
             assert run.page_errors == [], run.page_errors
             assert actual == [
-                {"chosen": "", "offered": []},
+                {"chosen": "", "offered": [["d1", "Upper valley"]] if starting else []},
                 {"chosen": "", "offered": [["d1", "Upper valley"]]},
                 {"chosen": "d1", "offered": [["d1", "Upper valley"]]},
                 {"chosen": "", "offered": [["d2", "Lower valley"]]},
