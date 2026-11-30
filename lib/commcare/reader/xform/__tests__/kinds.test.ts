@@ -17,6 +17,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	blueprintDocSchema,
@@ -29,6 +30,7 @@ import { lookupMemberIdSchema } from "@/lib/domain/lookupIds";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import { positionedCaseCreate } from "@/proof/targeted/documents/positionedCaseCreate";
 import { lookupWireNaming } from "../../../lookup/naming";
+import { runValidation } from "../../../validator/runner";
 import { buildXForm } from "../../../xform/builder";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "../../index";
@@ -1197,60 +1199,103 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		};
 	}
 
-	it("reads label and value relative to a row in the form itself", async () => {
-		const doc = buildDoc({
-			modules: [
-				{
-					name: "Directory",
-					forms: [
-						{
-							name: "Choose a service",
-							type: "survey",
-							fields: [
-								f({
-									kind: "group",
-									id: "service",
-									label: "Service",
-									children: [f({ kind: "text", id: "code", label: "Code" })],
-								}),
-								f({
-									kind: "single_select",
-									id: "chosen",
-									label: "Choose",
-									optionsSource: { kind: "available-cases" },
-								}),
-							],
-						},
-					],
+	it.each(["group", "repeat"] as const)(
+		"reads a main-instance choice source bound to a %s",
+		async (kind) => {
+			const doc = buildDoc({
+				modules: [
+					{
+						name: "Directory",
+						forms: [
+							{
+								name: "Choose a service",
+								type: "survey",
+								fields: [
+									f({
+										kind,
+										...(kind === "repeat" && {
+											repeat_mode: "user_controlled" as const,
+										}),
+										id: "service",
+										label: "Service",
+										children: [f({ kind: "text", id: "code", label: "Code" })],
+									}),
+									f({
+										kind: "single_select",
+										id: "chosen",
+										label: "Choose",
+										optionsSource: { kind: "available-cases" },
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			const raw = exportedBody(doc, {
+				xml: (xml) =>
+					xml
+						.replace(
+							/nodeset="instance\(&apos;casedb&apos;\)\/casedb\/case"/,
+							'nodeset="/data/service"',
+						)
+						.replace('<instance src="jr://instance/casedb" id="casedb"/>', "")
+						.replace('<label ref="case_name"/>', '<label ref="code"/>')
+						.replace('<value ref="@case_id"/>', '<value ref="code"/>'),
+			});
+			const outcome = readHqApp(await inputFor(raw));
+			expect(outcome.defects).toEqual([]);
+			if (kind === "group") {
+				expect(
+					outcome.kind === "account" &&
+						outcome.findings.map((f) => [f.code, f.place.kind]),
+				).toEqual([
+					["questions/itemset-introduces-an-unbound-repeat", "question"],
+				]);
+				return;
+			}
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("Expected imported choice");
+			const fields = Object.values(outcome.draft.doc.fields);
+			const code = fields.find((field) => field.id === "code");
+			expect(code).toBeDefined();
+			expect(fields.find((field) => field.id === "chosen")).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rowLabel: { term: { kind: "field", uuid: code?.uuid } },
+					rowValue: { term: { kind: "field", uuid: code?.uuid } },
 				},
-			],
-		});
-		const raw = exportedBody(doc, {
-			xml: (xml) =>
-				xml
-					.replace(
-						/nodeset="instance\(&apos;casedb&apos;\)\/casedb\/case"/,
-						'nodeset="/data/service"',
-					)
-					.replace('<instance src="jr://instance/casedb" id="casedb"/>', "")
-					.replace('<label ref="case_name"/>', '<label ref="code"/>')
-					.replace('<value ref="@case_id"/>', '<value ref="code"/>'),
-		});
-		const outcome = readHqApp(await inputFor(raw));
-		expect(outcome.defects).toEqual([]);
-		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
-		if (outcome.kind !== "read") throw new Error("Expected imported choice");
-		const fields = Object.values(outcome.draft.doc.fields);
-		const code = fields.find((field) => field.id === "code");
-		expect(code).toBeDefined();
-		expect(fields.find((field) => field.id === "chosen")).toMatchObject({
-			optionsSource: {
-				kind: "query",
-				rowLabel: { term: { kind: "field", uuid: code?.uuid } },
-				rowValue: { term: { kind: "field", uuid: code?.uuid } },
-			},
-		});
-	});
+			});
+			const imported = outcome.draft.doc;
+			expect(runValidation(imported, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const chosen = fields.find((field) => field.id === "chosen");
+			if (
+				!code ||
+				chosen?.kind !== "single_select" ||
+				chosen.optionsSource.kind !== "query"
+			)
+				throw new Error("The repeat supplies the question's choices.");
+			const changed = {
+				...imported,
+				fields: {
+					...imported.fields,
+					[chosen.uuid]: {
+						...chosen,
+						optionsSource: {
+							...chosen.optionsSource,
+							rows: { kind: "term", term: { kind: "field", uuid: code.uuid } },
+						},
+					},
+				},
+			} satisfies BlueprintDoc;
+			expect(runValidation(changed, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+				expect.objectContaining({
+					code: "QUERY_CHOICE_BINDING_INVALID",
+					location: expect.objectContaining({ fieldUuid: chosen.uuid }),
+				}),
+			);
+		},
+	);
 
 	it("reads the complete case query when the typed filter needs a form function", async () => {
 		const { outcome } = await questionFindings(undefined, {

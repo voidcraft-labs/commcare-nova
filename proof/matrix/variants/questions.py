@@ -2444,6 +2444,21 @@ def itemset_filter_outside_predicate(authoring, app_id):
     )
 
 
+def itemset_over_bound_question(authoring, app_id):
+    """A named main-instance itemset source reclassifies the visible question as a repeat."""
+    from lxml import etree
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in list(itemset.attrib):
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, "/data/farmer_name")
+        for projection in itemset:
+            if etree.QName(projection).localname in {"label", "value"}:
+                projection.set("ref", ".")
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="itemset-over-visible-question")
+
+
 def itemset_filter_position_of_scalar(authoring, app_id):
     """The Core position function with an argument expects a nodeset."""
     _change(

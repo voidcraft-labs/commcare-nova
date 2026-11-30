@@ -60,6 +60,38 @@ function absoluteReference(
 	return reference;
 }
 
+/** Core treats a named main-instance itemset source as a repeat. A visible
+ * control below it needs the corresponding body repeat. External instances
+ * and wildcard sources do not change the main instance's repeat tree. */
+export function conflictingChoiceRepeatPaths(
+	controls: Iterable<{ path: readonly string[]; repeat: boolean }>,
+): ReadonlySet<string> {
+	const ancestors = new Set<string>();
+	const repeats = new Set<string>();
+	for (const { path, repeat } of controls) {
+		let key = "";
+		for (const name of path) {
+			key += `/${name}`;
+			ancestors.add(key);
+		}
+		if (repeat) repeats.add(key);
+	}
+	for (const repeat of repeats) ancestors.delete(repeat);
+	return ancestors;
+}
+
+export function namedMainChoicePath(
+	source: WireExpr,
+	question: WirePath,
+): string | undefined {
+	if (source.k !== "path" || source.root.k === "instance") return undefined;
+	const context = absoluteReference(question, []);
+	const steps = context && absoluteReference(source, context);
+	if (!steps?.every((step) => step.axis === "child" && step.name !== undefined))
+		return undefined;
+	return `/${steps.map((step) => step.name).join("/")}`;
+}
+
 export function choiceBindingProblem(
 	paths: ReturnType<typeof queriedChoicePaths<WireExpr>>,
 	question: WirePath,

@@ -26378,6 +26378,24 @@
 		]
 	},
 	{
+		"id": "hq-lookups/itemset-over-bound-question",
+		"base": "hq-lookups",
+		"entry": "questions/itemset-introduces-an-unbound-repeat",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Farm survey",
+			"formName": "Survey",
+			"path": "village"
+		},
+		"change": {
+			"op": "named",
+			"name": "itemset_over_bound_question"
+		}
+	},
+	{
 		"id": "hq-lookups/itemset-filter-position-of-scalar",
 		"base": "hq-lookups",
 		"entry": "questions/itemset-position-called-on-a-number",

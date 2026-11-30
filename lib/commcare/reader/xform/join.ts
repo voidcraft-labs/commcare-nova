@@ -1,4 +1,5 @@
 import type { Uuid } from "@/lib/domain";
+import { conflictingChoiceRepeatPaths } from "../../queriedChoices";
 import { CONNECT_XMLNS } from "../../xform/connectActivity";
 import { readNodePath } from "./model";
 /**
@@ -269,6 +270,22 @@ function dataNodeKey(node: DataNode): string {
 }
 
 export function joinForm(input: JoinInput): JoinedForm {
+	let conflictingSourcePaths: ReadonlySet<string> | undefined;
+	const conflictsWithBodyRepeat = (path: readonly string[]) => {
+		conflictingSourcePaths ??= conflictingChoiceRepeatPaths(
+			input.controls.all.flatMap((control) =>
+				control.node
+					? [
+							{
+								path: [control.node.rootName, ...control.node.path],
+								repeat: control.tag === "repeat",
+							},
+						]
+					: [],
+			),
+		);
+		return conflictingSourcePaths.has(`/${path.join("/")}`);
+	};
 	const { tree, cursor, accounting, formPlace, parsed } = input;
 	const roles = new Map<DataNode, NodeRole>();
 	const fields: DraftField[] = [];
@@ -764,6 +781,8 @@ export function joinForm(input: JoinInput): JoinedForm {
 		if (control.tag === "select" || control.tag === "select1") {
 			const proposal = readChoices({
 				control,
+				tree,
+				conflictsWithBodyRepeat,
 				field,
 				parsed,
 				cursor,

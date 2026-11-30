@@ -913,6 +913,14 @@ export const X = {
 		"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
 		null,
 	),
+	itemsetImplicitRepeat: under(
+		"refuse",
+		Q("itemset-introduces-an-unbound-repeat"),
+		{
+			select1: "xform:select1/itemset@nodeset",
+			select: "xform:select/itemset@nodeset",
+		},
+	),
 	itemsetScalarPosition: under(
 		"refuse",
 		Q("itemset-position-called-on-a-number"),

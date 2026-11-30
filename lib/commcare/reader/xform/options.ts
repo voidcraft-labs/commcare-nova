@@ -40,6 +40,7 @@ import type { ControlNode } from "./body";
 import { X } from "./claims";
 import { sameTree } from "./generated";
 import type { DraftField } from "./index";
+import { type DataTree, readNodePath, resolveContextPath } from "./model";
 import type { ParsedXForm } from "./parse";
 
 /** A select's case choices as the form stage proposes them, decided once the filter is bound. */
@@ -65,6 +66,8 @@ export interface CaseChoicesProposal {
 export interface ReadChoicesInput {
 	readonly control: ControlNode;
 	readonly field: DraftField;
+	readonly tree: DataTree;
+	readonly conflictsWithBodyRepeat: (path: readonly string[]) => boolean;
 	readonly parsed: ParsedXForm;
 	readonly cursor: XmlCursor;
 	readonly accounting: Accounting;
@@ -349,7 +352,7 @@ function readItemset(
 	select: "select1" | "select",
 	itemset: Element,
 ): CaseChoicesProposal | undefined {
-	const { parsed, cursor, place, field } = input;
+	const { control, parsed, cursor, place, field } = input;
 	const label = xformsChildren(itemset, parsed, "label")[0];
 	const value = xformsChildren(itemset, parsed, "value")[0];
 	const copy = xformsChildren(itemset, parsed, "copy")[0];
@@ -408,6 +411,28 @@ function readItemset(
 	const bound =
 		id === undefined ? undefined : instanceForRead(id, input.instanceSources);
 	const readQuery = () => {
+		if (id === undefined && read.ok && read.node && control.node) {
+			const root = control.node.rootName;
+			const ref = readNodePath(nodeset, input.tree, control.node, "pass");
+			const path =
+				ref.kind === "node" && !ref.attribute
+					? ref.node.path
+					: ref.kind === "root" && !ref.attribute
+						? []
+						: resolveContextPath(read.node, control.node.path, root);
+			if (
+				read.node.kind === "root" ||
+				(path && input.conflictsWithBodyRepeat([root, ...path]))
+			) {
+				cursor.refuseSubtreeAt(
+					itemset,
+					{ element: itemset, attribute: "nodeset" },
+					X.itemsetImplicitRepeat[select],
+					place,
+				);
+				return undefined;
+			}
+		}
 		let rows: Expression;
 		if (
 			bound?.kind === "native" &&

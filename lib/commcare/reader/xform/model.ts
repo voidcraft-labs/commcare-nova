@@ -256,8 +256,9 @@ export function readNodePath(
 	text: string,
 	tree: DataTree,
 	base: DataNode | null,
+	predicates: "refuse" | "pass" = "refuse",
 ): NodePathRead {
-	const steps = pathSteps(text);
+	const steps = pathSteps(text, predicates);
 	if (steps === undefined) {
 		// `/` alone is the document's root, above the data root: a path naming no node.
 		const read = readFormSyntax(text);

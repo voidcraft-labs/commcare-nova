@@ -80,6 +80,15 @@ CommCare HQ's form designer also needs the **Lookup Tables** privilege to edit
 these dynamic choices, even though the choices come from cases rather than a
 data table.
 
+## Use answers from a repeating section
+
+A question brought in from HQ can offer the rows the worker has entered in a
+repeating section. For example, a worker can enter household members and then
+choose one by name later in the form. The source can use different answers in
+each row for the displayed label and the saved value. If the source points to
+an ordinary visible group, CommCare cannot build that form. Using the repeat
+itself as the source lets CommCare keep each row's answers together.
+
 ## Save attendance for existing members
 
 You can ask Nova for one checklist that updates each selected member. The

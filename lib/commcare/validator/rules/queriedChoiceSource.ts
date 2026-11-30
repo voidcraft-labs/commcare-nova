@@ -2,7 +2,12 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { recognizedChoiceRef } from "../../lookup/readPath";
-import { choiceBindingProblem, queriedChoicePaths } from "../../queriedChoices";
+import {
+	choiceBindingProblem,
+	conflictingChoiceRepeatPaths,
+	namedMainChoicePath,
+	queriedChoicePaths,
+} from "../../queriedChoices";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
@@ -18,8 +23,10 @@ export function validateQueriedChoiceSources(
 ): ValidationError[] {
 	let emission: FormExpressionEmission | undefined;
 	const errors: ValidationError[] = [];
-	for (const fieldUuid of formExpressionFacts(doc, formUuid)?.fields.keys() ??
-		[]) {
+	const fields = formExpressionFacts(doc, formUuid)?.fields;
+	if (!fields) return errors;
+	let conflictingPaths: ReadonlySet<string> | undefined;
+	for (const fieldUuid of fields.keys()) {
 		const field = doc.fields[fieldUuid];
 		if (
 			(field?.kind !== "single_select" && field?.kind !== "multi_select") ||
@@ -41,6 +48,27 @@ export function validateQueriedChoiceSources(
 				emission.lower,
 			);
 			problem = choiceBindingProblem(paths, question.toWire());
+			const mainSource = namedMainChoicePath(paths.rows, question.toWire());
+			if (!problem && mainSource !== undefined) {
+				const { projection } = emission;
+				conflictingPaths ??= conflictingChoiceRepeatPaths(
+					Array.from(fields.keys()).flatMap((uuid) => {
+						const field = doc.fields[uuid];
+						const path = projection.path({ kind: "field", uuid });
+						return !field || field.kind === "hidden" || !path
+							? []
+							: [
+									{
+										path: path.segments().map((step) => step.name),
+										repeat: field.kind === "repeat",
+									},
+								];
+					}),
+				);
+				if (conflictingPaths.has(mainSource))
+					problem =
+						"CommCare treats this choice source as a repeat. Choose a row below the form root and put its visible questions in a matching repeat.";
+			}
 			if (!problem && field.optionsSource.rows.kind === "table-rows") {
 				const table = naming().maybeTableFor(field.optionsSource.rows.tableId);
 				if (table) {

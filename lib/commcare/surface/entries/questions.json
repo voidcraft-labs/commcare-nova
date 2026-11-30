@@ -3139,6 +3139,29 @@
 		"gates": []
 	},
 	{
+		"id": "questions/itemset-introduces-an-unbound-repeat",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A main-instance choice source that introduces an invalid repeat",
+		"surfaceKeys": [
+			"xform:select1/itemset@nodeset",
+			"xform:select/itemset@nodeset"
+		],
+		"valueClass": "unbound-choice-repeat",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core treats a named main-instance choice source as a repeat. The repeat must be below the form root, and controls within it need a matching repeat in the body.",
+		"subject": "question-choices",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare cannot build this form. Its choice source needs a row below the form root. Any visible questions within that row need a matching repeat in the form."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "questions/itemset-position-called-on-a-number",
 		"area": "questions",
 		"section": "Question types",

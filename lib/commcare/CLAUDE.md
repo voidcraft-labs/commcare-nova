@@ -2890,6 +2890,16 @@ predicate (`EvaluationContext.expandReferenceAccumulator`,
 the comparison in the ordinary typed choice filter and publishes it as
 `position() = n`.
 
+## Choices from the form instance
+
+A named main-instance itemset source marks its data node as a repeat in Core
+(`XFormParser.getRepeatableRefs`). HQ's build rejects a visible question or
+group inside that implicit repeat unless the body has the corresponding repeat.
+A hidden calculated node can supply a choice, and a worker-entered roster can
+supply a choice per repeat row. An external instance or a wildcard step does
+not mark a main-instance node as a repeat. The reader uses bound body paths
+and the validator uses projected form paths to check this at the question.
+
 ## Case-backed question choices
 
 `caseOptions.ts::caseOptionsNodeset` lowers the typed cases source to a standard

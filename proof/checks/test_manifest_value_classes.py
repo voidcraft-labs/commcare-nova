@@ -7043,6 +7043,13 @@ def _data_binds_and_itext():
           <select1 ref="/data/t"><itemset nodeset="instance('items')/items_list/items">
             <label ref="name"/><value ref="id"/></itemset></select1>""",
     )
+    main_itemsets = form(
+        data="<s/><hidden/><roster><member/></roster><t/>",
+        body='<input ref="/data/s"/><group><repeat nodeset="/data/roster"><input ref="/data/roster/member"/></repeat></group>'
+             + "".join(f'<{tag} ref="/data/t"><itemset nodeset="{source}"><label ref="."/><value ref="."/></itemset></{tag}>'
+                       for tag, source in [("select1", "/data/s[true()]"), ("select", "/data/roster/member"), ("select1", "/data/hidden"),
+                                           ("select1", "/data/*[1]"), ("select1", "/data/roster")]),
+    )
     positioned_itemsets = form(
         data="<s/><t/>",
         model='<instance id="items" src="jr://fixture/item-list:items"/>',
@@ -7543,6 +7550,12 @@ def _data_binds_and_itext():
                 "bind[1]/@readonly",
             ),
             accepted("form", _protected_form(), "xform:model/bind@readonly", "bind[2]/@readonly", readings=True),
+        ),
+        "questions/itemset-introduces-an-unbound-repeat": (
+            refused("form", main_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", main_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", main_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3, 4)),
         ),
         "questions/itemset-position-called-on-a-number": (
             refused("form", positioned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),

@@ -12552,6 +12552,39 @@ def _lookup_itemset_predicate(use):
     return form, tree[3][1]
 
 
+def itemset_changes_repeat_ancestry(use, manifest):
+    """Core's implicit repeat competes with the enclosing repeat of a bound body control."""
+    from proof.checks.xpath_tree import tree
+
+    form, itemset = _form_element(use)
+    if form is None:
+        return None
+    source = tree(itemset.get("nodeset") or "")
+    if not source or source[0] != "path":
+        return False
+    _, start, base, steps = source
+    if start == "DBL_SLASH" or base not in (None, ("call", "current", ())):
+        return False
+    if start == "SLASH" and base is None and not steps:
+        return True
+    context = form.control_path(itemset.getparent())
+    path = [] if start == "SLASH" and base is None else (context or "").strip("/").split("/")
+    for _, axis, name, _ in steps:
+        if axis == "self":
+            continue
+        if axis == "parent" and path:
+            path.pop()
+        elif axis == "child" and "*" not in name and name != "node()":
+            path.append(name)
+        else:
+            return False
+    key = "/" + "/".join(path)
+    if any(_local(c) == "repeat" for c in form.controls.get(key, ())):
+        return False
+    return any((p == key or p.startswith(key + "/")) and any(_local(c) in QUESTION_CONTROLS for c in controls)
+               for p, controls in form.controls.items())
+
+
 def itemset_position_of_number(use, manifest):
     """A normal lookup itemset reaches Core's nodeset cast with a literal number."""
     form, predicate = _lookup_itemset_predicate(use)
@@ -15864,6 +15897,7 @@ VALUE_CLASSES = {
     "questions/a-default-value-s-setvalue-whose-event-does-not-match-where-the": default_event_mismatching_placement,
     "questions/setvalue-event-xforms-value-changed-authored-xforms-revalidate": form_level_setvalue,
 
+    "questions/itemset-introduces-an-unbound-repeat": itemset_changes_repeat_ancestry,
     "questions/itemset-position-called-on-a-number": itemset_position_of_number,
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
     "questions/savetocase-update-owner-condition": conditioned_unsupported_update_owner,
