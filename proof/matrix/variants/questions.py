@@ -2444,7 +2444,7 @@ def itemset_filter_outside_predicate(authoring, app_id):
     )
 
 
-def choice_instance_source(authoring, app_id, source):
+def _choice_instance_source(authoring, app_id, source):
     from lxml import etree
 
     nodeset = f"instance('{source}')/zones/zone"
@@ -2464,7 +2464,7 @@ def choice_instance_source(authoring, app_id, source):
 
 
 def itemset_unscanned_instance(authoring, app_id):
-    choice_instance_source(authoring, app_id, "item-list:meeting.1")
+    _choice_instance_source(authoring, app_id, "item-list:meeting.1")
 
 
 def itemset_over_bound_question(authoring, app_id):

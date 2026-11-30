@@ -852,8 +852,8 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         app_id, authoring = _district_source(unit, document, editor_driver)
-        from proof.matrix.variants.questions import choice_instance_source
-        nodeset = choice_instance_source(authoring, app_id, source)
+        from proof.matrix.variants.questions import _choice_instance_source
+        nodeset = _choice_instance_source(authoring, app_id, source)
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert reopened.saved, (reopened.save_refusal, reopened.question_errors())
         root, _item = _itemset(reopened.stored_source)
