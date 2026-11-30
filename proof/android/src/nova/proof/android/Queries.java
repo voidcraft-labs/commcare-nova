@@ -128,6 +128,7 @@ final class Queries {
                 ((EditText)boxes(activity).get(key)).setText(supplied.getString(key));
             }
             ShadowLooper.idleMainLooper();
+            query.put("RemoteQuerySessionManager.getUserQueryValues", new JSONObject(manager.getUserQueryValues(false)));
         }
         query.put("prompts", shown);
         if (pickerText.length() != 0) query.put("pickerText", pickerText);
