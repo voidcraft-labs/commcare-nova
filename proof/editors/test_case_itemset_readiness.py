@@ -136,7 +136,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "restored-owner": ([casedata.USER_ID, casedata.USER_ID], casedata.USER_ID, "ready-outpost"),
             "trimmed-phase": (["Apple", "Zebra"], "Zebra", "ready-clinic"),
         }[projection]
-        observed = _worker(unit, app_id, document, formplayer_runner, "cross-type-label-sort",
+        observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",
                            select=selected, database=database)
         assert observed == {"choices": choices, "submitted": submitted}
-        write_evidence("cross-type-case-choice-order", observed)
+        write_evidence(f"cross-type-case-choice-order-{projection}", observed)
