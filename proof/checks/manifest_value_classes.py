@@ -6362,15 +6362,15 @@ def _active_address_receive(config, prompt):
 
 
 def unmatched_address_receive_topic(use, manifest):
-    """The pinned query subscribes to the entire two-part topic since it has no hyphen."""
+    """The pinned query subscribes to the entire topic since it has no hyphen."""
     at, config = _search(use)
     if config is None:
         return None
     prompt = at.nearest("CaseSearchProperty")
-    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) != "text":
+    if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) not in ("text", "choice"):
         return False
     topic = prompt.get("receiver_expression")
-    if not isinstance(topic, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\|\|[A-Za-z_][A-Za-z0-9_]*", topic):
+    if not isinstance(topic, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*", topic):
         return False
     return not any(
         row.get("name") == topic and not row.get("is_group")
@@ -6494,7 +6494,7 @@ def single_choice_receives_from_address(use, manifest):
             and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None):
         return False
     selector = _active_address_receive(config, prompt)
-    return set(selector[2].split("||")) <= ADDRESS_MESSAGE_PARTS and not address_receiver_shared_with_choice(use, manifest)
+    return not ADDRESS_OBJECT_MEMBERS.intersection(selector[2].split("||")) and not address_receiver_shared_with_choice(use, manifest)
 
 
 def address_receiver_shared_with_choice(use, manifest):
@@ -6507,7 +6507,7 @@ def address_receiver_shared_with_choice(use, manifest):
     if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) is None:
         return False
     selector = _active_address_receive(config, prompt)
-    if selector is None or not set(selector[2].split("||")) <= ADDRESS_MESSAGE_PARTS:
+    if selector is None or ADDRESS_OBJECT_MEMBERS.intersection(selector[2].split("||")):
         return False
     widgets = [
         widget for row in config.get("properties") or []
@@ -12863,10 +12863,16 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
         return None
     if not all(step[0] == "child" and step[2] == 0 for step in path[4]):
         return None
-    if not form.controls.get(text):
+    controls = form.question_controls(text)
+    if not controls:
         return None
     source_bind = form.bind(text)
-    return name, _data_type(source_bind.get("type", "string") if source_bind is not None else "string")
+    declared = _data_type(source_bind.get("type", "string") if source_bind is not None else "string")
+    # HQ routinely saves a Select One without a bind datatype. The XForm
+    # control still supplies a single choice code, including on a retype.
+    if declared == "string" and all(_local(control) == "select1" for control in controls):
+        return name, "select1"
+    return name, declared
 
 
 def worker_record_save_to_case_shape(use):

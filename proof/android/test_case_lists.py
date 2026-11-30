@@ -769,7 +769,8 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
     from proof.android import observe
     from proof.observe import casedata, services
     from proof.observe.record import Blobs
-    from proof.observe.search_address import enable_address_search, save_search_prompts, saved_receiver_source, set_district_choices
+    from proof.matrix.search_address_publication import saved_receiver_source
+    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
     from proof.webapps import hq as webapps_hq
 
     document = android_documents["hq-search"]

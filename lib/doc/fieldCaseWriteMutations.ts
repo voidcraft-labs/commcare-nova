@@ -281,7 +281,10 @@ export function linkedAnswerOperation(doc: BlueprintDoc, formUuid: Uuid) {
 			(row) => row.operationUuid === operation.uuid,
 		)?.entry.placement;
 		if (operation.action === "own")
-			return form.type === "followup" && kept?.kind === "basic";
+			return (
+				(form.type === "followup" || form.type === "close") &&
+				(kept?.kind === "basic" || kept?.kind === "advanced")
+			);
 		return (
 			operation.action === "update" &&
 			kept?.kind === "advanced" &&
@@ -1082,7 +1085,7 @@ export function planFieldCaseWrite(
 				return {
 					ok: false,
 					message:
-						"This save needs a path of parent, host or user connections from the selected record.",
+						"Choose a connection path from a record selected for this form.",
 				};
 		}
 		const resolved = destination.fromLinkedRecord

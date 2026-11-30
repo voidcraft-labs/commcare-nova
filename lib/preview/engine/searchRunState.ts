@@ -235,12 +235,11 @@ export function applySearchAddressMessage(
 	for (const input of inputs) {
 		if (input.kind === "address") continue;
 		const receiver = input.addressReceiver;
-		if (receiver?.kind === "address-clear" && receiver.source === source) {
-			if (input.kind === "hidden") next.set(input.name, "");
-			else next.delete(input.name);
+		if (
+			(receiver?.kind !== "address" && receiver?.kind !== "address-clear") ||
+			receiver.source !== source
+		)
 			continue;
-		}
-		if (receiver?.kind !== "address" || receiver.source !== source) continue;
 		const kind = input.kind === "hidden" ? "hidden" : input.type;
 		if (
 			kind !== "hidden" &&
@@ -249,10 +248,15 @@ export function applySearchAddressMessage(
 			kind !== "multi-select"
 		)
 			continue;
-		const key = [receiver.parts.join("||"), receiver.suffix].join("-");
+		const parts =
+			receiver.kind === "address" ? receiver.parts : [receiver.component];
+		const key = [parts.join("||"), receiver.suffix].join("-");
 		let group = groups.get(key);
 		if (!group) {
-			const part = receiver.parts.find((key) => message?.[key] !== undefined);
+			const part = parts.find(
+				(key) =>
+					message && Object.hasOwn(message, key) && message[key] !== undefined,
+			);
 			group = {
 				targets: [],
 				received: part === undefined ? undefined : message?.[part],

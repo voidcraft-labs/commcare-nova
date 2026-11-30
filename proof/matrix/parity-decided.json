@@ -513,7 +513,9 @@
 		"hq-new-app/smart-lang-display",
 		"hq-new-app/vellum-case-management-off"
 	],
-	"hq-nova-then-builder": ["hq-nova-then-builder/close-on-a-survey"],
+	"hq-nova-then-builder": [
+		"hq-nova-then-builder/close-on-a-survey"
+	],
 	"hq-owner-rules": [],
 	"hq-places": [],
 	"hq-plain": [
@@ -682,14 +684,12 @@
 		"hq-questions/save-to-case-bare-name-with-literal-prefix",
 		"hq-questions/save-to-case-block-relevance",
 		"hq-questions/save-to-case-child-link",
+		"hq-questions/save-to-case-choice-to-decimal",
+		"hq-questions/save-to-case-choice-to-text",
 		"hq-questions/save-to-case-conditional-owner-aliased-create",
 		"hq-questions/save-to-case-create-and-close",
 		"hq-questions/save-to-case-create-with-conditioned-owner-update",
 		"hq-questions/save-to-case-create-with-other-unchecked-owner",
-		"hq-questions/save-to-case-retype-keeps-numeric-text",
-		"hq-questions/save-to-case-text-to-choice",
-		"hq-questions/save-to-case-choice-to-decimal",
-		"hq-questions/save-to-case-choice-to-text",
 		"hq-questions/save-to-case-date-as-text",
 		"hq-questions/save-to-case-declared-type-choice",
 		"hq-questions/save-to-case-dynamic-type",
@@ -713,7 +713,9 @@
 		"hq-questions/save-to-case-retype-converts",
 		"hq-questions/save-to-case-retype-converts-with-a-conditional-write",
 		"hq-questions/save-to-case-retype-converts-with-hidden-date",
+		"hq-questions/save-to-case-retype-keeps-numeric-text",
 		"hq-questions/save-to-case-retype-required-date",
+		"hq-questions/save-to-case-text-to-choice",
 		"hq-questions/save-to-case-type-expression",
 		"hq-questions/save-to-case-undeclared-type-without-primary-restore",
 		"hq-questions/save-to-case-unicode-link-name",

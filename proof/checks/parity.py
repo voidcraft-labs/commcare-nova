@@ -660,6 +660,7 @@ def _unbound_write_uses(use, wanted, by_id):
     at = use.at
     if not isinstance(at, manifest_usage.JsonAt) or not isinstance(at.value, dict):
         return
+    advanced = use.key == "schema:LoadUpdateAction.case_properties"
     if use.key == "schema:UpdateCaseAction.update":
         form = at.nearest("Form")
         if not form or form.get("requires") != "case":
@@ -669,7 +670,9 @@ def _unbound_write_uses(use, wanted, by_id):
         form = at.nearest("AdvancedForm")
         load = at.nearest("LoadUpdateAction")
         loads = ((form or {}).get("actions") or {}).get("load_update_cases") or []
-        if not load or len(loads) < 2 or loads[0] is not load or load.get("auto_select") or (load.get("case_index") or {}).get("tag"):
+        if not load or not loads or (load.get("case_index") or {}).get("tag"):
+            return
+        if (loads[0] is not load or load.get("auto_select")) and loads[-1] is not load:
             return
         origin = load.get("case_type")
     else:
@@ -679,8 +682,8 @@ def _unbound_write_uses(use, wanted, by_id):
     edges = _declared_write_links(at.app)
     for key, update in at.value.items():
         *route, prop = key.split("/")
-        if (not route or any(hop not in {"parent", "host", "user"} for hop in route)
-                or prop in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} or not prop
+        if (not route or any(not re.fullmatch(r"[A-Za-z][\w-]*", hop) if advanced else hop not in {"parent", "host", "user"} for hop in route)
+                or not prop
                 or not isinstance(update, dict) or not update.get("question_path")):
             continue
         current = origin
@@ -690,7 +693,7 @@ def _unbound_write_uses(use, wanted, by_id):
                 break
             current, = targets
         else:
-            if ("user" not in route or len(route) == 1 or
+            if not (advanced and any(hop not in {"parent", "host", "user"} for hop in route)) and ("user" not in route or len(route) == 1 or
                     (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
                 continue
         entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE

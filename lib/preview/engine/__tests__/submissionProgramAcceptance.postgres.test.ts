@@ -1081,6 +1081,7 @@ describe("engine → builder → executor acceptance", () => {
 				change?: () => Promise<void>,
 				options: {
 					omit?: boolean;
+					source?: BlueprintDoc;
 					types?: string[];
 					declaredType?: string;
 					propertyType?: "time" | "text" | "int";
@@ -1103,7 +1104,7 @@ describe("engine → builder → executor acceptance", () => {
 					);
 				const { types } = options;
 				const scopedDoc: BlueprintDoc = {
-					...doc,
+					...(options.source ?? doc),
 					...(options.omit && {
 						fields: {
 							...doc.fields,
@@ -1506,6 +1507,56 @@ describe("engine → builder → executor acceptance", () => {
 						(row) => row.case_id === "text-row",
 					)?.properties[property],
 				).toBe(answer);
+			}
+			if (
+				id === "hq-case-management/write-through-user-then-parent" ||
+				id === "hq-advanced/first-load-writes-through-an-unbound-parent"
+			) {
+				for (const facet of [
+					"name",
+					"owner_id",
+					"external_id",
+					"location_id",
+					"hq_user_id",
+				] as const) {
+					const target = `reached-${facet}`;
+					await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties)
+						VALUES(${APP_ID},${PROJECT},${target},'area',${target},'open',now(),now(),${ACTOR},'{"contact":"keep"}')`.execute(
+						db,
+					);
+					await connect(target, "area");
+					const source = await readLinkedExample(
+						id,
+						APP_ID,
+						`${identifier}/${facet}`,
+					);
+					await submit(`linked-${facet}`, undefined, { source });
+					const reached = await db
+						.selectFrom("cases")
+						.select([
+							"case_name",
+							"owner_id",
+							"external_id",
+							"location_id",
+							"properties",
+						])
+						.where("app_id", "=", APP_ID)
+						.where("case_id", "=", target)
+						.executeTakeFirstOrThrow();
+					expect(reached).toMatchObject({
+						case_name: facet === "name" ? String(answer) : target,
+						owner_id: facet === "owner_id" ? String(answer) : ACTOR,
+						external_id:
+							facet === "external_id" || facet === "hq_user_id"
+								? String(answer)
+								: null,
+						location_id: facet === "location_id" ? String(answer) : null,
+					});
+					expect(reached.properties).toEqual({
+						contact: "keep",
+						...(facet === "hq_user_id" && { hq_user_id: String(answer) }),
+					});
+				}
 			}
 		},
 	);

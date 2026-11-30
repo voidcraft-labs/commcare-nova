@@ -148,6 +148,14 @@ def republish_linked_form(authoring, base, app_id, menu, form, variant):
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-long-path"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "user",
                      "status_note", "/data/status_note", "One visit", id="basic-user"),
+        pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "visit-team/caregiver",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-named-connections"),
+        *(pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent", prop,
+                       "/data/status_note", "team-7", id=f"basic-linked-{prop}")
+          for prop in ("name", "owner_id", "external_id", "location_id", "hq_user_id")),
+        *(pytest.param(BASE, "first-load-writes-through-an-unbound-parent", 1, 0, "household", "parent", prop,
+                       "/data/visited_on", "2026-01-30", id=f"advanced-linked-{prop}")
+          for prop in ("name", "owner_id", "external_id", "location_id", "hq_user_id")),
     ],
 )
 def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
@@ -194,7 +202,11 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         app_id = base.build(authoring)
         for position in base.vellum:
             ops.builder_save(authoring, app_id, *position)
-        ops.set_json(authoring, app_id, variant.change["pointer"], variant.change["value"])
+        pointer = variant.change["pointer"]
+        case_column = {"name": "name", "owner_id": "owner_id", "external_id": "external_id",
+                       "location_id": "location_id", "hq_user_id": "external_id"}.get(property_name)
+        pointer = pointer.rsplit("/", 1)[0] + "/" + "~1".join([*index.split("/"), property_name])
+        ops.set_json(authoring, app_id, pointer, variant.change["value"])
         from proof.editors import pages
         form_id = operations.held_app(unit, app_id).get_module(menu).get_form(form_index).unique_id
         page = pages.ADVANCED_CASE_MANAGEMENT if base == BASE else pages.CASE_MANAGEMENT
@@ -235,7 +247,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                     submission, _ = unmarked_submission(runs[0])
                     root = etree.fromstring(submission)
                     (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
-                    assert update.findtext(f"{CASE}{property_name}") == answer
+                    wire_property = "case_name" if property_name == "name" else property_name
+                    assert update.findtext(f"{CASE}{wire_property}") == answer
                     assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
                     initial = operations.process_case_blocks(unit, _submission(*blocks))
                     assert initial.refusal is None
@@ -243,7 +256,11 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                         unit, submission, cases=[entry.case for entry in initial.touched.values()],
                     )
                     assert applied.refusal is None
-                    assert applied.touched[linked_id].case.case_json[property_name] == answer
+                    case = applied.touched[linked_id].case
+                    if case_column:
+                        assert getattr(case, case_column) == answer
+                    if case_column is None or property_name == "hq_user_id":
+                        assert case.case_json[property_name] == answer
                     assert unrelated_id not in applied.touched
             from proof.editors.conftest import write_evidence
             write_evidence(f"linked-case-update-{variant_name}-{phase}", {

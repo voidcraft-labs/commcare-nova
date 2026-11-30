@@ -31108,19 +31108,46 @@
 	{
 		"id": "hq-menus/link-through-a-first-menu-with-different-case-types",
 		"base": "hq-menus",
-		"entry": "forms-and-case-writes/first-menu-selection-used-for-different-records",
-		"standing": "never",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Households",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/form-link-or-endpoint-through-a-first-menu-that-shares-one-case",
 		"change": {
 			"op": "named",
 			"name": "link_through_a_first_menu_with_different_case_types"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [
+							1,
+							0
+						]
+					}
+				],
+				"pointer": "/formLinks/0/target/type",
+				"value": "form"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 2
+					}
+				],
+				"pointer": "/formsInMenuAbove",
+				"value": true
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 5
+					}
+				],
+				"pointer": "/caseType",
+				"value": "clinic"
+			}
+		]
 	},
 	{
 		"id": "hq-menus/form-links-on-a-menu-listing-survey-forms",
@@ -42716,17 +42743,51 @@
 	{
 		"id": "hq-search/button-orders-device-against-assembled-version",
 		"base": "hq-search",
-		"entry": "case-search/search-button-display-condition-outside-predicate",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/search-button-display-condition-lifting-into-predicate",
 		"change": {
 			"op": "named",
 			"name": "search_button_orders_device_against_assembled_version"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseSearchConfig/searchButtonDisplayCondition",
+				"value": {
+					"kind": "lt",
+					"left": {
+						"kind": "term",
+						"term": {
+							"kind": "session-context",
+							"field": "deviceid"
+						}
+					},
+					"right": {
+						"kind": "concat",
+						"parts": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "session-context",
+									"field": "appversion"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": ""
+								}
+							}
+						]
+					}
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/button-orders-the-device-id-when-the-list-loads-it",
@@ -43122,13 +43183,7 @@
 	{
 		"id": "hq-search/choices-order-text-by-two-assembled-columns",
 		"base": "hq-search",
-		"entry": "case-search/itemset-nodeset-filter-predicate-outside-predicate",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/itemset-nodeset-filter-predicate-lifting-into-predicate",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/5",
@@ -43159,7 +43214,49 @@
 				"is_group": false,
 				"doc_type": "CaseSearchProperty"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/filter/kind",
+				"value": "lt"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/filter/right/kind",
+				"value": "concat"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/filter/right/parts/0/kind",
+				"value": "term"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/5/options/filter/right/parts/1/kind",
+				"value": "term"
+			}
+		]
 	},
 	{
 		"id": "hq-search/choices-from-another-scheme",
@@ -45354,13 +45451,7 @@
 	{
 		"id": "hq-search/eight-link-date-field-named-by-a-parent-path",
 		"base": "hq-search",
-		"entry": "case-search/prompt-key-outside-nova-s-name-grammar",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/prompt-key-matching-five-parent-links-for-a-date",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -45372,7 +45463,87 @@
 				"input_": "date",
 				"doc_type": "CaseSearchProperty"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/name",
+				"value": "parent_parent_parent_parent_parent_parent_parent_parent_village"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/type",
+				"value": "date"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/property",
+				"value": "village"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/matching",
+				"value": "project-space"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/via",
+				"value": {
+					"kind": "ancestor",
+					"via": [
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						},
+						{
+							"identifier": "parent"
+						}
+					]
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/seven-link-date-field-named-by-a-parent-path",
@@ -47300,17 +47471,51 @@
 	{
 		"id": "hq-search/owner-exclusion-orders-device-against-assembled-version",
 		"base": "hq-search",
-		"entry": "case-search/blacklisted-owner-ids-expression-outside-valueexpression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/blacklisted-owner-ids-expression-lifting-into-valueexpression",
 		"change": {
 			"op": "named",
 			"name": "owner_exclusion_orders_device_against_assembled_version"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseSearchConfig/excludedOwnerIds/cond",
+				"value": {
+					"kind": "lt",
+					"left": {
+						"kind": "term",
+						"term": {
+							"kind": "session-context",
+							"field": "deviceid"
+						}
+					},
+					"right": {
+						"kind": "concat",
+						"parts": [
+							{
+								"kind": "term",
+								"term": {
+									"kind": "session-context",
+									"field": "appversion"
+								}
+							},
+							{
+								"kind": "term",
+								"term": {
+									"kind": "literal",
+									"value": ""
+								}
+							}
+						]
+					}
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/owner-exclusion-the-list-applies",
@@ -50120,18 +50325,81 @@
 	{
 		"id": "hq-search/starting-value-orders-coercions-of-computed-text",
 		"base": "hq-search",
-		"entry": "case-search/default-value-outside-valueexpression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/default-value-lifting-into-valueexpression",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1/default_value",
 			"value": "if(number(instance('commcaresession')/session/context/username) > number(concat('m', 'x')), 'north', 'south')"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/default",
+				"value": {
+					"kind": "if",
+					"cond": {
+						"kind": "gt",
+						"left": {
+							"kind": "call",
+							"fn": "number",
+							"args": [
+								{
+									"kind": "term",
+									"term": {
+										"kind": "session-context",
+										"field": "username"
+									}
+								}
+							]
+						},
+						"right": {
+							"kind": "call",
+							"fn": "number",
+							"args": [
+								{
+									"kind": "concat",
+									"parts": [
+										{
+											"kind": "term",
+											"term": {
+												"kind": "literal",
+												"value": "m"
+											}
+										},
+										{
+											"kind": "term",
+											"term": {
+												"kind": "literal",
+												"value": "x"
+											}
+										}
+									]
+								}
+							]
+						}
+					},
+					"then": {
+						"kind": "term",
+						"term": {
+							"kind": "literal",
+							"value": "north"
+						}
+					},
+					"else": {
+						"kind": "term",
+						"term": {
+							"kind": "literal",
+							"value": "south"
+						}
+					}
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/text-ordered-against-a-date",
@@ -50575,17 +50843,47 @@
 	{
 		"id": "hq-search/address-receivers-share-one-component",
 		"base": "hq-search",
-		"entry": "case-search/receiver-expression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/address-picker-receiver-on-a-search-screen",
 		"change": {
 			"op": "named",
 			"name": "address_picker_receivers_share_one_component"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/addressReceiver/parts",
+				"value": [
+					"city"
+				]
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/addressReceiver/parts",
+				"value": [
+					"city"
+				]
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/addressReceiver/suffix",
+				"value": "extra"
+			}
+		]
 	},
 	{
 		"id": "hq-search/address-receiver-with-a-prototype-component",

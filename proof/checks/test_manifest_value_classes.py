@@ -342,7 +342,7 @@ def test_a_configured_project_search_uses_an_endpoint_datum_and_owns_its_paramet
 def test_native_sort_and_address_markers_hold_only_the_supported_search_query(manifest):
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
-        ('input="address" receive="other"', "concat('name', ':exact')", False, False),
+        ('input="address" receive="other"', "concat('name', ':exact')", False, True),
         ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, False),
     ]:
         xml = f"""
@@ -8472,7 +8472,8 @@ def _held_new():
             accepted("app", load_indexed("mét·rique"), reference, f"{loads}/1/case_index/reference_id"),
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
-            refused("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            refused("app", search(name="parent//dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            accepted("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/" * 8 + "village",
                                   label={"en": "Village"}, input_="date"),
                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
@@ -9959,7 +9960,9 @@ def test_retained_search_matches_only_proven_parent_prompt_paths(manifest, name,
     ("home||city", "home", "select", False),
     ("home", "home", None, False),
     ("home-city-extra", "home", None, False),
-    ("home||city||region", "home", None, False),
+    ("home||city||region", "home", None, True),
+    ("absent", "home", None, True),
+    ("absent", "absent", None, False),
 ])
 def test_retained_search_unmatched_topic_is_scoped_to_plain_text_and_no_publisher(manifest, receive, publisher, input_, held):
     from proof.checks import parity

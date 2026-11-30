@@ -642,7 +642,7 @@ function canonicalAddressReceivers(
 			!canonical ||
 			!wire ||
 			!sources.has(wire[1]) ||
-			!addressPartsHeld([wire[2]]) ||
+			!knownAddressParts([wire[2]]) ||
 			prompt.peek("is_group") === true ||
 			prompt.peek("hidden") === true ||
 			editorAppearance(prompt) !== "" ||
@@ -661,7 +661,7 @@ function canonicalAddressReceivers(
 	return candidates;
 }
 
-function addressPartsHeld(parts: readonly string[]): boolean {
+function knownAddressParts(parts: readonly string[]): boolean {
 	return parts.every((part) =>
 		(SEARCH_ADDRESS_PARTS as readonly string[]).includes(part),
 	);
@@ -683,7 +683,7 @@ function addressReceiverDuplicates(
 		if (
 			!wire ||
 			!sourceNames.has(wire[1]) ||
-			!addressPartsHeld(wire[2].split("||"))
+			wire[2].split("||").some((part) => Object.hasOwn(Object.prototype, part))
 		)
 			continue;
 		const input = prompt.peek("input_");
@@ -1001,9 +1001,7 @@ export function readSearchPrompts(
 					kind: "address",
 					source: source.uuid,
 					...(configured.suffix !== undefined && { suffix: configured.suffix }),
-					parts: configured.fields.split("||") as Array<
-						(typeof SEARCH_ADDRESS_PARTS)[number]
-					>,
+					parts: configured.fields.split("||"),
 				},
 			},
 		};
@@ -1360,10 +1358,7 @@ function readPrompt(
 		// A bare publisher name subscribes successfully in Web Apps, then
 		// the address message reaches a receiver with no component to split.
 		const bareTopic =
-			inputType === "" &&
-			!prompt.peek("input_") &&
-			typeof sourceReceiver === "string" &&
-			addressSources.has(sourceReceiver);
+			typeof sourceReceiver === "string" && addressSources.has(sourceReceiver);
 		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
 			refuseWith("receiver_expression", P.receiverOther);
 		else if (
@@ -1397,8 +1392,6 @@ function readPrompt(
 			refuseWith("receiver_expression", P.addressReceiverNoComponent);
 		else if (
 			wire === null &&
-			inputType === "" &&
-			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
 			UNMATCHED_ADDRESS_TOPIC_PATTERN.test(sourceReceiver) &&
 			!savedPublisherNames.has(sourceReceiver)
@@ -1409,7 +1402,11 @@ function readPrompt(
 				String,
 			).value;
 			addressReceiver = { kind: "unsubscribed-topic", topic: sourceReceiver };
-		} else if (wire === null || (validSource && !addressPartsHeld(parts)))
+		} else if (
+			wire === null ||
+			(validSource &&
+				parts.some((part) => Object.hasOwn(Object.prototype, part)))
+		)
 			refuseWith("receiver_expression", P.receiver);
 		else {
 			const claim = receiverDuplicate

@@ -155,7 +155,7 @@ export interface JsonCursor {
 	 * `refuseMapEntry` records a refusal there; the entry's own keys are each
 	 * claimed on their own.
 	 */
-	holdMapEntry(claim: Claim<"take">): void;
+	holdMapEntry(claim: Claim<"take">, aspect?: string): void;
 	/** Read the class this object was dispatched to, at its own pointer
 	 *  (`schema:<cls>`): its keys stay each one's own to claim. */
 	takeClass(claim: Claim<"take">): Admitted<string>;
@@ -946,8 +946,12 @@ export class JsonCursorImpl implements JsonCursor {
 		this.whole = true;
 	}
 
-	holdMapEntry(claim: Claim<"take">): void {
-		this.ledger.claim(this.mapSite(MAP_KEY), claim, this.place);
+	holdMapEntry(claim: Claim<"take">, aspect?: string): void {
+		this.ledger.claim(
+			this.mapSite(aspect ? `${MAP_KEY}:${aspect}` : MAP_KEY),
+			claim,
+			this.place,
+		);
 	}
 
 	classSite(): LedgerSite {

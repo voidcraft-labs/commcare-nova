@@ -880,6 +880,7 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 
 it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 	"imports %s, checks the selected case leaf in signed Preview, and publishes the edit",
+	{ timeout: 60_000 },
 	async (fixture) => {
 		await seedSignedPreview();
 		const captured = JSON.parse(

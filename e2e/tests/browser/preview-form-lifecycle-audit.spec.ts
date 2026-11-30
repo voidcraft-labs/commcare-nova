@@ -287,7 +287,7 @@ test("Submit commits the coordinate and clock currently being edited", async ({
 			operationAnswers: {
 				root: expect.arrayContaining([
 					expect.objectContaining({ value: "40.0 -74.0 0.0 0.0" }),
-					expect.objectContaining({ value: "15:45:00.000Z" }),
+					expect.objectContaining({ value: "15:45:00.000" }),
 				]),
 			},
 		});
