@@ -749,12 +749,14 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
                 data, = model.xpath("./*[local-name()='instance' and not(@src)]/*[1]")
                 xf = etree.QName(model).namespace
                 jr = "http://openrosa.org/javarosa"
+                etree.SubElement(data, "roster_size").text = "1"
+                etree.SubElement(model, f"{{{xf}}}bind", {"nodeset": "/data/roster_size", "type": "xsd:int"})
                 roster = etree.SubElement(data, "roster", {f"{{{jr}}}template": ""})
                 etree.SubElement(roster, "member").text = "visit_23"
                 form_body, = root.xpath("//*[local-name()='body']")
                 group = etree.Element(f"{{{xf}}}group")
                 etree.SubElement(group, f"{{{xf}}}label").text = "Roster"
-                repeat = etree.SubElement(group, f"{{{xf}}}repeat", {"nodeset": "/data/roster", f"{{{jr}}}count": "1"})
+                repeat = etree.SubElement(group, f"{{{xf}}}repeat", {"nodeset": "/data/roster", f"{{{jr}}}count": "/data/roster_size"})
                 member = etree.SubElement(repeat, f"{{{xf}}}input", {"ref": "/data/roster/member"})
                 etree.SubElement(member, f"{{{xf}}}label").text = "Member"
                 form_body.insert(0, group)
