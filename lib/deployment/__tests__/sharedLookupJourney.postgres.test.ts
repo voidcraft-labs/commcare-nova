@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import AdmZip from "adm-zip";
 import type { MockAgent } from "undici";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -37,6 +39,7 @@ import { importFile, PROOF_DOMAIN } from "@/proof/corpus/publish";
 import { type PeerTable, withTargetPeer } from "@/proof/corpus/targetPeer";
 import { edit as editServiceVisit } from "@/proof/matrix/hand/hq-service-visits/edit";
 import { edit } from "@/proof/matrix/hand/hq-shared-table-journey/edit";
+import { bringInHqChanges, reviewHqChanges } from "../hqChanges";
 import { createInputFor, reviewOf } from "../reading/__tests__/adoptionFixture";
 import { createFromReview } from "../reading/create";
 import { authorizeBringIn, readHqAppForReview } from "../reading/read";
@@ -542,7 +545,29 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		["visit-editor-session", actorId],
 	);
-	const retained = loadRetainedHqApp("hq-service-visits");
+	const captures = JSON.parse(
+		readFileSync(
+			join(process.cwd(), "proof/hq-reads/service-visit-journey.json"),
+			"utf8",
+		),
+	) as {
+		opening: Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			| "source"
+			| "application"
+			| "currentVersion"
+			| "fixtureRows"
+			| "lookupTables"
+		>;
+		later: Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			"source" | "application" | "currentVersion"
+		>;
+	};
+	const retained = {
+		...loadRetainedHqApp("hq-service-visits"),
+		...captures.opening,
+	};
 	const remoteAppId = String(body(retained.application).id);
 	const key = { ...origin, projectId, remoteAppId };
 	const actor = await authorizeBringIn(actorId, projectId);
@@ -696,4 +721,42 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		expect(received.tables).toEqual([lookup]);
 		expect(peer.unexpected).toEqual([]);
 	});
+	const later = { ...retained, ...captures.later };
+	expect(body(later.application).id).toBe(remoteAppId);
+	expect(identities(body(later.application))).toEqual(
+		identities(body(retained.application)),
+	);
+	await withHttpPeer(async (peer) => {
+		serveReading(peer, key, later, false);
+		const scope = appScope(appId);
+		const offered = await reviewHqChanges(scope, origin, options);
+		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
+		expect(offered.novaChanges).toEqual([]);
+		expect(offered.hqChanges.join(" ")).toMatch(/visit/i);
+		const accepted = await bringInHqChanges(
+			scope,
+			origin,
+			{
+				readingId: offered.readingId,
+				reviewDigest: offered.reviewDigest,
+				tableChoices: {},
+				discardNovaChanges: false,
+			},
+			options,
+		);
+		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
+	});
+	const refreshed = (await head()).doc;
+	const fromHq = Object.values(refreshed.fields).find(
+		(f) => f.id === "visit_name",
+	);
+	if (fromHq?.kind !== "text")
+		throw new Error("HQ lost the visit name question");
+	expect(fromHq.label).toEqual({
+		parts: [{ kind: "text", text: "Name for this visit" }],
+	});
+	expect(refreshed.fields[service.uuid]).toEqual(doc.fields[service.uuid]);
+	expect(Object.keys(refreshed.fields).sort()).toEqual(
+		Object.keys(doc.fields).sort(),
+	);
 });

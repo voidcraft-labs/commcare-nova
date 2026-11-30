@@ -1257,8 +1257,8 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			const raw = exportedBody(doc, {
 				xml: (xml) =>
 					xml
-						.replace("<select1 ", "<" + control + " ")
-						.replace("</select1>", "</" + control + ">")
+						.replace("<select1 ", `<${control} `)
+						.replace("</select1>", `</${control}>`)
 						.replace(
 							'/casedb/case"',
 							'/casedb/case[survey_ready = /data/readiness]"',
@@ -1316,7 +1316,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 					xml
 						.replace(
 							/nodeset="instance\(&apos;casedb&apos;\)\/casedb\/case"/,
-							'nodeset="' + rows.replaceAll("'", "&apos;") + '"',
+							`nodeset="${rows.replaceAll("'", "&apos;")}"`,
 						)
 						.replace('<label ref="case_name"/>', '<label ref="."/>')
 						.replace('<value ref="@case_id"/>', '<value ref="."/>')
