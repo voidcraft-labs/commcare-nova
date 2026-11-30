@@ -60,7 +60,8 @@ def test_search_address_fills_two_text_fields_with_the_same_subscription(
     ("home", "typed value"), ("home||city", "typed value"), ("home||city||region", "typed value"),
     ("absent", "typed value"), ("home-city name", ""), ("home-", ""),
     ("home-école||region-field group", "Upper valley"), ("home-region-", "Upper valley"),
-])
+], ids=["own-topic", "no-address-token", "three-tokenless", "absent-topic", "space-topic", "blank-token",
+        "unicode-alternative", "trailing-suffix"])
 def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, expression, result
 ):

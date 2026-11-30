@@ -8919,9 +8919,15 @@ def _listed_forms_and_first_menu():
             ),
         ),
         "forms-and-case-writes/first-menu-selection-used-for-different-records": (
-            # A household destination immediately reuses the patient datum. A separate household menu
-            # reached later receives a fresh selection in Web Apps.
+            # A singular household destination consumes the retained case id.
+            # A collection at that slot has a different selection contract.
             refused(
+                "app",
+                first_menu({**review, "case_type": "household", "case_details": {"short": {"multi_select": True}}}, household),
+                "schema:Form.session_endpoint_id",
+                "/modules/1/forms/0/session_endpoint_id",
+            ),
+            accepted(
                 "app",
                 first_menu({**review, "case_type": "household"}, household),
                 "schema:Form.session_endpoint_id",

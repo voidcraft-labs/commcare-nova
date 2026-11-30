@@ -80,6 +80,9 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const menus = usePreviewMenuCaseSelections();
+	const hasCarriedSelection =
+		menus[screen.moduleUuid]?.firstMenuSupplier !== undefined;
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -129,6 +132,7 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
+			hasCarriedSelection ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)
@@ -248,10 +252,12 @@ function ConfiguredFormEntry({
 		(autoCases.state.kind !== "loading" && autoCases.state.kind !== "idle");
 	const bound = held ?? autoBound;
 	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
+	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
+	const selectingMenu = firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
-		const seen = new Set([screen.moduleUuid]);
-		let parent = doc.modules[screen.moduleUuid]?.parentCaseModuleUuid;
+		const seen = new Set([selectingMenu]);
+		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {
 			seen.add(parent);
 			const selected = selections[parent];
@@ -260,7 +266,7 @@ function ConfiguredFormEntry({
 			parent = doc.modules[parent]?.parentCaseModuleUuid;
 		}
 		return chosen;
-	}, [doc, screen.moduleUuid, selections]);
+	}, [doc, selectingMenu, selections]);
 	const token = useMemo(
 		() => ({
 			app,
@@ -272,6 +278,7 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
 			linkedChoices,
 		}),
 		[
@@ -284,6 +291,7 @@ function ConfiguredFormEntry({
 			bound,
 			autoSettled,
 			parentChoices,
+			firstMenuSupplier,
 			linkedChoices,
 		],
 	);
@@ -326,6 +334,7 @@ function ConfiguredFormEntry({
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
 										bound: bound?.map((choice) => choice.caseId),
+										firstMenuSupplier,
 										parentChoices,
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,

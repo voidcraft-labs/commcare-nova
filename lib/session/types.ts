@@ -371,6 +371,9 @@ export interface PreviewSelectedCase {
  * not change the selection's owner.
  */
 export interface PreviewMenuCaseSelection {
+	/** The menu that supplied a physical selection before the frame's first
+	 * command, when another menu consumes that same datum. */
+	readonly firstMenuSupplier?: Uuid;
 	caseType: string;
 	cases: readonly (PreviewCaseChoice & {
 		/** Flattened selected-row values for case-scoped form visibility. */

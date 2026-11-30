@@ -83,6 +83,18 @@ export function moduleFirstMenuCases(
 	return firstMenuCases(ctx, moduleFrameChildren(doc, ctx, moduleUuid));
 }
 
+/** Install the physical root selection on a second menu. Its own selector
+ * was skipped, so keep the menu that actually supplied the records. */
+export function carriedFirstMenuSelection(
+	selection: PreviewMenuCaseSelection,
+	supplier: Uuid,
+): PreviewMenuCaseSelection {
+	return {
+		...selection,
+		firstMenuSupplier: selection.firstMenuSupplier ?? supplier,
+	};
+}
+
 /** The Home entry behind a framed destination. Web Apps replays its empty
  * first address. Android keeps just these physical datums across Back. */
 export function firstMenuSelections(
@@ -97,7 +109,8 @@ export function firstMenuSelections(
 			const selection = selections[binding.moduleUuid];
 			if (!selection || selection.caseType !== binding.caseType) continue;
 			held[binding.moduleUuid] = selection;
-			for (const owner of binding.consumers) held[owner] = selection;
+			for (const owner of binding.consumers)
+				held[owner] = carriedFirstMenuSelection(selection, binding.moduleUuid);
 		}
 	return held;
 }

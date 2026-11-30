@@ -2298,6 +2298,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
 	readonly reads: OpeningReadSet;
 	readonly createIds?: Readonly<Record<string, string>>;
@@ -2719,7 +2720,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const ordinaryAction = committedSelection(form, record, mutation);
+	const firstMenuRows = args.opening?.firstMenuSupplier
+		? args.opening.cases.rows
+		: args.testOpening?.firstMenuSupplier
+			? args.testOpening.reads.cases.rows
+			: undefined;
+	const ordinaryAction = committedSelection(
+		form,
+		record,
+		mutation,
+		firstMenuRows,
+	);
 	const sites = connectActivitySites(doc, formUuid);
 	const ordinaryStructure = {
 		...(sites.length || mutation.activities !== undefined
@@ -3166,6 +3177,7 @@ function committedSelection(
 	form: Form,
 	record: ReturnType<typeof formEntryRecord>,
 	mutation: SubmissionMutation,
+	firstMenuRows?: readonly { case_id: string; case_type: string }[],
 ): OrdinarySubmissionAction {
 	if (form.type === "survey") return { kind: "none" };
 	if (form.type === "registration") return { kind: "registration" };
@@ -3184,9 +3196,17 @@ function committedSelection(
 			"The submitted form no longer matches its menu. Reload the form and submit again.",
 		);
 	}
+	const selectedIds = new Set(mutation.caseIds);
 	return {
 		kind: form.type,
 		caseIds: mutation.caseIds,
+		...(firstMenuRows && {
+			firstMenuRecords: new Map(
+				firstMenuRows
+					.filter((row) => selectedIds.has(row.case_id))
+					.map((row) => [row.case_id, row.case_type]),
+			),
+		}),
 		caseType,
 		additionalCaseTypes: menu?.caseListConfig?.additionalCaseTypes,
 		selection:

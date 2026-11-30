@@ -22,6 +22,7 @@ import {
 	navigationSelectedCase,
 } from "./engine/displayConditionEvaluation";
 import { caseListStepSession } from "./engine/entrySessionData";
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import type { PreviewSearchSessionValues } from "./engine/identity";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import type { CaseDatabaseSnapshot } from "./engine/xpathInstances";
@@ -170,10 +171,19 @@ export function prepareEntryPointLaunch(args: {
 			}),
 		};
 		for (const recipient of requirement.destinationConsumers ?? [])
-			menuSelections[recipient] = menuSelections[requirement.moduleUuid];
+			menuSelections[recipient] = carriedFirstMenuSelection(
+				menuSelections[requirement.moduleUuid],
+				requirement.moduleUuid,
+			);
 		for (const recipient of requirement.firstMenuConsumers ?? []) {
 			if (args.rules.poppedEntrySelections === "session")
-				firstMenuSelections[recipient] = menuSelections[requirement.moduleUuid];
+				firstMenuSelections[recipient] =
+					recipient === requirement.moduleUuid
+						? menuSelections[requirement.moduleUuid]
+						: carriedFirstMenuSelection(
+								menuSelections[requirement.moduleUuid],
+								requirement.moduleUuid,
+							);
 		}
 	}
 	for (const requirement of required) {

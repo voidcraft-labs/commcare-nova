@@ -61,11 +61,11 @@
  * `undeclared-worker-field-control`, built past the gate, a menu whose
  * condition reads a field the app never declares.
  *
- * The two other refused documents: `step-back-control`, two top-level menus above
+ * The admitted `step-back-control` has two top-level menus above
  * each holding one follow-up form of its own case type and an ordinary menu
  * of the first type whose follow-up links to the first of them, whose link
- * frame HQ builds through the first menu with the chosen case first; and
- * `two-registrations-control`, a registration form that also creates a
+ * frame HQ builds through the first menu with the chosen case first.
+ * `two-registrations-control` has a registration form that also creates a
  * child of its own type at its root, offered from a list, which HQ's build
  * refuses (`validate_case_list_form`, `case list form not registration`).
  */
@@ -1416,7 +1416,11 @@ write("first-menu-previous", previousOnFirstMenu(), ROLES);
 write("first-menu-static", submenuOnFirstMenu(false), ROLES);
 write("first-menu-registration", submenuOnFirstMenu(true), ROLES);
 write("first-menu-link", linkedFirstMenu(false), ROLES);
-write("step-back-control", linkedFirstMenu(true), NONE);
+write(
+	"step-back-control",
+	admitted("cross-type first-menu command", linkedFirstMenu(true)),
+	ROLES,
+);
 write("two-registrations-control", twoRegistrationsControl(), NONE);
 
 /** A survey menu of one form with one question. */

@@ -16,7 +16,11 @@ import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import type { SessionDatumValue } from "./formLinkEvaluation";
-import { moduleFirstMenuCases, screenOfFrame } from "./frameLanding";
+import {
+	carriedFirstMenuSelection,
+	moduleFirstMenuCases,
+	screenOfFrame,
+} from "./frameLanding";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
 export interface PreviousTask {
@@ -85,7 +89,10 @@ export function selectionsForStaticModuleTask(
 	for (const binding of prefix) {
 		for (const recipient of binding.destinationConsumers) {
 			if (next[binding.moduleUuid])
-				landed[recipient] = next[binding.moduleUuid];
+				landed[recipient] = carriedFirstMenuSelection(
+					next[binding.moduleUuid],
+					binding.moduleUuid,
+				);
 			else delete landed[recipient];
 		}
 	}
@@ -203,7 +210,10 @@ export function resolvePreviousTask(args: {
 			}),
 		};
 		for (const recipient of retained.alsoSupplies ?? [])
-			selections[recipient] = selections[retained.moduleUuid];
+			selections[recipient] = carriedFirstMenuSelection(
+				selections[retained.moduleUuid],
+				retained.moduleUuid,
+			);
 	}
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),
