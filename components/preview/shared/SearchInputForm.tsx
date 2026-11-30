@@ -51,10 +51,7 @@ import {
 	useState,
 } from "react";
 import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
-import {
-	choiceKeysForAnswer,
-	webSearchChoices,
-} from "@/components/preview/shared/multiSelectChoiceKeys";
+import { choiceKeysForAnswer } from "@/components/preview/shared/multiSelectChoiceKeys";
 import { WorkerDatePicker } from "@/components/preview/shared/WorkerDatePicker";
 import { Button } from "@/components/shadcn/button";
 import { Checkbox } from "@/components/shadcn/checkbox";
@@ -119,7 +116,10 @@ import {
 	androidStartingRangeLabel,
 	webSearchRangeDraft,
 } from "@/lib/preview/engine/searchRangeAnswer";
-import { applySearchAddressMessage } from "@/lib/preview/engine/searchRunState";
+import {
+	applySearchAddressMessage,
+	webSearchChoices,
+} from "@/lib/preview/engine/searchRunState";
 import {
 	effectivePreviewPlatform,
 	type PreviewPlatformRules,

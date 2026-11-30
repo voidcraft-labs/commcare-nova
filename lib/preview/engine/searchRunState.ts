@@ -51,6 +51,21 @@ export interface SearchRunState {
 	readonly touched: ReadonlySet<string>;
 }
 
+/** Web Apps iterates its value-to-label dictionary (query.js::_setItemset).
+ * Duplicate values keep their final label at the first position, integer
+ * keys come first and the inherited __proto__ setter stores no string. */
+export function webSearchChoices(
+	choices: readonly LookupChoice[],
+): LookupChoice[] {
+	return Object.values(
+		Object.fromEntries(
+			choices
+				.filter((choice) => choice.value !== "__proto__")
+				.map((choice) => [choice.value, choice]),
+		),
+	);
+}
+
 /** A pick or clear updates only the fields linked by identity to this picker.
  * Android has no picker, and saved unmatched topics have no source identity. */
 export function applySearchAddressMessage(
@@ -73,18 +88,39 @@ export function applySearchAddressMessage(
 		if (receiver?.kind !== "address" || receiver.source !== source) continue;
 		const part = receiver.parts.find((key) => message?.[key] !== undefined);
 		const received = part === undefined ? undefined : message?.[part];
-		if (input.type === "multi-select") {
-			const matches = choices
-				?.get(input.uuid)
-				?.filter((choice) => choice.label.trim() === received);
-			if (matches?.length !== 1) continue;
-			const selected = matches[0].value;
-			const answers = splitMultiSelectSearchAnswer(next.get(input.name) ?? "");
-			if (!answers.includes(selected))
-				next.set(
-					input.name,
-					joinMultiSelectSearchAnswer([...answers, selected]),
+		if (input.type === "select" || input.type === "multi-select") {
+			const options = webSearchChoices(choices?.get(input.uuid) ?? []);
+			const matches = options.filter(
+				(choice) => choice.label.trim() === received,
+			);
+			if (input.type === "select") {
+				// query.js assigns the matching option's zero-based position as
+				// a value. Its leading blank option has position -1, which is
+				// also the value assigned when a label is missing or ambiguous.
+				const position =
+					matches.length === 1 && received !== ""
+						? options.indexOf(matches[0])
+						: -1;
+				const key = String(position);
+				if (options.some((choice) => choice.value === key))
+					next.set(input.name, key);
+				else next.delete(input.name);
+			} else if (matches.length === 1) {
+				const selected = new Set(
+					splitMultiSelectSearchAnswer(next.get(input.name) ?? ""),
 				);
+				if (!selected.has(matches[0].value)) {
+					selected.add(matches[0].value);
+					next.set(
+						input.name,
+						joinMultiSelectSearchAnswer(
+							options
+								.filter((choice) => selected.has(choice.value))
+								.map((choice) => choice.value),
+						),
+					);
+				}
+			}
 			continue;
 		}
 		if (input.type !== "text") continue;

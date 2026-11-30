@@ -8,7 +8,11 @@ import {
 	WORKER_PLACE_SEARCH_MENUS,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
 import type { SearchInputDef } from "@/lib/domain";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
+import {
+	hiddenSearchInputDef,
+	joinMultiSelectSearchAnswer,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import {
 	dateLiteral,
 	eq,
@@ -27,6 +31,7 @@ import {
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import {
+	applySearchAddressMessage,
 	buildSearchRunState,
 	changeSearchRunDraft,
 	clearSearchRun,
@@ -68,6 +73,75 @@ const initial = (value = "Alice", scope = "module-a") =>
 	);
 const answers = (name: string) => new Map([["name", name]]);
 afterEach(() => vi.useRealTimers());
+
+it("applies a Web Apps address to the options the worker sees and submits them in display order", () => {
+	const picker = testUuid("home-address");
+	const table =
+		promptLookupContext.kind === "available" &&
+		promptLookupContext.definitions[0];
+	if (!table) throw new Error("The regions fixture supplies the choices.");
+	const receiver = (type: "select" | "multi-select") =>
+		simpleSearchInputDef(INPUT, "district", "District", type, "district", {
+			addressReceiver: { kind: "address", source: picker, parts: ["region"] },
+			options: {
+				kind: "lookup",
+				tableId: table.id,
+				valueColumnId: table.columns[0].id,
+				labelColumnId: table.columns[1].id,
+			},
+		});
+	const apply = (
+		type: "select" | "multi-select",
+		rows: string[][],
+		region: string | null,
+		previous = "",
+	) =>
+		applySearchAddressMessage(
+			new Map([["district", previous]]),
+			[receiver(type)],
+			picker,
+			region === null ? null : { region },
+			new Map([
+				[
+					INPUT,
+					rows.map(([value, label], i) => ({ key: String(i), value, label })),
+				],
+			]),
+			{ searchAddressPicker: true },
+		).get("district");
+	const positional = [
+		["1", "Upper valley"],
+		["0", "Plain"],
+	];
+	expect(apply("select", positional, "Upper valley")).toBe("1");
+	expect(apply("select", positional, null, "1")).toBeUndefined();
+	expect(
+		apply("select", [["d1", "Upper valley"]], "Upper valley"),
+	).toBeUndefined();
+	expect(apply("select", [["-1", "Fallback"]], null)).toBe("-1");
+	const repeated = [
+		["2", "Plain"],
+		["shared", "Old label"],
+		["2", "Plain"],
+		["shared", "Upper valley"],
+	];
+	expect(apply("multi-select", repeated, "Old label", "2")).toBe("2");
+	expect(apply("multi-select", repeated, "Upper valley", "2")).toBe(
+		joinMultiSelectSearchAnswer(["2", "shared"]),
+	);
+	expect(apply("multi-select", repeated, "Plain", "shared")).toBe(
+		joinMultiSelectSearchAnswer(["2", "shared"]),
+	);
+	expect(
+		apply(
+			"multi-select",
+			[...repeated, ["other", "Upper valley"]],
+			"Upper valley",
+			"2",
+		),
+	).toBe("2");
+	expect(apply("multi-select", repeated, null, "shared")).toBe("shared");
+});
 
 describe("search run commands", () => {
 	it("acknowledges an admitted draft by identity while filtering foreign keys", () => {
