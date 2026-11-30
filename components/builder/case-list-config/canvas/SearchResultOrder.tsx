@@ -1,5 +1,6 @@
 "use client";
 
+import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
 	Select,
@@ -99,20 +100,24 @@ export function SearchResultOrder({
 						</div>
 					);
 				const fallback = item.comparison === "indexed-fallback";
-				const eligible = fallbackProperties.includes(item.property);
+				const eligible =
+					fallbackProperties.includes(item.property) ||
+					(fallbackProperties.length > 0 && item.literalKey);
 				const propertyChoices = fallback
 					? properties.filter((option) =>
 							fallbackProperties.includes(option.value),
 						)
 					: properties;
-				const options = propertyChoices.some(
-					(option) => option.value === item.property,
-				)
-					? propertyChoices
-					: [
-							...propertyChoices,
-							{ value: item.property, label: item.property },
-						];
+				const options = [...propertyChoices];
+				if (
+					!item.literalKey &&
+					!options.some((option) => option.value === item.property)
+				) {
+					options.push({ value: item.property, label: item.property });
+				}
+				// Catalog property names cannot contain a colon.
+				const indexKeyOption = ":index-key";
+				options.push({ value: indexKeyOption, label: "Saved index key" });
 				// A patch names the flags a choice clears as `undefined`; the term
 				// drops them, since a saved batch carries no `undefined` value.
 				const change = (next: SearchFilterOrder[number]) =>
@@ -136,12 +141,26 @@ export function SearchResultOrder({
 					>
 						<Choice
 							label={`Order property ${index + 1}`}
-							value={item.property}
+							value={item.literalKey ? indexKeyOption : item.property}
 							options={options}
 							onChange={(property) =>
-								change({ ...item, property, recordName: undefined })
+								change({
+									...item,
+									property: property === indexKeyOption ? "status" : property,
+									recordName: undefined,
+									literalKey: property === indexKeyOption ? true : undefined,
+								})
 							}
 						/>
+						{item.literalKey && (
+							<BlurCommitTextInput
+								value={item.property}
+								ariaLabel={`Saved index key ${index + 1}`}
+								monospace
+								onCommit={(property) => change({ ...item, property })}
+							/>
+						)}
+
 						<Choice
 							label={`Compare property ${index + 1} as`}
 							value={item.comparison}
@@ -155,6 +174,7 @@ export function SearchResultOrder({
 									change({
 										property: item.property,
 										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
 										comparison: value,
 										direction: item.direction,
 									});
@@ -167,6 +187,7 @@ export function SearchResultOrder({
 									change({
 										property: item.property,
 										recordName: item.recordName,
+										...(item.literalKey && { literalKey: item.literalKey }),
 										direction: item.direction,
 										...(!fallback && {
 											implicitDirection: item.implicitDirection,

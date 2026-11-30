@@ -127,8 +127,8 @@ export interface ReaderInput {
 		Uuid,
 		ReadonlyMap<string, string>
 	>;
-	/** Filters whose expression editor the builder chose, including constant expressions. */
-	readonly knownCalculatedSearchSettings?: ReadonlySet<Uuid>;
+	/** Explicit filter identities whose wire value could also represent an implicit setting. */
+	readonly knownExplicitSearchRows?: ReadonlySet<Uuid>;
 	/** Editor names of parent Search fields identified by the native request key. */
 	readonly knownParentPathSearchNames?: ReadonlyMap<Uuid, string>;
 	/** Names people gave their logical searches. HQ carries only the destination id. */

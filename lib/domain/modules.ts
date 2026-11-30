@@ -3626,9 +3626,22 @@ export type SearchFilterTarget = z.infer<typeof searchFilterTargetSchema>;
  * (`case_search/utils.py::CaseSearchQueryBuilder._apply_sort`). The device
  * list may still show the returned records in its own order.
  */
+/** A saved index key can be independent of the catalog. In particular, the
+ * ordinary property named "status" and the record's status are distinct. */
+function validOrderProperty(term: {
+	property: string;
+	literalKey?: true;
+	recordName?: true;
+}): boolean {
+	return term.literalKey
+		? !term.recordName && !/^[+-]/.test(term.property)
+		: authoredCasePropertyNameSchema.safeParse(term.property).success;
+}
+
 const searchRequestOrderTermSchema = z
 	.strictObject({
-		property: authoredCasePropertyNameSchema,
+		property: z.string().regex(/^[^:,]*$/),
+		literalKey: z.literal(true).optional(),
 		/** The record name read by HQ's `name` key rather than `case_name`. */
 		recordName: z.literal(true).optional(),
 		comparison: z.enum(["text", "number", "date"]),
@@ -3638,6 +3651,7 @@ const searchRequestOrderTermSchema = z
 		implicitComparison: z.literal(true).optional(),
 		implicitDirection: z.literal(true).optional(),
 	})
+	.refine(validOrderProperty, { error: "Choose a property or an index key." })
 	.refine((term) => !term.recordName || term.property === "case_name", {
 		error: "Choose the record name.",
 	})
@@ -3655,12 +3669,15 @@ export type SearchRequestOrder = z.infer<typeof searchRequestOrderSchema>;
 
 /** The built-in index tries number, date, then text for this property, with
  * missing values last. Choosing it discards all earlier request order terms. */
-const searchFilterResetTermSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
-	recordName: z.literal(true).optional(),
-	comparison: z.literal("indexed-fallback"),
-	direction: searchRequestOrderTermSchema.shape.direction,
-});
+const searchFilterResetTermSchema = z
+	.strictObject({
+		property: z.string().regex(/^[^:,]*$/),
+		literalKey: z.literal(true).optional(),
+		recordName: z.literal(true).optional(),
+		comparison: z.literal("indexed-fallback"),
+		direction: searchRequestOrderTermSchema.shape.direction,
+	})
+	.refine(validOrderProperty, { error: "Choose a property or an index key." });
 export const searchFilterOrderSchema = z
 	.array(z.union([searchRequestOrderTermSchema, searchFilterResetTermSchema]))
 	.min(1);
@@ -3680,7 +3697,7 @@ const storedSearchFilterOrderSchema = z
 						!(term.implicitDirection && term.savedDirectionSigns !== undefined),
 					{ error: "Choose how the order is written." },
 				),
-			searchFilterResetTermSchema.extend({
+			searchFilterResetTermSchema.safeExtend({
 				savedDirectionSigns: savedDirectionSigns.optional(),
 				// Older documents print the default suffix. Null retains a source
 				// that ended immediately after the empty comparison.
@@ -3744,7 +3761,13 @@ export const searchRelatedIdRowSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
 });
 
+export const searchMatchAllRowSchema = z.strictObject({
+	uuid: uuidSchema,
+	kind: z.literal("match-all"),
+});
+
 export const searchFilterSchema = z.union([
+	searchMatchAllRowSchema,
 	searchValueFilterSchema,
 	searchOrderFilterSchema,
 	searchRecordTypeRowSchema,

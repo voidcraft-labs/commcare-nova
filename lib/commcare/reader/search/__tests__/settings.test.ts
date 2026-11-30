@@ -963,7 +963,9 @@ describe("a search's default filters", () => {
 		expect(codes(held)).not.toContain(sortKey);
 		expect(codes(held)).not.toContain(runtime);
 		const sort = await keyed("commcare_sort", "'+name:fuzzy'");
-		expect(codes(sort)).toContain(sortKey);
+		expect(codes(sort)).toContain(
+			"case-search/default-order-with-an-unmapped-comparison",
+		);
 		expect(codes(sort)).not.toContain(runtime);
 		const type = await keyed("case_type", "'patient'");
 		expect(listOf(type).searchFilters).toMatchObject([

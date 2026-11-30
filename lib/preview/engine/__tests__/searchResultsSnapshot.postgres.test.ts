@@ -427,6 +427,20 @@ describe("a completed search's snapshot", () => {
 				second,
 			]),
 		).toEqual(["ten", "two-late", "two-early", "none"]);
+		// These keys have no entry in the saved case properties. In particular
+		// an owner or location column must not supply the plain index key.
+		for (const key of [
+			"owner_id",
+			"location_id",
+			"status",
+			"unused.child",
+			"x".repeat(130),
+			"",
+		]) {
+			expect(
+				await ordered([{ key, type: "text", direction: "desc" }, second], []),
+			).toEqual(await ordered([second], []));
+		}
 		expect([...(await ordered([first, second], []))].sort()).toEqual(
 			cases.map(([id]) => id).sort(),
 		);

@@ -67,6 +67,8 @@ export function searchFilterKey(target: SearchFilterTarget): string {
 export function searchRequestKey(filter: SearchFilter): string {
 	if ("target" in filter) return searchFilterKey(filter.target);
 	switch (filter.kind) {
+		case "match-all":
+			return "_xpath_query";
 		case "order":
 			return "commcare_sort";
 		case "request-record-type":
@@ -180,10 +182,12 @@ export function emitSearchRequestValue(
 				datumId,
 			)
 		: w.str(
-				filter.kind === "order"
-					? requestOrderText(filter.order)
-					: filter.kind === "request-record-type"
-						? filter.caseType
-						: filter.property,
+				filter.kind === "match-all"
+					? "match-all()"
+					: filter.kind === "order"
+						? requestOrderText(filter.order)
+						: filter.kind === "request-record-type"
+							? filter.caseType
+							: filter.property,
 			);
 }

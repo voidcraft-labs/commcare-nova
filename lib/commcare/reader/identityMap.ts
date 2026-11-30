@@ -147,18 +147,18 @@ export function knownParentPathSearchNamesOf(
 	);
 }
 
-/** HQ stores the expression of a calculated setting even when the builder
- * gives it a constant. Its editor identity selects the same Nova control on reread. */
-export function knownCalculatedSearchSettingsOf(
+/** A constant request setting or an explicit match-all row can print like a derived setting. Keep its editor control on reread. */
+export function knownExplicitSearchRowsOf(
 	doc: BlueprintDoc,
 ): ReadonlySet<Uuid> {
 	return new Set(
 		Object.values(doc.modules).flatMap((module) =>
 			(module.caseListConfig?.searchFilters ?? []).flatMap((filter) =>
-				"target" in filter &&
-				["requested-type", "related-id-property", "result-order"].includes(
-					filter.target.kind,
-				)
+				("kind" in filter && filter.kind === "match-all") ||
+				("target" in filter &&
+					["requested-type", "related-id-property", "result-order"].includes(
+						filter.target.kind,
+					))
 					? [filter.uuid]
 					: [],
 			),

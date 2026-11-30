@@ -714,7 +714,7 @@ def served_ids(base_source, source):
 def hold_key(key, base_source, application=None) -> str:
     """A ``holds`` fragment's key as the bundle reads it, the external key's text (``identity.ts::externalKeyText``,
     ``JSON.stringify`` of ``[kind, ...parts]``): text as written, or a list whose menu references
-    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position, whose ``xmlns`` references
+    (``{"$menu": m}``) are the id HQ keeps for the base's menu at that position (or the served menu appended by this change), whose ``xmlns`` references
     (``{"$xmlns": [m, f]}``) the ``xmlns`` of the base's form there, so the key names the same entity however often
     the base is authored again, and whose form references (``{"$form": [m, f]}``) the real id the variant's own
     application resource (``application``) serves for the form at that position. A shared entry holds no
@@ -727,6 +727,8 @@ def hold_key(key, base_source, application=None) -> str:
     base = ids_at(base_source)
 
     def resolve(kind, position):
+        if kind == "menu" and position[0] >= len(base_source["modules"]) and application is not None:
+            return ids_at(application)(kind, position)
         if kind != "form":
             return base(kind, position)
         if application is None:

@@ -55,6 +55,7 @@ export function effectiveSearchOrder(
 				term.comparison === "indexed-fallback"
 					? (["number", "date", "text"] as const).map((comparison) => ({
 							property: term.property,
+							...(term.literalKey && { literalKey: term.literalKey }),
 							...(term.recordName && { recordName: true as const }),
 							direction: term.direction,
 							comparison,

@@ -343,7 +343,7 @@ def test_native_sort_and_address_markers_hold_only_the_supported_search_query(ma
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
         ('input="address" receive="other"', "concat('name', ':exact')", False, True),
-        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, False),
+        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, True),
     ]:
         xml = f"""
         <suite><remote-request><session><query>
@@ -4696,13 +4696,22 @@ def _search_and_menus():
                 (accepted, "home-wide-extra", "address"),
                 (accepted, "home-region", "address"),
                 (accepted, "home||city", "address"),
+                (refused, "home-city name", "address"),
             )
         ) + (
-            refused("app", search(_search_module(properties=[
+            accepted("app", search(_search_module(properties=[
                 _prompt("village", receiver_expression="home-city-extra"),
                 _prompt("district", receiver_expression="home-city"),
                 _prompt("home", appearance="address", exclude=True),
             ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression"),
+        ),
+        "case-search/address-picker-receiver-on-a-search-screen": tuple(
+            make("app", search(_search_module(properties=[
+                _prompt("village", receiver_expression="home-city-extra"),
+                _prompt("district", receiver_expression=other),
+                _prompt("home", appearance="address", exclude=True),
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression")
+            for make, other in ((refused, "home-city"), (accepted, "home-region"))
         ),
         "case-search/address-receiver-uses-a-reserved-component-name": tuple(
             make(
@@ -4876,6 +4885,16 @@ def _search_and_menus():
                 for name in ("endpoint_id", "data_registry", "x_commcare_endpoint_id_extra", '"x_commcare_data_registry"')
             ),
             *(
+                refused("app", search(_search_module(**setting)),
+                        "schema:DefaultCaseSearchProperty.property", f"{config}/default_properties/0/property")
+                for setting in (
+                    {"default_properties": [_default("commcare_sort", "'++priority:phonetic'")]},
+                    {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
+                     "custom_sort_properties": [{"doc_type": "CaseSearchCustomSortProperty",
+                                                  "property_name": "priority", "sort_type": "exact"}]},
+                )
+            ),
+            *(
                 accepted(
                     "app", search(_search_module(**setting)),
                     "schema:DefaultCaseSearchProperty.property", f"{config}/default_properties/0/property",
@@ -4887,14 +4906,10 @@ def _search_and_menus():
                          "properties": [_prompt(name)]}
                         for name in ("commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry")
                     ),
-                    {"default_properties": [_default("commcare_sort", "'++priority:phonetic'")]},
                     {"default_properties": [_default("commcare_sort", "'++priority:unknown'"),
                                             _default("commcare_sort", "'+priority::ignored'")]},
                     {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
                      "case_search_endpoint_id": 7},
-                    {"default_properties": [_default("commcare_sort", "'++priority:unknown'")],
-                     "custom_sort_properties": [{"doc_type": "CaseSearchCustomSortProperty",
-                                                  "property_name": "priority", "sort_type": "exact"}]},
                 )
             ),
         ),

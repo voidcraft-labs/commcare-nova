@@ -36,25 +36,28 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
                       for case_id, priority, visit in records]
             submit_case_blocks(blocks, state.domain, user_id="worker", device_id="proof")
 
-        def saved_query(terms):
+        def saved_query(terms, match_positions=()):
             app = operations.held_app(state, app_id)
             module = app.get_module(0)
+            request_rows = [("commcare_sort", term) for term in terms]
+            for pos in match_positions:
+                request_rows.insert(pos, ("_xpath_query", "match-all()"))
             module.search_config = CaseSearch(default_properties=[
-                DefaultCaseSearchProperty(property="commcare_sort", defaultValue=f"'{term}'") for term in terms
+                DefaultCaseSearchProperty(property=key, defaultValue=f"'{value}'") for key, value in request_rows
             ])
             app.save()
             run = save_section(editor_driver, state, pages.CASE_SEARCH, app_id, module.unique_id)
             assert run.save and run.save.status == 200 and not run.refused, (run.save, run.unsent)
             held = operations.held_app(state, app_id)
-            saved = [row.defaultValue for row in held.get_module(0).search_config.default_properties]
-            assert saved == [f"'{term}'" for term in terms], saved
+            saved = [(row.property, row.defaultValue) for row in held.get_module(0).search_config.default_properties]
+            assert saved == [(key, f"'{value}'") for key, value in request_rows], saved
             with patch_get_xform_resource_overrides():
                 suite = etree.fromstring(held.create_suite())
             query, = suite.xpath("//query[data[@key='commcare_sort']]")
-            values = query.xpath("data[@key='commcare_sort']/@ref")
+            values = [(datum.get("key"), datum.get("ref")) for datum in query.xpath("data[@key='commcare_sort' or @key='_xpath_query']")]
             assert values == saved, values
             config = operations.search_request_config(
-                state, app_id, [("case_type", case_type), *(("commcare_sort", value[1:-1]) for value in values)]
+                state, app_id, [("case_type", case_type), *((key, value[1:-1]) for key, value in values)]
             )
             helper = _get_helper(None, state.domain, config.case_types, None)
             built = CaseSearchQueryBuilder(helper, config.case_types).build_query(config.criteria, config.commcare_sort)
@@ -66,6 +69,8 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
         suffix_ids = [hit["_id"] for hit in suffix.run().raw_hits]
         assert suffix_ids == canonical_ids == ["c", "a"]
         assert suffix.es_query["sort"] == canonical.es_query["sort"]
+        neutral_saved, neutral = saved_query(["-visit:date", "+priority:exact"], match_positions=(0, 2, 4))
+        assert [hit["_id"] for hit in neutral.run().raw_hits] == canonical_ids
 
         reset_saved, reset = saved_query(["-visit:date", "+priority::ignored", "-visit:date"])
         reset_ids = [hit["_id"] for hit in reset.run().raw_hits]
@@ -131,6 +136,7 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
 
     write_evidence("search-default-control-probe", {
         "canonical": {"saved": saved, "caseIds": canonical_ids},
+        "matchAllBesideOrder": {"saved": neutral_saved, "caseIds": canonical_ids},
         "ignoredSuffix": {"saved": suffix_saved, "caseIds": suffix_ids},
         "reset": {"saved": reset_saved, "caseIds": reset_ids, "sortColumns": reset_columns},
         "validSingle": {"saved": single_saved, "caseIds": single_ids},

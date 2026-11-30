@@ -42,7 +42,7 @@ import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import {
 	externalIdentityMap,
-	knownCalculatedSearchSettingsOf,
+	knownExplicitSearchRowsOf,
 	knownParentPathSearchNamesOf,
 } from "@/lib/commcare/reader/identityMap";
 import {
@@ -378,9 +378,7 @@ export function* makeHqChangeReadingsSteps(
 			reference.doc,
 		),
 		knownFormEntryChoices: knownFormEntryChoicesOf(reference.doc),
-		knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(
-			reference.doc,
-		),
+		knownExplicitSearchRows: knownExplicitSearchRowsOf(reference.doc),
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(reference.doc),
 		knownLanguageCodes: knownLanguageCodesOf(reference.doc),
 		knownProjectSearchNames: reference.doc.appSettings.projectSearches,

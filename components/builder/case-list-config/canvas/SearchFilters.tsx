@@ -352,6 +352,8 @@ export function SearchFilters({
 								constraint={{ accepts: "any" }}
 							/>
 						</>
+					) : row.kind === "match-all" ? (
+						<p>Include every record matched by the other filters</p>
 					) : row.kind === "request-record-type" ? (
 						settingPicker(
 							"Record type to include in the search request",

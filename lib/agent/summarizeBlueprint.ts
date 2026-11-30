@@ -415,7 +415,9 @@ function summarizeCaseList(mod: Module): string | undefined {
 							? `order ${filter.order.map(orderTermText).join(", then ")}${index < resetIndex ? " (overridden by a later order filter)" : ""}`
 							: filter.kind === "request-record-type"
 								? `request records of type ${filter.caseType}`
-								: `follow the record ID in ${filter.property}`
+								: filter.kind === "match-all"
+									? "include every record matched by the other filters"
+									: `follow the record ID in ${filter.property}`
 				}`,
 			);
 	}

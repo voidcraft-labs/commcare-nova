@@ -4,6 +4,7 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	effectiveCaseSearchConfig,
 	searchFilterOrderSchema,
+	searchMatchAllRowSchema,
 	searchRecordTypeRowSchema,
 	searchRelatedIdRowSchema,
 	searchValueFilterSchema,
@@ -49,6 +50,7 @@ export const editSearchFilterInputSchema = moduleAddressSchema
 				uuid: uuidSchema.optional(),
 				after: uuidSchema.nullable().optional(),
 				row: z.discriminatedUnion("kind", [
+					searchMatchAllRowSchema.omit({ uuid: true }),
 					searchRecordTypeRowSchema.omit({ uuid: true }),
 					searchRelatedIdRowSchema.omit({ uuid: true }),
 				]),
@@ -69,7 +71,7 @@ type Result =
 
 export const editSearchFilterTool = {
 	description:
-		"Add, change, move or remove one online search filter. Its target chooses the information to match, and its value comes from the worker, an earlier selection, a search answer, a table or a constant. Rows on the same target send their values together. The excluded-owners target leaves records of the owners its value names (separated by spaces) out of the online matches only; give it placement search-setting for a new rule, and keep one per search. add-order and edit-order set an order among the filters that chooses which matches the server sends first, without advanced case search. The indexed-fallback comparison uses one property and replaces all earlier order rules with number, date, then text, with missing values last. Each such term in a built-in search replaces the order through that point. Later terms and the separate order break ties. Keep the placement of rules brought in from CommCare HQ. set-request-row includes a record type in the request or follows the record ID held on a match. Supply the existing row UUID to change its setting.",
+		"Add, change, move or remove one online search filter. Its target chooses the information to match, and its value comes from the worker, an earlier selection, a search answer, a table or a constant. Rows on the same target send their values together. The excluded-owners target leaves records of the owners its value names (separated by spaces) out of the online matches only; give it placement search-setting for a new rule, and keep one per search. add-order and edit-order set an order among the filters that chooses which matches the server sends first, without advanced case search. The indexed-fallback comparison uses one property and replaces all earlier order rules with number, date, then text, with missing values last. Each such term in a built-in search replaces the order through that point. Later terms and the separate order break ties. Keep the placement of rules brought in from CommCare HQ. set-request-row can include another record type, follow a record ID, or retain an explicit match-all filter in its saved position. Supply the existing row UUID to change its setting.",
 	inputSchema: editSearchFilterInputSchema,
 	async execute(
 		input: z.infer<typeof editSearchFilterInputSchema>,

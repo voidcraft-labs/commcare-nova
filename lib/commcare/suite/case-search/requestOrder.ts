@@ -52,7 +52,7 @@ export const SERVER_ORDER_RECORD_KEYS: ReadonlySet<string> = new Set([
  * under a name Nova keeps for a record's own information or CommCare's
  * reserved words (`status` without `@` is what a form saved as `status`, not
  * the record's open or closed state). Nova's catalog holds no such property,
- * so no order of Nova's names it.
+ * so an order keeps the literal index key.
  */
 export function serverOrderKeyNovaReserves(key: string): boolean {
 	return (
@@ -61,48 +61,48 @@ export function serverOrderKeyNovaReserves(key: string): boolean {
 	);
 }
 
-/** The reason a key cannot order the results of a server search. */
-function orderKeyRefusal(key: string): "reserved" | "device-only" | undefined {
+/** The inventory class of an independently named key in the Search index. */
+function specialIndexKey(key: string): "reserved" | "device-only" | undefined {
 	if (serverOrderKeyNovaReserves(key)) return "reserved";
 	if (isDeviceOnlyCaseProperty(key)) return "device-only";
 }
 
-/** The built-in receiver cannot sort on an unmapped index subfield. The
- * analyzed phonetic field exists, so its behavior is outside this finding. */
-export function unmappedSingleOrderComparison(text: string): boolean {
-	const [key, comparison, ...more] = text.replace(/^[+-]+/, "").split(":");
-	return (
-		key !== undefined &&
-		comparison !== undefined &&
-		more.length === 0 &&
-		!SERVER_ORDER_RECORD_KEYS.has(key) &&
-		orderKeyRefusal(key) === undefined &&
-		authoredCasePropertyNameSchema.safeParse(key).success &&
-		/^[A-Za-z][A-Za-z0-9_-]*$/.test(comparison) &&
-		!["exact", "numeric", "date", "phonetic"].includes(comparison)
-	);
+/** The built-in index defines only three sortable subfields. Its phonetic
+ * subfield is analyzed text. An empty comparison replaces every earlier
+ * sort, including a term Elasticsearch would otherwise reject. */
+export function invalidOrderRows(texts: readonly string[]): Set<number> {
+	const invalid = new Set<number>();
+	for (const [index, text] of texts.entries()) {
+		for (const term of text.split(",")) {
+			const [, comparison = "exact"] = term.split(":");
+			if (comparison === "") invalid.clear();
+			else if (!["exact", "numeric", "date"].includes(comparison))
+				invalid.add(index);
+		}
+	}
+	return invalid;
 }
 
-function orderRefusal(keys: readonly string[]) {
-	const reasons = keys.map(orderKeyRefusal);
+function specialIndexClass(keys: readonly string[]) {
+	const reasons = keys.map(specialIndexKey);
 	if (reasons.includes("reserved")) return "reserved";
 	if (reasons.includes("device-only")) return "device-only";
 }
 
-/** A refusal for an order in a literal Search filter. */
-export function requestOrderTextRefusal(text: string) {
-	return orderRefusal(
+/** The special index keys used by a literal Search filter. */
+export function defaultOrderIndexClass(text: string) {
+	return specialIndexClass(
 		text
 			.split(",")
 			.map((part) => part.replace(/^[-+]+/, "").split(":")[0] ?? ""),
 	);
 }
 
-/** A refusal for the dedicated sort rows saved in Search settings. */
-export function dedicatedOrderRefusal(value: unknown) {
+/** The special index keys in the dedicated sort rows saved in Search settings. */
+export function dedicatedOrderIndexClass(value: unknown) {
 	return !Array.isArray(value)
 		? undefined
-		: orderRefusal(
+		: specialIndexClass(
 				value.flatMap((row) =>
 					row !== null &&
 					typeof row === "object" &&
@@ -115,8 +115,9 @@ export function dedicatedOrderRefusal(value: unknown) {
 
 /** The key HQ's index holds a term's value under. */
 export function requestOrderKey(
-	term: Pick<Term, "property" | "recordName">,
+	term: Pick<Term, "property" | "recordName" | "literalKey">,
 ): string {
+	if (term.literalKey) return term.property;
 	if (term.recordName) return "name";
 	for (const [wire, property] of Object.entries(ATTRIBUTE_KEYS))
 		if (term.property === property) return wire;
@@ -131,9 +132,11 @@ function readTerm(
 	const attribute = Object.entries(ATTRIBUTE_KEYS).find(
 		([wire]) => wire === key,
 	)?.[1];
-	if (orderKeyRefusal(key) !== undefined) return;
 	const property = attribute ?? (key === "name" ? "case_name" : key);
-	if (!authoredCasePropertyNameSchema.safeParse(property).success) return;
+	const literalKey =
+		specialIndexKey(key) !== undefined ||
+		!authoredCasePropertyNameSchema.safeParse(property).success;
+	if (literalKey && (/^[-+]/.test(key) || /[:,]/.test(key))) return;
 	if (
 		comparison !== "exact" &&
 		comparison !== "numeric" &&
@@ -142,6 +145,7 @@ function readTerm(
 		return;
 	return {
 		property,
+		...(literalKey && { literalKey: true as const }),
 		...(key === "name" && { recordName: true as const }),
 		comparison:
 			comparison === "exact"
@@ -302,7 +306,7 @@ export function readBuiltInOrderRows(
 					? {}
 					: { savedDirectionSigns: signs };
 			const indexed = readTerm(key, "exact", direction);
-			if (!indexed) {
+			if (!indexed || (indexed.literalKey && laterReset && comparison !== "")) {
 				if (!laterReset) return;
 				row.push({
 					property: key,
@@ -316,6 +320,7 @@ export function readBuiltInOrderRows(
 			}
 			const target = {
 				property: indexed.property,
+				...(indexed.literalKey && { literalKey: indexed.literalKey }),
 				...(indexed.recordName && { recordName: indexed.recordName }),
 			};
 			if (comparison === "") {
@@ -355,8 +360,12 @@ export function readBuiltInOrderRows(
 	return result.reverse();
 }
 
+export function isIndependentSearchIndexKey(key: string): boolean {
+	return readTerm(key, "exact", "ascending")?.literalKey === true;
+}
+
 export function indexedResetProperty(
-	term: Pick<Term, "property" | "recordName">,
+	term: Pick<Term, "property" | "recordName" | "literalKey">,
 ): boolean {
 	return (
 		readTerm(requestOrderKey(term), "exact", "ascending")?.property ===
@@ -396,6 +405,10 @@ export function readRequestOrderText(
 		});
 	}
 	// The two source rewrites have independent first-publish controls.
-	if (removedSuffix && repeatedSigns) return;
+	if (
+		(removedSuffix && repeatedSigns) ||
+		((removedSuffix || repeatedSigns) && order.some((term) => term.literalKey))
+	)
+		return;
 	return { order: order as SearchRequestOrder, removedSuffix };
 }
