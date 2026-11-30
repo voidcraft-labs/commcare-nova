@@ -121,6 +121,8 @@ export type CaseRow = Omit<
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
+	/** A numeric userid was stored under a decimal property in this row's case type. */
+	readonly decimalUserId?: true;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the
