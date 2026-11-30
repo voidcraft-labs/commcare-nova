@@ -1939,7 +1939,7 @@ const visibleSearchInputBase = searchInputBase
 		 * `d-none`). Neither Core nor Android reads the attribute, so Android
 		 * draws the field like any other, where the worker can change it, and
 		 * draws none of a widget its Search screen does not show. A hidden field
-		 * carries no hint, requirement, check or search for blank, since nobody
+		 * carries no hint, requirement or check, since nobody
 		 * in Web Apps can see them (`hiddenSearchFieldRefusal`). Absent is
 		 * shown. A value the search never matches is the `hidden` arm.
 		 */
@@ -2178,6 +2178,8 @@ export type ProjectParameterSearchInput =
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
 		kind: z.literal("hidden"),
+		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
+		allowBlank: z.literal(true).optional(),
 		/** Send the computed value to the search supplied by the project space. */
 		sendAnswer: z.literal(true).optional(),
 		value: valueSchema.optional(),
@@ -3110,9 +3112,19 @@ export function projectSpaceMatchingFits(
 export function searchForBlankRefusal(
 	input: Pick<
 		SimpleSearchInputDef,
-		"name" | "property" | "via" | "type" | "mode" | "matching"
+		| "name"
+		| "property"
+		| "via"
+		| "type"
+		| "mode"
+		| "matching"
+		| "hidden"
+		| "addressReceiver"
 	>,
 ): string | undefined {
+	// A hidden checkbox cannot add a term unless an address picker toggles it.
+	if (input.hidden && input.addressReceiver?.kind !== "address")
+		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
 	if (input.matching === "project-space")
@@ -3156,8 +3168,6 @@ export function hiddenSearchFieldRefusal(
 		return "A field Web Apps hides can't show a hint. Remove the hint, or leave the field shown.";
 	if (input.required !== undefined || input.validation !== undefined)
 		return "Nobody in Web Apps can answer a field it hides, so a hidden field can't be required or checked. Remove the requirement and the check, or leave the field shown.";
-	if (input.allowBlank === true)
-		return "Nobody in Web Apps can tick the box to also find blank on a field it hides. Turn off Also find blank, or leave the field shown.";
 	if (input.type === "text" && !textRidesItsOwnName(input))
 		return "A hidden text field can only search the property of its own name exactly. Change how it matches, or use a hidden value that a condition reads.";
 	return undefined;

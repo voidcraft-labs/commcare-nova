@@ -54,6 +54,7 @@ import {
 	searchInputAnswerKeys,
 	undrawnSearchAnswerKeys,
 	undrawnSearchAnswerRefusal,
+	webSearchOpeningState,
 	withHiddenValues,
 } from "./searchRunState";
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
@@ -196,13 +197,14 @@ async function searchSnapshot(
 			(initialStep === "results" && answers === undefined)
 		)
 			return initial;
-		const shown = webSearchRangeDraft(inputs, initial.draft);
+		const widgets = webSearchOpeningState(inputs, initial);
+		const shown = webSearchRangeDraft(inputs, widgets.draft);
 		if (shown.unavailable)
 			throw new PreviewDataRefusal({
 				kind: "unreadable-starting-range",
 				...shown.unavailable,
 			});
-		return { ...initial, draft: shown.draft };
+		return { ...widgets, draft: shown.draft };
 	});
 	if (
 		opened.kind === "refused" &&

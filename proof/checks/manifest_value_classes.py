@@ -6273,8 +6273,8 @@ allow_blank_on_a_hidden_prompt = _prompt_reader(
     lambda prompt: bool(prompt.get("hidden")) and bool(prompt.get("allow_blank_value"))
 )
 allow_blank_on_a_hidden_prompt.__doc__ = """``case-search/allow-blank-value-on-a-hidden-prompt``: ``allow_blank_value`` on a
-``hidden`` prompt, whose row Web Apps hides whole (``query.js``, ``d-none``) while it still reads a starting value
-that begins with a blank as the box ticked (``query.js::decodeValue``)."""
+``hidden`` prompt, whose row Web Apps hides whole (``query.js``, ``d-none``) and whose checkbox starts unchecked
+(``query.js::initialize``)."""
 
 allow_blank_beside_the_owner = _prompt_reader(
     lambda prompt: not prompt.get("hidden")
@@ -16134,7 +16134,6 @@ VALUE_CLASSES = {
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
     "case-search/search-group-shares-its-display-key-with-a-field": search_group_display_key_shared,
-    "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "case-search/validations-1": later_validations,
@@ -16361,6 +16360,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text

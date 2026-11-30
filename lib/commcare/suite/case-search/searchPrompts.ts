@@ -342,7 +342,7 @@ export function searchPromptWire(
 			input.kind === "address"
 				? input.excludeFromRequest === true
 				: searchInputSuppressesAutoMatch(input),
-		allowBlank: input.kind !== "hidden" && input.allowBlank === true,
+		allowBlank: input.allowBlank === true,
 		...(itemset === undefined ? {} : { itemset }),
 		...(required === undefined ? {} : { required }),
 		...(validation === undefined ? {} : { validation }),

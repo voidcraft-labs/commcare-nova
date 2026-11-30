@@ -374,9 +374,8 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}allow-blank-value`,
 		"schema:CaseSearchProperty.allow_blank_value",
 	),
-	/** `allow_blank_value` on a hidden prompt: what Web Apps sends then turns on whether the
-	 *  computed value begins with a blank (`readPrompt`). */
-	allowBlankHidden: refuse(
+	/** Web Apps hides this saved checkbox with its prompt. */
+	allowBlankHidden: take(
 		`${S}allow-blank-value-on-a-hidden-prompt`,
 		"schema:CaseSearchProperty.allow_blank_value",
 	),
@@ -1464,20 +1463,12 @@ function readPrompt(
 	const hiddenArm = hidden && (exclude || projectService) && !widget;
 	let hiddenRefused = false;
 	let addressRefused: Finding | undefined;
-	// Web Apps draws "Include results where … is blank" under a shown prompt whose
-	// `allow_blank_value` is on (`query/item.html`) and sends its blank before the answer
-	// (`query.js::encodeValue`); Android draws none. A hidden prompt's row is hidden whole, so the
-	// box is never ticked, but Web Apps reads a starting value that begins with a blank as ticked
-	// (`query.js::decodeValue`) and sends that blank only where the prompt allows blank: what a
-	// hidden prompt sends then turns on what it computes, which only the run decides.
 	const allowsBlank = prompt.used("allow_blank_value");
-	if (allowsBlank && hidden)
-		refuseWith("allow_blank_value", P.allowBlankHidden);
 	// A shown `owner_id` prompt without `exclude` reaches HQ as the owner filter, which refuses any
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	else if (allowsBlank && !exclude && name === "owner_id")
+	if (allowsBlank && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -1992,10 +1983,13 @@ function readPrompt(
 			).value;
 	}
 	const allowBlank =
-		!hidden &&
 		allowsBlank &&
 		!refusedHere("allow_blank_value") &&
-		prompt.take("allow_blank_value", P.allowBlank, Boolean).value === true;
+		prompt.take(
+			"allow_blank_value",
+			hidden ? P.allowBlankHidden : P.allowBlank,
+			Boolean,
+		).value === true;
 
 	// A text map spelled other than as the build shows it prints the same text, and the first
 	// publish writes it as shown.
@@ -2252,6 +2246,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			kind: "hidden",
+			...(allowBlank && { allowBlank: true as const }),
 			...(projectService && !exclude && { sendAnswer: true as const }),
 			...(defaultIndex !== undefined && {
 				value: pendingPlaceholder("value"),

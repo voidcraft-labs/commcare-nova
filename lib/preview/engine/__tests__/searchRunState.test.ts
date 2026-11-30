@@ -40,6 +40,7 @@ import {
 	refreshSearchChoices,
 	restoreSearchRun,
 	searchScreenOpeningCovered,
+	webSearchOpeningState,
 	withHiddenValues,
 } from "../searchRunState";
 
@@ -72,6 +73,54 @@ const initial = (value = "Alice", scope = "module-a") =>
 	);
 const answers = (name: string) => new Map([["name", name]]);
 afterEach(() => vi.useRealTimers());
+
+it.each([
+	["#,#north", "north"],
+	["north#,#", "north"],
+	["#,#", undefined],
+	["north#,#south", undefined],
+])(
+	"opens a Web Apps prompt whose default is %s and preserves an actual later keystroke",
+	(raw, expected) => {
+		if (raw === undefined) throw new Error("The default is required.");
+		const hidden = hiddenSearchInputDef(
+			HIDDEN,
+			"region",
+			"Region",
+			term(literal(raw)),
+		);
+		const fields = [
+			{ ...input(raw), hidden: true as const, allowBlank: true as const },
+			hidden,
+		];
+		const manager = openSearchRunState(
+			"module-a",
+			fields,
+			SESSION,
+			runEnvironment(fields),
+		);
+		const widgets = webSearchOpeningState(fields, manager);
+		expect(manager.defaults.get("name")).toBe(raw);
+		expect(widgets.draft.get("name")).toBe(expected);
+		const manual = changeSearchRunDraft(widgets, widgets, widgets.draft, true);
+		expect(manual.submittedHidden.get("region")).toBe(expected);
+		const automatic = changeSearchRunDraft(
+			widgets,
+			widgets,
+			widgets.defaults,
+			true,
+			true,
+		);
+		expect(automatic.submittedHidden.get("region")).toBe(raw);
+		const typed = changeSearchRunDraft(
+			widgets,
+			widgets,
+			answers("typed#,#literally"),
+			true,
+		);
+		expect(typed.submitted.get("name")).toBe("typed#,#literally");
+	},
+);
 
 it("applies a Web Apps address to the options the worker sees and submits them in display order", () => {
 	const picker = testUuid("home-address");

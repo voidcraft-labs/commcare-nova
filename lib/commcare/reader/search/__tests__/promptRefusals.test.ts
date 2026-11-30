@@ -534,22 +534,7 @@ const CASES: readonly Case[] = [
 		edit: (body) => renameFirst(body, "_x"),
 		findings: [[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "_x"]],
 	},
-	{
-		title: "a blank answer searched for on a hidden value",
-		edit: (body) => {
-			Object.assign(first(body), {
-				hidden: true,
-				exclude: true,
-				default_value: "'north'",
-				allow_blank_value: true,
-				required: { doc_type: "Assertion", test: null, text: {} },
-				validations: [],
-			});
-		},
-		findings: [
-			[`${S}allow-blank-value-on-a-hidden-prompt`, "search", "case_name"],
-		],
-	},
+
 	{
 		// HQ reads a shown owner_id prompt as the owner filter, which refuses the blank sent
 		// beside an answer (`SearchCriteria._validate_multiple_terms`).
@@ -834,6 +819,30 @@ describe("a Search field CommCare HQ matches by its own rule", () => {
 		});
 });
 
+it.each([true, false])(
+	"keeps the hidden blank-search setting when exclude is %s",
+	async (exclude) => {
+		const { doc } = await documentOf((body) => {
+			Object.assign(first(body), {
+				hidden: true,
+				exclude,
+				default_value: "'north'",
+				allow_blank_value: true,
+				required: { doc_type: "Assertion", test: null, text: {} },
+				validations: [],
+			});
+		});
+		const input =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+		expect(input).toMatchObject({
+			kind: exclude ? "hidden" : "simple",
+			name: "case_name",
+			allowBlank: true,
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	},
+);
+
 // HQ matches a prompt named for the case's name or id by the bare key, the blank sent
 // beside the answer included (`case_search/utils.py::_get_case_property_query`), so the field the
 // project space matches carries its search for blank, and the gate admits the reading.
@@ -1098,6 +1107,8 @@ describe("a plain native parent Search field", () => {
 		["parent/village", 1],
 		["parent/parent/village", 2],
 		["parent/parent/parent/village", 3],
+		["parent/parent/parent/parent/village", 4],
+		[`${"parent/".repeat(9)}village`, 9],
 	] as const)(
 		"holds %s independently of a safe, unoccupied authoring name",
 		async (key, hops) => {
@@ -1204,7 +1215,7 @@ describe("a plain native parent Search field", () => {
 		);
 	});
 
-	it.each([1, 2, 3, 4, 5, 6, 7])(
+	it.each([1, 2, 3, 4, 5, 6, 7, 8, 12])(
 		"keeps an ordinary exact date prompt over %i parent links",
 		async (hops) => {
 			const key = `${"parent/".repeat(hops)}village`;
@@ -1244,8 +1255,6 @@ describe("a plain native parent Search field", () => {
 	it.each([
 		["parent/village", "daterange"],
 		["host/parent/village", undefined],
-		[`${"parent/".repeat(8)}village`, "date"],
-		["parent/parent/parent/parent/village", undefined],
 	])("refuses an unproved field %s with widget %s", async (key, widget) => {
 		expect(
 			await account((body) => {

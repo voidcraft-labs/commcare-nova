@@ -42387,12 +42387,6 @@
 		"id": "hq-search/blank-searched-for-on-a-hidden-prompt",
 		"base": "hq-search",
 		"entry": "case-search/allow-blank-value-on-a-hidden-prompt",
-		"standing": "never",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/-",
@@ -42418,7 +42412,24 @@
 				"is_group": false,
 				"doc_type": "CaseSearchProperty"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/6/kind",
+				"value": "hidden"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/6/name",
+				"value": "region"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/6/allowBlank",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-search/button-shown-on-an-ordered-text",

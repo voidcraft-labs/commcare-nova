@@ -4535,6 +4535,7 @@ def _search_and_menus():
                 search(_search_module(properties=[_prompt("dob", allow_blank_value=True)])),
                 "schema:CaseSearchProperty.allow_blank_value",
                 f"{prompts}/allow_blank_value",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/allow-blank-value-on-a-prompt-named-owner-id": (

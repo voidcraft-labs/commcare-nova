@@ -1000,12 +1000,12 @@ export function CaseListScreen({
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
 			if (!currentSearchScreen.current) return;
-			searchRun.submit(next);
+			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
 			const given = Object.fromEntries(next);
 			const answers = {
 				...given,
-				...Object.fromEntries(searchRun.resolveHidden()),
+				...Object.fromEntries(searchRun.resolveHidden(automatic)),
 			};
 			const submission = newSearchSubmission();
 			if (!automatic) setPreviewSearchInputs(moduleUuid, answers);

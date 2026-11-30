@@ -39,7 +39,7 @@ export interface SearchRunState {
 	readonly hiddenRevision: string;
 	/** Resolve the hidden inputs against the current session and lookup
 	 *  data; what a fresh search would carry. */
-	readonly resolveHidden: () => SearchInputValues;
+	readonly resolveHidden: (automatic?: boolean) => SearchInputValues;
 	readonly allowedKeys: ReadonlySet<string>;
 	readonly keyShapes: ReadonlyMap<string, string>;
 	readonly defaults: SearchInputValues;
@@ -50,6 +50,55 @@ export interface SearchRunState {
 	readonly submittedHidden: SearchInputValues;
 	readonly hasSubmitted: boolean;
 	readonly touched: ReadonlySet<string>;
+}
+
+/** Web Apps query.js decodes the manager's opening value when it creates a
+ * prompt view. It drops empty tokens, including a leading blank. Text and
+ * single-choice widgets take exactly one token. Multiple-choice widgets keep
+ * every nonempty token. A later keystroke is already a widget value. */
+function webSearchOpeningValues(
+	inputs: readonly SearchInputDef[],
+	starting: SearchInputValues,
+): SearchInputValues {
+	let edited: Map<string, string> | undefined;
+	for (const input of inputs) {
+		const value = starting.get(input.name);
+		if (
+			value === undefined ||
+			!value.includes(MULTI_SELECT_SEARCH_ANSWER_DELIMITER)
+		)
+			continue;
+		const parts = splitMultiSelectSearchAnswer(value);
+		const multiple =
+			input.kind !== "hidden" &&
+			(input.type === "multi-select" || input.type === "checkboxes");
+		const decoded = multiple
+			? joinMultiSelectSearchAnswer(parts)
+			: parts.length === 1
+				? parts[0]
+				: undefined;
+		if (decoded === value) continue;
+		edited ??= new Map(starting);
+		if (decoded) edited.set(input.name, decoded);
+		else edited.delete(input.name);
+	}
+	return edited ?? starting;
+}
+
+/** Keep Core's original defaults for a search launched directly into its
+ * results. A search from the Web Apps screen sends its prompt views' values. */
+export function webSearchOpeningState(
+	inputs: readonly SearchInputDef[],
+	opened: SearchRunState,
+): SearchRunState {
+	return {
+		...opened,
+		draft: webSearchOpeningValues(inputs, opened.draft),
+		resolveHidden: (automatic) => {
+			const raw = opened.resolveHidden();
+			return automatic ? raw : webSearchOpeningValues(inputs, raw);
+		},
+	};
 }
 
 /** Web Apps iterates its value-to-label dictionary (query.js::_setItemset).
@@ -137,6 +186,7 @@ export function changeSearchRunDraft(
 	desired: SearchRunState,
 	next: SearchInputValues,
 	submit: boolean,
+	automatic = false,
 ): SearchRunState {
 	const base = reconcileSearchRunState(previous, desired);
 	const admitted = retainAllowed(next, base.allowedKeys);
@@ -148,7 +198,9 @@ export function changeSearchRunDraft(
 		...base,
 		draft,
 		submitted: submit ? draft : base.submitted,
-		submittedHidden: submit ? desired.resolveHidden() : base.submittedHidden,
+		submittedHidden: submit
+			? desired.resolveHidden(automatic)
+			: base.submittedHidden,
 		hasSubmitted: submit ? true : base.hasSubmitted,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
@@ -566,7 +618,7 @@ export function reconcileSearchRunState(
 			if (value !== undefined) draft.set(key, value);
 			continue;
 		}
-		const nextDefault = desired.defaults.get(key);
+		const nextDefault = desired.draft.get(key);
 		if (nextDefault !== undefined) draft.set(key, nextDefault);
 	}
 
