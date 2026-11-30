@@ -113,6 +113,9 @@ export interface ReadingLookupTable {
 }
 
 export interface ReadingProjectData {
+	/** Fresh index evidence for source tables whose choice verdict depends on it.
+	 * Held for this reading; the Project inventory keeps its own provenance. */
+	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
 	/** The reader's catalog over the bindings. */

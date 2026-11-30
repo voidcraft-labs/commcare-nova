@@ -1,5 +1,6 @@
 import "server-only";
 import { ApiError } from "@/lib/apiError";
+import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
 import {
 	type ValidationError,
 	validationError,
@@ -7,6 +8,7 @@ import {
 import { verifyWorkerChoices } from "@/lib/deployment/workerChoiceProof";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { ExportMode } from "@/lib/export/boundaryFindings";
 import {
 	type ArchiveLookupAccess,
 	archiveTableReader,
@@ -19,8 +21,9 @@ export async function prepareArchiveTables(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
 	authority: ArchiveLookupAccess | undefined,
-	forDirectPublish = false,
+	mode: ExportMode,
 ) {
+	const forDirectPublish = mode === "hq-upload";
 	const tables = new Map<LookupTableId, StreamingLookupTable>();
 	const issues: ValidationError[] = [];
 	if (!snapshot.streamedTables?.size) return { tables, issues };
@@ -49,27 +52,36 @@ export async function prepareArchiveTables(
 					}
 				: authority;
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
-		const checked = await verifyWorkerChoices(doc, definition, reader.rows, {
-			workerBinding: canonicalJsonDigest([
-				"all-workers",
-				authority.projectId,
-				definition.id,
-				snapshot.projectRevision,
-			]),
-			reopenRow: reader.reopenRow,
-		});
+		const checked = await verifyWorkerChoices(
+			doc,
+			mode === "ccz" ? embeddedFixtureDefinition(definition) : definition,
+			reader.rows,
+			{
+				workerBinding: canonicalJsonDigest([
+					"all-workers",
+					authority.projectId,
+					definition.id,
+					snapshot.projectRevision,
+				]),
+				reopenRow: reader.reopenRow,
+			},
+		);
 		for (const issue of checked.issues) {
 			const message =
-				issue.kind === "filter-unverified"
-					? `“${definition.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`
-					: `“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? ` at row ${issue.firstPositions.join(", ")}` : ""}. You can review those choices in Project data.`;
+				issue.kind === "index-unobserved"
+					? `The choices from “${definition.name}” depend on its lookup indexes. You can reconnect to the project space to read its current fixture.`
+					: issue.kind === "filter-unverified"
+						? `“${definition.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`
+						: `“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? ` at row ${issue.firstPositions.join(", ")}` : ""}. You can review those choices in Project data.`;
 			issues.push(
 				validationError(
-					issue.kind === "invalid-filter-path"
-						? "LOOKUP_CHOICE_FILTER_INVALID_PATH"
-						: issue.kind === "filter-unverified"
-							? "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
-							: "LOOKUP_WORKER_SOURCE_UNAVAILABLE",
+					issue.kind === "index-unobserved"
+						? "LOOKUP_CHOICE_INDEX_UNOBSERVED"
+						: issue.kind === "invalid-filter-path"
+							? "LOOKUP_CHOICE_FILTER_INVALID_PATH"
+							: issue.kind === "filter-unverified"
+								? "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+								: "LOOKUP_WORKER_SOURCE_UNAVAILABLE",
 					"app",
 					message,
 					{},

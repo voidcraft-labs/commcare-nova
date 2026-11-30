@@ -1,6 +1,7 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type {
@@ -11,6 +12,7 @@ import { toNumber } from "@/lib/preview/xpath/coerce";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { fixtureDeterminesChoices } from "./choiceFixtureSelection";
 import { lookupReadNodes, resolveLookupRead } from "./read";
+import { withFixtureIndex } from "./row";
 
 /** In an equality between a row value and a single answer, the answer a
  * worker would have to give is also the partition of rows offered together.
@@ -397,4 +399,58 @@ export function choiceMemberships(
 		if (membership) members.set(position, membership);
 	}
 	return members;
+}
+
+/** Core's storage query consumes consecutive leading comparisons on indexed
+ * fields. The first unindexed field ends the batch. For each choice owner
+ * every possible schema therefore has a representative: plain, the complete
+ * index, or an index missing the first field at which that batch stops.
+ * The other owners do not need a Cartesian product of these assignments. */
+export function possibleChoiceFixtures(
+	table: LookupTableDefinition,
+	carriers: readonly LookupOptionsSourceCarrier[],
+): readonly LookupTableDefinition[] {
+	const unknown = table.columns.filter((c) => c.index === "unobserved");
+	if (!unknown.length) return [table];
+	const known = table.columns
+		.filter((c) => c.index === "indexed")
+		.map((c) => c.wireName);
+	const all = new Set([...known, ...unknown.map((c) => c.wireName)]);
+	const variants = [
+		withFixtureIndex(table, new Set(known)),
+		withFixtureIndex(table, all),
+	];
+	const unknownIds = new Map(unknown.map((c) => [c.id, c.wireName]));
+	const needed = new Set<string>();
+	for (const carrier of carriers) {
+		for (const predicate of carrier.predicates) {
+			const step = carrier.source.filter
+				? simplifyForEmission(predicate)
+				: predicate;
+			if (
+				(step.kind !== "eq" && step.kind !== "neq") ||
+				step.left.kind !== "term" ||
+				step.left.term.kind !== "table-column" ||
+				typeof step.left.term.columnId !== "string"
+			)
+				break;
+			const columnId = step.left.term.columnId;
+			const name = unknownIds.get(columnId);
+			if (name) needed.add(name);
+			else if (
+				!table.columns.some((c) => c.id === columnId && c.index === "indexed")
+			)
+				break;
+		}
+	}
+	// An all-but-one schema is distinct only when some other unknown field
+	// can keep the table indexed. Known fields are present in every variant.
+	if (unknown.length > 1) {
+		for (const name of needed) {
+			const indexed = new Set(all);
+			indexed.delete(name);
+			variants.push(withFixtureIndex(table, indexed));
+		}
+	}
+	return variants;
 }

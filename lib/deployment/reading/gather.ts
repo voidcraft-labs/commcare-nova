@@ -30,13 +30,19 @@ import type { HqAppSource, HqMediaMapItem } from "@/lib/commcare/hq/appSource";
 import type { HqAppsSeen } from "@/lib/commcare/hq/apps";
 import { HQ_BRING_IN_READING_MAX_XML_NODES } from "@/lib/commcare/hq/bounds";
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
-import { type HqFailure, hqReadCircumstance } from "@/lib/commcare/hq/failure";
+import {
+	classifyHqFailure,
+	type HqFailure,
+	hqReadCircumstance,
+} from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
+import { readGlobalLookupIndex } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	publishedCaseBlocks,
 	sourceHoldsEditMode,
 } from "@/lib/commcare/hq/publishedCaseBlocks";
 import { lookupTagCollidesWithInstanceName } from "@/lib/commcare/lookup/naming";
+import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { TYPES_SHEET } from "@/lib/commcare/lookup/workbook";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { addressSearchFormReasons } from "@/lib/commcare/planPrivileges";
@@ -1533,6 +1539,49 @@ async function gatherFromHqWith(
 	}
 
 	const draft = first.draft;
+	// HQ does not expose index flags in the table list. Most selections can
+	// be proved on either kind of fixture. Resolve only those which differ,
+	// using this credential's current restore of this global table.
+	const snapshot = readingLookupSnapshot(data, reads);
+	const dependent = new Set(
+		lookupSelectSourceRowFindings(draft.doc, snapshot)
+			.filter((error) => error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+			.map((error) => error.details?.tableId),
+	);
+	if (dependent.size) {
+		const indices = new Map<string, ReadonlySet<string>>();
+		for (const { read, binding } of data.gathered.tables) {
+			if (
+				read.kind !== "read" ||
+				!read.table.isGlobal ||
+				!binding ||
+				!dependent.has(binding.tableId)
+			)
+				continue;
+			const definition = snapshot.definitions.find(
+				(t) => t.id === binding.tableId,
+			);
+			if (
+				definition?.hq?.managedBy !== "commcare-hq" ||
+				definition.hq.server !== key.server ||
+				definition.hq.domain !== key.domain ||
+				definition.hq.remoteId !== read.table.id
+			)
+				continue;
+			const observed = await readGlobalLookupIndex(
+				creds,
+				key.domain,
+				read.table,
+				read.rows,
+				read.canonical.digest,
+				cancel,
+			);
+			if ("success" in observed)
+				return answer(failedRead(classifyHqFailure(observed, "lookup-rows")));
+			indices.set(read.table.id, new Set(observed.indexedFields));
+		}
+		data = { ...data, sourceIndices: indices };
+	}
 	tally.expressionRounds = draft.facts.expressionRounds;
 	const planned = await pieces.at("the project data plan").run(() => {
 		const projectFindings = readingProjectDataFindingsFor(

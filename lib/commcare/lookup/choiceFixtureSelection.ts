@@ -11,7 +11,7 @@ import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
-	batchFixtureAttribute,
+	batchFixtureComparison,
 	directExpressionChildren,
 	evaluateSyntaxNode,
 	parseAdmittedXPath,
@@ -19,6 +19,7 @@ import {
 	xpathPredicateMatches,
 } from "@/lib/preview/xpath/evaluator";
 import {
+	XPathFixtureIndexTypeError,
 	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodeSet,
@@ -133,6 +134,7 @@ export function fixtureDeterminesChoices(
 
 export function fixtureFilterRefused(error: unknown) {
 	return (
+		error instanceof XPathFixtureIndexTypeError ||
 		error instanceof XPathInvalidPathError ||
 		error instanceof XPathNodesetCardinalityError
 	);
@@ -214,12 +216,21 @@ export function fixtureChoiceFilter(
 				row,
 				index,
 			);
-			const batch = batchFixtureAttribute(
+			// A question's own instance supplies the outer context. A row-relative
+			// field has no child at that question when the storage index reads it.
+			const outer = {
+				contextPath: "",
+				position: undefined,
+				getValue: () => {
+					throw new XPathInvalidPathError(null);
+				},
+			};
+			const batch = batchFixtureComparison(
 				new XPathNodeSet([row]),
 				eligible,
 				predicate,
 				source,
-				context,
+				outer,
 			);
 			if (batch) return batch.size !== 0;
 			eligible = false;

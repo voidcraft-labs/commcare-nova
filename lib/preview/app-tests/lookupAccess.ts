@@ -6,6 +6,10 @@ import {
 } from "@/lib/db/appAccess";
 import { type AppTestScope, appTestLookupProof } from "@/lib/db/appTests";
 import { withAppTx } from "@/lib/db/pg";
+import {
+	indexSensitiveComparisons,
+	readsUnobservedFixtureShape,
+} from "@/lib/deployment/lookupFixtureIndex";
 import type { WorkerProjectionAccess } from "@/lib/deployment/workerLookupProjection";
 import {
 	readWorkerLookupProjection,
@@ -13,6 +17,7 @@ import {
 	workerProjectionGrant,
 } from "@/lib/deployment/workerLookupProjection";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import {
@@ -114,6 +119,19 @@ async function captureWorker(
 		worker: {
 			personaUuid,
 			rows: [...current.rowsByTable],
+			fixtureIndices: current.definitions
+				.filter(
+					(t) =>
+						t.hq?.managedBy === "commcare-hq" &&
+						t.columns.every((column) => column.index !== "unobserved"),
+				)
+				.map(
+					(t) =>
+						[
+							t.id,
+							t.columns.filter((c) => c.index === "indexed").map((c) => c.id),
+						] as const,
+				),
 			...(current.groupScope && { groupScope: current.groupScope }),
 		},
 	};
@@ -131,10 +149,14 @@ export async function captureAppTestLookup(
 		role: scope.role,
 	};
 	const catalog = await getLookupDefinitions(project, tableIds);
+	const references = extractLookupReferenceTargets(doc);
+	const comparisons = indexSensitiveComparisons(doc);
 	const privateIds = catalog.definitions
 		.filter(
 			(table) =>
-				table.workerAccess === "assigned" || requiresLookupProjection(table.hq),
+				table.workerAccess === "assigned" ||
+				requiresLookupProjection(table.hq) ||
+				readsUnobservedFixtureShape(table, references, comparisons),
 		)
 		.map((table) => table.id);
 	const restricted = new Set(privateIds);
@@ -222,11 +244,15 @@ async function verifyAppTestLookup(
 		workerGrantChecks: checks,
 	};
 }
-export function lookupRowsForTestWorker(
+export function lookupForTestWorker(
 	lookup: AppTestSnapshot["lookup"],
 	personaUuid: Uuid | null,
 ) {
-	if (!lookup.proof) return new Map(lookup.rows);
+	if (!lookup.proof)
+		return {
+			definitions: lookup.definitions,
+			rowsByTable: new Map(lookup.rows),
+		};
 	const selected = lookup.workers?.find(
 		(worker) => worker.personaUuid === personaUuid,
 	);
@@ -234,7 +260,21 @@ export function lookupRowsForTestWorker(
 		throw new AppTestActionError(
 			"This worker’s data was not captured for this journey. You can start a test with this worker in its sessions.",
 		);
-	return new Map([...lookup.rows, ...selected.rows]);
+	const index = new Map(selected.fixtureIndices);
+	return {
+		definitions: lookup.definitions.map((t) => {
+			const ids = index.get(t.id);
+			if (!ids) return t;
+			const indexed = new Set(ids);
+			return {
+				...t,
+				columns: t.columns.map(({ index: _previous, ...c }) =>
+					indexed.has(c.id) ? { ...c, index: "indexed" as const } : c,
+				),
+			};
+		}),
+		rowsByTable: new Map([...lookup.rows, ...selected.rows]),
+	};
 }
 
 /** Fetch new identities outside the isolated transaction. Only a successfully

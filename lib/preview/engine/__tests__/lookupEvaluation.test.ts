@@ -466,3 +466,65 @@ it("compares leading plain fixture attributes with Core’s numeric inference un
 		expect(await evaluateRuntimeAsync(expression, context, {})).toBe(expected);
 	}
 });
+
+it.each(["plain", "code", "region"])(
+	"reads repeated fixture fields with the delivered %s index on both evaluators",
+	async (index) => {
+		const fixture = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...DEFINITION,
+					columns: DEFINITION.columns.map((c) => ({
+						...c,
+						...(c.id === COL_REGION && { repeated: true as const }),
+						...(c.wireName === index && { index: "indexed" as const }),
+					})),
+				},
+			],
+			rowsByTable: new Map([
+				[
+					TABLE,
+					ROWS.map((row, i) => ({
+						...row,
+						occurrences: {
+							[COL_REGION]: [["west"], [], ["south", "east"]][i].map(
+								(text) => ({ text, properties: {} }),
+							),
+						},
+					})),
+				],
+			]),
+		});
+		const instances = lookupXPathInstances(fixture);
+		const scope = {
+			contextPath: "",
+			position: undefined,
+			getValue: () => undefined,
+			resolveXPathInstance: (id: string) => instances.get(id),
+		};
+		for (const [predicate, expected] of [
+			["[region = 'south']", index === "region" ? 1 : "multiple"],
+			["[region = 'east']", index === "region" ? 0 : "multiple"],
+			["[region = 'east' and true()]", "multiple"],
+			["[code != 'c3'][region = '']", 1],
+			["[region[2] = 'east']", 1],
+		] as const) {
+			const expression = `count(instance('clinics')/clinics_list/clinics${predicate})`;
+			if (expected === "multiple") {
+				expect(() => evaluateRuntime(expression, scope)).toThrow(/multiple/);
+				await expect(evaluateRuntimeAsync(expression, scope)).rejects.toThrow(
+					/multiple/,
+				);
+			} else {
+				expect(evaluateRuntime(expression, scope)).toBe(expected);
+				expect(await evaluateRuntimeAsync(expression, scope)).toBe(expected);
+			}
+		}
+		if (index === "region") {
+			const expression =
+				"count(instance('clinics')/clinics_list/clinics[region = replace('south!', '!', '')])";
+			expect(await evaluateRuntimeAsync(expression, scope)).toBe(1);
+		}
+	},
+);

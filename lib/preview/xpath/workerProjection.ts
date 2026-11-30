@@ -42,6 +42,9 @@ function snapshotNode(node: XPathNode): XPathWorkerNodeSnapshot {
 	);
 	return {
 		name: node.name,
+		...(node.indexedFixtureFields?.length && {
+			indexedFixtureFields: node.indexedFixtureFields,
+		}),
 		...(node.plainFixtureElement && { plainFixtureElement: true }),
 		...(node.fixedFixtureTemplate && { fixedFixtureTemplate: true }),
 		path: node.path,

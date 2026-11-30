@@ -5,6 +5,7 @@ import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { proseText } from "@/lib/domain";
 import { and, eq, formField, tableColumn } from "@/lib/domain/expression";
+import type { Expression } from "@/lib/domain/expression/types";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -617,5 +618,90 @@ it.each(["first", "empty"] as const)(
 		expect(streamed.issues.map((i) => [i.kind, i.firstPositions])).toEqual([
 			[selection === "first" ? "duplicate" : "blank", [1, 2, 3]],
 		]);
+	},
+);
+
+it.each(["plain", "value", "label", "unknown"])(
+	"checks the same offered repeated values in ordinary and paged publication with %s index",
+	async (index) => {
+		const { table, rows, context } = lookupAppFixture(false, true);
+		const [code, alias, label] = table.columns;
+		for (const column of table.columns) {
+			delete column.index;
+			if (index === "unknown") column.index = "unobserved";
+			else if (index === column.wireName) column.index = "indexed";
+		}
+		const read = (id: typeof alias.id): Expression => ({
+			kind: "term",
+			term: tableColumn(table.id, id),
+		});
+		const predicate = eq(tableColumn(table.id, alias.id), {
+			kind: "literal",
+			value: "south",
+		});
+		const survey = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Places",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: {
+											kind: "table-rows",
+											tableId: table.id,
+											where: [predicate],
+										},
+										rowLabel: read(label.id),
+										rowValue: read(code.id),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const source = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: { ...row.values, [code.id]: i === 2 ? "bad code" : "ok" },
+				occurrences: {
+					[alias.id]: [["west"], [], ["south", "east"]][i].map((text) => ({
+						text,
+						properties: {},
+					})),
+				},
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(survey, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((s) => s.row)]]),
+		});
+		const streamed = await verifyWorkerChoices(
+			survey,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "authenticated restore",
+				reopenRow: async (p) => source[p - 1],
+			},
+		);
+		const expected =
+			index === "label"
+				? ["LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE", "whitespace"]
+				: index === "unknown"
+					? ["LOOKUP_CHOICE_INDEX_UNOBSERVED", "index-unobserved"]
+					: ["LOOKUP_CHOICE_FILTER_INVALID_PATH", "invalid-filter-path"];
+		expect(ordinary.map((e) => e.code)).toEqual([expected[0]]);
+		expect(streamed.issues.map((e) => e.kind)).toEqual([expected[1]]);
 	},
 );

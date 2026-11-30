@@ -9,6 +9,7 @@ export interface XPathNode {
 	/** Zero-based sibling multiplicity, matching JavaRosa TreeReference. */
 	readonly multiplicity: number;
 	/** True for an element in a plain XML fixture held in Core's TreeElement. */
+	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
 	value(): XPathValue;
@@ -61,7 +62,7 @@ export class XPathNodeSet {
 		candidates: readonly XPathNode[],
 		validity: XPathPathValidity | boolean = true,
 		schemaNodes: readonly XPathNode[] = candidates,
-		readonly batchedAttributePredicate = false,
+		readonly batchedFixturePredicate = false,
 	) {
 		this.candidates = candidates;
 		this.nodes = candidates.filter((node) => node.isRelevant());
@@ -128,6 +129,16 @@ export function isXPathNodeSet(value: unknown): value is XPathNodeSet {
 
 export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
+}
+
+/** StorageBackedTreeRoot requires a string for its indexed equality lookup. */
+export class XPathFixtureIndexTypeError extends Error {
+	constructor() {
+		super(
+			"CommCare needs text on the right side of an indexed lookup comparison.",
+		);
+		this.name = "XPathFixtureIndexTypeError";
+	}
 }
 
 /** The one scalar failure a custom validation message may replace with its

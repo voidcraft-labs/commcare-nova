@@ -31,6 +31,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
 import {
 	lookupRuntimeStringTooLong,
 	lookupRuntimeValueFinding,
@@ -420,7 +421,7 @@ export function exportCarrierFindings(
 	});
 	const rowFindings = [
 		...alternatives,
-		...lookupExportFindings(doc, {
+		...lookupExportFindings(doc, mode, {
 			fixtureData: narrowSnapshot(
 				fixtureData,
 				referenced.filter(
@@ -758,12 +759,21 @@ interface LookupRowVerdictInput {
  */
 function lookupExportFindings(
 	doc: BlueprintDoc,
+	mode: ExportMode,
 	lookupRows: LookupRowVerdictInput,
 ): ValidationError[] {
 	// Administrator-assignment workbooks carry every intended row. Their union
 	// cannot attest a worker's choices, including duplicates visible only to
 	// disjoint principals. Source/reference-only paths carry no private rows.
-	const snapshot = lookupRows.fixtureData;
+	const snapshot =
+		mode === "ccz"
+			? {
+					...lookupRows.fixtureData,
+					definitions: lookupRows.fixtureData.definitions.map(
+						embeddedFixtureDefinition,
+					),
+				}
+			: lookupRows.fixtureData;
 	const privateIds = new Set(
 		snapshot.definitions
 			.filter(

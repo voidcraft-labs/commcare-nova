@@ -152,6 +152,7 @@ class WorkerXPathInstance implements XPathInstance {
 }
 
 class WorkerXPathNode implements XPathNode {
+	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
 	readonly instanceId: string | null;
@@ -180,6 +181,7 @@ class WorkerXPathNode implements XPathNode {
 		this.kind = snapshot.kind;
 		this.plainFixtureElement = snapshot.plainFixtureElement;
 		this.fixedFixtureTemplate = snapshot.fixedFixtureTemplate;
+		this.indexedFixtureFields = snapshot.indexedFixtureFields;
 		this.multiplicity = snapshot.multiplicity;
 		this.scalar = deserializeXPathWorkerValue(snapshot.value);
 		this.relevant = snapshot.relevant;

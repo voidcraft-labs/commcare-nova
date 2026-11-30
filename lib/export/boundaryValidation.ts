@@ -1,4 +1,11 @@
 import { ApiError } from "@/lib/apiError";
+import { withAppTx } from "@/lib/db/pg";
+import {
+	hasUnobservedFixtureShape,
+	indexSensitiveComparisons,
+	readInlineFixtureIndex,
+	readsUnobservedFixtureShape,
+} from "@/lib/deployment/lookupFixtureIndex";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 /**
  * The Nova export boundary shared by every artifact and HQ-upload surface.
@@ -462,7 +469,29 @@ async function prepareWithRegistry(
 			genericData.definitions.some((t) => t.workerAccess === "assigned"))
 			? await readAssignmentCarriers(input.assignmentAccess, genericData)
 			: undefined;
-	const fixtureData = assignment?.snapshot ?? genericData;
+	let fixtureData = assignment?.snapshot ?? genericData;
+	if (
+		input.mode === "hq-upload" &&
+		input.lookupTarget &&
+		fixtureData.definitions.some(hasUnobservedFixtureShape)
+	) {
+		const comparisons = indexSensitiveComparisons(input.doc);
+		const definitions = [...fixtureData.definitions];
+		for (const [position, table] of definitions.entries()) {
+			if (
+				table.hq?.server !== input.lookupTarget.server ||
+				table.hq.domain !== input.lookupTarget.domain ||
+				!readsUnobservedFixtureShape(table, lookupTargets, comparisons)
+			)
+				continue;
+			const rows = fixtureData.rowsByTable.get(table.id);
+			if (!rows) continue;
+			const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
+			await withAppTx(verified.check);
+			definitions[position] = verified.definition;
+		}
+		fixtureData = { ...fixtureData, definitions };
+	}
 	const lookupSnapshot: LookupFixtureDataSnapshot = fixtureData;
 	if (lookupSnapshot.projectId !== input.access.projectId) {
 		throw new Error(
@@ -520,7 +549,7 @@ async function prepareWithRegistry(
 			documentRevision: input.compiledAtSeq,
 			projectRevision: lookupSnapshot.projectRevision,
 		},
-		input.mode === "hq-upload",
+		input.mode,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
 	const continuedJson = [...streamed.tables.values()].filter(

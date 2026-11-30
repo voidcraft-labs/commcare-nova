@@ -630,6 +630,7 @@ export const VALIDITY_CLASS_BY_CODE = {
 	/* Row-dependent boundary findings: like MEDIA_EXPORT_TOO_LARGE they are
 	 * functions of external Project data, so they never gate a commit. */
 	LOOKUP_CHOICE_FILTER_INVALID_PATH: "environment",
+	LOOKUP_CHOICE_INDEX_UNOBSERVED: "environment",
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: "environment",
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: "environment",
 	LOOKUP_CELL_TEXT_UNREPRESENTABLE: "environment",

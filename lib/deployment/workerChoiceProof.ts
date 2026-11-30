@@ -15,6 +15,7 @@ import {
 	choicePopulation,
 	offeredTogether,
 	ordinalMembership,
+	possibleChoiceFixtures,
 	prepareChoiceMembership,
 	sameMembership,
 } from "@/lib/commcare/lookup/choiceReachability";
@@ -53,6 +54,7 @@ export interface WorkerChoiceRow {
 }
 type Role = "value" | "label" | "sort";
 type Issue =
+	| "index-unobserved"
 	| "filter-unverified"
 	| "invalid-filter-path"
 	| "unavailable"
@@ -248,6 +250,9 @@ function streamedFixtureNode(
 					attributes.add(term.columnId.attributeId);
 			},
 		});
+	const indexed = table.columns
+		.filter((c) => c.index === "indexed")
+		.map((c) => c.wireName);
 	const used = {
 		rowElementName: table.tag,
 		columns: table.columns
@@ -299,6 +304,7 @@ function streamedFixtureNode(
 			},
 			template,
 			table.columns.every((c) => c.index === undefined),
+			indexed,
 		);
 	};
 }
@@ -338,6 +344,52 @@ async function lexical(
  * digests and positions. Every potential duplicate is compared byte for byte
  * by reopening the representative row in the same authenticated reading. */
 export async function verifyWorkerChoices(
+	doc: BlueprintDoc,
+	table: LookupTableDefinition,
+	rows: () => AsyncIterable<WorkerChoiceRow>,
+	options: {
+		workerBinding: string;
+		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
+	},
+) {
+	const sources = collectLookupOptionsSourceCarriers(doc).filter(
+		(c) => c.source.tableId === table.id,
+	);
+	const [first, ...others] = possibleChoiceFixtures(table, sources);
+	const initial = await checkWorkerFixture(doc, first, rows, options);
+	if (!others.length) return initial;
+	const differs = new Set<string>();
+	const digests = [initial.digest];
+	for (const other of others) {
+		const alternative = await checkWorkerFixture(doc, other, rows, options);
+		if (initial.rows !== alternative.rows)
+			throw new Error("The worker’s lookup rows changed during verification.");
+		const owners = new Set(
+			[...initial.issues, ...alternative.issues].map((issue) => issue.owner),
+		);
+		for (const owner of owners) {
+			if (differs.has(owner)) continue;
+			if (
+				canonicalJsonDigest(initial.issues.filter((i) => i.owner === owner)) !==
+				canonicalJsonDigest(alternative.issues.filter((i) => i.owner === owner))
+			)
+				differs.add(owner);
+		}
+		digests.push(alternative.digest);
+	}
+	const issues = initial.issues.filter((i) => !differs.has(i.owner));
+	for (const owner of differs)
+		issues.push({
+			owner,
+			role: "value",
+			kind: "index-unobserved",
+			count: 1,
+			firstPositions: [],
+		});
+	return { rows: initial.rows, digest: canonicalJsonDigest(digests), issues };
+}
+
+async function checkWorkerFixture(
 	doc: BlueprintDoc,
 	table: LookupTableDefinition,
 	rows: () => AsyncIterable<WorkerChoiceRow>,

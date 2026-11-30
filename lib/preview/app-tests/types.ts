@@ -10,7 +10,7 @@ import {
 	type DeviceLocation,
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
-import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import {
 	type RequiredAndroidApp,
@@ -358,6 +358,11 @@ export interface AppTestSnapshot {
 		projectRevision: string;
 		proof?: AppTestLookupProof;
 		workers?: readonly {
+			/** The index schema declared by this worker’s restore; older captures have none. */
+			fixtureIndices?: readonly (readonly [
+				LookupTableId,
+				readonly LookupColumnId[],
+			])[];
 			groupScope?: Pick<
 				import("../engine/restoreScope").WorkerRestoreScope,
 				"groups" | "ownerIds" | "placeGroupCount"

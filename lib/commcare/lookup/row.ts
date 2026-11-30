@@ -3,6 +3,7 @@ import type {
 	LookupColumn,
 	LookupFixtureRow,
 	LookupMember,
+	LookupTableDefinition,
 } from "@/lib/lookup/types";
 import { lookupFixtureCellText } from "./cellText";
 
@@ -147,4 +148,28 @@ export class LookupFixtureShape {
 			),
 		};
 	}
+}
+
+/** HQ's table listing omits the index schema. Apply an authenticated restore
+ * to the worker copy only, leaving the source-managed inventory untouched. */
+export function withFixtureIndex(
+	table: LookupTableDefinition,
+	indexedFields: ReadonlySet<string>,
+): LookupTableDefinition {
+	return {
+		...table,
+		columns: table.columns.map(({ index: _index, ...column }) =>
+			indexedFields.has(column.wireName)
+				? { ...column, index: "indexed" }
+				: column,
+		),
+	};
+}
+
+/** SuiteParser feeds embedded suite fixtures to FixtureXmlParser even when
+ * the corresponding restored table has a storage index. */
+export function embeddedFixtureDefinition(table: LookupTableDefinition) {
+	return table.columns.some((column) => column.index !== undefined)
+		? withFixtureIndex(table, new Set())
+		: table;
 }

@@ -2503,6 +2503,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	},
 	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
 		`The filter on “${det(e, "tableName", "this table")}” reads a path that does not supply a single value on the device. You can review the filter and its source rows.`,
+	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) => e.message,
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
 		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>

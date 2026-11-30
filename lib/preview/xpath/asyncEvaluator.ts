@@ -3,12 +3,13 @@ import { toBoolean, toNumber, xpathToString } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
 import {
 	applyStructuralStep,
-	batchFixtureAttribute,
 	contextualizeAbsolutePathSelection,
 	directExpressionChildren,
 	evaluateSyntaxNode,
+	fixtureComparisonFallback,
 	getBinaryOperands,
 	parseAdmittedXPath,
+	planFixtureComparison,
 	xpathPredicateContext,
 	xpathPredicateMatches,
 } from "./evaluator";
@@ -370,14 +371,24 @@ async function evaluateAsyncFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
-	const batch = batchFixtureAttribute(
+	const plan = planFixtureComparison(
 		base,
-		baseNode.type.name !== "Filtered" || base.batchedAttributePredicate,
+		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
 		predicate,
 		source,
 		context,
 	);
-	if (batch) return batch;
+	if (plan) {
+		try {
+			const batch = plan.select(
+				await evaluateAsyncNode(plan.right, source, context, tools),
+			);
+			if (batch) return batch;
+		} catch (error) {
+			if (!plan.fallbackOnInvalidPath || !fixtureComparisonFallback(error))
+				throw error;
+		}
+	}
 	const selected = [];
 	for (let index = 0; index < base.candidates.length; index += 1) {
 		const candidate = base.candidates[index];

@@ -15,8 +15,11 @@ import {
 	isXPathCoreNull,
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathFixtureIndexTypeError,
+	XPathInvalidPathError,
 	type XPathNode,
 	XPathNodeSet,
+	XPathNodesetCardinalityError,
 	type XPathPathValidity,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
@@ -757,58 +760,106 @@ export function inferredAttributeMatches(
 	);
 }
 
-export function batchFixtureAttribute(
+/** Core evaluates an index operand once in the outer context. Remaining
+ * predicates run for each row. The async evaluator supplies its own operand
+ * so a yielding function has the same result on either evaluation path. */
+export function planFixtureComparison(
 	base: XPathNodeSet,
 	eligible: boolean,
 	predicate: SyntaxNode,
 	source: string,
 	context: EvalContext,
-): XPathNodeSet | undefined {
+) {
 	if (
-		!base.candidates[0]?.plainFixtureElement ||
 		!eligible ||
+		!base.size ||
 		(predicate.type !== T.EqualsExpr && predicate.type !== T.NotEqualsExpr)
 	)
 		return;
 	const [left, right] = directExpressionChildren(predicate);
+	if (!right) return;
+	const equal = predicate.type === T.EqualsExpr;
+	const result = (rows: XPathNode[]) =>
+		new XPathNodeSet(rows, base.validity, base.schemaNodes, true);
+	if (left?.type === T.NameTest) {
+		const field = source.slice(left.from, left.to);
+		if (!base.candidates[0]?.parent()?.indexedFixtureFields?.includes(field))
+			return;
+		return {
+			right,
+			fallbackOnInvalidPath: false,
+			select(value: XPathRuntimeValue) {
+				const other = unpackXPathRuntimeValue(value);
+				if (typeof other !== "string") throw new XPathFixtureIndexTypeError();
+				return result(
+					base.candidates.filter(
+						(row) =>
+							((row.children(field)[0]?.value() ?? "") === other) === equal,
+					),
+				);
+			},
+		};
+	}
+	if (!base.candidates[0]?.plainFixtureElement) return;
 	const name = left?.type === T.AttrSpecified && left.getChild(T.NameTest.id);
-	if (!name || !right) return;
-	const attr = source.slice(name.from, name.to);
-	// The batch reads a simple right-hand reference in the outer evaluation
-	// context. An invalid or multi-valued reference falls back to each row.
 	if (
-		right.type !== T.StringLiteral &&
-		right.type !== T.NameTest &&
-		!T.Children.has(right.type)
+		!name ||
+		(right.type !== T.StringLiteral &&
+			right.type !== T.NameTest &&
+			!T.Children.has(right.type))
 	)
 		return;
-	let other: string;
-	try {
-		other = xpathToString(evalNode(right, source, context));
-	} catch {
-		return;
-	}
-	const parents = new Map<XPathNode, boolean>();
-	const selected: XPathNode[] = [];
-	for (const candidate of base.candidates) {
-		const parent = candidate.parent();
-		if (!parent) return;
-		let indexed = parents.get(parent);
-		if (indexed === undefined) {
-			indexed = Boolean(
-				parent.children(candidate.name)[0]?.attributes(attr).length,
+	const attr = source.slice(name.from, name.to);
+	const parents = new Set(
+		base.candidates.map((candidate) => candidate.parent()),
+	);
+	const rowName = base.candidates[0].name;
+	for (const parent of parents)
+		if (!parent?.children(rowName)[0]?.attributes(attr).length) return;
+	return {
+		right,
+		fallbackOnInvalidPath: true,
+		select(value: XPathRuntimeValue) {
+			const other = xpathToString(value);
+			return result(
+				base.candidates.filter((candidate) => {
+					const raw = candidate.attributes(attr)[0]?.value() ?? "";
+					return (
+						inferredAttributeMatches(xpathToString(raw), other, context) ===
+						equal
+					);
+				}),
 			);
-			parents.set(parent, indexed);
-		}
-		if (!indexed) return;
-		const raw = candidate.attributes(attr)[0]?.value() ?? "";
-		if (
-			inferredAttributeMatches(xpathToString(raw), other, context) ===
-			(predicate.type === T.EqualsExpr)
-		)
-			selected.push(candidate);
+		},
+	};
+}
+export function fixtureComparisonFallback(error: unknown) {
+	return (
+		error instanceof XPathNodesetCardinalityError ||
+		error instanceof XPathInvalidPathError
+	);
+}
+export function batchFixtureComparison(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+) {
+	const plan = planFixtureComparison(
+		base,
+		eligible,
+		predicate,
+		source,
+		context,
+	);
+	if (!plan) return;
+	try {
+		return plan.select(evalNode(plan.right, source, context));
+	} catch (error) {
+		if (!plan.fallbackOnInvalidPath || !fixtureComparisonFallback(error))
+			throw error;
 	}
-	return new XPathNodeSet(selected, base.validity, base.schemaNodes, true);
 }
 
 function evalStructuralFilter(
@@ -826,9 +877,9 @@ function evalStructuralFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
-	const batch = batchFixtureAttribute(
+	const batch = batchFixtureComparison(
 		base,
-		baseNode.type.name !== "Filtered" || base.batchedAttributePredicate,
+		baseNode.type.name !== "Filtered" || base.batchedFixturePredicate,
 		predicate,
 		source,
 		ctx,

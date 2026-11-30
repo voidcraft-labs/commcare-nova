@@ -128,6 +128,7 @@ export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "error"; readonly message: string };
 
 interface ElementSpec {
+	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
 	readonly name: string;
@@ -164,6 +165,7 @@ class StaticXPathInstance implements XPathInstance {
 }
 
 class StaticXPathNode implements XPathNode {
+	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
 	readonly instanceId: string;
@@ -182,6 +184,7 @@ class StaticXPathNode implements XPathNode {
 
 	constructor(args: {
 		readonly instance: StaticXPathInstance;
+		readonly indexedFixtureFields?: readonly string[];
 		readonly plainFixtureElement?: true;
 		readonly fixedFixtureTemplate?: true;
 		readonly name: string;
@@ -198,6 +201,7 @@ class StaticXPathNode implements XPathNode {
 	}) {
 		this.instance = args.instance;
 		this.fixedFixtureTemplate = args.fixedFixtureTemplate;
+		this.indexedFixtureFields = args.indexedFixtureFields;
 		this.plainFixtureElement =
 			args.plainFixtureElement ?? args.parent?.plainFixtureElement;
 		this.instanceId = args.instance.id;
@@ -235,6 +239,7 @@ class StaticXPathNode implements XPathNode {
 				new StaticXPathNode({
 					instance: this.instance,
 					name: child.name,
+					indexedFixtureFields: child.indexedFixtureFields,
 					plainFixtureElement: child.plainFixtureElement,
 					fixedFixtureTemplate: child.fixedFixtureTemplate,
 					path: multiplicity === 0 ? base : `${base}[${multiplicity}]`,
@@ -652,12 +657,16 @@ export function deviceLookupRowNode(
 	row: ReturnType<typeof workerFixtureRow>,
 	template?: ReturnType<LookupFixtureShape["template"]>,
 	plain = false,
+	indexedFixtureFields?: readonly string[],
 ) {
 	return new StaticXPathInstance("lookup", {
-		...deviceFixtureRow(row, template),
+		name: `${row.name}_list`,
+		indexedFixtureFields,
 		...(plain && { plainFixtureElement: true }),
+		children: [deviceFixtureRow(row, template)],
 	})
 		.root()
+		.children()[0]
 		.children()[0];
 }
 
@@ -689,6 +698,9 @@ export function lookupXPathInstances(
 			const create = (instanceId: string) =>
 				new StaticXPathInstance(instanceId, {
 					name: table.listElementName,
+					indexedFixtureFields: table.columns
+						.filter((c) => c.index === "indexed")
+						.map((c) => c.wireName),
 					plainFixtureElement: table.columns.every((c) => c.index === undefined)
 						? true
 						: undefined,
