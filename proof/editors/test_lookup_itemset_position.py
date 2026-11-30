@@ -323,8 +323,6 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
         write_evidence("filtered-villages-published", {"identities": original, "districts": observed})
     write_evidence("filtered-lookup-duplicate-code", observed)
 
-        write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
-    write_evidence("filtered-lookup-duplicate-code", observed)
 
 
 def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, formplayer_runner):
