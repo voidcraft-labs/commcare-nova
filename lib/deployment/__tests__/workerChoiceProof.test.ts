@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
+import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -61,4 +62,134 @@ it("checks a worker’s own base rows and catches exact duplicate answers across
 	).toBe(true);
 	const dirty = await check([entry(0, "a\tb", 1)]);
 	expect(dirty.issues.some((issue) => issue.kind === "whitespace")).toBe(true);
+});
+
+it("checks codes within every reachable province in ordinary and streamed fixtures", async () => {
+	const { doc, table, rows, context } = lookupAppFixture();
+	const field = Object.values(doc.fields).find((f) => f.id === "filtered");
+	if (!field) throw new Error("Expected a district-filtered choice");
+	const fieldUuid = field.uuid;
+	const [value, , province] = table.columns;
+	async function observe(sharedProvince: boolean) {
+		const at = rows.slice(0, 2).map((r, index) => ({
+			...r,
+			values: {
+				...r.values,
+				[value.id]: "shared",
+				[province.id]: index === 0 ? " p1 " : sharedProvince ? "p1" : "p2",
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, at]]),
+		});
+		const source: WorkerChoiceRow[] = at.map((row) => ({
+			row,
+			read: (atom) =>
+				atom.slot.kind === "cell" && atom.slot.columnId === province.id
+					? (async function* () {
+							const bytes = Buffer.from(atom.text);
+							for (const byte of bytes) yield Buffer.from([byte]);
+						})()
+					: undefined,
+		}));
+		const streamed = await verifyWorkerChoices(
+			doc,
+			table,
+			(async function* () {
+				yield* source;
+			})(),
+			{
+				workerBinding: "worker with both districts",
+				reopenRow: async (pos) => source[pos - 1],
+			},
+		);
+		return {
+			ordinary: ordinary
+				.filter((e) => e.location.fieldUuid === fieldUuid)
+				.map((e) => e.code),
+			streamed: streamed.issues
+				.filter((e) => e.owner === fieldUuid)
+				.map((e) => [e.kind, e.count, ...e.firstPositions]),
+		};
+	}
+	expect(await observe(false)).toEqual({ ordinary: [], streamed: [] });
+	expect(await observe(true)).toEqual({
+		ordinary: ["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE"],
+		streamed: [["duplicate", 2, 1, 2]],
+	});
+});
+
+it("uses each predicate's current candidate positions in ordinary and streamed lookup tables", async () => {
+	const { doc, table, context, rows } = lookupAppFixture();
+	const field = Object.values(doc.fields).find((f) => f.id === "filtered");
+	if (field?.kind !== "single_select")
+		throw new Error("The visit needs a filtered question.");
+	const [code, label, district] = table.columns;
+	const rowColumn = (column: typeof code) =>
+		({
+			kind: "term",
+			term: { kind: "table-column", tableId: table.id, columnId: column.id },
+		}) as const;
+	const literal = (value: string | number) =>
+		({ kind: "term", term: { kind: "literal", value } }) as const;
+	const onlyDistrict = {
+		kind: "eq",
+		left: rowColumn(district),
+		right: literal("p1"),
+	} as const;
+	const second = {
+		kind: "arith",
+		op: "div",
+		left: literal(4),
+		right: literal(2),
+	} as const;
+	const source = rows.map((row, i) => ({
+		row: {
+			...row,
+			values: {
+				...row.values,
+				[code.id]: i === 2 ? "bad code" : row.values[code.id],
+			},
+		},
+	}));
+	for (const [predicates, expected] of [
+		[[onlyDistrict, second], 1],
+		[[second, onlyDistrict], 0],
+	] as const) {
+		const edited = structuredClone(doc);
+		const changed = edited.fields[field.uuid];
+		if (changed.kind !== "single_select")
+			throw new Error("The district choice changed kind.");
+		changed.optionsSource = {
+			kind: "query",
+			rows: { kind: "table-rows", tableId: table.id, where: [...predicates] },
+			rowValue: rowColumn(code),
+			rowLabel: rowColumn(label),
+		};
+		const findings = lookupSelectSourceRowFindings(edited, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+		});
+		expect(
+			findings.filter(
+				(e) =>
+					e.location.fieldUuid === field.uuid &&
+					e.code === "LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE",
+			),
+		).toHaveLength(expected);
+		const verified = await verifyWorkerChoices(
+			edited,
+			table,
+			(async function* () {
+				yield* source;
+			})(),
+			{ workerBinding: "whole fixture", reopenRow: async (p) => source[p - 1] },
+		);
+		expect(
+			verified.issues.filter(
+				(e) => e.owner === field.uuid && e.kind === "whitespace",
+			),
+		).toHaveLength(expected);
+	}
 });

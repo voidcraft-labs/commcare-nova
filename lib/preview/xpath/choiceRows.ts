@@ -11,6 +11,8 @@ export interface ChoiceProjection {
 	readonly label: string;
 	readonly value: string;
 	readonly sort?: string;
+	/** Return the selected fixture ordinals for validation against the signed snapshot. */
+	readonly lookupRows?: true;
 }
 
 /** Core evaluates the three refs at each selected node and sorts the complete
@@ -42,7 +44,14 @@ export function* projectChoices(
 			projection.sort === undefined
 				? ""
 				: yield { source: projection.sort, context: row };
-		choices.push({ choice: { key: node.path, label, value }, order });
+		choices.push({
+			choice: {
+				key: projection.lookupRows ? String(node.multiplicity) : node.path,
+				label,
+				value,
+			},
+			order,
+		});
 	}
 	if (projection.sort !== undefined)
 		choices.sort((a, b) =>

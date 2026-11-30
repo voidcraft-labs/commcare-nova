@@ -2096,9 +2096,9 @@ content once its identities resolve. The export boundary owns the verdict a
 rows-free snapshot cannot prove. EVERY mode reads every referenced table's
 complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
-row-dependent select-source findings are common to all three — a choice list
-whose saved values are blank or duplicated is equally broken however the table
-reached the device — and are `environment`-class, since rows change outside the
+row-dependent select-source findings are common to all three. A code must
+identify one of the rows the worker can choose together. District-filtered
+villages may share a code across districts. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or

@@ -287,17 +287,41 @@ describe("evaluateLookupChoices", () => {
 		expect(choices.map((c) => c.value)).toEqual(["c3", "d4"]);
 	});
 
-	it("names an unusable assigned label even when the authored filter hides its row", () => {
+	it("checks blank labels and duplicate codes only among the rows offered together", () => {
 		const invalid = row("018f0000-0000-7000-8000-0000000000a4", {
 			code: "d4",
 			region: "west",
 		});
+		const other = row("018f0000-0000-7000-8000-0000000000a5", {
+			code: "a1",
+			region: "east",
+			clinic_name: "East Clinic",
+		});
+		const same = row("018f0000-0000-7000-8000-0000000000a6", {
+			code: "a1",
+			region: "north",
+			clinic_name: "North Clinic",
+		});
+		const filtered = (region: string) =>
+			source(eq(term(tableColumn(TABLE, COL_REGION)), literal(region)));
+		const start = data([...ROWS, invalid, other]);
+		expect(
+			evaluateLookupChoices(filtered("north"), start).some(
+				(c) => c.value === "a1",
+			),
+		).toBe(true);
+		expect(evaluateLookupChoices(filtered("east"), start)).toContainEqual(
+			expect.objectContaining({ label: "East Clinic", value: "a1" }),
+		);
+		expect(() => evaluateLookupChoices(filtered("west"), start)).toThrow(
+			/leave that column blank \(row 4 first\)/,
+		);
 		expect(() =>
 			evaluateLookupChoices(
-				source(eq(term(tableColumn(TABLE, COL_REGION)), literal("north"))),
-				data([...ROWS, invalid]),
+				filtered("north"),
+				data([...ROWS, invalid, other, same]),
 			),
-		).toThrow(/1 row\(s\) leave that column blank \(row 4 first\)/);
+		).toThrow(/appear in more than one row/);
 	});
 
 	it("labels and sorts choices by their text trimmed, as Core builds them from the restored fixture", () => {

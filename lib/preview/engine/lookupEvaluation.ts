@@ -289,10 +289,8 @@ function deviceChoiceText(
 
 /**
  * A lookup-backed select's live choices from its evaluated itemset nodeset:
- * each selected row, projected to its value/label column cell text. Rows
- * whose cells are blank stay included: row-dependent validity (blank values,
- * duplicates) is the export boundary's verdict, and the running preview
- * renders the fixture the device would carry.
+ * each selected row, projected to its value/label column cell text. Validate the
+ * rows actually offered together each time the filter is evaluated.
  *
  * A row node's sibling multiplicity is its position in the table's ordered
  * rows, which is the order the fixture instance holds them in.
@@ -304,13 +302,10 @@ function deviceChoiceText(
  * (`ItemsetBinding.sortChoices` compares Java strings with a stable sort),
  * never a locale's collation.
  */
-const choiceBaseBySnapshot = new WeakMap<
-	PreviewLookupData,
-	Map<string, string | null>
->();
 export function checkedChoiceColumns(
 	source: LookupOptionsSource,
 	data: PreviewLookupData,
+	positions: readonly number[],
 	sortColumnId?: LookupRead,
 ) {
 	const { table, rows } = requireTable(
@@ -332,31 +327,17 @@ export function checkedChoiceColumns(
 		sortColumnId === undefined
 			? undefined
 			: requireColumn(table, sortColumnId, "lookupChoicesFromNodeset");
-	const key = JSON.stringify([
-		source.tableId,
-		source.valueColumnId,
-		source.labelColumnId,
-		sortColumnId,
-	]);
-	let checks = choiceBaseBySnapshot.get(data);
-	if (!checks) {
-		checks = new Map();
-		choiceBaseBySnapshot.set(data, checks);
-	}
-	if (!checks.has(key)) {
-		const [issue] = lookupChoiceBaseFindings({
-			source: { ...source, sortColumnId },
-			location: { scope: "app" },
-			owner: "This choice list",
-			table,
-			rows,
-			valueColumn,
-			labelColumn,
-		});
-		checks.set(key, issue?.message ?? null);
-	}
-	const issue = checks.get(key);
-	if (issue) throw new Error(issue);
+	const [issue] = lookupChoiceBaseFindings({
+		source: { ...source, sortColumnId },
+		location: { scope: "app" },
+		owner: "This choice list",
+		table,
+		rows,
+		positions,
+		valueColumn,
+		labelColumn,
+	});
+	if (issue) throw new Error(issue.message);
 	return { table, rows, valueColumn, labelColumn, sortColumn };
 }
 
@@ -371,7 +352,12 @@ export function lookupChoicesFromNodeset(
 			"A lookup choice list's itemset did not select rows. Preview evaluates the nodeset the form writes, which always names the table's rows.",
 		);
 	const { table, rows, valueColumn, labelColumn, sortColumn } =
-		checkedChoiceColumns(source, data, sortColumnId);
+		checkedChoiceColumns(
+			source,
+			data,
+			nodeset.nodes.map((node) => node.multiplicity),
+			sortColumnId,
+		);
 	/* A table with no rows has no row step on a device (a plain
 	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid
 	 * path and Core's `ItemSetUtils.populateDynamicChoices` refuses the

@@ -7312,11 +7312,30 @@ export class FormEngine {
 				fieldUuid: field,
 			});
 		const columns = choiceTableColumns(source);
-		if (columns && data)
-			checkedChoiceColumns(columns, data, columns.sortColumnId);
+		const checked = (choices: readonly LookupChoice[]) => {
+			if (!columns || !data) return choices;
+			const positions = choices.map((choice) => Number(choice.key));
+			const { rows } = checkedChoiceColumns(
+				columns,
+				data,
+				positions,
+				columns.sortColumnId,
+			);
+			return choices.map((choice, index) => ({
+				...choice,
+				key: rows[positions[index]].id,
+			}));
+		};
 		return {
 			rows,
-			projection: { kind: "choice-rows", label, value, sort } as const,
+			checked,
+			projection: {
+				kind: "choice-rows",
+				label,
+				value,
+				sort,
+				...(columns && { lookupRows: true as const }),
+			} as const,
 		};
 	}
 
@@ -7334,7 +7353,7 @@ export class FormEngine {
 			step = reads.next(
 				xpathToString(evaluateRuntime(step.value.source, step.value.context)),
 			);
-		return step.value;
+		return query.checked(step.value);
 	}
 
 	private async computeQueriedChoicesAsync(
@@ -7346,7 +7365,9 @@ export class FormEngine {
 	) {
 		const query = this.queriedChoices(source, field);
 		if (!query) return undefined;
-		return evaluate(query.rows, path, query.projection, updates);
+		return query.checked(
+			await evaluate(query.rows, path, query.projection, updates),
+		);
 	}
 
 	private computeLookupChoices(

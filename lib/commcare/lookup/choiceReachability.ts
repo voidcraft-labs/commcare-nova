@@ -1,0 +1,169 @@
+import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
+import type { BlueprintDoc } from "@/lib/domain";
+import type { Expression } from "@/lib/domain/expression/types";
+import type { LookupRead } from "@/lib/domain/lookupRead";
+import type {
+	LookupFixtureRow,
+	LookupTableDefinition,
+} from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
+import { lookupReadNodes, resolveLookupRead } from "./read";
+
+/** In an equality between a row value and a single answer, the answer a
+ * worker would have to give is also the partition of rows offered together.
+ * Keep repeated predicates in order; ordinal predicates use the positions
+ * left by their predecessors and cannot be treated as independent tests. */
+export type ChoiceCondition =
+	| { kind: "answer"; read: LookupRead; answer: string }
+	| { kind: "literal"; read: LookupRead; text: string; equal: boolean };
+
+export type ChoicePopulation =
+	| { kind: "all" | "none" | "during-entry" }
+	| { kind: "filtered"; conditions: readonly ChoiceCondition[] };
+
+export function choicePopulation(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+): ChoicePopulation {
+	const { source } = carrier;
+	const predicates = carrier.predicates;
+	if (!predicates.length) return { kind: "all" };
+	const conditions: ChoiceCondition[] = [];
+	const visit = (predicate: Expression): boolean => {
+		if (predicate.kind === "match-all") return true;
+		if (predicate.kind === "and") return predicate.clauses.every(visit);
+		if (predicate.kind !== "eq" && predicate.kind !== "neq") return false;
+		for (const [column, other] of [
+			[predicate.left, predicate.right],
+			[predicate.right, predicate.left],
+		] as const) {
+			if (
+				column.kind !== "term" ||
+				column.term.kind !== "table-column" ||
+				column.term.tableId !== source.tableId ||
+				other.kind !== "term"
+			)
+				continue;
+			const read = column.term.columnId,
+				term = other.term;
+			if (term.kind === "literal" && typeof term.value === "string") {
+				conditions.push({
+					kind: "literal",
+					read,
+					text: term.value,
+					equal: predicate.kind === "eq",
+				});
+				return true;
+			}
+			if (predicate.kind !== "eq") continue;
+			if (term.kind === "field" && !term.filters && !term.role) {
+				const field = doc.fields[term.uuid];
+				if (field?.kind === "text" || field?.kind === "single_select") {
+					conditions.push({ kind: "answer", read, answer: term.uuid });
+					return true;
+				}
+			}
+			if (
+				term.kind === "session-context" &&
+				["username", "userid"].includes(term.field)
+			) {
+				conditions.push({
+					kind: "answer",
+					read,
+					answer: `session:${term.field}`,
+				});
+				return true;
+			}
+		}
+		return false;
+	};
+	if (predicates.some((p) => p.kind === "match-none")) return { kind: "none" };
+	if (!predicates.every(visit)) return { kind: "during-entry" };
+	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
+}
+
+/** A column element is trimmed on restore. An XML attribute retains its
+ * leading and trailing whitespace. Both operands of a nodeset comparison
+ * use the text on the device. */
+export function choiceComparisonText(read: LookupRead, text: string): string {
+	return typeof read !== "string" &&
+		("attributeId" in read || read.propertyId !== undefined)
+		? text
+		: javaTrim(text);
+}
+
+/** Different answers are independent. Multiple reads of the same answer
+ * intersect. A repeated cell can make a row reachable for more than one
+ * value of that answer. */
+export type ChoiceMembership = readonly ReadonlySet<string>[];
+export function choiceMembership(
+	conditions: readonly ChoiceCondition[],
+	values: readonly (readonly string[])[],
+	literal: (text: string) => string = (text) => text,
+): ChoiceMembership | undefined {
+	const answers = new Map<string, Set<string>>();
+	for (const [i, condition] of conditions.entries()) {
+		const candidates = values[i];
+		if (condition.kind === "literal") {
+			const expected = literal(condition.text);
+			if (!candidates.some((value) => (value === expected) === condition.equal))
+				return undefined;
+		} else {
+			const prior = answers.get(condition.answer);
+			const allowed = new Set(
+				prior ? candidates.filter((value) => prior.has(value)) : candidates,
+			);
+			if (!allowed.size) return undefined;
+			answers.set(condition.answer, allowed);
+		}
+	}
+	return [...answers.values()];
+}
+
+/** Two rows can be offered together if every answer has at least one
+ * value admitting both. Check each answer independently, even when several
+ * repeated columns each offer many values. */
+export function offeredTogether(
+	left: ChoiceMembership,
+	right: ChoiceMembership,
+) {
+	return left.every((values, i) =>
+		[...values].some((value) => right[i].has(value)),
+	);
+}
+
+export function sameMembership(
+	left: ChoiceMembership,
+	right: ChoiceMembership,
+) {
+	return left.every(
+		(values, i) =>
+			values.size === right[i].size &&
+			[...values].every((value) => right[i].has(value)),
+	);
+}
+
+export function choiceMemberships(
+	population: ChoicePopulation,
+	table: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+): Map<number, ChoiceMembership> {
+	const members = new Map<number, ChoiceMembership>();
+	if (population.kind !== "filtered") return members;
+	const bindings = population.conditions.map((condition) => ({
+		condition,
+		resolved: resolveLookupRead(table, condition.read),
+	}));
+	for (const [position, row] of rows.entries()) {
+		const values = bindings.map(({ condition, resolved }) =>
+			!resolved
+				? []
+				: [...lookupReadNodes(row, condition.read, resolved)].map((atom) =>
+						choiceComparisonText(condition.read, atom.text),
+					),
+		);
+		const membership = choiceMembership(population.conditions, values);
+		if (membership) members.set(position, membership);
+	}
+	return members;
+}

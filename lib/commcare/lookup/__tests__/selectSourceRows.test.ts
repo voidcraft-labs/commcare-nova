@@ -460,7 +460,7 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 	});
 });
 
-it("checks the complete source table even when the filter would exclude every bad row", () => {
+it("keeps filtered-out invalid codes and still checks the same code when offered", () => {
 	const doc = carrierDoc({ ...SOURCE, filter: matchNone() });
 	const definition = table();
 	expect(
@@ -471,15 +471,15 @@ it("checks the complete source table even when the filter would exclude every ba
 			definitions: [definition],
 		}),
 	).toEqual([]);
-	const errors = lookupSelectSourceRowFindings(
-		doc,
-		snapshot(definition, [
-			row(vals({ [VALUE_COL]: "bad value", [LABEL_COL]: "Label" })),
-		]),
-	);
-	expect(errors.map((error) => error.code)).toEqual([
-		"LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE",
+	const data = snapshot(definition, [
+		row(vals({ [VALUE_COL]: "bad value", [LABEL_COL]: "Label" })),
 	]);
+	expect(lookupSelectSourceRowFindings(doc, data)).toEqual([]);
+	expect(
+		lookupSelectSourceRowFindings(carrierDoc(), data).map(
+			(error) => error.code,
+		),
+	).toEqual(["LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE"]);
 });
 it("keeps distinct Unicode spellings and non-XML whitespace inside saved values", () => {
 	expect(

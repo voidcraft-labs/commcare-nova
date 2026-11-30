@@ -3,8 +3,7 @@
  *
  * The rows-free commit validator proves identity and typing; only the export
  * boundary sees rows, so this module owns the checks a definition snapshot
- * cannot prove. A select source rejects, across the
- * COMPLETE source table (never merely the filtered result):
+ * cannot prove. Check the rows offered together after assignment and filtering:
  *
  * - a missing or empty value cell, and any value containing XML whitespace
  *   (`U+0009`, `U+000A`, `U+000D`, `U+0020`) — a select value is an XML
@@ -37,12 +36,25 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
 import { type ValidationError, validationError } from "../validator/errors";
+import {
+	fixtureChoiceFilter,
+	fixtureDeterminesChoices,
+} from "./choiceFixtureSelection";
+import {
+	type ChoiceMembership,
+	choiceMemberships,
+	choicePopulation,
+	offeredTogether,
+	sameMembership,
+} from "./choiceReachability";
 import {
 	lookupReadNodes,
 	type ResolvedLookupRead,
 	resolveLookupRead,
 } from "./read";
+import { workerFixtureRow } from "./row";
 import { lookupTableManagedInDomain } from "./xmlText";
 
 const XML_WHITESPACE = /[\t\n\r ]/;
@@ -117,6 +129,9 @@ export function lookupChoiceBaseFindings(args: {
 	readonly owner: string;
 	readonly table: LookupTableDefinition;
 	readonly rows: readonly LookupFixtureRow[];
+	/** Zero-based fixture positions that the question offers together. */
+	readonly positions?: Iterable<number>;
+	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
 	readonly valueColumn: ResolvedLookupRead;
 	readonly labelColumn: ResolvedLookupRead;
 }): ValidationError[] {
@@ -128,7 +143,12 @@ export function lookupChoiceBaseFindings(args: {
 	const blankLabels: RowOffence[] = [];
 	const positionsByValue = new Map<string, RowOffence[]>();
 
-	rows.forEach((row, index) => {
+	const checkRow = (index: number) => {
+		const row = rows[index];
+		if (!row)
+			throw new Error(
+				`The selected lookup row ${index + 1} is outside its fixture.`,
+			);
 		const offence = { position: index + 1, rowId: row.id };
 		const scalar = (
 			read: LookupOptionsSourceCarrier["source"]["valueColumnId"],
@@ -164,14 +184,46 @@ export function lookupChoiceBaseFindings(args: {
 		}
 
 		if (label.trim().length === 0) blankLabels.push(offence);
-	});
+	};
+	if (args.positions) {
+		for (const index of args.positions) checkRow(index);
+	} else for (let i = 0; i < rows.length; i++) checkRow(i);
 
 	const duplicateOffences: RowOffence[] = [];
 	const duplicateValues: string[] = [];
 	for (const [value, offences] of positionsByValue) {
 		if (offences.length < 2) continue;
-		duplicateValues.push(value);
-		duplicateOffences.push(...offences);
+		if (!args.memberships) {
+			duplicateValues.push(value);
+			for (const offence of offences) duplicateOffences.push(offence);
+			continue;
+		}
+		const representatives = new Map<string, RowOffence[]>();
+		const conflicts = new Set<RowOffence>();
+		for (const offence of offences) {
+			const membership = args.memberships.get(offence.position - 1);
+			if (!membership) continue;
+			for (const key of membership[0] ?? [""]) {
+				const bucket = representatives.get(key) ?? [];
+				let represented = false;
+				for (const prior of bucket) {
+					const other = args.memberships.get(prior.position - 1);
+					if (!other || !offeredTogether(membership, other)) continue;
+					conflicts.add(prior);
+					conflicts.add(offence);
+					if (sameMembership(membership, other)) represented = true;
+				}
+				if (!represented) {
+					bucket.push(offence);
+					representatives.set(key, bucket);
+				}
+			}
+		}
+		if (conflicts.size) {
+			duplicateValues.push(value);
+			for (const offence of offences)
+				if (conflicts.has(offence)) duplicateOffences.push(offence);
+		}
 	}
 
 	const managedInDomain = lookupTableManagedInDomain(table);
@@ -343,6 +395,33 @@ export function lookupSelectSourceRowFindings(
 		const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 		const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 		if (valueColumn === undefined || labelColumn === undefined) continue;
+		const population = choicePopulation(doc, carrier);
+		const memberships =
+			population.kind === "filtered"
+				? choiceMemberships(population, table, rows)
+				: undefined;
+		const testRow =
+			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
+				? fixtureChoiceFilter(doc, carrier, table)
+				: undefined;
+		const positions = memberships
+			? memberships.keys()
+			: population.kind === "all"
+				? undefined
+				: testRow
+					? rows.flatMap((row, i) =>
+							testRow(
+								deviceLookupRowNode(
+									workerFixtureRow(
+										{ ...table, rowElementName: table.tag },
+										row,
+									),
+								),
+							)
+								? [i]
+								: [],
+						)
+					: [];
 		errors.push(
 			...lookupChoiceBaseFindings({
 				source: carrier.source,
@@ -350,6 +429,8 @@ export function lookupSelectSourceRowFindings(
 				owner: describeLookupOptionsSourceOwner(carrier.owner),
 				table,
 				rows,
+				positions,
+				memberships,
 				valueColumn,
 				labelColumn,
 			}),

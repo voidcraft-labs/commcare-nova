@@ -348,6 +348,7 @@ export type LookupOptionsSourceOwner =
 /** One persisted lookup-backed choice list with its extraction-time provenance. */
 export interface LookupOptionsSourceCarrier {
 	readonly owner: LookupOptionsSourceOwner;
+	readonly predicates: readonly Expression[];
 	readonly source: LookupOptionsSource & { sortColumnId?: LookupRead };
 	readonly location: LookupReferenceValidationLocation;
 }
@@ -381,6 +382,13 @@ export function collectLookupOptionsSourceCarriers(
 		if (!source) continue;
 		carriers.push({
 			owner: { kind: "field", fieldUuid: field.uuid, fieldId: field.id },
+			predicates:
+				field.optionsSource.kind === "query" &&
+				field.optionsSource.rows.kind === "table-rows"
+					? field.optionsSource.rows.where
+					: source.filter
+						? [source.filter]
+						: [],
 			source,
 			location: fieldLocation(doc, field, parents),
 		});
@@ -398,6 +406,7 @@ export function collectLookupOptionsSourceCarriers(
 					inputLabel: input.label,
 				},
 				source: options,
+				predicates: options.filter ? [options.filter] : [],
 				location: searchInputOptionsLocation(module, input),
 			});
 		}

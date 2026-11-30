@@ -615,6 +615,14 @@ function deviceFixtureRow(
 	};
 }
 
+/** The row context for a fixture-only predicate. Sibling positions are
+ * supplied by the ordered filter evaluating the worker's fixture. */
+export function deviceLookupRowNode(row: ReturnType<typeof workerFixtureRow>) {
+	return new StaticXPathInstance("lookup", deviceFixtureRow(row))
+		.root()
+		.children()[0];
+}
+
 /** Build every XForm-local lookup instance from the
  * exact lookup snapshot the engine captured at activation.
  *

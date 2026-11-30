@@ -3,22 +3,43 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ApiError } from "@/lib/apiError";
 import {
+	fixtureChoiceFilter,
+	fixtureDeterminesChoices,
+} from "@/lib/commcare/lookup/choiceFixtureSelection";
+import {
+	type ChoiceMembership,
+	type ChoicePopulation,
+	choiceMembership,
+	choicePopulation,
+	offeredTogether,
+	sameMembership,
+} from "@/lib/commcare/lookup/choiceReachability";
+import {
 	lookupReadCandidates,
 	lookupReadFilter,
 	lookupReadPosition,
 	type ResolvedLookupRead,
 	resolveLookupRead,
 } from "@/lib/commcare/lookup/read";
-import type { FixtureAtom } from "@/lib/commcare/lookup/row";
+import {
+	type FixtureAtom,
+	workerFixtureAtoms,
+} from "@/lib/commcare/lookup/row";
 import type { FixtureAtomBytes } from "@/lib/commcare/lookup/streamFixture";
-import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
+import {
+	collectLookupOptionsSourceCarriers,
+	type LookupOptionsSourceCarrier,
+} from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
+import { walkExpression } from "@/lib/domain/expression/walk";
 import type { LookupRead } from "@/lib/domain/lookupRead";
+import { readColumnId } from "@/lib/domain/lookupRead";
 import { claimExportWorkspace } from "@/lib/export/artifacts/capacity";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
 /** A row and its pinned streaming atoms in one authenticated worker reading.
@@ -98,14 +119,13 @@ async function sameBytes(
 	}
 }
 
-async function selected(
+async function* selectedAtoms(
 	row: WorkerChoiceRow,
 	s: Selector,
-): Promise<FixtureAtom | "ambiguous" | undefined> {
+): AsyncGenerator<FixtureAtom> {
 	const wanted = lookupReadPosition(s.read),
 		filter = lookupReadFilter(s.read);
-	let position = 0,
-		found: FixtureAtom | undefined;
+	let position = 0;
 	for (const item of lookupReadCandidates(row.row, s.read, s.resolved)) {
 		if (
 			item.predicate &&
@@ -118,12 +138,132 @@ async function selected(
 			continue;
 		position++;
 		if ((wanted === undefined || position === wanted) && item.output) {
-			if (found) return "ambiguous";
-			found = item.output;
+			yield item.output;
 		}
 		if (position === wanted) break;
 	}
+}
+async function selected(row: WorkerChoiceRow, selector: Selector) {
+	let found: FixtureAtom | undefined;
+	for await (const atom of selectedAtoms(row, selector)) {
+		if (found) return "ambiguous";
+		found = atom;
+	}
 	return found;
+}
+
+/** Hash the text Core compares without materializing a streamed cell.
+ * For elements, retain the hash through the last non-trimmed byte. XML's
+ * ASCII edge whitespace never occupies part of a UTF-8 multibyte sequence. */
+async function comparedKey(
+	atom: FixtureAtom,
+	row: WorkerChoiceRow,
+	read: LookupRead,
+) {
+	const hash = createHash("sha256");
+	const trim =
+		typeof read === "string" || ("columnId" in read && !read.propertyId);
+	let leading = trim;
+	let end = hash.copy();
+	for await (const bytes of body(atom, row)) {
+		let start = 0;
+		while (leading && start < bytes.length && bytes[start] <= 32) start++;
+		if (start === bytes.length) continue;
+		leading = false;
+		let stop = bytes.length;
+		if (trim) while (stop > start && bytes[stop - 1] <= 32) stop--;
+		hash.update(bytes.subarray(start, stop));
+		if (stop > start) end = hash.copy();
+		hash.update(bytes.subarray(stop));
+	}
+	return end.digest("hex");
+}
+
+async function workerMembership(
+	population: ChoicePopulation,
+	row: WorkerChoiceRow,
+	table: LookupTableDefinition,
+): Promise<ChoiceMembership | undefined> {
+	if (population.kind === "all") return [];
+	if (population.kind !== "filtered") return undefined;
+	const values: string[][] = [];
+	for (const condition of population.conditions) {
+		const resolved = resolveLookupRead(table, condition.read);
+		if (!resolved) return undefined;
+		const keys: string[] = [];
+		for await (const atom of selectedAtoms(row, {
+			read: condition.read,
+			resolved,
+		}))
+			keys.push(await comparedKey(atom, row, condition.read));
+		values.push(keys);
+	}
+	return choiceMembership(population.conditions, values, (text) =>
+		createHash("sha256").update(text).digest("hex"),
+	);
+}
+/** Load only the data the predicates read. Code, label and order always use
+ * their streaming readers. A positional query needs no cell bodies. */
+function streamedFixtureFilter(
+	doc: BlueprintDoc,
+	table: LookupTableDefinition,
+	carrier: LookupOptionsSourceCarrier,
+) {
+	const columns = new Set<string>(),
+		attributes = new Set<string>();
+	for (const predicate of carrier.predicates)
+		walkExpression(predicate, {
+			visitTerm(term) {
+				if (term.kind !== "table-column") return;
+				const column = readColumnId(term.columnId);
+				if (column) columns.add(column);
+				else if (
+					typeof term.columnId !== "string" &&
+					"attributeId" in term.columnId
+				)
+					attributes.add(term.columnId.attributeId);
+			},
+		});
+	const used = {
+		rowElementName: table.tag,
+		columns: table.columns.filter((c) => columns.has(c.id)),
+		attributes: table.attributes?.filter((a) => attributes.has(a.id)),
+	};
+	const test = fixtureChoiceFilter(doc, carrier, table);
+	return async (row: WorkerChoiceRow) => {
+		async function text(atom: FixtureAtom) {
+			const external = row.read?.(atom);
+			if (!external) return atom.text;
+			const decoder = new TextDecoder("utf-8", {
+				fatal: true,
+				ignoreBOM: true,
+			});
+			let value = "";
+			for await (const bytes of external)
+				value += decoder.decode(bytes, { stream: true });
+			return value + decoder.decode();
+		}
+		async function details(items: Iterable<FixtureAtom & { name: string }>) {
+			const values: Record<string, string> = Object.create(null);
+			for (const item of items) values[item.name] = await text(item);
+			return values;
+		}
+		const atoms = workerFixtureAtoms(used, row.row),
+			children = [];
+		for (const child of atoms.children)
+			children.push({
+				name: child.name,
+				value: await text(child),
+				attributes: await details(child.attributes),
+			});
+		return test(
+			deviceLookupRowNode({
+				name: atoms.name,
+				children,
+				attributes: await details(atoms.attributes),
+			}),
+		);
+	};
 }
 async function lexical(
 	atom: FixtureAtom,
@@ -156,8 +296,8 @@ async function lexical(
 	};
 }
 
-/** Validate each complete, unfiltered worker choice population before install
- * or publish. The disk-backed temporary index holds only per-operation keyed
+/** Validate each complete worker fixture and the rows its choice lists offer
+ * together before install or publish. The disk-backed temporary index holds only per-operation keyed
  * digests and positions. Every potential duplicate is compared byte for byte
  * by reopening the representative row in the same authenticated reading. */
 export async function verifyWorkerChoices(
@@ -178,7 +318,11 @@ export async function verifyWorkerChoices(
 		canonicalJsonDigest([
 			options.workerBinding,
 			table,
-			sources.map(({ owner, source }) => [owner, source]),
+			sources.map(({ owner, source, predicates }) => [
+				owner,
+				source,
+				predicates,
+			]),
 		]),
 	);
 	const findings = new Map<string, Finding>();
@@ -196,7 +340,13 @@ export async function verifyWorkerChoices(
 			finding.firstPositions.push(position);
 		findings.set(key, finding);
 	}
-	const selectors = sources.flatMap(({ owner, source }) => {
+	const selectors = sources.flatMap((carrier) => {
+		const { owner, source } = carrier;
+		const population = choicePopulation(doc, carrier);
+		const fixtureFilter =
+			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
+				? streamedFixtureFilter(doc, table, carrier)
+				: undefined;
 		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
 		const reads = [
 			["value", source.valueColumnId],
@@ -210,7 +360,7 @@ export async function verifyWorkerChoices(
 				issue(id, role, "unavailable", 0);
 				return [];
 			}
-			return [{ owner: id, role, read, resolved }];
+			return [{ owner: id, role, read, resolved, population, fixtureFilter }];
 		});
 	});
 	const release = claimExportWorkspace("workerChoices");
@@ -220,21 +370,42 @@ export async function verifyWorkerChoices(
 		db = new DatabaseSync("");
 		const secret = randomBytes(32);
 		db.exec(
-			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(owner TEXT,key BLOB,position INTEGER,matched INTEGER DEFAULT 0,PRIMARY KEY(owner,key,position)) WITHOUT ROWID",
+			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(owner TEXT,key BLOB,position INTEGER,PRIMARY KEY(owner,key,position)) WITHOUT ROWID; CREATE TABLE duplicates(owner TEXT,position INTEGER,PRIMARY KEY(owner,position)) WITHOUT ROWID",
 		);
 		const next = db.prepare(
-			"SELECT position,matched FROM seen WHERE owner=? AND key=? AND position>? ORDER BY position LIMIT 1",
+			"SELECT position FROM seen WHERE owner=? AND key=? AND position>? ORDER BY position LIMIT 1",
 		);
 		const add = db.prepare(
 			"INSERT INTO seen(owner,key,position) VALUES(?,?,?)",
 		);
-		const matched = db.prepare(
-			"UPDATE seen SET matched=1 WHERE owner=? AND key=? AND position=?",
+		const recordDuplicate = db.prepare(
+			"INSERT OR IGNORE INTO duplicates(owner,position) VALUES(?,?)",
 		);
 		for await (const row of rows) {
 			position++;
+			const populations = new Map<
+				ChoicePopulation,
+				ChoiceMembership | undefined
+			>();
 			for (const selector of selectors) {
 				const { owner, role } = selector;
+				if (!populations.has(selector.population)) {
+					const membership = selector.fixtureFilter
+						? (await selector.fixtureFilter(row))
+							? []
+							: undefined
+						: await workerMembership(selector.population, row, table);
+					populations.set(selector.population, membership);
+					receipt.update(
+						canonicalJsonDigest([
+							position,
+							owner,
+							membership?.map((values) => [...values].sort()) ?? null,
+						]),
+					);
+				}
+				const membership = populations.get(selector.population);
+				if (!membership) continue;
 				const atom = await selected(row, selector);
 				if (atom === "ambiguous") {
 					issue(owner, role, "ambiguous", position);
@@ -261,30 +432,45 @@ export async function verifyWorkerChoices(
 					issue(owner, role, "whitespace", position);
 					continue;
 				}
-				let prior = 0;
-				for (;;) {
-					const hit = next.get(owner, value.key, prior);
-					if (!hit) {
-						add.run(owner, value.key, position);
-						break;
+				for (const group of membership[0] ?? [""]) {
+					const groupOwner = createHmac("sha256", secret)
+						.update(owner)
+						.update(group)
+						.digest("hex");
+					let represented = false;
+					let prior = 0;
+					for (;;) {
+						const hit = next.get(groupOwner, value.key, prior);
+						if (!hit) {
+							if (!represented) add.run(groupOwner, value.key, position);
+							break;
+						}
+						prior = Number(hit.position);
+						const earlier = await options.reopenRow(prior);
+						const representative = await selected(earlier, selector);
+						if (!representative || representative === "ambiguous")
+							throw new Error(
+								"The worker’s lookup rows changed during verification.",
+							);
+						if (
+							!(await sameBytes(body(atom, row), body(representative, earlier)))
+						)
+							continue;
+						// A saved representative already passed its fixture predicates at its original position.
+						const previousMembership = selector.fixtureFilter
+							? []
+							: await workerMembership(selector.population, earlier, table);
+						if (
+							!previousMembership ||
+							!offeredTogether(membership, previousMembership)
+						)
+							continue;
+						if (sameMembership(membership, previousMembership))
+							represented = true;
+						for (const at of [prior, position])
+							if (recordDuplicate.run(owner, at).changes)
+								issue(owner, role, "duplicate", at);
 					}
-					prior = Number(hit.position);
-					const earlier = await options.reopenRow(prior);
-					const representative = await selected(earlier, selector);
-					if (!representative || representative === "ambiguous")
-						throw new Error(
-							"The worker’s lookup rows changed during verification.",
-						);
-					if (
-						!(await sameBytes(body(atom, row), body(representative, earlier)))
-					)
-						continue;
-					if (!hit.matched) {
-						issue(owner, role, "duplicate", prior);
-						matched.run(owner, value.key, prior);
-					}
-					issue(owner, role, "duplicate", position);
-					break;
 				}
 			}
 		}
