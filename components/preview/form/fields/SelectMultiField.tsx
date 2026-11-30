@@ -20,6 +20,7 @@ import { AndroidChoiceGrid } from "./AndroidChoiceGrid";
 import { ChoicePresentation } from "./ChoicePresentation";
 import { focusChosenChoice, retainChoiceFocus } from "./choiceLabelActivation";
 import { LookupChoicesEmpty, LookupChoicesLoading } from "./LookupChoiceStates";
+import { useChoiceWidgetValues } from "./useChoiceWidgetValues";
 import { ValidationError } from "./ValidationError";
 
 interface SelectMultiFieldProps {
@@ -28,7 +29,7 @@ interface SelectMultiFieldProps {
 	state: FieldState;
 	/** Visible question label rendered by InteractiveFormRenderer. */
 	labelledBy?: string;
-	onChange: (value: string) => void;
+	onChange: (value: string) => Promise<boolean>;
 	onBlur: () => void;
 }
 
@@ -56,7 +57,7 @@ export function SelectMultiField({
 	const platform = usePreviewPlatform();
 	const textForm = useFieldTextForm(field.uuid);
 	// `key` is display identity: see the single-select twin.
-	const options: ReadonlyArray<{
+	const rows: ReadonlyArray<{
 		key: string;
 		value: string;
 		label: string;
@@ -75,7 +76,14 @@ export function SelectMultiField({
 						),
 				}))
 			: [];
-	const selected = new Set(state.value ? state.value.split(" ") : []);
+	const { options, value, change } = useChoiceWidgetValues(
+		rows,
+		state.value,
+		true,
+		platform,
+		onChange,
+	);
+	const selected = new Set(value ? value.split(" ") : []);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
 	const isEditMode = useEditMode() === "edit";
@@ -97,7 +105,7 @@ export function SelectMultiField({
 		else next.add(optValue);
 		// Both checkbox widgets submit checked entries from the current list in
 		// display order. A value absent after a filter change cannot be checked.
-		onChange(
+		change(
 			options
 				.filter((option) => next.has(option.value))
 				.map((option) => option.value)
@@ -120,7 +128,7 @@ export function SelectMultiField({
 					multiple
 					labelledBy={labelledBy}
 					path={state.path}
-					value={state.value}
+					value={value}
 					editMode={isEditMode}
 					onChoose={toggle}
 					onBlur={onBlur}
@@ -147,9 +155,9 @@ export function SelectMultiField({
 							? (state.resolvedHint ?? projectProse(hint))
 							: undefined
 					}
-					value={state.value}
+					value={value}
 					onBlur={onBlur}
-					onChange={onChange}
+					onChange={change}
 					multiple
 				/>
 				{showError && state.errorMessage && (

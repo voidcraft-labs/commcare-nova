@@ -29,7 +29,7 @@ export function* projectChoices(
 		throw new Error("The choice query did not select rows.");
 	if (!nodes.validPath) throw invalidPathError(nodes);
 	const choices: { choice: LookupChoice; order: string }[] = [];
-	for (const [index, node] of nodes.nodes.entries()) {
+	for (const node of nodes.nodes) {
 		const row = {
 			...context,
 			contextNode: node,
@@ -42,7 +42,7 @@ export function* projectChoices(
 			projection.sort === undefined
 				? ""
 				: yield { source: projection.sort, context: row };
-		choices.push({ choice: { key: String(index), label, value }, order });
+		choices.push({ choice: { key: node.path, label, value }, order });
 	}
 	if (projection.sort !== undefined)
 		choices.sort((a, b) =>
