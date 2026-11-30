@@ -26633,20 +26633,63 @@
 	{
 		"id": "hq-lookups/itemset-unknown-available-case-status",
 		"base": "hq-lookups",
-		"entry": "questions/itemset-over-casedb-or-another-instance-advanced-data-source",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Farm survey",
-			"formName": "Survey",
-			"path": "district"
-		},
+		"entry": "questions/queried-worker-choice-rows",
 		"change": {
 			"op": "named",
 			"name": "itemset_unknown_available_case_status"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource",
+				"value": {
+					"kind": "query",
+					"rows": {
+						"kind": "cases",
+						"source": "casedb",
+						"where": [
+							{
+								"kind": "eq",
+								"left": {
+									"kind": "term",
+									"term": {
+										"kind": "prop",
+										"property": "status"
+									}
+								},
+								"right": {
+									"kind": "term",
+									"term": {
+										"kind": "literal",
+										"value": "pending"
+									}
+								}
+							}
+						]
+					},
+					"rowLabel": {
+						"kind": "term",
+						"term": {
+							"kind": "prop",
+							"property": "case_name"
+						}
+					},
+					"rowValue": {
+						"kind": "term",
+						"term": {
+							"kind": "prop",
+							"property": "case_id"
+						}
+					}
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-lookups/itemset-requires-multiple-available-case-properties",

@@ -1556,6 +1556,41 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		).toBeGreaterThan(0);
 	});
 
+	it("preserves an unmatched lifecycle condition as a queried choice source", async () => {
+		const { outcome } = await questionFindings(undefined, {
+			allCases: true,
+			status: "open",
+			xml: (xml) =>
+				xml.replace(
+					"@status = &apos;open&apos;",
+					"@status = &apos;pending&apos;",
+				),
+		});
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const question = Object.values(outcome.draft.doc.fields).find(
+			(f) => f.kind === "single_select",
+		);
+		expect(question?.optionsSource).toEqual({
+			kind: "query",
+			rows: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					{
+						kind: "eq",
+						left: { kind: "term", term: { kind: "prop", property: "status" } },
+						right: {
+							kind: "term",
+							term: { kind: "literal", value: "pending" },
+						},
+					},
+				],
+			},
+			rowLabel: { kind: "term", term: { kind: "prop", property: "case_name" } },
+			rowValue: { kind: "term", term: { kind: "prop", property: "case_id" } },
+		});
+	});
+
 	it("holds a label Nova writes as a child step, and refuses one that reads the attribute of that name", async () => {
 		const held = await questionFindings(undefined, { labelProperty: "region" });
 		expect(held.atQuestion).toEqual([]);
@@ -1568,7 +1603,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			},
 		});
 		expect(attribute.atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} ref`,
+			"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ref",
 		]);
 	});
 
@@ -1594,7 +1629,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			xml: (xml) => xml.replace(sort, '<sort ref="@region"/>'),
 		});
 		expect(refused.atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} ref`,
+			"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ref",
 		]);
 	});
 

@@ -407,7 +407,8 @@
 		"hq-lookups/itemset-filters-available-cases-by-survey-readiness",
 		"hq-lookups/itemset-property-as-label",
 		"hq-lookups/itemset-requires-multiple-available-case-properties",
-		"hq-lookups/itemset-sort"
+		"hq-lookups/itemset-sort",
+		"hq-lookups/itemset-unknown-available-case-status"
 	],
 	"hq-media": [
 		"hq-media/form-media-for-every-language",

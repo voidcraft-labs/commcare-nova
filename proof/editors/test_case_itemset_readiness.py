@@ -177,7 +177,7 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
             write_evidence("queried-checkbox-replacement" if multiple else "queried-choice-service-code", {"choices": observed, "submitted": saved})
 
 
-@pytest.mark.parametrize("prop", ["labelRef", "sortRef"])
+@pytest.mark.parametrize("prop", ["labelRef", "valueRef", "sortRef"])
 def test_restored_case_choice_cannot_read_a_custom_property_as_an_attribute(hq, editor_driver, formplayer_runner, prop):
     from proof.matrix.registry import named_change
 
@@ -199,3 +199,19 @@ def test_restored_case_choice_cannot_read_a_custom_property_as_an_attribute(hq, 
             screen = _opened(apps.web(formplayer_runner, served))
             assert screen_kind(screen) != "form" and "survey_phase" in str(screen), screen
             write_evidence(f"unavailable-choice-attribute-{prop}", screen)
+
+def test_unmatched_case_lifecycle_keeps_an_empty_choice_list(hq, editor_driver, formplayer_runner):
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-status:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("itemset_unknown_available_case_status")(authoring, app_id)
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert "pending" in reopened.stored_source
+        observed = _worker(unit, app_id, document, formplayer_runner, "unmatched-status")
+        assert observed == {"choices": []}
+        write_evidence("unmatched-status-choices", observed)

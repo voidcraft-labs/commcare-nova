@@ -12586,7 +12586,7 @@ def itemset_literal_row_index(use):
 
 
 def queried_case_choice_value(use):
-    """A restored case supplies a choice whose stored value differs from its case id."""
+    """A restored case supplies a separate stored value or a lifecycle test outside the compact picker."""
     from proof.checks.xpath_tree import tree
 
     form, node = _form_element(use)
@@ -12607,9 +12607,14 @@ def queried_case_choice_value(use):
     if [step[1:3] for step in steps] != [("child", "casedb"), ("child", "case")]:
         return False
     fields = {_local(child): tree(child.get("ref") or "") for child in _children(itemset)}
+    unmatched_status = any(
+        predicate[0] == "EQ" and predicate[1] == tree("@status")
+        and predicate[2][0] == "str" and predicate[2][1] not in ("open", "closed")
+        for predicate in steps[-1][3]
+    )
     return (set(fields) in ({"label", "value"}, {"label", "value", "sort"})
             and all(path and path[0] == "path" for path in fields.values())
-            and fields["value"] != tree("@case_id"))
+            and (fields["value"] != tree("@case_id") or unmatched_status))
 
 
 def case_itemset_survey_readiness(use):
