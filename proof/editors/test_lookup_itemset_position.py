@@ -488,6 +488,40 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 write_evidence("indexed-villages-season-submission", {
                     "app": original, "crop": xml.findtext("{*}crop"), "village": xml.findtext("{*}village"),
                 })
+            # The app stays byte-identical while HQ changes only the table it reads.
+            for stage in ("replacement", "sparse", "removed", "recovered"):
+                with authoring.step("season-inventory-" + stage):
+                    table = LookupTable.objects.get(domain=unit.domain, tag="seasons")
+                    rows = list(LookupTableRow.objects.filter(domain=unit.domain, table=table).order_by("sort_key", "id"))
+                    if stage == "replacement":
+                        from uuid import uuid4
+                        row = rows[0]
+                        row.delete()
+                        row.id = uuid4()
+                        row.save(force_insert=True)
+                    else:
+                        if stage == "removed":
+                            table.fields = [field for field in table.fields if field.field_name != "name"]
+                            table.fields.append(TypeField("alternate"))
+                            table.save()
+                        for row in rows:
+                            if stage == "sparse":
+                                row.fields["name"] = []
+                                row.fields["local_name"] = [Field(value="Current " + row.fields["id"][0].value)]
+                            elif stage == "removed":
+                                del row.fields["name"]
+                                row.fields["alternate"] = []
+                            else:
+                                row.fields["alternate"] = [Field(value="Recovered")]
+                            row.save()
+                sparse = stage in ("sparse", "removed")
+                changed = _reads(unit, app_id, zero_occurrence_tables=("villages", "seasons") if sparse else ("villages",))
+                write_evidence("season-" + stage, {key: changed[key] for key in (
+                    "fixtureRows", "lookupDefinitions", "lookupTables", "fixtureListErrors")})
+                if sparse:
+                    write_evidence("season-" + stage + "-restore", {"xml": _signed_lookup_restore(unit)})
+                assert _identity(unit, app_id) == original
+
 
 
 
