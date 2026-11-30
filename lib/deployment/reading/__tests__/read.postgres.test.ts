@@ -985,13 +985,35 @@ describe("readHqAppForReview", () => {
 					}),
 			},
 			{
-				code: "table-choice-filter-unverified",
+				code: "table-choices-unusable",
 				serving: (peer) =>
 					serveFixtureApp(peer, {
 						source: fixtureSourceWithXml((xml) =>
 							xml.replace(
 								'/district_list/district"',
 								'/district_list/district[contains(/data/note, name)]"',
+							),
+						),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								for (const row of body.objects as Body[])
+									(row.fields as Body).code = "shared";
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "table-choice-filter-unverified",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						source: fixtureSourceWithXml((xml) =>
+							xml.replace(
+								'/district_list/district"',
+								'/district_list/district[regex(/data/note, name)]"',
 							),
 						),
 						rows: changed(

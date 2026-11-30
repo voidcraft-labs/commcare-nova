@@ -210,12 +210,12 @@ function prepareWorkerMembership(
 			ordinalMembership(population, position);
 	if (population.kind !== "filtered")
 		return async () => (population.kind === "none" ? undefined : ["all"]);
-	const comparingPrefixes = population.conditions.some(
-		(c) => c.kind === "prefix",
+	const comparingText = population.conditions.some(
+		(c) => c.kind === "prefix" || c.kind === "suffix" || c.kind === "substring",
 	);
 	const membershipFor = prepareChoiceMembership(
 		population.conditions,
-		comparingPrefixes
+		comparingText
 			? undefined
 			: (text) => createHash("sha256").update(text).digest("hex"),
 	);
@@ -241,7 +241,7 @@ function prepareWorkerMembership(
 				resolved,
 			})) {
 				keys.push(
-					comparingPrefixes
+					comparingText
 						? await readFixtureSlotText(atom, row.read)
 						: await comparedKey(atom, row, read),
 				);

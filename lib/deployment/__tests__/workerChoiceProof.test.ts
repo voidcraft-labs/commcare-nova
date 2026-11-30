@@ -212,18 +212,33 @@ it.each([
 	{ prefixes: ["d1", "d", "d2"], positions: "1,2,3" },
 	{ prefixes: ["d1", "", "d2"], positions: "1,2,3" },
 	{ prefixes: ["d1", "d2", "d10"], positions: "1,3" },
+	{
+		mode: "contains",
+		prefixes: ["left", "right", "center"],
+		positions: "1,2,3",
+	},
+	{ mode: "ends-with", prefixes: [" d1 ", "1", "d2"], positions: "1,2" },
+	{ mode: "ends-with", prefixes: ["east", "west", "north"], positions: "" },
 ])(
 	"checks answer prefixes $prefixes for overlapping worker choices",
-	async ({ prefixes, positions }) => {
+	async ({ prefixes, positions, mode }) => {
 		const { table, rows, context } = lookupAppFixture();
 		const [code, label, district] = table.columns;
 		const question = testUuid("district-prefix-question");
-		const prefix: Expression = {
-			kind: "match",
-			mode: "starts-with",
-			property: { kind: "term", term: formField(question) },
-			value: { kind: "term", term: tableColumn(table.id, district.id) },
-		};
+		const answer = { kind: "term", term: formField(question) } as const;
+		const column = {
+			kind: "term",
+			term: tableColumn(table.id, district.id),
+		} as const;
+		const prefix: Expression =
+			mode === "contains" || mode === "ends-with"
+				? { kind: "call", fn: mode, args: [answer, column] }
+				: {
+						kind: "match",
+						mode: "starts-with",
+						property: answer,
+						value: column,
+					};
 		const doc = buildDoc({
 			modules: [
 				{

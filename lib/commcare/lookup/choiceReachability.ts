@@ -45,7 +45,11 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 			answer: string;
 			allowed?: readonly string[];
 	  }
-	| { kind: "prefix"; read: LookupRead; answer: string }
+	| {
+			kind: "prefix" | "suffix" | "substring";
+			read: LookupRead;
+			answer: string;
+	  }
 	| { kind: "literal"; read: LookupRead; text: string; equal: boolean }
 );
 
@@ -63,9 +67,23 @@ export type ChoicePopulation =
 /** Core's substr uses zero-based UTF-16 offsets and an exclusive end.
  * Project the equivalent prefix test only for reachability, keeping the
  * parsed expression and its native spelling for Preview and publication. */
-function prefixTest(predicate: Expression) {
+function stringTest(predicate: Expression) {
 	if (predicate.kind === "match" && predicate.mode === "starts-with")
-		return predicate;
+		return { ...predicate, kind: "prefix" as const };
+	if (
+		predicate.kind === "call" &&
+		predicate.args.length === 2 &&
+		(predicate.fn === "contains" || predicate.fn === "ends-with")
+	) {
+		return {
+			kind:
+				predicate.fn === "contains"
+					? ("substring" as const)
+					: ("suffix" as const),
+			property: predicate.args[0],
+			value: predicate.args[1],
+		};
+	}
 	if (predicate.kind !== "eq") return;
 	for (const [slice, prefix] of [
 		[predicate.left, predicate.right],
@@ -97,7 +115,7 @@ function prefixTest(predicate: Expression) {
 			argument.term.tableId === prefix.term.tableId &&
 			argument.term.columnId === prefix.term.columnId
 		)
-			return { property, value: prefix };
+			return { kind: "prefix" as const, property, value: prefix };
 	}
 }
 
@@ -180,28 +198,27 @@ export function choicePopulation(
 	// that entry evaluates the same column paths and contains every row a
 	// nonempty prefix can offer. Earlier predicates retain their own order.
 	// Substitution before a later positional predicate would change its ranks.
-	function widestPrefix(predicate: Expression): Expression {
+	function widestTextMatch(predicate: Expression): Expression {
 		if (predicate.kind === "and") {
 			const [first, ...rest] = predicate.clauses;
 			const clauses: [Expression, ...Expression[]] = [
-				widestPrefix(first),
-				...rest.map(widestPrefix),
+				widestTextMatch(first),
+				...rest.map(widestTextMatch),
 			];
 			return clauses.some((clause, i) => clause !== predicate.clauses[i])
 				? { ...predicate, clauses }
 				: predicate;
 		}
+		const match = stringTest(predicate);
 		if (
-			predicate.kind !== "match" ||
-			predicate.mode !== "starts-with" ||
-			predicate.value.kind !== "term" ||
-			predicate.value.term.kind !== "field" ||
-			predicate.value.term.filters ||
-			predicate.value.term.role ||
-			!sharedRow(predicate.value.term)
+			match?.value.kind !== "term" ||
+			match.value.term.kind !== "field" ||
+			match.value.term.filters ||
+			match.value.term.role ||
+			!sharedRow(match.value.term)
 		)
 			return predicate;
-		const field = doc.fields[predicate.value.term.uuid];
+		const field = doc.fields[match.value.term.uuid];
 		if (
 			field?.kind !== "text" ||
 			field.receiveFrom ||
@@ -213,13 +230,17 @@ export function choicePopulation(
 			field.validate
 		)
 			return predicate;
-		return {
-			...predicate,
-			value: { kind: "term", term: { kind: "literal", value: "" } },
+		const blank: Expression = {
+			kind: "term",
+			term: { kind: "literal", value: "" },
 		};
+		if (predicate.kind === "match") return { ...predicate, value: blank };
+		if (predicate.kind === "call")
+			return { ...predicate, args: [predicate.args[0], blank] };
+		return predicate;
 	}
 	const last = predicates[predicates.length - 1];
-	const widest = widestPrefix(last);
+	const widest = widestTextMatch(last);
 	if (widest !== last) {
 		const candidate = [...predicates.slice(0, -1), widest];
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
@@ -270,16 +291,16 @@ export function choicePopulation(
 		leadingIndex = indexedFirst;
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
-		const prefix = prefixTest(predicate);
+		const match = stringTest(predicate);
 		if (
 			!indexedFirst &&
-			prefix?.property.kind === "term" &&
-			prefix.property.term.kind === "field" &&
-			prefix.value.kind === "term" &&
-			prefix.value.term.kind === "table-column"
+			match?.property.kind === "term" &&
+			match.property.term.kind === "field" &&
+			match.value.kind === "term" &&
+			match.value.term.kind === "table-column"
 		) {
-			const answer = prefix.property.term;
-			const column = prefix.value.term;
+			const answer = match.property.term;
+			const column = match.value.term;
 			const field = doc.fields[answer.uuid];
 			if (
 				!answer.filters &&
@@ -296,7 +317,7 @@ export function choicePopulation(
 				resolveLookupRead(table, column.columnId)
 			) {
 				conditions.push({
-					kind: "prefix",
+					kind: match.kind,
 					read: column.columnId,
 					answer: answer.uuid,
 					indexedFirst: false,
@@ -336,7 +357,9 @@ export function choicePopulation(
 					allowTransforms &&
 					predicate.kind === "eq" &&
 					(commonString(other) ||
-						(indexedFirst && column === predicate.left && prefix !== undefined))
+						(indexedFirst &&
+							column === predicate.left &&
+							match?.kind === "prefix"))
 				) {
 					conditions.push({
 						indexedFirst,
@@ -628,7 +651,11 @@ export function prepareChoiceMembership(
 		values: readonly (readonly string[] | undefined)[],
 	): ChoiceMembership | undefined => {
 		const answers = new Map<string, string>();
-		const prefixes = new Map<string, string>();
+		const edges = new Map<
+			string,
+			{ answer: string; suffix: boolean; text: string }
+		>();
+		const substrings: { answer: string; text: string }[] = [];
 		for (const [i, condition] of conditions.entries()) {
 			const found = values[i];
 			if (!found) throw new XPathInvalidPathError(null);
@@ -637,10 +664,16 @@ export function prepareChoiceMembership(
 			const value = found[0] ?? blank;
 			if (condition.kind === "literal") {
 				if ((value === expected[i]) !== condition.equal) return undefined;
-			} else if (condition.kind === "prefix") {
-				const prior = prefixes.get(condition.answer) ?? "";
-				if (value.startsWith(prior)) prefixes.set(condition.answer, value);
-				else if (!prior.startsWith(value)) return undefined;
+			} else if (condition.kind === "substring") {
+				substrings.push({ answer: condition.answer, text: value });
+			} else if (condition.kind === "prefix" || condition.kind === "suffix") {
+				const suffix = condition.kind === "suffix";
+				const text = suffix ? [...value].reverse().join("") : value;
+				const key = condition.kind + condition.answer;
+				const prior = edges.get(key)?.text ?? "";
+				if (text.startsWith(prior))
+					edges.set(key, { answer: condition.answer, suffix, text });
+				else if (!prior.startsWith(text)) return undefined;
 			} else {
 				if (allowed[i] && !allowed[i].has(value)) return undefined;
 				const prior = answers.get(condition.answer);
@@ -649,15 +682,22 @@ export function prepareChoiceMembership(
 			}
 		}
 		const partition = JSON.stringify([...answers.values()]);
-		for (const [name, prefix] of prefixes) {
-			const equal = answers.get(name);
-			if (equal === undefined) continue;
-			if (!equal.startsWith(prefix)) return undefined;
-			prefixes.delete(name);
+		// Without an equality, a worker can concatenate every required
+		// substring between the longest compatible prefix and suffix.
+		for (const { answer, text } of substrings) {
+			const equal = answers.get(answer);
+			if (equal !== undefined && !equal.includes(text)) return undefined;
 		}
-		return prefixes.size
-			? [{ partition, prefixes: [...prefixes.values()] }]
-			: [partition];
+		const prefixes: string[] = [];
+		for (const { answer, suffix, text } of edges.values()) {
+			const equal = answers.get(answer);
+			if (equal === undefined) prefixes.push(text);
+			else if (
+				!(suffix ? [...equal].reverse().join("") : equal).startsWith(text)
+			)
+				return undefined;
+		}
+		return prefixes.length ? [{ partition, prefixes }] : [partition];
 	};
 }
 
