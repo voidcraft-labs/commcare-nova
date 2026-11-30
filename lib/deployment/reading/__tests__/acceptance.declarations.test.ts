@@ -32,7 +32,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { PLATFORM_FEATURE_FIXTURES } from "@/lib/domain/__tests__/platformFeatureFixtures";
 import { acceptReading } from "../acceptance";
-import { narrowDeclarationsByMedia } from "../projectData/media";
+import { readingDeclarations } from "../projectData/declarations";
 import { acceptanceInput, NO_TABLES } from "./acceptanceInput";
 import {
 	type ServedFile,
@@ -148,6 +148,7 @@ describe("acceptReading's declarations", () => {
 								type: "survey",
 								fields: [
 									f({ kind: "text", id: "q", label_media: { image: icon } }),
+									f({ kind: "datetime", id: "seen_at" }),
 								],
 							},
 						],
@@ -164,11 +165,12 @@ describe("acceptReading's declarations", () => {
 				},
 			],
 		);
-		const choices = narrowDeclarationsByMedia(read.outcome.draft.declaration, [
-			"web-apps",
-		]);
+		const choices = readingDeclarations(read.outcome.draft, ["web-apps"]);
 		if (choices.kind !== "choices")
 			throw new Error("A Web Apps choice is left.");
+		expect(choices.choices.map((one) => [one.runsOnlyOn, one.split])).toEqual([
+			["web-apps", true],
+		]);
 		const answer = accepted(
 			acceptanceInput(read.reader, read.outcome, {
 				choices,

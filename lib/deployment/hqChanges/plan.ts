@@ -109,6 +109,7 @@ import {
 	publishChangeSubjects,
 } from "../reading/firstPublishChanges";
 import { placeSteps } from "../reading/firstPublishPlaces";
+import { readingDeclarations } from "../reading/projectData/declarations";
 import {
 	KEYS_WITH_NO_EXTERNAL_KEY,
 	readBackDifferences,
@@ -1663,10 +1664,12 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 	const baseDraft = readings.base.draft;
 	const refSplit =
 		holdsSplit(ref, baseDraft) || holdsSplit(ref, nowReading.draft);
+	const historical = readingDeclarations(
+		baseDraft,
+		ref.appSettings.runsOnlyOn ? [ref.appSettings.runsOnlyOn] : undefined,
+	);
 	const baseChoice = declarationOf(
-		baseDraft.declaration.kind === "choices"
-			? baseDraft.declaration.choices
-			: [],
+		historical.kind === "choices" ? historical.choices : [],
 		ref,
 		refSplit,
 	);
@@ -1675,8 +1678,8 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			...one,
 			split: one.splitDatetime,
 		})),
-		ref,
-		refSplit,
+		input.now,
+		holdsSplit(input.now, baseDraft) || holdsSplit(input.now, nowReading.draft),
 	);
 	if (baseChoice === undefined || nowChoice === undefined)
 		return { kind: "held", reason: "runs-elsewhere" };
@@ -1784,10 +1787,22 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			},
 		};
 	}
+	// The HQ edit cannot change Nova's platform selection. Compare both HQ
+	// readings on the current setting and keep it when other Nova edits give way.
+	const platform = input.now.appSettings.runsOnlyOn;
+	const onCurrentPlatform = (doc: BlueprintDoc) =>
+		doc.appSettings.runsOnlyOn === platform
+			? doc
+			: under(doc, [
+					{
+						kind: "setAppSettings",
+						settings: { runsOnlyOn: platform ?? null },
+					},
+				]);
 	const plan = yield* planFromDocumentsSteps({
-		ref,
+		ref: onCurrentPlatform(ref),
 		now: input.now,
-		base: claimedBase,
+		base: onCurrentPlatform(claimedBase),
 		theirs: T,
 		renamesSince: reference.renamesSince,
 	});

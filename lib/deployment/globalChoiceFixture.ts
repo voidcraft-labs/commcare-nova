@@ -12,7 +12,7 @@ import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
-	lookupRuntimeSlotTooLong,
+	firstOversizedLookupSlot,
 	lookupRuntimeValueFinding,
 } from "@/lib/commcare/lookup/runtimeStrings";
 import type { ValidationError } from "@/lib/commcare/validator/errors";
@@ -45,7 +45,7 @@ export async function observeGlobalChoiceFixture(
 	try {
 		const db = local.use(new DatabaseSync(""));
 		db.exec(
-			"PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE rows(position INTEGER PRIMARY KEY, payload BLOB NOT NULL)",
+			"PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE rows(position INTEGER PRIMARY KEY, payload BLOB NOT NULL); BEGIN",
 		);
 		const write = db.prepare("INSERT INTO rows VALUES(?,?)");
 		const read = db.prepare("SELECT payload FROM rows WHERE position=?");
@@ -69,17 +69,7 @@ export async function observeGlobalChoiceFixture(
 				count++;
 				if (!oversized) {
 					const bound = bind(row);
-					oversized = slots.find((slot) => {
-						for (const text of slot.values(bound))
-							if (
-								lookupRuntimeSlotTooLong(
-									text,
-									slot.target.memberId !== undefined,
-								)
-							)
-								return true;
-						return false;
-					})?.target;
+					oversized = firstOversizedLookupSlot(slots, bound)?.target;
 				}
 				const cipher = createCipheriv("aes-256-gcm", key, nonce(count));
 				const encrypted = cipher.update(JSON.stringify(row), "utf8");
@@ -90,6 +80,7 @@ export async function observeGlobalChoiceFixture(
 			},
 		});
 		if ("success" in seen) return seen;
+		db.exec("COMMIT");
 		const change = await verifyHqLookupDefinition(creds, domain, table, cancel);
 		if (change) return change;
 		const indexedFields = new Set(seen.indexedFields);

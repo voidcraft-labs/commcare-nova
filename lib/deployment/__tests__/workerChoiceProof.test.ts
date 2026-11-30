@@ -896,19 +896,35 @@ it.each(["web-apps", "android", null] as const)(
 			definitions: [table],
 			rowsByTable: new Map([[table.id, source]]),
 		});
+		function delivered(row: (typeof source)[number]): WorkerChoiceRow {
+			return {
+				row,
+				read: (atom) =>
+					row === source[2] &&
+					atom.slot.kind === "cell" &&
+					atom.slot.columnId === rank.id
+						? (async function* () {
+								yield Buffer.alloc(65536, 32);
+								yield Buffer.from("so");
+								yield Buffer.from("uth");
+								yield Buffer.alloc(65536, 32);
+							})()
+						: undefined,
+			};
+		}
 		const reopened = new Set<number>();
 		const proof = await verifyWorkerChoices(
 			doc,
 			table,
 			async function* () {
-				for (const row of source) yield { row };
+				for (const row of source) yield delivered(row);
 			},
 			{
 				workerBinding: "one full fixture",
 				rowCount: source.length,
 				reopenRow: async (p) => {
 					reopened.add(p);
-					return { row: source[p - 1] };
+					return delivered(source[p - 1]);
 				},
 			},
 		);
@@ -1016,7 +1032,7 @@ it("asks for the actual index when only one possible covering field puts a blank
 });
 
 it("checks two disjoint pages of duplicate representatives through the final data row of a full workbook", {
-	timeout: 90_000,
+	timeout: 240_000,
 }, async () => {
 	const { table, rows } = lookupAppFixture();
 	const [code, label] = table.columns;

@@ -1600,7 +1600,7 @@ async function computeWith(
 			scope.appId,
 			nowFirst.draft,
 			ownPathsNow(published),
-			runsOn,
+			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
 		),
 		projectFindings: projectDataFindingsNow(
 			fetched,
@@ -1808,7 +1808,7 @@ export async function checkHqChanges(
 ): Promise<CheckResult> {
 	const { scope, reference } = fetched;
 	const appId = scope.appId;
-	const ref = reference.doc;
+	const head = fetched.head.doc;
 	const { plans: media, ownContent } = await comparisonMedia(
 		fetched,
 		incomingMedia,
@@ -1860,7 +1860,7 @@ export async function checkHqChanges(
 			appId,
 			draft,
 			ownPathsNow(fetched.published),
-			declaredBy(ref.appSettings.runsOnlyOn),
+			declaredBy(head.appSettings.runsOnlyOn),
 		).media;
 		const projectFindings = readingProjectDataFindingsFor(
 			data,
@@ -1875,7 +1875,7 @@ export async function checkHqChanges(
 			runsOn:
 				allowed.kind === "choices"
 					? offeredBy(allowed.choices)
-					: declaredBy(ref.appSettings.runsOnlyOn),
+					: declaredBy(head.appSettings.runsOnlyOn),
 		});
 		const findings = [...projectFindings, ...files.findings];
 		if (findings.length > 0)
@@ -1902,11 +1902,19 @@ export async function checkHqChanges(
 	);
 	const offered = narrowed.kind === "choices" ? narrowed.choices : [];
 	const runs = {
-		app: declaredBy(ref.appSettings.runsOnlyOn),
+		app: declaredBy(head.appSettings.runsOnlyOn),
 		hq: offeredBy(offered),
 	};
-	const split = holdsSplit(ref, readings.base.draft) || holdsSplit(ref, draft);
-	const own = appDeclaration(offered, ref, split);
+	const onHead = stage.lookupChoices.declarations(
+		files.playsOn.filter((platform) => runs.app.includes(platform)),
+	);
+	const split =
+		holdsSplit(head, readings.base.draft) || holdsSplit(head, draft);
+	const own = appDeclaration(
+		onHead.kind === "choices" ? onHead.choices : [],
+		head,
+		split,
+	);
 	if (narrowed.kind !== "choices" || own === undefined)
 		return {
 			kind: "answer",

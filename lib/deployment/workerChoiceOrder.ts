@@ -1,12 +1,8 @@
 import "server-only";
 import type { DatabaseSync } from "node:sqlite";
 import { lookupReadNodes, resolveLookupRead } from "@/lib/commcare/lookup/read";
-import {
-	LookupRuntimeValueLimit,
-	MAX_LOOKUP_RUNTIME_STRING_BYTES,
-} from "@/lib/commcare/lookup/runtimeStrings";
+import { LookupRuntimeSlot } from "@/lib/commcare/lookup/runtimeStrings";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
-import { javaTrim } from "@/lib/preview/xpath/javaString";
 import type { WorkerChoiceRow } from "./workerChoiceProof";
 
 export interface PositionedChoiceRow {
@@ -43,16 +39,22 @@ export async function* orderedWorkerRows(
 		const atom = lookupReadNodes(row, id, sortRead).next().value;
 		if (!atom) return Buffer.alloc(0);
 		const external = load?.(atom);
-		if (!external) return Buffer.from(javaTrim(atom.text));
-		const chunks: Buffer[] = [];
-		let bytes = 0;
-		for await (const chunk of external) {
-			bytes += chunk.length;
-			if (bytes > MAX_LOOKUP_RUNTIME_STRING_BYTES)
-				throw new LookupRuntimeValueLimit();
-			chunks.push(Buffer.from(chunk));
+		const parts: string[] = [];
+		const slot = new LookupRuntimeSlot(false, (text) => parts.push(text));
+		if (!external) slot.append(atom.text);
+		else {
+			const decoder = new TextDecoder("utf-8", {
+				fatal: true,
+				ignoreBOM: true,
+			});
+			for await (const chunk of external)
+				for (let i = 0; i < chunk.length; i += 16384)
+					slot.append(
+						decoder.decode(chunk.subarray(i, i + 16384), { stream: true }),
+					);
+			slot.append(decoder.decode());
 		}
-		return Buffer.from(javaTrim(Buffer.concat(chunks, bytes).toString("utf8")));
+		return Buffer.from(parts.join(""));
 	}
 	type Item = { position: number; key: Buffer };
 	const compare = (a: Item, b: Item) =>

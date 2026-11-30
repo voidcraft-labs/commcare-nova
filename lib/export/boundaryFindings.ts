@@ -25,17 +25,13 @@ import {
 	type PreparedLookupWire,
 } from "@/lib/commcare/lookup/fixtures";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
-import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import {
 	type LookupTableWireNaming,
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
 import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
-import {
-	lookupRuntimeSlotTooLong,
-	lookupRuntimeValueFinding,
-} from "@/lib/commcare/lookup/runtimeStrings";
+import { lookupRuntimeRowFindings } from "@/lib/commcare/lookup/runtimeStrings";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import {
 	buildLookupWorkbook,
@@ -311,19 +307,12 @@ export function exportCarrierFindings(
 	const carried = referenced.filter(
 		(table) => !fixtureData.streamedTables?.has(table.id),
 	);
-	const runtimeFindings = carried.flatMap((table) => {
-		const rows = fixtureData.rowsByTable.get(table.id) ?? [];
-		const columns = [...lookupLexicalSlots(table)];
-		return rows.some((row) =>
-			columns.some((column) =>
-				Array.from(column.values(row)).some((text) =>
-					lookupRuntimeSlotTooLong(text, column.target.memberId !== undefined),
-				),
-			),
-		)
-			? [lookupRuntimeValueFinding(table)]
-			: [];
-	});
+	const runtimeFindings = carried.flatMap((table) =>
+		lookupRuntimeRowFindings(
+			table,
+			fixtureData.rowsByTable.get(table.id) ?? [],
+		),
+	);
 
 	const textFindings = [
 		...runtimeFindings,

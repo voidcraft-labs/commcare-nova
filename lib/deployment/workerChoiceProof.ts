@@ -687,7 +687,7 @@ async function checkWorkerChoicePass(
 	try {
 		const secret = randomBytes(32);
 		db.exec(
-			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA temp.page_size=4096; PRAGMA temp.max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(key BLOB, position INTEGER, PRIMARY KEY(key,position)) WITHOUT ROWID",
+			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA temp.page_size=4096; PRAGMA temp.max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(key BLOB, position INTEGER, PRIMARY KEY(key,position)) WITHOUT ROWID; BEGIN",
 		);
 		const next = db.prepare(
 			"SELECT position FROM seen WHERE key=? AND position>? ORDER BY position LIMIT 1",

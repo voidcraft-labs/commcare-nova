@@ -1,6 +1,10 @@
-import type { LookupTableDefinition } from "@/lib/lookup/types";
+import type {
+	LookupFixtureRow,
+	LookupTableDefinition,
+} from "@/lib/lookup/types";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { validationError } from "../validator/errors";
+import { type LookupLexicalSlot, lookupLexicalSlots } from "./lexicalSlots";
 import { lookupTableManagedInDomain } from "./xmlText";
 
 /** JavaRosa stores fixture text and attributes with ExtUtil.writeString.
@@ -32,6 +36,72 @@ export function lookupRuntimeSlotTooLong(
 	attribute: boolean,
 ): boolean {
 	return lookupRuntimeStringTooLong(attribute ? text : javaTrim(text));
+}
+
+/** Core trims element edges before storing them. Keep undecided trailing
+ * padding only while it could still fit as interior text. */
+export class LookupRuntimeSlot {
+	private size = 0;
+	private paddingBytes = 0;
+	private padding = "";
+
+	constructor(
+		private readonly attribute: boolean,
+		private readonly emit?: (text: string) => void,
+	) {}
+
+	append(text: string) {
+		let start = 0;
+		let end = text.length;
+		if (!this.attribute) {
+			if (!this.size)
+				while (start < end && text.charCodeAt(start) <= 32) start++;
+			while (end > start && text.charCodeAt(end - 1) <= 32) end--;
+		}
+		if (end > start) {
+			const body = text.slice(start, end);
+			this.size += this.paddingBytes + lookupRuntimeStringBytes(body);
+			if (this.size > MAX_LOOKUP_RUNTIME_STRING_BYTES)
+				throw new LookupRuntimeValueLimit();
+			if (this.padding) this.emit?.(this.padding);
+			this.emit?.(body);
+			this.padding = "";
+			this.paddingBytes = 0;
+		}
+		if (end < text.length) {
+			const suffix = text.slice(end);
+			this.paddingBytes += lookupRuntimeStringBytes(suffix);
+			if (
+				this.emit &&
+				this.size + this.paddingBytes <= MAX_LOOKUP_RUNTIME_STRING_BYTES
+			)
+				this.padding += suffix;
+		}
+	}
+}
+
+export function firstOversizedLookupSlot(
+	slots: readonly LookupLexicalSlot[],
+	row: LookupFixtureRow,
+) {
+	return slots.find((slot) => {
+		for (const text of slot.values(row))
+			if (lookupRuntimeSlotTooLong(text, slot.target.memberId !== undefined))
+				return true;
+		return false;
+	});
+}
+
+export function lookupRuntimeRowFindings(
+	table: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+) {
+	const slots = [...lookupLexicalSlots(table)];
+	for (const row of rows) {
+		const slot = firstOversizedLookupSlot(slots, row);
+		if (slot) return [lookupRuntimeValueFinding(table, slot.target)];
+	}
+	return [];
 }
 
 export const LOOKUP_RUNTIME_STRING_LIMIT_LINE =

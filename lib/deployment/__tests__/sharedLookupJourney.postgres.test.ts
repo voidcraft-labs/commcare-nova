@@ -152,7 +152,10 @@ function serveLookup(
 
 function retainedWorkerRestore(file: string) {
 	const { xml } = JSON.parse(
-		readFileSync(join(process.cwd(), "proof/hq-reads", file), "utf8"),
+		readFileSync(
+			join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
+			"utf8",
+		),
 	) as { xml: string };
 	return {
 		status: 200,
@@ -617,7 +620,10 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	await seedSignedPreview();
 	const captures = JSON.parse(
 		readFileSync(
-			join(process.cwd(), "proof/hq-reads/service-visit-journey.json"),
+			join(
+				process.cwd(),
+				"proof/hq-reads/worker-choice-journeys/service-visit-journey.json",
+			),
 			"utf8",
 		),
 	) as {
@@ -838,6 +844,7 @@ it.each([
 	{ platform: "android", sourceKind: "dense" },
 ])(
 	"imports the $sourceKind village question, submits signed $platform Preview and publishes the edit to its source HQ app",
+	{ timeout: 60_000 },
 	async ({ platform, sourceKind }) => {
 		const dense = sourceKind === "dense";
 		const indexed = sourceKind !== "district";
@@ -861,7 +868,7 @@ it.each([
 			readFileSync(
 				join(
 					process.cwd(),
-					"proof/hq-reads",
+					"proof/hq-reads/worker-choice-journeys",
 					indexed
 						? "indexed-villages-hq-source.json"
 						: "filtered-villages.json",
@@ -889,7 +896,10 @@ it.each([
 			...(web
 				? (JSON.parse(
 						readFileSync(
-							join(process.cwd(), "proof/hq-reads/filtered-villages-web.json"),
+							join(
+								process.cwd(),
+								"proof/hq-reads/worker-choice-journeys/filtered-villages-web.json",
+							),
 							"utf8",
 						),
 					) as Partial<typeof capture>)
@@ -900,7 +910,11 @@ it.each([
 		const actor = await authorizeBringIn(actorId, projectId);
 		if (!actor)
 			throw new Error("The Project owner could not bring in the survey.");
-		function serveVillageApp(peer: MockAgent, reading: typeof retained) {
+		function serveVillageApp(
+			peer: MockAgent,
+			reading: typeof retained,
+			newTable = false,
+		) {
 			const source = serveReading(
 				peer,
 				key,
@@ -908,7 +922,7 @@ it.each([
 					...reading,
 					fixtureRows: Object.fromEntries(
 						Object.entries(retained.fixtureRows ?? {}).filter(
-							([tag]) => original.fixtureRows?.[tag],
+							([tag]) => newTable || original.fixtureRows?.[tag],
 						),
 					),
 				},
@@ -1165,7 +1179,11 @@ it.each([
 				expect(published).toEqual(
 					JSON.parse(
 						readFileSync(
-							join(process.cwd(), "proof/hq-reads", updateFile),
+							join(
+								process.cwd(),
+								"proof/hq-reads/worker-choice-journeys",
+								updateFile,
+							),
 							"utf8",
 						),
 					),
@@ -1182,35 +1200,55 @@ it.each([
 			},
 		);
 		if (indexed) {
-			const later = JSON.parse(
-				readFileSync(
-					join(process.cwd(), "proof/hq-reads/indexed-villages-later.json"),
-					"utf8",
-				),
-			) as Pick<typeof retained, "application" | "currentVersion" | "source">;
-			expect(identities(body(later.application))).toEqual(
-				identities(body(retained.application)),
-			);
-			await withHttpPeer(async (peer) => {
-				serveVillageApp(peer, { ...retained, ...later });
-				const scope = appScope(appId);
-				const offered = await reviewHqChanges(scope, origin, options);
-				if (offered.kind !== "changes")
-					throw new Error(JSON.stringify(offered));
-				expect(offered.novaChanges).toEqual([]);
-				const applied = await bringInHqChanges(
-					scope,
-					origin,
-					{
-						readingId: offered.readingId,
-						reviewDigest: offered.reviewDigest,
-						tableChoices: {},
-						discardNovaChanges: false,
-					},
-					options,
+			async function applyLater(file: string, newTable = false) {
+				const later = JSON.parse(
+					readFileSync(
+						join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
+						"utf8",
+					),
+				) as Pick<typeof retained, "application" | "currentVersion" | "source">;
+				expect(identities(body(later.application))).toEqual(
+					identities(body(retained.application)),
 				);
-				expect(applied.kind, JSON.stringify(applied)).toBe("brought-in");
-			});
+				await withHttpPeer(async (peer) => {
+					serveVillageApp(peer, { ...retained, ...later }, newTable);
+					const scope = appScope(appId);
+					const offered = await reviewHqChanges(scope, origin, options);
+					if (offered.kind !== "changes")
+						throw new Error(
+							JSON.stringify({
+								offered,
+								file,
+								paths: peer
+									.getCallHistory()
+									?.calls()
+									.map((call) => call.fullUrl),
+							}),
+						);
+					expect(offered.novaChanges).toEqual([]);
+					if (newTable)
+						expect(offered.tables).toContainEqual(
+							expect.objectContaining({
+								tag: "seasons",
+								standing: "new",
+								projectTable: null,
+							}),
+						);
+					const applied = await bringInHqChanges(
+						scope,
+						origin,
+						{
+							readingId: offered.readingId,
+							reviewDigest: offered.reviewDigest,
+							tableChoices: {},
+							discardNovaChanges: false,
+						},
+						options,
+					);
+					expect(applied.kind, JSON.stringify(applied)).toBe("brought-in");
+				});
+			}
+			await applyLater("indexed-villages-later.json");
 			const brought = (await head()).doc;
 			expect(brought.fields[selected.uuid]).toEqual(doc.fields[selected.uuid]);
 			expect(
@@ -1220,6 +1258,35 @@ it.each([
 					parts: [{ kind: "text", text: "Farmer name recorded in HQ" }],
 				},
 			});
+			if (!dense) {
+				const seasons = h
+					.db()
+					.selectFrom("lookup_tables")
+					.select("id")
+					.where("project_id", "=", projectId)
+					.where("tag", "=", "seasons");
+				expect(await seasons.executeTakeFirst()).toBeUndefined();
+				const crop = Object.values(brought.fields).find((f) => f.id === "crop");
+				if (!crop) throw new Error("Missing crop question");
+				await applyLater("indexed-villages-new-table.json", true);
+				const { id } = await seasons.executeTakeFirstOrThrow();
+				const changed = (await head()).doc;
+				expect(changed.fields[selected.uuid]).toEqual(
+					brought.fields[selected.uuid],
+				);
+				expect(changed.fields[crop.uuid]).toMatchObject({
+					id: "crop",
+					kind: "single_select",
+					optionsSource: { kind: "lookup", tableId: id },
+				});
+				const table = await getLookupTable(projectScope, id);
+				const column = table.columns.find((c) => c.wireName === "id");
+				if (!column) throw new Error("Missing season code column");
+				expect(table.rows.map((r) => r.values[column.id])).toEqual([
+					"long",
+					"short",
+				]);
+			}
 		}
 	},
 );

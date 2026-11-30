@@ -11,21 +11,18 @@ import {
 	observeGlobalChoiceFixture,
 } from "@/lib/deployment/globalChoiceFixture";
 import { applyMutations } from "@/lib/doc/mutations";
-import {
-	type DeclarationChoice,
-	planDeclarationChoices,
-} from "@/lib/doc/platformDeclaration";
+import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import type { BlueprintDoc } from "@/lib/domain";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { readingDeclarations } from "./declarations";
 import {
 	type ReaderProjectDataReads,
 	type ReadingProjectData,
 	readingChoiceFindings,
 } from "./index";
 import { readingLookupSnapshot } from "./lookupTables";
-import { narrowDeclarationsByMedia } from "./media";
 
 /** The table list omits indexes, and a zero-occurrence cell can make HQ's
  * entire selected-row API fail. A full restore of a global table verifies
@@ -122,35 +119,13 @@ export async function readChoiceFixtures(
 	};
 }
 
-function choicePlatforms(choice: DeclarationChoice): readonly Platform[] {
-	return choice.runsOnlyOn ? [choice.runsOnlyOn] : PLATFORMS;
-}
-
-function dataDeclarations(
-	draft: ReadDraft,
-	accepts: (choice: DeclarationChoice) => boolean,
-) {
-	const original = draft.declaration;
-	if (original.kind === "none") return original;
-	const allowed = new Set(
-		original.choices.flatMap((choice) => [...choicePlatforms(choice)]),
-	);
-	return planDeclarationChoices(draft.doc, {
-		webAppsOnInHq: draft.facts.webAppsOnInHq,
-		unavailableDataPlatforms: new Set(
-			PLATFORMS.filter((platform) => !allowed.has(platform)),
-		),
-		accepts,
-	});
-}
-
 function candidateKey(choice: DeclarationChoice) {
 	return JSON.stringify([choice.runsOnlyOn, choice.split]);
 }
 
 function candidateDocuments(draft: ReadDraft) {
 	const documents = new Map<DeclarationChoice, BlueprintDoc>();
-	dataDeclarations(draft, (choice) => {
+	readingDeclarations(draft, PLATFORMS, (choice) => {
 		documents.set(
 			choice,
 			choice.mutations.length
@@ -195,23 +170,20 @@ export async function readingLookupDeclarations(
 		).values(),
 	];
 	const declarations = (playsOn: readonly Platform[] = PLATFORMS) => {
-		if (
-			!failures.length &&
-			(playsOn.length === PLATFORMS.length || !snapshot.definitions.length)
-		)
-			return narrowDeclarationsByMedia(draft.declaration, playsOn);
-		return dataDeclarations(draft, (choice) => {
-			const platforms = choicePlatforms(choice);
-			return (
-				!byChoice.get(candidateKey(choice))?.length &&
-				platforms.every((p) => playsOn.includes(p))
-			);
-		});
+		return readingDeclarations(
+			draft,
+			playsOn,
+			failures.length
+				? (choice) => !byChoice.get(candidateKey(choice))?.length
+				: undefined,
+		);
 	};
 	const allowed = declarations();
 	if (allowed.kind === "choices")
 		for (const choice of allowed.choices)
-			for (const platform of choicePlatforms(choice))
+			for (const platform of choice.runsOnlyOn
+				? [choice.runsOnlyOn]
+				: PLATFORMS)
 				excludedTables.delete(platform);
 	return {
 		declarations,

@@ -809,6 +809,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "CommCare HQ says your account is no member of {space}, so Nova can't read its apps.",
 		next: "You can ask an admin of {space} to add you, or choose another project space.",
 	},
+	"cannot-read-worker-data": {
+		title: "CommCare HQ refused access to worker data",
+		body: "Nova needs to read the lookup data that CommCare sends to a worker in {space}. CommCare HQ refused that request.",
+		next: "An admin of {space} can check Mobile App Access for your account. Then you can try again.",
+	},
 	"cannot-edit-apps": {
 		title: "Your account can't edit apps here",
 		body: "Reading an app and the lookup tables it uses needs the Edit Apps permission on {space}, and your account doesn't have it.",

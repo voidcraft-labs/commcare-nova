@@ -36,8 +36,12 @@ import { prepareMutationCandidate } from "@/lib/doc/commitVerdicts";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import type { BlueprintDoc } from "@/lib/domain";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
-import { NO_ENTRIES } from "@/lib/domain/records";
-import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
+import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	type PrepareExportBoundaryInput,
+	prepareExportBoundary,
+	prepareHqChangeBoundary,
+} from "@/lib/export/boundaryValidation";
 import { log } from "@/lib/logger";
 import { LookupError } from "@/lib/lookup/errors";
 import { MediaPublishPermissionError } from "@/lib/media/publishReadyMedia";
@@ -79,7 +83,10 @@ import {
 	BroughtInTableChangedError,
 	writeBroughtInLookupTablesInTransaction,
 } from "../reading/projectData/lookupTableStore";
-import type { BroughtInTableWrite } from "../reading/projectData/lookupTables";
+import {
+	type BroughtInTableWrite,
+	readingLookupSnapshot,
+} from "../reading/projectData/lookupTables";
 import { adoptedMediaFiles } from "../reading/projectData/media";
 import {
 	type MediaStaging,
@@ -675,6 +682,7 @@ async function bringChangesIn(
 		newMediaFiles(checked, plan.target, fetched.head.doc),
 		pieces,
 		answer,
+		tables,
 	);
 	if (taking.kind === "refusal") return taking.outcome;
 
@@ -872,6 +880,7 @@ async function takenFor(
 		readonly committed: BlueprintDoc;
 		readonly changes: readonly FirstPublishChangeId[];
 	},
+	tables: readonly BroughtInTableWrite[] = [],
 ): Promise<Taking> {
 	const plan = checked.plan;
 	const doc =
@@ -883,7 +892,7 @@ async function takenFor(
 	const exported = exportIdentityOf(doc, checked.targetIdentity.next);
 
 	/* The next publish's body over that source and the document taken. */
-	const boundary = await prepareExportBoundary({
+	const boundaryInput: PrepareExportBoundaryInput = {
 		mode: "hq-upload",
 		access: scope,
 		doc,
@@ -893,7 +902,21 @@ async function takenFor(
 		heldMediaPaths: exported.heldMediaPaths,
 		attachmentTarget: attachmentUrlTarget(target),
 		lookupTarget: target,
-	});
+	};
+	const newTags = new Set(tables.map((table) => table.read.table.tag));
+	const boundary = tables.length
+		? await prepareHqChangeBoundary(
+				boundaryInput,
+				readingLookupSnapshot(checked.data, {
+					...checked.readsNow,
+					lookupFields: recordFromEntries(
+						Object.entries(checked.readsNow.lookupFields).filter(([tag]) =>
+							newTags.has(tag),
+						),
+					),
+				}),
+			)
+		: await prepareExportBoundary(boundaryInput);
 	if (!boundary.ok)
 		return {
 			kind: "refusal",

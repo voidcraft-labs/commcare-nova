@@ -1171,6 +1171,7 @@ export const STOP_ACTIONS = {
 	"plan-lacks-api-access": checkThenChoose,
 	"not-a-member": checkThenChoose,
 	"cannot-edit-apps": checkThenChoose,
+	"cannot-read-worker-data": checkThenChoose,
 	"cannot-access-apis": checkThenChoose,
 	"api-cut-off": checkThenChoose,
 	"browser-only": checkThenChoose,

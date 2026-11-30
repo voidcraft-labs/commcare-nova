@@ -500,6 +500,39 @@ describe("readHqAppForReview", () => {
 				if (listed !== null) serve(peer, PATHS.list, listed);
 			};
 		};
+		function calculationOnlyDistrict() {
+			const source = fixtureSourceWithXml((xml) =>
+				xml
+					.replace(
+						'<select1 ref="/data/district">',
+						'<input ref="/data/district">',
+					)
+					.replace(/<itemset [^>]*>[\s\S]*?<\/itemset><\/select1>/, "</input>")
+					.replace(
+						'nodeset="/data/note"/>',
+						'nodeset="/data/note" relevant="count(instance(&apos;district&apos;)/district_list/district) &gt; 0"/>',
+					),
+			);
+			const resource = changed(fixtureResource(source), (body) => {
+				const [menu] = body.modules as Body[];
+				const [form] = menu.forms as Body[];
+				const [district, note] = form.questions as Body[];
+				form.questions = [
+					{
+						...note,
+						id: district.id,
+						value: district.value,
+						label: district.label,
+						label_ref: district.label_ref,
+						translations: district.translations,
+						hashtagValue: district.hashtagValue,
+					},
+					note,
+				];
+				return body;
+			});
+			return { source, resource };
+		}
 		const cases: readonly {
 			readonly code: ReadCircumstance;
 			readonly serving: (peer: MockAgent) => void;
@@ -789,39 +822,7 @@ describe("readHqAppForReview", () => {
 			{
 				code: "table-value-too-long",
 				serving: (peer) => {
-					const source = fixtureSourceWithXml((xml) =>
-						xml
-							.replace(
-								'<select1 ref="/data/district">',
-								'<input ref="/data/district">',
-							)
-							.replace(
-								/<itemset [^>]*>[\s\S]*?<\/itemset><\/select1>/,
-								"</input>",
-							)
-							.replace(
-								'nodeset="/data/note"/>',
-								'nodeset="/data/note" relevant="count(instance(&apos;district&apos;)/district_list/district) &gt; 0"/>',
-							),
-					);
-					const resource = changed(fixtureResource(source), (body) => {
-						const [menu] = body.modules as Body[];
-						const [form] = menu.forms as Body[];
-						const [district, note] = form.questions as Body[];
-						form.questions = [
-							{
-								...note,
-								id: district.id,
-								value: district.value,
-								label: district.label,
-								label_ref: district.label_ref,
-								translations: district.translations,
-								hashtagValue: district.hashtagValue,
-							},
-							note,
-						];
-						return body;
-					});
+					const { source, resource } = calculationOnlyDistrict();
 					const failing = { status: 500, headers: {} };
 					serveFixtureApp(peer, { source, resource, rows: failing });
 					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
@@ -845,6 +846,58 @@ describe("readHqAppForReview", () => {
 							path: `/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
 						})
 						.reply(200, xml);
+				},
+			},
+			{
+				// Inline UTF-8 inventory that exceeds Java's modified UTF-8 cell limit.
+				code: "table-value-too-long",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								const [row] = body.objects as Body[];
+								(row.fields as Body).name = "😀".repeat(12000);
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "cannot-read-worker-data",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						retainedGroupRead(
+							"worker-choice-journeys/worker-restore-without-mobile-access",
+						),
+					);
+				},
+			},
+			{
+				code: "table-rows-unreadable",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						...calculationOnlyDistrict(),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						failing,
+					);
 				},
 			},
 			{

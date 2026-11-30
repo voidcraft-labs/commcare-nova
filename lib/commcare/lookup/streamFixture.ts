@@ -3,11 +3,7 @@ import { serializeXmlValue } from "../serializeXml";
 import { xmlTextIssue } from "../xmlText";
 import type { LookupTableWireNaming } from "./naming";
 import { type FixtureAtom, workerFixtureAtoms } from "./row";
-import {
-	LookupRuntimeValueLimit,
-	lookupRuntimeStringBytes,
-	MAX_LOOKUP_RUNTIME_STRING_BYTES,
-} from "./runtimeStrings";
+import { LookupRuntimeSlot } from "./runtimeStrings";
 
 /** The producer scopes every slot to this exact row, table, delivery and
  * generation. Undefined means the stored inline value is authoritative. */
@@ -37,26 +33,9 @@ async function* atomBytes(
 	read?: FixtureAtomBytes,
 	checkRuntime = false,
 ) {
-	let size = 0,
-		pendingPadding = 0;
+	const slot = checkRuntime ? new LookupRuntimeSlot(attribute) : undefined;
 	function encode(part: string) {
-		if (checkRuntime) {
-			if (attribute) size += lookupRuntimeStringBytes(part);
-			else {
-				let start = 0,
-					end = part.length;
-				if (!size) while (start < end && part.charCodeAt(start) <= 32) start++;
-				while (end > start && part.charCodeAt(end - 1) <= 32) end--;
-				if (end > start) {
-					size +=
-						pendingPadding + lookupRuntimeStringBytes(part.slice(start, end));
-					pendingPadding = 0;
-				}
-				pendingPadding += part.length - end;
-			}
-			if (size > MAX_LOOKUP_RUNTIME_STRING_BYTES)
-				throw new LookupRuntimeValueLimit();
-		}
+		slot?.append(part);
 		return escaped(part, attribute);
 	}
 	const bytes = read?.(atom);

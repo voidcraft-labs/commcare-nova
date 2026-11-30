@@ -150,10 +150,8 @@ export interface AcceptReadingInput {
 		| "caseListActionsApplied"
 	>;
 	/**
-	 * The declarations to judge and to offer: the draft's, less each choice
-	 * that declares a platform a held file does not play on, the proposal moved
-	 * as `narrowDeclarationsByMedia` moves it. The caller ends the reading
-	 * itself where none is left.
+	 * Platform and date-time choices whose media and reachable lookup choices
+	 * work together. The caller presents the findings when none survives.
 	 */
 	readonly choices: Extract<DeclarationChoices, { readonly kind: "choices" }>;
 	readonly settlements: readonly HandOffSettlement[];

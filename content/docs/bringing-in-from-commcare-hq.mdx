@@ -12,7 +12,7 @@ CommCare HQ until you publish from Nova.
 
 You need a CommCare HQ API key saved in Settings, and a project space whose plan
 includes API access. Your account there needs the Edit Apps and Access APIs
-permissions.
+permissions. Some lookup tables also need a worker data read. For example, HQ can send a table to a worker even when its API cannot list the rows. If HQ refuses that read, a project admin can check **Mobile App Access** on your role.
 
 Nova needs API access because it is how Nova learns each form's own ID, which is
 what lets things in CommCare HQ that open a form, such as an SMS keyword, keep
@@ -31,7 +31,7 @@ choosing the Project your team shares.
 One CommCare HQ app is managed by one Nova app. If someone already brought an
 app in, the list says so: you can open it, or it tells you who to ask.
 
-An indexed lookup can offer different rows on Android and in Web Apps. Nova checks the choices on each platform when you bring in an app. If the choices work only on one platform, the review names the table and offers the platform that can use it. When you bring in later HQ edits, Nova checks again using the app’s current platform setting.
+An indexed lookup can offer different rows on Android and in Web Apps. Nova checks the choices on each platform when you bring in an app. If the choices work only on one platform, the review names the table and offers the platform that can use it. When you bring in later HQ edits, Nova checks again using the app’s current platform setting. If an HQ edit changes a question to use a different table, the review shows the table before you bring the change in. The question keeps its identity.
 
 ## While Nova reads
 

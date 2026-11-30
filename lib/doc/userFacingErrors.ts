@@ -2501,8 +2501,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		const form = e.location.formName ? ` in ${q(e.location.formName)}` : "";
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
-	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) => e.message,
-	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) => e.message,
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
+		`The choices in “${det(e, "tableName", "this table")}” read a path the device cannot use. You can review the filter and the values supplied by its rows.`,
+	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
+		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
 		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>

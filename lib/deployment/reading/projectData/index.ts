@@ -1,5 +1,6 @@
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { resolveLookupRead } from "@/lib/commcare/lookup/read";
+import { lookupRuntimeRowFindings } from "@/lib/commcare/lookup/runtimeStrings";
 import type { ValidationError } from "@/lib/commcare/validator/errors";
 import {
 	type GlobalChoiceFixture,
@@ -807,7 +808,30 @@ function tableChoicesUnusable(
 	const carriers = collectLookupOptionsSourceCarriers(doc);
 	const named = new Set<string>();
 	const findings: Finding[] = [];
-	for (const error of lookupSelectSourceRowFindings(doc, snapshot, verified)) {
+	for (const table of snapshot.definitions) {
+		if (
+			table.hq?.source?.distribution === "global" &&
+			unreadable.has(table.tag) &&
+			!snapshot.rowsByTable.has(table.id) &&
+			!verified.has(table.id)
+		) {
+			findings.push(
+				circumstanceFinding(
+					"table-rows-unreadable",
+					{ kind: "lookup-table", tag: table.tag },
+					{ name: table.tag },
+				),
+			);
+			named.add(table.id);
+		}
+	}
+	const errors = [
+		...snapshot.definitions.flatMap((table) =>
+			lookupRuntimeRowFindings(table, snapshot.rowsByTable.get(table.id) ?? []),
+		),
+		...lookupSelectSourceRowFindings(doc, snapshot, verified),
+	];
+	for (const error of errors) {
 		const tableId = error.details?.tableId as LookupTableId;
 		if (named.has(tableId)) continue;
 		const table = byId.get(tableId);
@@ -823,20 +847,6 @@ function tableChoicesUnusable(
 		)
 			continue;
 		named.add(tableId);
-		if (
-			unreadable.has(table.tag) &&
-			!snapshot.rowsByTable.has(tableId) &&
-			!verified.has(tableId)
-		) {
-			findings.push(
-				circumstanceFinding(
-					"table-rows-unreadable",
-					{ kind: "lookup-table", tag: table.tag },
-					{ name: table.tag },
-				),
-			);
-			continue;
-		}
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
 				slot.target.columnId === error.details?.columnId &&

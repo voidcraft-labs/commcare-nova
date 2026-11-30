@@ -26,6 +26,7 @@ import {
 	isValidDomainSlug,
 	sendHq,
 	unansweredRead,
+	warnAndReturnError,
 } from "./http";
 import type { HqLookupTable } from "./lookupTables";
 
@@ -492,8 +493,13 @@ async function readRestore(
 					return unansweredRead("selected lookup restore", signal);
 				}
 				if (!answer.ok) {
-					await answer.discard();
-					return { success: false, status: answer.status } as const;
+					return {
+						...(await warnAndReturnError(
+							"selected worker restore refused",
+							answer,
+						)),
+						workerRestore: true as const,
+					};
 				}
 				let parsed: ReturnType<
 					ReturnType<typeof lookupRestoreReader>["finish"]

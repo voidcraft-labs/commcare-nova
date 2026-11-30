@@ -799,6 +799,43 @@ export function prepareExportBoundary(
 	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS);
 }
 
+/** Before adopting a later HQ edit, its newly referenced tables are still
+ * pending the app commit. Read every other dependency from the Project; the
+ * commit rechecks each pending table's identity and revisions under lock. */
+export function prepareHqChangeBoundary(
+	input: PrepareExportBoundaryInput,
+	pending: LookupFixtureDataSnapshot,
+): Promise<PrepareExportBoundaryResult> {
+	if (
+		pending.projectId !== input.access.projectId ||
+		input.mode !== "hq-upload"
+	)
+		throw new Error(
+			"The pending tables must belong to the Project bringing in the HQ edit.",
+		);
+	const byId = new Map(pending.definitions.map((table) => [table.id, table]));
+	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS, {
+		...PRODUCTION_READS,
+		async lookupFixtureData(scope, ids, mode) {
+			const live = await PRODUCTION_READS.lookupFixtureData(
+				scope,
+				ids.filter((id) => !byId.has(id)),
+				mode,
+			);
+			const definitions = [...live.definitions];
+			const rowsByTable = new Map(live.rowsByTable);
+			for (const id of ids) {
+				const definition = byId.get(id);
+				if (!definition) continue;
+				definitions.push(definition);
+				const rows = pending.rowsByTable.get(id);
+				if (rows) rowsByTable.set(id, rows);
+			}
+			return { ...live, definitions, rowsByTable };
+		},
+	});
+}
+
 /**
  * Prepare one export exactly as {@link prepareExportBoundary} does, over
  * Project state the caller holds rather than state read live. Every Nova

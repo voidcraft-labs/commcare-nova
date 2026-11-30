@@ -367,7 +367,7 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
             capture_name, update_name = "filtered-villages", "filtered-villages-update"
             visits = (("d1", "Mbeya", "shared"), ("d2", "Rusumo", "shared"))
         observed = {}
-        directory = Path(__file__).resolve().parents[1] / "hq-reads"
+        directory = Path(__file__).resolve().parents[1] / "hq-reads" / "worker-choice-journeys"
         captured = json.loads((directory / f"{capture_name}.json").read_text())
         original = _identity(unit, app_id)
         assert original[0] == json.loads(captured["application"]["body"])["id"]
