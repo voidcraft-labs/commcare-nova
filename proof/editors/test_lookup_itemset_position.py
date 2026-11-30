@@ -843,3 +843,43 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         assert edited == {"choices": ["second_visit"], "submitted": "second_visit"}, edited
         write_evidence("main-instance-choice" if source == "repeat-rows" else "main-instance-choice-designer-roster",
                        {"editor": held, "worker": result, "editedWorkerAnswer": edited})
+
+
+@pytest.mark.parametrize("source", ["missing_name", "item-list:meeting.1", "unserved_fixture"])
+def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, formplayer_runner, source):
+    from proof.webapps.hq import ReleaseRefused
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _district_source(unit, document, editor_driver)
+        nodeset = f"instance('{source}')/zones/zone"
+
+        def change(root, _form):
+            itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+            for key in itemset.attrib:
+                if key == "nodeset" or key.endswith("}nodeset"):
+                    itemset.set(key, nodeset)
+            if source == "unserved_fixture":
+                model, = root.xpath("//*[local-name()='model']")
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance",
+                                 id=source, src="jr://fixture/unserved_fixture")
+
+        ops.set_form_source(authoring, app_id, 0, 0, change, what="choice-source-without-worker-data")
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert reopened.saved, (reopened.save_refusal, reopened.question_errors())
+        root, _item = _itemset(reopened.stored_source)
+        editor = _state(reopened.stored_source)
+        declarations = [(el.get("id"), el.get("src")) for el in root.xpath("//*[local-name()='instance' and @id]")]
+        observed = {"editor": editor, "declarations": declarations, "errors": reopened.question_errors()}
+        try:
+            screen = _worker(unit, app_id, formplayer_runner, document, "missing-choice-source")
+        except ReleaseRefused as failure:
+            observed["build"] = str(failure)
+        else:
+            observed["worker"] = screen
+        write_evidence("unserved-choice-" + source.replace(":", "-"), observed)
+        assert editor["nodeset"] == nodeset, observed
+        if source == "missing_name":
+            assert "missing some instance declarations" in observed.get("build", ""), observed
+        else:
+            assert "worker" in observed and screen_kind(observed["worker"]) != "form", observed
