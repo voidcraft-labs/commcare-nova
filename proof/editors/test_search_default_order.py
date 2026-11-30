@@ -78,6 +78,9 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
         # preceding sort terms, including a previous reset.
         for terms in (
             ["priority:", "-visit:date"],
+            ["+status:exact,+priority:", "-visit:date"],
+            ["+location_id:missing", "+priority:", "-visit:date"],
+            ["+status", "+priority:", "-visit:date"],
             ["---visit:date,+-priority::arbitrary:extra,-visit:date:again:ignored"],
             ["-visit::one", "++priority:", "-visit:date"],
             ["++priority:unknown", "priority::", "-visit:date"],

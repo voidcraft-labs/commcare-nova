@@ -3666,10 +3666,16 @@ const storedSearchFilterOrderSchema = z
 				savedSuffix: savedSortSuffix.nullable().optional(),
 			}),
 			z.strictObject({
-				property: authoredCasePropertyNameSchema,
+				// A later reset removes this term before the search runs. A saved
+				// literal key may have no corresponding record property.
+				property: z.string().regex(/^[^:,]*$/),
+				literalKey: z.literal(true).optional(),
 				recordName: z.literal(true).optional(),
 				comparison: z.literal("discarded"),
-				savedComparison: z.string().regex(/^[^:,]+$/),
+				savedComparison: z
+					.string()
+					.regex(/^[^:,]*$/)
+					.nullable(),
 				savedDirectionSigns,
 				savedSuffix: savedSortSuffix.optional(),
 			}),

@@ -210,8 +210,12 @@ export function readDedicatedOrder(
 export function requestOrderText(order: SearchFilterOrder): string {
 	return order
 		.map((term) => {
-			if (term.comparison === "discarded")
-				return `${term.savedDirectionSigns}${requestOrderKey(term)}:${term.savedComparison}${term.savedSuffix === undefined ? "" : `:${term.savedSuffix}`}`;
+			if (term.comparison === "discarded") {
+				const key = term.literalKey ? term.property : requestOrderKey(term);
+				const comparison =
+					term.savedComparison === null ? "" : `:${term.savedComparison}`;
+				return `${term.savedDirectionSigns}${key}${comparison}${term.savedSuffix === undefined ? "" : `:${term.savedSuffix}`}`;
+			}
 			const signs =
 				term.savedDirectionSigns ??
 				(term.direction === "descending" ? "-" : "+");
@@ -252,7 +256,18 @@ export function readBuiltInOrderRows(
 					? {}
 					: { savedDirectionSigns: signs };
 			const indexed = readTerm(key, "exact", direction);
-			if (!indexed) return;
+			if (!indexed) {
+				if (!laterReset) return;
+				row.push({
+					property: key,
+					literalKey: true,
+					comparison: "discarded",
+					savedComparison: comparison ?? null,
+					savedDirectionSigns: signs,
+					...(suffix !== undefined && { savedSuffix: suffix }),
+				});
+				continue;
+			}
 			const target = {
 				property: indexed.property,
 				...(indexed.recordName && { recordName: indexed.recordName }),

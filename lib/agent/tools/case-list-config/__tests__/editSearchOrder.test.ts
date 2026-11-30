@@ -152,7 +152,7 @@ it("refuses an edit of one filter kind on a row of the other", async () => {
 	).toBe(true);
 });
 
-it("authors one index fallback as an order filter and refuses a second without altering the first", async () => {
+it("preserves successive index fallbacks in the order the author adds them", async () => {
 	const doc = makeCaseListDoc();
 	doc.modules[MOD_A].caseSearchConfig = { workflow: "skipToResults" };
 	const h = makeCaseListFixture(doc);
@@ -173,7 +173,7 @@ it("authors one index fallback as an order filter and refuses a second without a
 			moduleUuid: MOD_A,
 			change: { operation: "add-order", uuid, order: [reset, reset] },
 		}).success,
-	).toBe(false);
+	).toBe(true);
 	expect(searchRequestOrderSchema.safeParse([reset]).success).toBe(false);
 	const call = (id: typeof uuid) =>
 		h.runTool(editSearchFilterTool, {
@@ -181,14 +181,10 @@ it("authors one index fallback as an order filter and refuses a second without a
 			change: { operation: "add-order", uuid: id, order: [reset] },
 		});
 	expect((await call(uuid)).result).toMatchObject({ ok: true });
-	expect(
-		(await call(testUuid("second-search-fallback-filter"))).result,
-	).toMatchObject({
-		error: expect.stringContaining(
-			"Keep index fallbacks together in one order",
-		),
-	});
+	const second = testUuid("second-search-fallback-filter");
+	expect((await call(second)).result).toMatchObject({ ok: true });
 	expect(h.currentDoc().modules[MOD_A].caseListConfig?.searchFilters).toEqual([
 		{ uuid, kind: "order", order: [reset] },
+		{ uuid: second, kind: "order", order: [reset] },
 	]);
 });

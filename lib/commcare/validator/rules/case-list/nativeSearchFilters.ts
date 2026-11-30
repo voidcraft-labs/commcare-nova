@@ -57,9 +57,7 @@ export function nativeSearchFilters(
 		(term) => term.comparison === "indexed-fallback",
 	);
 	const invalidDiscarded = order.some(
-		(term, index) =>
-			term.comparison === "discarded" &&
-			(index >= resetPosition || !indexedResetProperty(term)),
+		(term, index) => term.comparison === "discarded" && index >= resetPosition,
 	);
 	if (invalidDiscarded)
 		errors.push(

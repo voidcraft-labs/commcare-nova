@@ -735,6 +735,34 @@ it.each([
 	},
 );
 
+it.each([
+	"+status:exact",
+	"+status",
+	"+location_id:missing",
+	"++@owner_id:unknown",
+])(
+	"preserves a discarded leading term %s beside the effective order",
+	async (prefix) => {
+		const stored = `${prefix},+priority:,-visit:date`;
+		const input = patients([], { search: { workflow: "skipToResults" } });
+		const read = await readLists(input, {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property: "commcare_sort", defaultValue: `'${stored}'` },
+				];
+			},
+		});
+		expect(closedCodes(read)).toEqual([]);
+		const filters = listOf(read).searchFilters ?? [];
+		const row = filters[0];
+		if (!row || !("order" in row)) throw new Error("Expected the saved order.");
+		expect(requestOrderText(row.order)).toBe(stored);
+		expect(
+			effectiveSearchOrder(filters, []).map((term) => term.property),
+		).toEqual(["priority", "priority", "priority", "visit"]);
+	},
+);
+
 it("preserves a mixed indexed fallback and drops its earlier date term at runtime", async () => {
 	const stored = "-visit:date,+priority::obsolete";
 	const input = patients([], { search: { workflow: "skipToResults" } });
