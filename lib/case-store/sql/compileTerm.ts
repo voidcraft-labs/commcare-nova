@@ -83,6 +83,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
+import { coreNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -719,6 +720,7 @@ export function compileChosenCaseProperty(
 			? scalarColumnRef(CHOSEN_CASE_ALIAS, reserved.column)
 			: jsonbColumnRead({
 					sourceAlias: CHOSEN_CASE_ALIAS,
+					viewerTimeZone: ctx.bindings.viewerTimeZone,
 					property,
 					dataType: lookupDataType(caseType, property, ctx.caseTypeSchemas),
 				});
@@ -967,6 +969,7 @@ function compileSelfViaPropertyRef(args: {
 	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		sourceAlias: anchorAlias,
+		viewerTimeZone: ctx.bindings.viewerTimeZone,
 		property,
 		dataType,
 		read,
@@ -1050,7 +1053,13 @@ function compileNonSelfViaPropertyRef(args: {
 		innerRead =
 			native !== undefined && dataType === "text"
 				? storedJsonbText(`${leafAlias}.properties`, property, true)
-				: jsonbColumnRead({ sourceAlias: leafAlias, property, dataType, read });
+				: jsonbColumnRead({
+						sourceAlias: leafAlias,
+						viewerTimeZone: ctx.bindings.viewerTimeZone,
+						property,
+						dataType,
+						read,
+					});
 	}
 
 	// `LIMIT 1` keeps the subquery scalar — the term compiler's
@@ -1087,6 +1096,7 @@ function compileNonSelfViaPropertyRef(args: {
  * validated identifiers, so inlining can't inject.
  */
 function jsonbColumnRead(args: {
+	viewerTimeZone: string | undefined;
 	sourceAlias: string;
 	property: string;
 	dataType: CasePropertyDataType;
@@ -1108,6 +1118,18 @@ function jsonbColumnRead(args: {
 	const jsonRead = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
+	if (dataType === "int" || dataType === "decimal") {
+		// CommCare retypes leave text untouched. Only read that text as a
+		// number here. Lexical consumers still read the original JSON value.
+		const raw = (eb as DynamicExprBuilder)
+			.ref(propertiesRef, "->")
+			.key(property);
+		const parsed = coreNumber(jsonRead, args.viewerTimeZone);
+		const retained = sql`nullif(${parsed}, 'NaN'::double precision)`;
+		const numeric =
+			dataType === "decimal" ? eb.cast(retained, "numeric") : retained;
+		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
+	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "date")
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);

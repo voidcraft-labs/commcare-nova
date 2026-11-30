@@ -310,6 +310,12 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+When a case changes type, a Text value it already holds can carry over to a
+whole-number or decimal property. For example, a label still shows `007`,
+and a numeric filter reads it as seven. A value like `blue` stays visible and
+matches neither “equal to seven” nor “less than eight.” A new numeric answer
+replaces that text with the number the worker enters.
+
 A case created and changed to another type in the same form can replace a Text
 property with a Date. An unanswered or hidden optional Date clears the earlier
 value.

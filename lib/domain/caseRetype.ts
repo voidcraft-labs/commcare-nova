@@ -1,5 +1,9 @@
 import type { BlueprintDoc } from "./blueprint";
-import { castCanFail, effectiveDataType } from "./casePropertyTypes";
+import {
+	castCanFail,
+	effectiveDataType,
+	NUMERIC_DATA_TYPES,
+} from "./casePropertyTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import { materializableCaseTypes } from "./effectiveCaseTypes";
 import type { CaseOperation } from "./forms";
@@ -69,7 +73,11 @@ export function planCaseRetype(
 		const toDataType = effectiveDataType(target);
 		// Dates are already stored as ISO strings. A text property keeps the
 		// same value when CommCare changes only the case type.
-		if (fromDataType === toDataType) retained.push(property.name);
+		if (
+			fromDataType === toDataType ||
+			(fromDataType === "text" && NUMERIC_DATA_TYPES.has(toDataType))
+		)
+			retained.push(property.name);
 		else if (fromDataType === "date" && toDataType === "text") {
 			retained.push(property.name);
 			datesKeptAsText.push(property.name);

@@ -797,6 +797,72 @@ describe("a change of a case's type to one that holds none of a property", () =>
 			expect(outcome.kind).toBe("read");
 		});
 
+	it.each(["int", "decimal"] as const)(
+		"reads and republishes a %s destination writer beside a retype that can keep text",
+		async (dataType) => {
+			const base = app(
+				[
+					own,
+					visitCreate({
+						caseType: "patient",
+						writes: [{ property: "kept", value: answer }],
+					}),
+					update("one-cause-u1", "again", {
+						target: { kind: "op", opUuid: VISIT },
+						retype: "visit",
+						writes: [
+							{
+								property: "kept",
+								value: term(formField(DAY)),
+								condition: onYes,
+							},
+						],
+					}),
+				],
+				{
+					visitMenu: true,
+					visit: [{ name: "kept", data_type: dataType }, { name: "photo" }],
+				},
+			);
+			const field = base.fields[DAY];
+			if (field?.kind !== "date") throw new Error("Missing source question");
+			const first = base.moduleOrder[0];
+			const name = plainColumn(
+				testUuid("lexical-retype-name"),
+				"case_name",
+				"Name",
+			);
+			const doc = {
+				...base,
+				modules: {
+					...base.modules,
+					[first]: {
+						...base.modules[first],
+						caseListConfig: {
+							...base.modules[first].caseListConfig,
+							columns: [name],
+							listColumnOrder: [name.uuid],
+							detailColumnOrder: [name.uuid],
+							searchInputs: [],
+						},
+					},
+				},
+				fields: { ...base.fields, [DAY]: { ...field, kind: dataType } },
+			};
+			expect(gateCodes(doc)).toEqual([]);
+			const result = await readBack(doc);
+			expect(account(result)).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error("Expected a portable type change");
+			expect(
+				result.draft.doc.caseTypes
+					?.find((type) => type.name === "visit")
+					?.properties.find((p) => p.name === "kept")?.data_type,
+			).toBe(dataType);
+			expect(account(await readBack(result.draft.doc))).toEqual([]);
+		},
+	);
+
 	it("keeps an existing date as text where the destination writes the same property", async () => {
 		const doc = app(
 			[

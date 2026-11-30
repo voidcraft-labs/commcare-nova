@@ -85,6 +85,7 @@ import {
 	compileStoredText,
 	compileTerm,
 	recordQueryContextFor,
+	storedTextDataType,
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
@@ -362,6 +363,11 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "term" && expr.term.kind === "prop") {
+		const type = storedTextDataType(expr.term, ctx);
+		if (type === "int" || type === "decimal")
+			return compileStoredText(expr.term, ctx);
+	}
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -422,20 +428,27 @@ export function compileDeviceTextExpression(
 }
 
 /**
- * A case operation's value saved to a text property, with a number read
- * back as a double. A device computes a number as a Java `double` and
- * submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
+ * A direct property read keeps its source text through a type change. A
+ * computed number saved to a text property is read back as a double.
+ * A device submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
  * whole number in `int`'s range, `LongData` past it, else `DecimalData`'s
  * `Double.toString`), so the executor prints the double it reads with
  * `numberLiteral.ts::numericAnswerText`; a `numeric` would come back as
  * Postgres's own text of it (`3.0` where a device submits `3`). Every other
  * value is the expression's own.
  */
-export function compileSubmittedTextValue(
+export function compileSubmissionValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	savedAsText: boolean,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "term" && expr.term.kind === "prop") {
+		const type = storedTextDataType(expr.term, ctx);
+		if (type === "int" || type === "decimal")
+			return compileStoredText(expr.term, ctx);
+	}
 	const compiled = compileExpression(expr, ctx);
+	if (!savedAsText) return compiled;
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	return data === "int" || data === "decimal"
 		? eb.cast(compiled, "float8")
@@ -804,7 +817,7 @@ function compileConcat(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const partExprs = parts.map((p) =>
-		eb.cast(compileExpression(p, ctx), "text"),
+		eb.cast(compileReadingText(p, ctx), "text"),
 	);
 	return eb.fn<string>("concat", partExprs);
 }

@@ -34,17 +34,22 @@ import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
 	concat,
+	double,
 	eq,
 	fixedLocation,
 	formField,
 	idOf,
 	literal,
+	lt,
 	ownerLocationAtLevel,
 	prop,
 	term,
 	unowned,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import {
@@ -157,7 +162,15 @@ const NARROW: CaseType = {
 	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
 };
 
-const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW];
+const SCORED: CaseType = {
+	name: "scored",
+	properties: PATIENT.properties.map((property) => {
+		if (property.name === "notes") return { ...property, data_type: "int" };
+		if (property.name === "copy") return { ...property, data_type: "decimal" };
+		return property;
+	}),
+};
+const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW, SCORED];
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint(ALL_TYPES, APP_ID));
 let receiptSequence = 0;
 
@@ -3908,6 +3921,95 @@ describe("owner stamping", () => {
 // ---------------------------------------------------------------
 
 describe("retype", () => {
+	it.each(["007", "blue", "7.5"])(
+		"retains %s on an existing case and reads it under both numeric declarations",
+		async (value) => {
+			const store = makeStore();
+			await seedSessionPatient(store, { notes: value, copy: value, age: 2 });
+			await seedPatient(store, SECOND_SESSION_CASE_ID, "Untouched", {
+				notes: value,
+			});
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							retype: "scored",
+						}),
+					),
+				]),
+			});
+			const query = {
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "scored",
+				caseTypeSchemas: SCHEMAS,
+			};
+			for (const key of ["notes", "copy"]) {
+				const field = term(prop("scored", key));
+				for (const [predicate, matches] of [
+					[eq(concat(field), literal(value)), true],
+					[eq(double(field), literal(7)), value === "007"],
+					[lt(double(field), literal(8)), value !== "blue"],
+				] as const) {
+					const rows = await store.query({ ...query, predicate });
+					expect(rows.map((row) => row.case_id)).toEqual(
+						matches ? [SESSION_CASE_ID] : [],
+					);
+				}
+			}
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_B,
+							action: "create",
+							caseType: "visit",
+							target: { kind: "new" },
+							name: term(literal("Follow up")),
+							writes: [
+								{ property: "outcome", value: term(prop("scored", "notes")) },
+							],
+						}),
+					),
+				]),
+			});
+			expect(
+				(await store.query({ ...query, caseType: "visit" }))[0]?.properties,
+			).toEqual({ outcome: value });
+			const update = (properties: Record<string, unknown>) =>
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: JSON.stringify(properties) },
+				});
+			await update({ age: 3 });
+			await expect(update({ notes: value })).rejects.toBeInstanceOf(
+				CasePropertiesValidationError,
+			);
+			expect((await store.query(query))[0]?.properties).toEqual({
+				notes: value,
+				copy: value,
+				age: 3,
+			});
+			await update({ notes: 4 });
+			expect((await store.query(query))[0]?.properties).toEqual({
+				notes: 4,
+				copy: value,
+				age: 3,
+			});
+			expect(
+				(await patientRow(store, SECOND_SESSION_CASE_ID))?.properties,
+			).toEqual({ notes: value });
+		},
+	);
 	it("retypes the case and keeps its original date string in the text property", async () => {
 		const store = makeStore();
 		const properties = { notes: "kept", age: 30, seen_on: "2026-04-17" };

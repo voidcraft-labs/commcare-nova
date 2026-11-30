@@ -62,6 +62,7 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -269,6 +270,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
+	numericProperties: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -3098,6 +3100,7 @@ export class PostgresCaseStore implements CaseStore {
 					appId: a.appId,
 					caseType: a.caseType,
 					properties: a.properties,
+					writtenProperties: a.writtenProperties,
 					executor: trx,
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
@@ -3395,14 +3398,13 @@ export class PostgresCaseStore implements CaseStore {
 			for (const [key, value] of Object.entries(existing.properties)) {
 				if (validator.declared.has(key)) inherited[key] = value;
 			}
-			mergedProperties = {
-				...inherited,
-				...parseJsonbInput(args.patch.properties),
-			};
+			const writtenProperties = parseJsonbInput(args.patch.properties);
+			mergedProperties = { ...inherited, ...writtenProperties };
 			this.assertValidProperties(validator, {
 				appId: args.appId,
 				caseType: existing.case_type,
 				properties: mergedProperties,
+				writtenProperties,
 			});
 			if (validator.linkedOnly || args.preserveExistingProperties)
 				mergedProperties = { ...existing.properties, ...mergedProperties };
@@ -5711,6 +5713,7 @@ export class PostgresCaseStore implements CaseStore {
 	 * by the in-flight transaction.
 	 */
 	private async validateProperties(args: {
+		writtenProperties?: Readonly<Record<string, unknown>>;
 		appId: string;
 		caseType: string;
 		properties: Record<string, unknown>;
@@ -5734,12 +5737,28 @@ export class PostgresCaseStore implements CaseStore {
 	private assertValidProperties(
 		validator: ValidatorCacheEntry,
 		args: {
+			/** Present only when all other properties came from the locked case row. */
+			writtenProperties?: Readonly<Record<string, unknown>>;
 			appId: string;
 			caseType: string;
 			properties: Record<string, unknown>;
 		},
 	): void {
-		const ok = validator.validate(args.properties);
+		// A type change can put existing text under a numeric declaration.
+		// Validate every explicit write, even when it repeats the retained text.
+		let candidate = args.properties;
+		if (args.writtenProperties !== undefined) {
+			for (const key of validator.numericProperties) {
+				if (
+					typeof candidate[key] === "string" &&
+					!Object.hasOwn(args.writtenProperties, key)
+				) {
+					if (candidate === args.properties) candidate = { ...candidate };
+					delete candidate[key];
+				}
+			}
+		}
+		const ok = validator.validate(candidate);
 		if (!ok) {
 			const failures = (validator.validate.errors ?? []).map(
 				ajvErrorToCaseFailure,
@@ -5817,6 +5836,11 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
+			numericProperties: new Set(
+				[...decoded.dataTypes]
+					.filter(([, type]) => NUMERIC_DATA_TYPES.has(type))
+					.map(([key]) => key),
+			),
 		};
 		this.validatorCache.set(cacheKey, entry);
 		return entry;

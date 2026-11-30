@@ -8,15 +8,16 @@ export const JAVA_TRIMMED_CHARACTERS = Array.from({ length: 32 }, (_, index) =>
 	String.fromCharCode(index + 1),
 ).join("");
 
-/** Numeric key returned by Core's EntitySorter. Two SQL terms preserve Java's
- * ordering of negative and positive zero. PostgreSQL orders NaN after Infinity,
- * as Double.compare does, and checks casts before evaluating malformed input. */
-export function coreSortNumber(
+function trimmedCoreNumberText(value: AliasableExpression<unknown>) {
+	return sql<string>`btrim((${value})::text, ${JAVA_TRIMMED_CHARACTERS})`;
+}
+
+/** Core's numeric reading of text in a device case row. */
+export function coreNumber(
 	value: AliasableExpression<unknown>,
-	comparison: "integer" | "decimal",
 	viewerTimeZone: string | undefined,
-): readonly [RawBuilder<unknown>, RawBuilder<unknown>] {
-	const text = sql<string>`btrim((${value})::text, ${JAVA_TRIMMED_CHARACTERS})`;
+) {
+	const text = trimmedCoreNumberText(value);
 	const zone = resolveViewerTimeZone(viewerTimeZone);
 	// Calendar reads year, month and day separately. Force the ISO order even when
 	// the source did not pad them. Java split discards trailing empty dash segments.
@@ -32,7 +33,7 @@ export function coreSortNumber(
 	const midnight = javaWallInstant(zone, sql`(${historicalDay})::timestamp`);
 	const epoch = javaWallInstant(zone, sql`timestamp '1970-01-01'`);
 	const days = sql<unknown>`floor(extract(epoch from (${midnight} - ${epoch})) / 86400 + 0.5)`;
-	const parsed = sql<unknown>`(case
+	return sql<unknown>`(case
         when ${text} ~ ${PLAIN_DECIMAL_PATTERN} then case
             when pg_input_is_valid(${text}, 'double precision') then (${text})::double precision
             when split_part(${text}, '.', 1) ~ '[1-9]' then
@@ -41,6 +42,16 @@ export function coreSortNumber(
         when ${text} ~ '^[0-9]+-[0-9]+-[0-9]+-*$' and pg_input_is_valid(${date}, 'timestamp')
             then (${days})::float8
         else 'NaN'::float8 end)`;
+}
+
+/** EntitySorter also distinguishes signed zero and truncates integer sort keys. */
+export function coreSortNumber(
+	value: AliasableExpression<unknown>,
+	comparison: "integer" | "decimal",
+	viewerTimeZone: string | undefined,
+): readonly [RawBuilder<unknown>, RawBuilder<unknown>] {
+	const text = trimmedCoreNumberText(value);
+	const parsed = coreNumber(value, viewerTimeZone);
 	const numericKey = comparison === "integer" ? sql`trunc(${parsed})` : parsed;
 	const positiveZero = sql`(case when ${numericKey} = 0 then left(${text}, 1) <> '-' else false end)`;
 	return [numericKey, positiveZero];

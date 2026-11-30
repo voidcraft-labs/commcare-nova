@@ -114,9 +114,8 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
 import {
-	compileExpression,
 	compilePredicate,
-	compileSubmittedTextValue,
+	compileSubmissionValue,
 	expressionContextFor,
 	type PredicateCompileContext,
 } from "../sql";
@@ -166,7 +165,12 @@ export interface SubmissionEnvelopeHost {
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
 	validateProperties(
 		trx: Transaction<Database>,
-		args: { appId: string; caseType: string; properties: JsonObject },
+		args: {
+			appId: string;
+			caseType: string;
+			properties: JsonObject;
+			writtenProperties: JsonObject;
+		},
 	): Promise<void>;
 	/** The schema row's declared property names — the retype shed's
 	 * source-side orphan proof. */
@@ -799,7 +803,7 @@ interface EvalRequest {
 	readonly expression?: DomainExpression;
 	readonly predicate?: DomainExpression;
 	/** A value saved to a text property, whose number reads back as a
-	 * double (`compileSubmittedTextValue`). */
+	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
 }
 
@@ -928,15 +932,11 @@ async function evaluateBatch(
 								.else(false)
 								.end()
 						: request.expression !== undefined
-							? request.savedAsText === true
-								? compileSubmittedTextValue(
-										request.expression,
-										expressionContextFor(ctx),
-									)
-								: compileExpression(
-										request.expression,
-										expressionContextFor(ctx),
-									)
+							? compileSubmissionValue(
+									request.expression,
+									expressionContextFor(ctx),
+									request.savedAsText === true,
+								)
 							: undefined;
 			if (projection === undefined) {
 				throw new Error(
@@ -1146,7 +1146,7 @@ export function storageValueFromEvaluation(
 			// A number, a date or a location saved to text is the text a device
 			// submits for it (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`; a
 			// location is already its four numbers' text): a number read
-			// back as a double (`compileSubmittedTextValue`) as
+			// back as a double (`compileSubmissionValue`) as
 			// `Recalculate.wrapData` holds it, and a date, which a `date`
 			// column gives in the process's local time, as its day. A date and
 			// time never reaches text (`ruleSets.ts::isWriteAssignable`).
@@ -3808,6 +3808,7 @@ async function applyRetypeEffect(
 			appId,
 			caseType: toCaseType,
 			properties: retained,
+			writtenProperties: {},
 		});
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
@@ -3830,6 +3831,7 @@ async function applyRetypeEffect(
 			appId,
 			caseType: toCaseType,
 			properties: finalDocument,
+			writtenProperties: patch,
 		});
 	}
 	await trx
