@@ -398,7 +398,7 @@ def test_worker_text_can_select_one_prefix_or_two_overlapping_prefixes(hq, edito
 
 
 @pytest.mark.reader("android")
-@pytest.mark.parametrize("source", ["district", "indexed"])
+@pytest.mark.parametrize("source", ["district", "indexed", "answer-dependent"])
 def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner, source):
     import json
     from pathlib import Path
@@ -416,6 +416,10 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
             assert _state(saved.stored_source)["nodeset"].endswith("[2]")
             capture_name, update_name = "indexed-villages-hq-source", "indexed-villages-update"
             visits = (("d1", "Rusumo", "v3"),)
+        elif source == "answer-dependent":
+            app_id, authoring = _answer_dependent_village_source(unit, document, editor_driver)
+            capture_name, update_name = "answer-dependent-villages-hq-source", "answer-dependent-villages-update"
+            visits = (("en", "south", "v3"), ("fr", "east", "v3"))
         else:
             app_id, authoring = _district_source(unit, document, editor_driver)
             capture_name, update_name = "filtered-villages", "filtered-villages-update"
@@ -449,7 +453,11 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 xml = etree.fromstring(instance)
                 assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, code)
         write_evidence(f"{capture_name}-published", {"identities": original, "districts": observed})
-        if source == "indexed":
+        if source == "answer-dependent":
+            for language, expected, code in visits:
+                actual = _village_choices(unit, app_id, formplayer_runner, document, language, earlier=language, submit=True)
+                assert actual == {"choices": [expected], "submitted": code}, actual
+        if source in ("indexed", "answer-dependent"):
             label = "Farmer name recorded in HQ"
             save = ops.builder_save(authoring, app_id, 0, 0, edit={
                 "way": "builder-model", "path": "/data/farmer_name", "label": label,
@@ -457,9 +465,12 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
             assert not save.question_errors() and label in save.stored_source
             assert _identity(unit, app_id) == original
             later = _reads(unit, app_id, zero_occurrence_tables=("villages",))
-            write_evidence("indexed-villages-later", {
+            write_evidence(f"{source}-villages-later", {
                 key: later[key] for key in ("application", "source", "currentVersion")
             })
+
+            if source == "answer-dependent":
+                return
 
             # The seasons table was available in HQ but the published form did
             # not read it. Point the crop question at it through the form editor.
