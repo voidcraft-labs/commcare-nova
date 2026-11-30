@@ -418,10 +418,10 @@ def _repeated_village_source(unit, document, editor_driver, fields):
             aliases = {"v1": ["west"], "v2": [], "v3": ["south", "east"]}[row.fields["id"][0].value]
             row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
             row.save()
-    from proof.observe.casedata import served_fixtures
-    fixtures = [etree.fromstring(xml) for xml in served_fixtures(unit)]
-    restored = [row.findtext('id') for fixture in fixtures
-                for row in fixture.xpath(".//*[local-name()='villages']")]
+    from proof.observe import casedata
+    worker = casedata.CaseDatabase(casedata.USER_ID, "village-proof-worker", (), ())
+    restore = etree.fromstring(casedata.restore(worker, unit.domain, casedata.served_fixtures(unit)))
+    restored = restore.xpath(".//*[local-name()='villages']/*[local-name()='id']/text()")
     assert restored == ["v1", "v2", "v3"], restored
     return app_id, authoring
 
