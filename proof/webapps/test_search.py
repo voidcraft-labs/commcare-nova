@@ -1620,3 +1620,52 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert submitted == ([submitted_value] if answer else [None]), observed
     expected = f"Entered [{submitted_value if answer else ''}]"
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
+
+def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.hq import operations
+    from proof.editors.test_service_visit_journey import _reads
+
+    document = webapps_documents["hq-search"]
+    district_state = {"eval": """() => {
+        const district = document.querySelector("select.query-field");
+        return {chosen: district.value, offered: [...district.options].filter(o => o.value)
+            .map(o => [o.value, o.text.trim()])};
+    }"""}
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        field = next(p for p in menu.search_config.properties if p.name == "district")
+        field.itemset.nodeset += "[id = instance('search-input:results')/input/field[@name='village']]"
+        original = field.itemset.nodeset
+        app.cloudcare_enabled = True
+        app.save()
+        for _ in range(2):
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            menu = operations.held_app(project.unit, project.app_id).modules[0]
+            assert next(p for p in menu.search_config.properties if p.name == "district").itemset.nodeset == original
+        evidence("cascading-search-hq-source", _reads(project.unit, project.app_id))
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            walk = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+            states = []
+            for edit in (None, (1, "d1"), (5, "d1"), (1, "d2"), (5, "d2")):
+                if edit:
+                    walk.extend(steps.type_prompt(*edit))
+                states.append(len(walk))
+                walk.append(district_state)
+            run = Session(release, editor_driver).run([*walk, *steps.run_search(), steps.SCREEN])
+            actual = [run.value(i) for i in states]
+            requests = [entry["inputs"] for req in _menu_requests(run) if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            evidence("cascading-search", {"states": actual, "requests": requests, "screens": run.screens})
+            assert run.page_errors == [], run.page_errors
+            assert actual == [
+                {"chosen": "", "offered": []},
+                {"chosen": "", "offered": [["d1", "Upper valley"]]},
+                {"chosen": "d1", "offered": [["d1", "Upper valley"]]},
+                {"chosen": "", "offered": [["d2", "Lower valley"]]},
+                {"chosen": "d2", "offered": [["d2", "Lower valley"]]},
+            ]
+            assert requests == [{"village": "d2", "district": "d2"}], requests
