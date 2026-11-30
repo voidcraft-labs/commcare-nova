@@ -1117,7 +1117,12 @@ export function storageValueFromEvaluation(
 		}
 		case "int":
 		case "decimal": {
-			return typeof value === "number" ? value : Number(String(value));
+			const number = typeof value === "number" ? value : Number(String(value));
+			// Store the number the untyped case update actually sent. A fresh
+			// calculation within Core’s integer tolerance writes that integer.
+			return Number.isFinite(number)
+				? Number(numericAnswerText(number))
+				: number;
 		}
 		case "date": {
 			if (value instanceof Date) return localDayText(value);

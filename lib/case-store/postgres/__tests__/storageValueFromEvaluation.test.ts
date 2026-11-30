@@ -98,6 +98,9 @@ describe("storageValueFromEvaluation", () => {
 	it("keeps numerics typed and coerces pg's numeric-string decimals", () => {
 		expect(storageValueFromEvaluation(30, "int")).toBe(30);
 		expect(storageValueFromEvaluation("2.5", "decimal")).toBe(2.5);
+		expect(storageValueFromEvaluation(1.0000000005, "decimal")).toBe(1);
+		expect(storageValueFromEvaluation(-1.0000000005, "decimal")).toBe(-1);
+		expect(storageValueFromEvaluation(10000000.5, "decimal")).toBe(10000000.5);
 	});
 
 	it("signals blank (SQL NULL, '', empty selection) as undefined for every type", () => {

@@ -56,7 +56,7 @@ def _changes(instance):
     return changes
 
 
-def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, colour=None, weight=None, must_answer_date=False, database=DATABASE):
+def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, colour=None, weight=None, visit_time=None, must_answer_date=False, database=DATABASE):
     from corehq.form_processor.models import CommCareCase
 
     with formplayer.serve(
@@ -74,6 +74,8 @@ def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=Non
             # Formplayer numbers select answers from one, in its displayed order.
             choices = question["choices"]
             answers[question["ix"]] = str([label.lower() for label in choices].index(colour) + 1)
+        if visit_time is not None:
+            answers[question_map["/data/visit_time"]["ix"]] = visit_time
         if weight is not None:
             answers[question_map["/data/weight"]["ix"]] = str(weight)
         date_question = question_map["/data/visit_date"]
@@ -215,6 +217,28 @@ def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_i
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
             }
         write_evidence("retype-numeric-property-conditional-write", receipt)
+
+
+def test_untyped_case_update_from_a_clock_preserves_presence_and_time_spelling(
+    hq, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    def from_clock(root, _form):
+        [writer] = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
+        writer.set("calculate", "/data/visit_time")
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=from_clock)
+        for name, age, clock, leaf in (("skipped", 18, None, []), ("blank", 19, None, [""]),
+                                       ("morning", 21, "10:00:00", ["10:00:00.000"]),
+                                       ("afternoon", 21, "14:30:00", ["14:30:00.000"])):
+            observed = _submitted(unit, document, app_id, formplayer_runner, full_name="previous",
+                                  visit_date=None, age=age, visit_time=clock)
+            receipt[name] = observed
+            write_evidence("saved-time-text-and-presence", receipt)
+            assert observed["changes"]["again"]["kept"] == leaf
+            assert observed["final"] == {"type": "visit", "properties": {"kept": leaf[0] if leaf else "previous"}}
 
 
 def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
