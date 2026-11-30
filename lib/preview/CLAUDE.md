@@ -444,7 +444,7 @@ The casedb projection separates schema from cardinality. Dynamic property and
 index names remain valid through template metadata, but an absent property or
 index identifier is an empty nodeset and `count(...)` is zero; Preview never
 materializes a blank synthetic element. Property text follows the declared
-case-property type before it enters XPath, including Java `Double.toString`
+case-property type and Core’s Java boundary-space trimming before it enters XPath, including Java `Double.toString`
 lexical output for decimals (`0` is `0.0`). Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
 The device snapshot carries the stored schema's property types for every row
@@ -452,7 +452,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window.
+text during either window. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device

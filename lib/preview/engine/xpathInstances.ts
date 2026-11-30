@@ -21,6 +21,7 @@ import {
 	orderedOrganizationLevels,
 	type Uuid,
 } from "@/lib/domain";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import {
 	entryDatumSupplies,
 	loadedSearchModules,
@@ -365,7 +366,7 @@ class StaticXPathNode implements XPathNode {
 function jsonXPathValue(
 	value: JsonValue,
 	dataType: CasePropertyDataType | undefined,
-): XPathValue {
+): string {
 	if (value === null) return "";
 	if (Array.isArray(value)) return value.map(String).join(" ");
 	if (typeof value === "object") return JSON.stringify(value);
@@ -443,8 +444,18 @@ function caseElement(
 	const properties = Object.entries(row.properties).map(
 		([name, value]): ElementSpec => ({
 			name,
-			value: jsonXPathValue(value, propertyTypes.get(name)),
+			value: normalizeCaseScalarTextValue(
+				jsonXPathValue(value, propertyTypes.get(name)),
+			),
 		}),
+	);
+	// Core stores the restored owner under Case.USER_ID_KEY. A later
+	// <update><userid> writes that same entry in the device case map.
+	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
+	const deviceOwner = normalizeCaseScalarTextValue(
+		hasStoredUserId
+			? jsonXPathValue(row.properties.userid, propertyTypes.get("userid"))
+			: (row.owner_id ?? ""),
 	);
 	return {
 		name: "case",
@@ -455,31 +466,46 @@ function caseElement(
 		attributes: {
 			case_id: row.case_id,
 			case_type: row.case_type,
-			owner_id: row.owner_id ?? "",
+			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null ? {} : { external_id: row.external_id }),
+			...(row.external_id === null
+				? {}
+				: { external_id: normalizeCaseScalarTextValue(row.external_id) }),
 			// Core also carries category/state as separate case metadata. Nova's
 			// case row has no corresponding persisted values, so their template
 			// attributes remain valid while live rows honestly leave them absent.
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
-			{ name: "case_name", value: row.case_name },
+			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
 			{ name: "date_opened", value: caseDateValue(row.opened_on) },
 			{
 				name: "last_modified",
 				value: caseDateValue(row.modified_on),
 			},
+			...(!hasStoredUserId && row.owner_id != null
+				? [{ name: "userid", value: deviceOwner }]
+				: []),
 			// Core also copies external_id from Case.data into a child element.
 			...(row.external_id === null
 				? []
-				: [{ name: "external_id", value: row.external_id }]),
+				: [
+						{
+							name: "external_id",
+							value: normalizeCaseScalarTextValue(row.external_id),
+						},
+					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
 			...(typeof row.location_id === "string" && row.location_id !== ""
-				? [{ name: "location_id", value: row.location_id }]
+				? [
+						{
+							name: "location_id",
+							value: normalizeCaseScalarTextValue(row.location_id),
+						},
+					]
 				: []),
 			...properties,
 			{

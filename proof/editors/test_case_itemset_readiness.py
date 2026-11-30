@@ -32,9 +32,9 @@ def _database():
     ))
 
 
-def _worker(unit, app_id, document, runner, label, *, select=None):
+def _worker(unit, app_id, document, runner, label, *, select=None, database=None):
     with formplayer.serve(unit, document, app_id, runner=runner, label=label,
-                          database=_database()) as served, served.run(label):
+                          database=database or _database()) as served, served.run(label):
         web = apps.web(runner, served)
         screen = _opened(web)
         assert screen_kind(screen) == "form", screen
@@ -95,7 +95,8 @@ def test_vellum_filters_available_cases_by_survey_readiness(
     assert filtered["submitted"] == saved_id
 
 
-def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase"])
+def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
     document = corpus_document("hq-lookups")
@@ -105,6 +106,12 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("cross_type_case_choice_columns")(authoring, app_id)
+        if projection != "phase":
+            edited = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "itemset-property", "path": "/data/district", "property": "labelRef" if projection == "restored-owner" else "sortRef",
+                "value": "userid" if projection == "restored-owner" else "survey_phase",
+            })
+            assert not edited.question_errors(), edited.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors(), reopened.question_errors()
         itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
@@ -112,8 +119,24 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         )
         assert itemset.get("nodeset") == QUERY
         assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
-            ("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name"),
+            ("label", "userid" if projection == "restored-owner" else "survey_phase"), ("value", "@case_id"), ("sort", "survey_phase" if projection == "trimmed-phase" else "case_name"),
         ]
-        observed = _worker(unit, app_id, document, formplayer_runner, "cross-type-label-sort", select="pending")
-        assert observed == {"choices": ["done", "pending"], "submitted": "ready-clinic"}
+        database = _database()
+        if projection == "trimmed-phase":
+            from dataclasses import replace
+            labels = {"ready-clinic": " Zebra ", "ready-outpost": "Apple"}
+            database = replace(database, cases=tuple(
+                replace(case, properties=tuple(
+                    (key, labels[case.case_id] if key == "survey_phase" else value)
+                    for key, value in case.properties
+                )) if case.case_id in labels else case for case in database.cases
+            ))
+        choices, selected, submitted = {
+            "phase": (["done", "pending"], "pending", "ready-clinic"),
+            "restored-owner": ([casedata.USER_ID, casedata.USER_ID], casedata.USER_ID, "ready-outpost"),
+            "trimmed-phase": (["Apple", "Zebra"], "Zebra", "ready-clinic"),
+        }[projection]
+        observed = _worker(unit, app_id, document, formplayer_runner, "cross-type-label-sort",
+                           select=selected, database=database)
+        assert observed == {"choices": choices, "submitted": submitted}
         write_evidence("cross-type-case-choice-order", observed)
