@@ -343,13 +343,16 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
         write_evidence("filtered-villages-padded-code", result)
 
 
-def test_worker_text_can_select_one_prefix_or_two_overlapping_prefixes(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("expression", ["starts-with", "substr"])
+def test_worker_text_can_select_one_prefix_or_two_overlapping_prefixes(hq, editor_driver, formplayer_runner, expression):
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         app_id, authoring = _district_source(unit, document, editor_driver)
-        predicate = "[starts-with(/data/farmer_name, district)][id = 'shared']"
+        prefix = ("starts-with(/data/farmer_name, district)" if expression == "starts-with"
+                  else "substr(/data/farmer_name, 0, string-length(district)) = district")
+        predicate = f"[{prefix}][id = 'shared']"
         _replace_village_filter(authoring, app_id, predicate, "district-prefix")
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors() and _state(reopened.stored_source)["nodeset"].endswith(predicate)
@@ -367,7 +370,7 @@ def test_worker_text_can_select_one_prefix_or_two_overlapping_prefixes(hq, edito
                     row.save()
         overlap = _village_choices(unit, app_id, formplayer_runner, document, "overlap", earlier="d2 north")
         assert sorted(overlap["choices"]) == ["Mbeya", "Rusumo"], overlap
-        write_evidence("lookup-choice-prefix-overlap", {"disjoint": observed, "overlap": overlap})
+        write_evidence("lookup-choice-prefix-overlap" if expression == "starts-with" else "lookup-choice-substr-overlap", {"disjoint": observed, "overlap": overlap})
 
 
 @pytest.mark.reader("android")
@@ -696,6 +699,9 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         app_id, authoring = _district_source(unit, document, editor_driver)
+        with authoring.step("enable-advanced-source"):
+            body, content_type = ops.form_body([("advanced_itemsets", "on")])
+            ops.post(authoring, "edit_add_ons", [app_id], body, content_type, "the advanced itemset add-on")
         path = "/data/village"
         # Use the question node as the context for both label and submitted value.
         nodeset = "/data/farmer_name[. != '']"
