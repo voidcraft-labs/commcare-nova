@@ -265,7 +265,11 @@ def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq
     ("all-links", "[@case_id = 'waiting-clinic']/index/*",
      "@case_type", ".", "@relationship", [("clinic", "ready-clinic"), ("outpost", "ready-outpost")]),
     ("filtered-leaf", "[@case_id = 'ready-clinic']",
-     "case_name[1]", "service_code[position() = 1]", "../case[1]/case_name", [("North clinic", "code-ready-clinic")]),
+     "case_name[1]", "service_code[position() = 1]", "case_name[1]", [("North clinic", "code-ready-clinic")]),
+    ("sort-above-binding", "[@case_id = 'ready-clinic']",
+     "case_name[1]", "service_code[position() = 1]", "../case[1]/case_name", None),
+    ("case-before-links", "[@case_id = 'waiting-clinic']",
+     "case_name", "@case_id", "case_name", [("Riverside clinic", "waiting-clinic")]),
     ("typed-calculation", "[@case_type = 'clinic'][upper-case(survey_ready) = 'YES']",
      "case_name", "@case_id", "case_name", [("North clinic", "ready-clinic")]),
     ("empty-projection", "[false()]", "@survey_phase", "@case_id", "case_name", []),
@@ -278,10 +282,12 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
 
     document = corpus_document("hq-lookups")
     data = _database()
+    # HQ receives each target before the case that references it.
+    ordered = sorted(data.cases, key=lambda row: row.case_id == "waiting-clinic")
     database = replace(data, cases=tuple(replace(row, indices=(
         ("parent", "clinic", "ready-clinic", "child"),
         ("host", "outpost", "ready-outpost", "extension"),
-    )) if row.case_id == "waiting-clinic" else row for row in data.cases))
+    )) if row.case_id == "waiting-clinic" else row for row in ordered))
     nodeset = "instance('casedb')/casedb/case" + steps
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         with unit.operation("selected-choice-node:source", b"hq-lookups"):
@@ -301,6 +307,13 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
             "//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']")
         assert itemset.get("nodeset") == nodeset
         assert [child.get("ref") for child in itemset] == [label, value, sort]
+        if variant == "sort-above-binding":
+            from proof.webapps.hq import ReleaseRefused
+            with pytest.raises(ReleaseRefused, match="not allowed with parent binding") as refused:
+                with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=database):
+                    pytest.fail("HQ released a sort above the itemset binding")
+            write_evidence("choice-sort-above-binding", {"nodeset": nodeset, "sort": sort, "build": str(refused.value)})
+            return
         with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=database) as served:
             observed = []
             for index in range(max(1, len(expected))):
@@ -309,7 +322,9 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
                     opened = _opened(web)
                     assert screen_kind(opened) == "form", opened
                     field, = (q for q in _questions(opened["tree"]) if q.get("binding") == path)
-                    assert (field.get("choices") or []) == [name for name, _ in expected], field
+                    assert (field.get("choices") or []) == [name for name, _ in expected], (
+                        field, [etree.tostring(case, encoding="unicode") for restore in served.hq.restores[:1]
+                                for case in etree.fromstring(restore).xpath("//*[local-name()='case' and @case_id='waiting-clinic']")])
                     if expected:
                         start = len(served.hq.submissions)
                         result = web.submit(opened["session_id"], {field["ix"]: index + 1})
