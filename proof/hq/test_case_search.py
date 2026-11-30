@@ -547,6 +547,7 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             "dob > 3", "dob > 3.5", "dob >= 3.5",
             "dob = 3.5", "dob = 3.50", "dob = '3.50'", "dob != 3.5",
             "dob = 2147483648", "dob != 2147483648", "dob = 2147483648.0",
+            """dob = unwrap-list('["003", "3.50"]')""", """dob = unwrap-list('["3", "3.5"]')""",
         )]
         if out := os.environ.get("PROOF_OUT"):
             directory = Path(out, "hq")
@@ -563,6 +564,7 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             ["exact-fraction"], ["exact-fraction"], ["at-fraction"],
             sorted(set(cases) - {"exact-fraction"}),
             ["large-exact"], sorted(set(cases) - {"large-exact"}), ["large-exponent"],
+            ["at-fraction", "padded"], ["exact-fraction", "untyped"],
         ]
 
 

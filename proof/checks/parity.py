@@ -1006,7 +1006,7 @@ def _forms_variant_uses(found, held, entries):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             if types == ("date", "string") and DATE_TO_TEXT in wanted:
                 yield Decided(block, manifest_usage.HELD, (by_id[DATE_TO_TEXT],))
-            elif (types and types[0] in {"string", "select1"} and types[1] in {"int", "long", "double", "decimal"}
+            elif (types and types[0] in {"string", "select1", "listItem"} and types[1] in {"int", "integer", "double"}
                   and RETYPE_NUMERIC_TEXT in wanted):
                 yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_NUMERIC_TEXT],))
             elif types == ("string", "date"):

@@ -1106,10 +1106,6 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
-	if (read === "storage-kind")
-		return eb.fn("jsonb_typeof", [
-			(eb as DynamicExprBuilder).ref(propertiesRef, "->").key(property),
-		]);
 	if (read === "stored-text")
 		return storedJsonbText(
 			propertiesRef,
@@ -1184,7 +1180,7 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text" | "storage-kind";
+type PropertyRead = "typed" | "stored-text";
 
 /**
  * A JSONB property's stored text: `->>`, uncast, so `'5'` stays `'5'` and
@@ -1248,7 +1244,6 @@ function reservedColumnRead(
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
-	read: "stored-text" | "storage-kind" = "stored-text",
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
 		return scalarColumnRef(ctx.anchorAlias, "case_type");
@@ -1267,7 +1262,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read,
+				read: "stored-text",
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1276,7 +1271,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read,
+				read: "stored-text",
 			});
 }
 

@@ -4024,6 +4024,11 @@ describe("retype", () => {
 				age: 3,
 			});
 			await update({ notes: 4 });
+			expect(await searchList("004")).toEqual([]);
+			expect(await searchList("4.0")).toEqual([]);
+			expect((await searchList("4")).map((row) => row.case_id)).toEqual([
+				SESSION_CASE_ID,
+			]);
 			expect((await store.query(query))[0]?.properties).toEqual({
 				notes: 4,
 				copy: value,

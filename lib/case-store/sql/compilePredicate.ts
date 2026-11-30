@@ -853,13 +853,9 @@ const DAY_TEXT_PATTERN = "^[0-9]+-[0-9]+-[0-9]+-*$";
  * `'2026-02-01'`, which is the text a device writes for a date and the text
  * Nova stores for it.
  *
- * A number property and a time property are the two exceptions, because
- * Nova doesn't store the text a device wrote for either
- * (`submissionEnvelope.ts::storageValueFromEvaluation`). It stores a number
- * as the number, whose text is its canonical spelling (`formatNumeric`), so
- * an item matches the text Nova would have stored had the device written
- * that item: `'1.10'` finds the case a device wrote `1.10` for, as HQ's term
- * does. It stores a time as its wall clock with the `Z` storage tag
+ * For a numeric property the stored spelling is compared to each supplied
+ * item verbatim, including when a case retype retained numeric-looking text.
+ * Nova stores a time as its wall clock with the `Z` storage tag
  * (`temporalValues.ts::storageTimeValue`) where a device writes the bare
  * `HH:MM:SS.mmm` (Core's `TimeData.uncast`), and rows from before the
  * millisecond rule hold `HH:MM:SS` with the tag, so an item that reads as a
@@ -935,32 +931,8 @@ function compileValueListEquality(
 					clocks.map((clock) => eb.cast(eb.val(clock), "time")),
 				),
 			);
-	} else {
-		const numeric = dataType === "int" || dataType === "decimal";
-		const spelled = [
-			...new Set(
-				filled.map((text) => (numeric ? storedNumberText(text) : text)),
-			),
-		];
-		if (spelled.length > 0) {
-			const canonical = eb(stored, "in", spelled);
-			if (numeric && filled.some((text) => storedNumberText(text) !== text)) {
-				// The device spelling survives in retyped text. HQ's keyword
-				// query compares each requested string exactly to that value.
-				matches.push(
-					eb
-						.case()
-						.when(
-							compileStoredText(anchor.term, ctx, "storage-kind"),
-							"=",
-							"string",
-						)
-						.then(eb(stored, "in", filled))
-						.else(canonical)
-						.end(),
-				);
-			} else matches.push(canonical);
-		}
+	} else if (filled.length > 0) {
+		matches.push(eb(stored, "in", filled));
 	}
 	if (texts.has("")) {
 		matches.push(
@@ -986,19 +958,6 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	if (typeof value === "string") return value;
 	if (typeof value === "boolean") return String(value);
 	return undefined;
-}
-
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
 }
 
 /** A list item's value when it is decided before the query runs. */

@@ -157,6 +157,8 @@ it("binds each listed value as its own parameter, and negates the list two-value
 it.each([
 	["dob", ["2026-02-30", "2026-2-1"]],
 	["nickname", ["05", "5.0"]],
+	["age", ["5.0", "05", " 5", "5e0", "5", "five"]],
+	["bmi", ["1.10", "2.50", "2.5", "1e-7"]],
 ] as const)(
 	"compares a list with %s's stored text exactly, never read as its type",
 	(property, items) => {
@@ -170,36 +172,6 @@ it.each([
 		);
 		expect(compiled.sql).not.toContain("cast(");
 		expect(compiled.parameters).toEqual(items);
-	},
-);
-
-it.each([
-	["age", ["5.0", "05", " 5", "5e0", 5], ["5"]],
-	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.1", "2.5", "0.0000001"]],
-	["age", ["five", "5"], ["five", "5"]],
-] as const)(
-	"compares a list with %s's stored number by the text Nova stores for each item",
-	(property, items, texts) => {
-		// Nova stores a number property's value as the JSONB number, whose
-		// text is its canonical spelling: a device's `1.10` is stored `1.1`,
-		// so the item `'1.10'` is compared as `'1.1'`. An item that reads as
-		// no number is kept as written.
-		const compiled = compiledWhere(
-			eq(prop("patient", property), valueList(...items)),
-		);
-		const raw = [...new Set(items.map(String))];
-		const differs = JSON.stringify(raw) !== JSON.stringify(texts);
-		const membership = (count: number, offset: number) =>
-			`"c"."properties"->>'${property}' in (${Array.from({ length: count }, (_, i) => `$${i + offset}`).join(", ")})`;
-		if (differs) {
-			expect(compiled.sql).toContain(
-				`case when jsonb_typeof("c"."properties"->'${property}') = $1 then ${membership(raw.length, 2)} else ${membership(texts.length, raw.length + 2)} end`,
-			);
-		} else expect(compiled.sql).toContain(membership(texts.length, 1));
-		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(
-			differs ? ["string", ...raw, ...texts] : texts,
-		);
 	},
 );
 

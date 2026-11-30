@@ -56,7 +56,7 @@ def _changes(instance):
     return changes
 
 
-def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, must_answer_date=False):
+def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, colour=None, weight=None, must_answer_date=False):
     from corehq.form_processor.models import CommCareCase
 
     with formplayer.serve(
@@ -69,6 +69,13 @@ def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=Non
         answers = {question_map["/data/full_name"]["ix"]: full_name}
         if age is not None:
             answers[question_map["/data/age"]["ix"]] = str(age)
+        if colour is not None:
+            question = question_map["/data/colour"]
+            # Formplayer numbers select answers from one, in its displayed order.
+            choices = question["choices"]
+            answers[question["ix"]] = str([label.lower() for label in choices].index(colour) + 1)
+        if weight is not None:
+            answers[question_map["/data/weight"]["ix"]] = str(weight)
         date_question = question_map["/data/visit_date"]
         if visit_date is not None:
             answers[date_question["ix"]] = visit_date
@@ -111,6 +118,7 @@ def _prepare(unit, document, direction, editor_driver):
     change = {
         "date-to-text": "save_to_case_date_as_text",
         "text-to-number": "save_to_case_retype_keeps_numeric_text",
+        "choice-to-decimal": "save_to_case_choice_to_decimal",
     }.get(direction, "save_to_case_retype_converts")
     registry.named_change(change)(authoring, app_id)
     form = operations.held_app(unit, app_id).modules[0].forms[0]
@@ -202,6 +210,27 @@ def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_i
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
             }
         write_evidence("retype-numeric-property-conditional-write", receipt)
+
+
+def test_choice_code_retained_by_decimal_retype_and_replaced_by_decimal_question(
+    hq, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "choice-to-decimal", editor_driver)
+        for age, weight, expected in [(18, 7, "blue"), (19, 7, "7.0"), (19, 2.5, "2.5")]:
+            observed = _submitted(unit, document, app_id, formplayer_runner, full_name="Patient",
+                                  visit_date=None, age=age, colour="blue", weight=weight)
+            receipt[f"{age}-{weight}"] = observed
+            write_evidence("choice-to-decimal-retype", receipt)
+            assert observed["changes"]["mk"]["kept"] == ["blue"]
+            assert observed["changes"]["again"]["kept"] == ([expected] if age > 18 else [])
+            assert observed["final"] == {"type": "visit", "properties": {"kept": expected}}
+            assert observed["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
+            }
 
 
 @pytest.mark.reader("android")

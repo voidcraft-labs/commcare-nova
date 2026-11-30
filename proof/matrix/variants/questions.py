@@ -4532,6 +4532,16 @@ def save_to_case_retype_keeps_numeric_text(authoring, app_id):
     )
 
 
+def save_to_case_choice_to_decimal(authoring, app_id):
+    """A choice code stays on the retyped case until its decimal writer is relevant."""
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-choice-to-decimal",
+        ('mk/case/update/kept" calculate="/data/full_name"', 'mk/case/update/kept" calculate="/data/colour"', 1),
+        ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/weight"', 1),
+    )
+
+
 def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
     _save_to_case_retype_converts(authoring, app_id, required=False)
     _change(
