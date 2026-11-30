@@ -259,6 +259,13 @@ def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_d
     write_evidence("calculated-fixture-predicates", observed)
 
 
+def _signed_lookup_restore(unit):
+    from proof.observe import casedata
+    worker = casedata.CaseDatabase(casedata.USER_ID, "journey-editor",
+                                   (("commcare_domain", unit.domain),), ())
+    return casedata.restore(worker, unit.domain, casedata.served_fixtures(unit)).decode("utf-8")
+
+
 def _district_source(unit, document, editor_driver):
     from corehq.apps.fixtures.models import LookupTable, LookupTableRow
 
@@ -295,6 +302,7 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
             assert result == {"choices": [name], "submitted": "shared"}, result
             observed[district] = result
         write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
+        write_evidence("filtered-villages-restore", {"xml": _signed_lookup_restore(unit)})
         write_evidence("filtered-lookup-duplicate-code", observed)
         with also_granted(privileges.CLOUDCARE):
             _pages.turn_web_apps_on(authoring, app_id)
@@ -463,6 +471,13 @@ def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
                 observed[label] = q.get("choices") or []
             else:
                 observed[label] = screen.get("exception", screen)
+        if index == "alias":
+            from proof.editors.test_service_visit_journey import _reads
+            _replace_village_filter(authoring, app_id, "[2]", "second-village")
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith("[2]")
+            write_evidence("indexed-villages-hq-source", _reads(unit, app_id))
+            write_evidence("indexed-villages-restore", {"xml": _signed_lookup_restore(unit)})
         write_evidence("repeated-lookup-index-" + index, observed)
         for label, _, expected in controls:
             if isinstance(expected, str):
