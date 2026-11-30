@@ -1,5 +1,6 @@
 """Observe saved property values through Vellum, Formplayer, and the HQ case receiver."""
 
+import base64
 from dataclasses import replace
 
 import pytest
@@ -251,7 +252,11 @@ def test_signed_android_requires_the_date_and_overwrites_the_fresh_case(hq, edit
                 }, kept
 
 
-def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq):
+def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq, core_runner, basic_app):
+    from casexml.apps.case.xml import V2
+    from casexml.apps.phone.data_providers.case.utils import CaseSyncUpdate
+    from casexml.apps.phone.xml import get_case_element
+    from proof.core.artifacts import BASIC_APP, form_xmlns, read_archive_entry
     from casexml.apps.case.mock import CaseBlock
     from corehq.apps.hqcase.utils import submit_case_blocks
     from corehq.form_processor.models import CommCareCase
@@ -285,6 +290,32 @@ def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq):
                 ]
                 submit_case_blocks(type_only, unit.domain, user_id="worker", device_id="proof")
                 after = rows(unit)
+                # Serialize the actual submitted cases through HQ's OTA writer
+                # and evaluate the resulting casedb in Core, including both
+                # lexical and numeric consumers of the same retained value.
+                updates = [CaseSyncUpdate(CommCareCase.objects.get_case(row.case_id, unit.domain), None)
+                           for row in NEIGHBORS]
+                blocks = [get_case_element(u.case, u.required_updates, V2) for u in updates]
+                restore = casedata.restore(replace(DATABASE, cases=()), unit.domain, blocks)
+                form = read_archive_entry(BASIC_APP, "modules-2/forms-1.xml")
+                observed = {}
+                for case_id in ("held-blue", "held-number"):
+                    row = f"instance('casedb')/casedb/case[@case_id = '{case_id}']"
+                    value = row + "/kept"
+                    result = core_runner.evaluate(
+                        app=basic_app, xmlns=form_xmlns(form),
+                        restoreBase64=base64.b64encode(restore).decode(),
+                        session={"command": "m2-f1", "data": {"case_id": case_id}},
+                        expressions=[f"string({row}/@case_type)", f"string({value})",
+                                     f"number({value}) = 7", f"number({value}) < 8",
+                                     f"string({row}/unrelated)"],
+                    )
+                    observed[case_id] = [reading["value"] for reading in result["values"]]
+    write_evidence("retyped-case-expression-readings", observed)
+    assert observed == {
+        "held-blue": ["visit", "blue", "false", "false", "Unparsed text"],
+        "held-number": ["visit", "007", "true", "true", "Numeric text"],
+    }
     write_evidence("case-retype-existing-values", {"before": before, "after": after})
     assert before == {
         row.case_id: {"type": "patient", "properties": {**dict(row.properties), "unrelated": row.name}}
