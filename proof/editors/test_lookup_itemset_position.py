@@ -401,33 +401,38 @@ def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, 
         assert not differences, differences
 
 
+def _repeated_village_source(unit, document, editor_driver, fields):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+
+    with unit.operation("repeated-lookup-filter:source", b"hq-lookups"):
+        app_id, refusal, _ = publish.create_authored(unit, document)
+        assert refusal is None
+    authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+    with authoring.step("table:repeated"):
+        table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+        table.fields.append(TypeField("alias", properties=["lang"]))
+        for column in table.fields:
+            column.is_indexed = column.field_name in fields
+        table.save()
+        for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+            aliases = {"v1": ["west"], "v2": [], "v3": ["south", "east"]}[row.fields["id"][0].value]
+            row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
+            row.save()
+    from proof.observe.casedata import served_fixtures
+    fixtures = [etree.fromstring(xml) for xml in served_fixtures(unit)]
+    restored = [row.findtext('id') for fixture in fixtures
+                for row in fixture.xpath(".//*[local-name()='villages']")]
+    assert restored == ["v1", "v2", "v3"], restored
+    return app_id, authoring
+
+
 @pytest.mark.parametrize("index", ["none", "id", "alias"])
 def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
     hq, editor_driver, formplayer_runner, index,
 ):
-    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
-
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        with unit.operation("repeated-lookup-filter:source", b"hq-lookups"):
-            app_id, refusal, _ = publish.create_authored(unit, document)
-            assert refusal is None
-        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
-        with authoring.step("table:repeated"):
-            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
-            table.fields.append(TypeField("alias", properties=["lang"]))
-            for column in table.fields:
-                column.is_indexed = column.field_name == index
-            table.save()
-            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
-                aliases = {"v1": ["west"], "v2": [], "v3": ["south", "east"]}[row.fields["id"][0].value]
-                row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
-                row.save()
-        from proof.observe.casedata import served_fixtures
-        fixtures = [etree.fromstring(xml) for xml in served_fixtures(unit)]
-        restored = [row.findtext('id') for fixture in fixtures
-                    for row in fixture.xpath(".//*[local-name()='villages']")]
-        assert restored == ["v1", "v2", "v3"], restored
+        app_id, authoring = _repeated_village_source(unit, document, editor_driver, {index})
         order = ["Mbeya", "Rusumo", "Kalama"] if index == "alias" else ["Kalama", "Mbeya", "Rusumo"]
         controls = (
             ("natural", "[true()]", order),
@@ -461,3 +466,36 @@ def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
                 assert isinstance(observed[label], str) and expected in observed[label].lower(), observed
             else:
                 assert observed[label] == expected, observed
+
+
+
+@pytest.mark.reader("android")
+def test_android_opens_and_submits_the_second_row_of_an_indexed_lookup(hq, editor_driver, formplayer_runner):
+    from proof.android import observe
+    from proof.android.test_form_reads import FORM, _app, _completed_walk
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _repeated_village_source(unit, document, editor_driver, {"alias"})
+        for tag, predicate, expected in (
+            ("natural", "[true()]", [("Kalama", "v1"), ("Mbeya", "v2"), ("Rusumo", "v3")]),
+            ("ordinal", "[2]", [("Mbeya", "v2")]),
+            ("indexed", "[alias = 'south']", [("Rusumo", "v3")]),
+        ):
+            _replace_village_filter(authoring, app_id, predicate, tag)
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+            with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="indexed-" + tag) as served:
+                archive = observe.release_archive(served)
+                selected = 2 if tag == "natural" else 1
+                answer, submissions = _app(
+                    served, archive, tag, commands=[FORM], controls=True, delivered=True,
+                    questions={"/data/village": [str(selected)]},
+                )
+                form = _completed_walk(answer, FORM)
+                village, = (q for screen in form["screens"] for q in screen["questions"]
+                            if q["reference"] == "/data/village[1]")
+                assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == expected
+                instance, = submissions
+                assert etree.fromstring(instance).findtext("{*}village") == expected[selected - 1][1]
+                write_evidence("android-indexed-lookup-" + tag, village["control"]["choices"])
