@@ -161,6 +161,7 @@ import {
 } from "./searchPopulation";
 import {
 	applyLinkEffect,
+	type DeviceOwner,
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
 	prepareSubmissionEnvelope,
@@ -2872,6 +2873,7 @@ export class PostgresCaseStore implements CaseStore {
 			const {
 				deviceExternalIds,
 				deviceOwners,
+				deviceCaseIdLeaves,
 				reachedWriteCaseIds,
 				...effects
 			} = await executeSubmissionEnvelope(
@@ -2897,6 +2899,7 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 				deviceExternalIds,
 				deviceOwners,
+				deviceCaseIdLeaves,
 			);
 			if (prepared.flatClose) assertFlatCloseCaseBytes(caseDatabasePatch);
 			const result: SubmissionEnvelopeResult = {
@@ -5967,24 +5970,43 @@ function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 function devicePatch(
 	patch: DeviceCaseDatabase,
 	deviceExternalIds: ReadonlyMap<string, string | null>,
-	deviceOwners: ReadonlyMap<string, string | null>,
+	deviceOwners: ReadonlyMap<string, DeviceOwner>,
+	deviceCaseIdLeaves: ReadonlySet<string>,
 ): DeviceCaseDatabase {
-	if (!deviceOwners.size && !deviceExternalIds.size) return patch;
+	if (!deviceOwners.size && !deviceExternalIds.size && !deviceCaseIdLeaves.size)
+		return patch;
 	return {
 		...patch,
 		rows: patch.rows.map((row) => {
 			const owner = deviceOwners.get(row.case_id);
 			const external = deviceExternalIds.get(row.case_id);
-			if (owner === undefined && external === undefined) return row;
+			const needsCaseId =
+				deviceCaseIdLeaves.has(row.case_id) &&
+				!Object.hasOwn(row.properties, "case-id");
+			if (owner === undefined && external === undefined && !needsCaseId)
+				return row;
+			// Core uses one slot for the owner attribute and the userid child.
+			// An explicit blank remains a present child before the next restore.
+			const suppliesUser =
+				owner &&
+				(owner.storedUser !== undefined ||
+					owner.value === "" ||
+					Object.hasOwn(row.properties, "userid"));
 			return {
 				...row,
 				...(external !== undefined && { external_id: external }),
-				...(owner !== undefined && {
-					owner_id: owner,
-					...(owner === null && { modified_by: null }),
-					...(Object.hasOwn(row.properties, "userid") && {
-						properties: { ...row.properties, userid: owner ?? "" },
-					}),
+				...(owner && {
+					owner_id: owner.value,
+					...(!owner.value && { modified_by: null }),
+				}),
+				...((needsCaseId || suppliesUser) && {
+					properties: {
+						...row.properties,
+						...(needsCaseId && { "case-id": "" }),
+						...(suppliesUser && {
+							userid: owner.storedUser ?? owner.value ?? "",
+						}),
+					},
 				}),
 			};
 		}),

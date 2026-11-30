@@ -12,6 +12,10 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import type { CaseType } from "@/lib/domain";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	caseDatabaseXPathInstance,
+	type CaseDatabaseSnapshot,
+} from "@/lib/preview/engine/xpathInstances";
 import { proseText } from "@/lib/domain/prose";
 import { PostgresCaseStore } from "../postgres/store";
 import { HeuristicCaseGenerator } from "../sample/heuristic";
@@ -35,7 +39,11 @@ const BEFORE = new Date("2001-01-01T00:00:00Z");
 
 const PATIENT: CaseType = {
 	name: "patient",
-	properties: [{ name: "notes", label: proseText("Notes"), data_type: "text" }],
+	properties: [
+		{ name: "notes", label: proseText("Notes"), data_type: "text" },
+		{ name: "userid", label: proseText("User"), data_type: "decimal" },
+		{ name: "case-id", label: proseText("Saved ID"), data_type: "text" },
+	],
 };
 const VISIT: CaseType = {
 	name: "visit",
@@ -243,6 +251,54 @@ describe("a follow-up that writes nothing", () => {
 		expect(
 			after.rows.map((row) => [row.case_id, row.owner_id, row.modified_by]),
 		).toEqual([[ALICE, ACTOR, ACTOR]]);
+	});
+
+	it("opens the next form with the unchanged decimal owner and then the explicitly cleared owner and ID child", async () => {
+		const store = makeStore();
+		await seedPatient(store, ALICE, "Alice");
+		await sql`update cases set properties = properties || '{"userid":7}'::jsonb where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+			dbHandle.db,
+		);
+		const ordinary = {
+			kind: "followup",
+			caseType: "patient",
+			caseIds: [ALICE],
+			selection: { kind: "single", maximum: 1 },
+		} as const;
+		const fields = (snapshot: CaseDatabaseSnapshot | undefined) => {
+			if (!snapshot)
+				throw new Error("Expected the submitting device's case data");
+			const entry = caseDatabaseXPathInstance(snapshot, [PATIENT])
+				.root()
+				.children("casedb")[0]
+				.children("case")[0];
+			return [
+				entry.attributes("owner_id")[0].value(),
+				entry.children("userid").map((node) => node.value()),
+				entry.children("case-id").map((node) => node.value()),
+			];
+		};
+		const initial = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(fields(initial)).toEqual(["7.0", ["7.0"], []]);
+		const unchanged = await submit(store, ordinary);
+		expect(fields(unchanged.caseDatabasePatch)).toEqual(["7.0", ["7.0"], []]);
+		const cleared = await submit(store, ordinary, [
+			envOp({
+				uuid: testUuid("clear-device-case-keys"),
+				id: "clear_keys",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: ["userid", "case-id"].map((property) => ({
+					property,
+					value: { kind: "term", term: { kind: "literal", value: "" } },
+				})),
+			}),
+		]);
+		expect(fields(cleared.caseDatabasePatch)).toEqual(["", [""], [ALICE]]);
 	});
 
 	it("moves its case's modified_on when its only writes are child cases", async () => {

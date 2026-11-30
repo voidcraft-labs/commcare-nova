@@ -488,6 +488,23 @@ public class CaseOperationRuntimeTest {
             assertEquals("2026-04-17", record.getPropertyString("seen_on"));
         }
     }
+    @Test public void anEmptySubmittedChildKeepsItsKeyOnTheDevice() throws Exception {
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        Case known = new Case("Patient", "patient");
+        known.setCaseId(" record-7 ");
+        known.setUserId("7.0");
+        sandbox.getCaseStorage().write(known);
+        String prefix = "<data><case xmlns='" + CASE_NAMESPACE
+                + "' case_id=' record-7 ' date_modified='2026-04-17T00:00:00Z' user_id='worker'><update>";
+        for (boolean clear : new boolean[]{false, true}) {
+            String submitted = prefix + (clear ? "<userid/><case-id/>" : "<notes>Visit</notes>") + "</update></case></data>";
+            XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
+            Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, " record-7 ");
+            assertEquals(clear ? "" : "7.0", saved.getUserId());
+            assertEquals(clear, saved.getProperties().containsKey("case-id"));
+            assertEquals(" record-7 ", saved.getProperty("case-id"));
+        }
+    }
     @Test public void submittedUnicodeIndexIdentifiersAreExact() throws Exception {
         MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
         Case parent = new Case("Parent", "household");
