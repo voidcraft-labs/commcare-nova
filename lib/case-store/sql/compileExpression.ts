@@ -43,7 +43,11 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
-import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
+import {
+	copiesCaseProperty,
+	readChosenCaseProperty,
+	restoredPropertyById,
+} from "@/lib/domain/expression/chosenCase";
 import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import {
 	compilerBugMessage,
@@ -86,6 +90,7 @@ import {
 	compileBoundRef,
 	compileBoundValue,
 	compileChosenCaseProperty,
+	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
 	recordQueryContextFor,
@@ -163,6 +168,8 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileExpression(conditionalBranches(expr.args), ctx);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
@@ -278,6 +285,13 @@ export function compileExpression(
 		case "table-lookup":
 			return compileTableLookup(expr, ctx);
 		case "project": {
+			const read = restoredPropertyById(expr);
+			if (read)
+				return compileRestoredCaseLeaf(
+					read.property,
+					compileExpression(read.value, ctx),
+					ctx,
+				);
 			const chosen = readChosenCaseProperty(expr);
 			if (chosen !== undefined) return compileChosenCaseProperty(chosen, ctx);
 			throw new Error(
@@ -363,6 +377,8 @@ export function canReturnNumericCaseText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
 	switch (expr.kind) {
 		case "term": {
 			if (expr.term.kind !== "prop") return false;
@@ -395,6 +411,8 @@ export function compileCaseScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCaseScalar(conditionalBranches(expr.args), ctx);
 	if (expr.kind === "if")
 		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
 	if (expr.kind === "switch")
@@ -558,6 +576,8 @@ function compileNumericWrite(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileNumericWrite(conditionalBranches(expr.args), ctx);
 	if (expr.kind === "if")
 		return compileIf(expr.cond, expr.then, expr.else, ctx, compileNumericWrite);
 	if (expr.kind === "switch")
@@ -570,9 +590,15 @@ function compileNumericWrite(
 		);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileNumericWrite);
+	const restored = restoredPropertyById(expr);
 	const chosen = readChosenCaseProperty(expr);
-	const leaf =
-		expr.kind === "term" && expr.term.kind === "prop"
+	const leaf = restored
+		? compileRestoredCaseLeaf(
+				restored.property,
+				compileExpression(restored.value, ctx),
+				ctx,
+			)
+		: expr.kind === "term" && expr.term.kind === "prop"
 			? compileStoredText(expr.term, ctx)
 			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
 	if (leaf) return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
@@ -609,11 +635,7 @@ export function compileSubmissionValue(
 	if (savedAsNumber) {
 		let copiesLeaf = false;
 		visitAssignmentOutputs(expr, [], (output) => {
-			if (
-				(output.kind === "term" && output.term.kind === "prop") ||
-				readChosenCaseProperty(output)
-			)
-				copiesLeaf = true;
+			if (copiesCaseProperty(output)) copiesLeaf = true;
 		});
 		if (copiesLeaf) return compileNumericWrite(expr, ctx);
 	}
@@ -1065,6 +1087,23 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+/** Core tests each condition in order and returns the selected argument unchanged. */
+function conditionalBranches(
+	args: readonly DomainExpression[],
+): DomainExpression {
+	let result = args[args.length - 1];
+	for (let i = args.length - 3; i >= 0; i -= 2) {
+		result = {
+			kind: "if",
+			cond: args[i],
+			// biome-ignore lint/suspicious/noThenProperty: Canonical expression arm.
+			then: args[i + 1],
+			else: result,
+		};
+	}
+	return result;
+}
+
 type BranchCompiler = (
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,

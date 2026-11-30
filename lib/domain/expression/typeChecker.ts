@@ -41,7 +41,11 @@ import { term as termExpression } from "./builders";
 import { wholeNumberAndTextSum } from "./caseWriteNumberText";
 import { type ExpressionChild, expressionChildren } from "./children";
 import { selectAnswerTokens } from "./choiceValue";
-import { readChosenCaseProperty } from "./chosenCase";
+import {
+	copiesCaseProperty,
+	readChosenCaseProperty,
+	restoredPropertyById,
+} from "./chosenCase";
 import {
 	activeRowScope,
 	choiceRowsAlwaysEmpty,
@@ -495,6 +499,7 @@ function infer(
 	position?: RecordPosition,
 	whole = false,
 	choiceLengthOperand = false,
+	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
 	let byNode = cached.get(ctx);
 	if (byNode === undefined) {
@@ -506,11 +511,13 @@ function infer(
 		byPosition = new Map();
 		byNode.set(expression, byPosition);
 	}
-	const key = choiceLengthOperand
-		? "choice-length-operand"
-		: whole
-			? `whole:${position ?? ""}`
-			: position;
+	const key = copiedInto
+		? `copied-into-${copiedInto}:${position ?? ""}:${whole}`
+		: choiceLengthOperand
+			? "choice-length-operand"
+			: whole
+				? `whole:${position ?? ""}`
+				: position;
 	const present = byPosition.get(key);
 	if (present !== undefined) return present;
 	const errors: CheckError[] = [];
@@ -531,12 +538,16 @@ function infer(
 		return outcome;
 	}
 	childTypes.set(errors, new Map());
-	const type = settle(
+	const inferred = settle(
 		expression,
 		ctx,
 		errors,
-		inferNode(expression, ctx, errors, position, whole),
+		inferNode(expression, ctx, errors, position, whole, copiedInto),
 	);
+	const type =
+		copiedInto && inferred && copiesCaseProperty(expression)
+			? { ...inferred, data: copiedInto }
+			: inferred;
 	if (ctx.ruleSet === "record" && position !== undefined) {
 		// A read stands as a condition by what it holds, so the verdict reads
 		// the node's type once the walk has settled it.
@@ -579,8 +590,16 @@ function inferAt(
 	path: CheckPath,
 	position?: RecordPosition,
 	choiceLengthOperand = false,
+	copiedInto?: "int" | "decimal",
 ): NodeType | undefined {
-	const outcome = infer(expression, ctx, position, false, choiceLengthOperand);
+	const outcome = infer(
+		expression,
+		ctx,
+		position,
+		false,
+		choiceLengthOperand,
+		copiedInto,
+	);
 	for (const error of outcome.errors)
 		errors.push({ ...error, path: [...path, ...error.path] });
 	childTypes.get(errors)?.set(pathKey(path), outcome.type);
@@ -808,16 +827,63 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
+/** With no destination declaration yet, a numeric answer branch can supply
+ * the declaration while another branch copies the case's lexical value. */
+export function numericCopyDestination(
+	expression: Expression,
+	ctx: TypingContext,
+	destination?: CasePropertyDataType,
+) {
+	if (destination !== undefined)
+		return destination === "int" || destination === "decimal"
+			? destination
+			: undefined;
+	if (
+		!["if", "switch", "coalesce"].includes(expression.kind) &&
+		!(expression.kind === "call" && expression.fn === "cond")
+	)
+		return;
+	let copied = false,
+		other = false,
+		integer = false,
+		decimal = false;
+	visitAssignmentOutputs(expression, [], (output) => {
+		if (copiesCaseProperty(output)) {
+			copied = true;
+			return;
+		}
+		const data = scalarDataType(typeOf(output, ctx)?.data);
+		if (data === "int") integer = true;
+		else if (data === "decimal") decimal = true;
+		else other = true;
+	});
+	if (copied && !other)
+		return decimal ? "decimal" : integer ? "int" : undefined;
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
 ): CheckOutcome {
 	const expectation = ctx.profile.expectation;
+	const numericDestination =
+		ctx.slot.slot === "case_operation_write_value" &&
+		expectation.kind === "assignment"
+			? numericCopyDestination(
+					expression,
+					ctx,
+					expectation.destinations.find(
+						(type) => type === "int" || type === "decimal",
+					) ?? expectation.destinations[0],
+				)
+			: undefined;
 	const outcome = infer(
 		expression,
 		ctx,
 		expectation.kind === "condition" ? "condition" : "value",
 		true,
+		false,
+		numericDestination || undefined,
 	);
 	const errors = [
 		...outcome.errors,
@@ -1093,8 +1159,9 @@ export function inferRecordQuery(
 	expression: Expression,
 	ctx: RecordQueryContext,
 	position: RecordPosition = "value",
+	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
-	return infer(expression, ctx, position);
+	return infer(expression, ctx, position, false, false, copiedInto);
 }
 
 function refusal(
@@ -1325,6 +1392,12 @@ function admission(
 		);
 
 	if (ctx.ruleSet === "record") {
+		if (
+			ctx.slot.slot === "case_operation_write_value" &&
+			(restoredPropertyById(expression) ||
+				(expression.kind === "call" && expression.fn === "cond"))
+		)
+			return undefined;
 		// The no-argument position reads the current choice candidate. Core's
 		// one-argument form reads the first named node and fails if it is absent.
 		if (
@@ -2573,6 +2646,7 @@ function inferNode(
 	errors: CheckError[],
 	position?: RecordPosition,
 	whole = false,
+	copiedInto?: "int" | "decimal",
 ): NodeType | undefined {
 	if (expression.kind === "term")
 		return inferTerm(expression.term, ctx, errors, [], whole);
@@ -2603,6 +2677,11 @@ function inferNode(
 		path: CheckPath,
 		childPosition: RecordPosition | undefined = "value",
 	): NodeType | undefined => inferAt(value, ctx, errors, path, childPosition);
+	const readBranch = (
+		value: Expression,
+		path: CheckPath,
+		at: RecordPosition | undefined = "value",
+	) => inferAt(value, ctx, errors, path, at, false, copiedInto);
 	const readScalar = (
 		value: Expression,
 		path: CheckPath,
@@ -2904,8 +2983,8 @@ function inferNode(
 		}
 		case "if": {
 			read(expression.cond, ["if", "cond"], "condition");
-			const then = read(expression.then, ["if", "then"], position);
-			const otherwise = read(expression.else, ["if", "else"], position);
+			const then = readBranch(expression.then, ["if", "then"], position);
+			const otherwise = readBranch(expression.else, ["if", "else"], position);
 			checkCoercedDayBranches([expression.then, expression.else], ctx, errors, [
 				"if",
 			]);
@@ -2921,7 +3000,7 @@ function inferNode(
 			let agreed: NodeType | undefined;
 			for (const [index, value] of expression.values.entries())
 				agreed = branchResult(
-					[agreed, read(value, ["values", index])],
+					[agreed, readBranch(value, ["values", index])],
 					ctx,
 					errors,
 					["values", index],
@@ -2978,7 +3057,11 @@ function inferNode(
 				agreed = branchResult(
 					[
 						agreed,
-						read(branch.then, ["switch", "cases", index, "then"], position),
+						readBranch(
+							branch.then,
+							["switch", "cases", index, "then"],
+							position,
+						),
 					],
 					ctx,
 					errors,
@@ -2994,7 +3077,10 @@ function inferNode(
 			);
 			return (
 				branchResult(
-					[agreed, read(expression.fallback, ["switch", "fallback"], position)],
+					[
+						agreed,
+						readBranch(expression.fallback, ["switch", "fallback"], position),
+					],
 					ctx,
 					errors,
 					["switch", "fallback"],
@@ -3137,6 +3223,32 @@ function inferNode(
 			return base;
 		}
 		case "project": {
+			const restored = restoredPropertyById(expression);
+			if (restored && ctx.ruleSet === "record") {
+				const path = [
+					"project",
+					"of",
+					"cases",
+					"where",
+					0,
+					restored.side,
+				] as const;
+				const key = read(restored.value, path);
+				if (
+					key &&
+					(!(
+						key.held === "string" ||
+						(typeof key.held === "object" && key.held.nodes === "string")
+					) ||
+						(typeof key.data === "object" && key.data.cardinality !== "one"))
+				)
+					errors.push({
+						path,
+						code: "expected-value",
+						message: "A case ID for this read needs a text value.",
+					});
+				return nodes("text", "string", "one");
+			}
 			const chosen =
 				ctx.ruleSet === "record" && "profile" in ctx
 					? chosenCaseProject(expression, ctx)
@@ -3202,7 +3314,13 @@ function inferNode(
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
 			const argumentNodes = expression.args.map((argument, index) => {
-				const type = read(argument, ["call", "args", index]);
+				const path = ["call", "args", index] as const;
+				const type =
+					expression.fn === "cond" && ctx.ruleSet === "record"
+						? index % 2 === 1 || index === expression.args.length - 1
+							? readBranch(argument, path, position)
+							: read(argument, path, "condition")
+						: read(argument, path);
 				if (spec?.paramTypes?.[index] === "number")
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (ordered && readsSearchResults(argument))
@@ -4452,7 +4570,12 @@ function assignmentErrors(
 			if (
 				identifierText
 					? !isValueStorageAssignable(type, destination)
-					: !isWriteAssignable(type, destination, isoDateText) &&
+					: !(
+							ctx.slot.slot === "case_operation_write_value" &&
+							(destination === "int" || destination === "decimal") &&
+							copiesCaseProperty(output)
+						) &&
+						!isWriteAssignable(type, destination, isoDateText) &&
 						!(answerType === type && isAnswerWriteAssignable(type, destination))
 			)
 				errors.push({

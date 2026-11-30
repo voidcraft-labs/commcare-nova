@@ -1,3 +1,4 @@
+import { restoredCaseKey } from "@/lib/domain/expression/chosenCase";
 import {
 	activeRowScope,
 	type CaseRowScope,
@@ -1062,6 +1063,29 @@ function instancePath(
 					steps[consumed - 1].node.to),
 	});
 	if (projected.length === 0) return base;
+	if (
+		context.slot.slot === "case_operation_write_value" &&
+		restoredCaseKey(base) &&
+		projected.length === 1 &&
+		projected[0].where.length === 0
+	) {
+		const leaf = name(projected[0].node);
+		if (
+			leaf &&
+			!leaf.attribute &&
+			!isStandardCaseListProperty(leaf.name) &&
+			leaf.name !== "index" &&
+			leaf.name !== "attachment"
+		)
+			return binder.remember(
+				{
+					kind: "project",
+					of: base,
+					value: { kind: "restored-property", name: leaf.name },
+				},
+				whole,
+			);
+	}
 	return projectedExpression(binder, projected, rowContext, whole, base);
 }
 

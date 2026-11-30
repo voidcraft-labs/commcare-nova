@@ -726,11 +726,41 @@ export function compileChosenCaseProperty(
 					property,
 					dataType: lookupDataType(caseType, property, ctx.caseTypeSchemas),
 				});
+	return restoredCaseValue(
+		ctx,
+		caseId,
+		compileReadingDate(value, property, ctx),
+		caseType,
+	);
+}
+
+/** A lookup by the case's unique id can reach any restored type. Render the
+ * actual row's raw business property exactly as it appears in a device restore. */
+export function compileRestoredCaseLeaf(
+	property: string,
+	id: AliasableExpression<unknown>,
+	ctx: TermCompileContext,
+) {
+	const json = sql`${sql.ref(`${CHOSEN_CASE_ALIAS}.properties`)} -> ${property}::text`;
+	const text = storedJsonbText(
+		`${CHOSEN_CASE_ALIAS}.properties`,
+		property,
+		true,
+	);
+	const value = sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
+	return restoredCaseValue(ctx, eb.cast<string>(id, "text"), value);
+}
+
+function restoredCaseValue(
+	ctx: TermCompileContext,
+	caseId: AliasableExpression<string>,
+	value: AliasableExpression<unknown>,
+	caseType?: string,
+): AliasableExpression<unknown> {
 	let query = ctx.db
 		.selectFrom(`cases as ${CHOSEN_CASE_ALIAS}`)
 		.where(`${CHOSEN_CASE_ALIAS}.app_id`, "=", ctx.appId)
 		.where(`${CHOSEN_CASE_ALIAS}.project_id`, "=", ctx.projectId)
-		.where(`${CHOSEN_CASE_ALIAS}.case_type`, "=", caseType)
 		.where((builder) =>
 			builder(builder.ref(`${CHOSEN_CASE_ALIAS}.case_id`), "=", caseId),
 		)
@@ -748,8 +778,10 @@ export function compileChosenCaseProperty(
 				),
 			),
 		)
-		.select(compileReadingDate(value, property, ctx).as("value"))
+		.select(value.as("value"))
 		.limit(1);
+	if (caseType !== undefined)
+		query = query.where(`${CHOSEN_CASE_ALIAS}.case_type`, "=", caseType);
 	if (ctx.restrictToRestoreScope !== undefined)
 		query = ctx.restrictToRestoreScope(query, CHOSEN_CASE_ALIAS);
 	return query as unknown as AliasableExpression<unknown>;

@@ -57,6 +57,7 @@ import {
 	CASEDB_READING,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import type { Expression as DomainExpression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import {
@@ -4137,12 +4138,40 @@ describe("retype", () => {
 			});
 			const input = term(formField(KEY_FIELD));
 			const leaf = term(prop("scored", "notes"));
-			for (const age of [19, 21]) {
+			await seedPatient(store, SECOND_SESSION_CASE_ID, "Selected source", {
+				notes: original,
+			});
+			const queried: DomainExpression = {
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							term({ kind: "prop", property: "case_id" }),
+							term(formField(FLAG_FIELD)),
+						),
+					],
+				},
+				value: { kind: "restored-property", name: "notes" },
+			};
+			for (const age of [18, 19, 20, 21]) {
 				const value = ifExpr(
 					lt(literal(20), input),
 					input,
 					coalesce(leaf, term(literal(42))),
 				);
+				const selected: DomainExpression = {
+					kind: "call",
+					fn: "cond",
+					args: [
+						lt(literal(20), input),
+						input,
+						eq(input, literal(19)),
+						queried,
+						coalesce(queried, term(literal(42))),
+					],
+				};
 				await submit(store, {
 					appId: APP_ID,
 					ordinary: { kind: "none" },
@@ -4158,24 +4187,44 @@ describe("retype", () => {
 										name: term(literal(`Copy ${age}`)),
 										writes: [
 											{ property: "notes", value },
-											{ property: "copy", value },
+											{ property: "copy", value: selected },
 										],
 									}),
 								),
 							],
-							{ formFields: [[KEY_FIELD, String(age)]] },
+							{
+								formFields: [
+									[KEY_FIELD, String(age)],
+									[FLAG_FIELD, age === 18 ? "missing" : SECOND_SESSION_CASE_ID],
+								],
+							},
 						),
-						formFieldTypes: new Map([[KEY_FIELD, "int"]]),
-						formFieldHeld: new Map([[KEY_FIELD, "number"]]),
+						formFieldTypes: new Map([
+							[KEY_FIELD, "int"],
+							[FLAG_FIELD, "text"],
+						]),
+						formFieldHeld: new Map([
+							[KEY_FIELD, "number"],
+							[FLAG_FIELD, "string"],
+						]),
 					},
 				});
 			}
+			expect(
+				(await patientRow(store, SECOND_SESSION_CASE_ID))?.properties,
+			).toEqual({ notes: original });
 			const rows = await store.query({
 				reading: CASEDB_READING,
 				appId: APP_ID,
 				caseType: "scored",
 				caseTypeSchemas: SCHEMAS,
 			});
+			expect(
+				rows.find((row) => row.case_name === "Copy 18")?.properties,
+			).toEqual({ notes: original, copy: 42 });
+			expect(
+				rows.find((row) => row.case_name === "Copy 20")?.properties,
+			).toEqual({ notes: original, copy: original });
 			expect(
 				rows.find((row) => row.case_name === "Copy 19")?.properties,
 			).toEqual({ notes: original, copy: original });

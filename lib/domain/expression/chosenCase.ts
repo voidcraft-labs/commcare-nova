@@ -111,3 +111,56 @@ export function readChosenCaseProperty(
 		property: value.property,
 	};
 }
+
+/** The worker reads a single restored case by its exact id. With no case-type
+ * predicate the leaf is the actual stored key on whichever case the id names. */
+export function restoredCaseKey(of: Expression) {
+	if (of.kind !== "cases" || of.source !== "casedb" || of.where.length !== 1)
+		return;
+	const [test] = of.where;
+	if (test.kind !== "eq") return;
+	for (const [key, value, side] of [
+		[test.left, test.right, "right"],
+		[test.right, test.left, "left"],
+	] as const) {
+		if (
+			key.kind !== "term" ||
+			key.term.kind !== "prop" ||
+			key.term.property !== "case_id" ||
+			key.term.via
+		)
+			continue;
+		if (value.kind !== "term") continue;
+		if (
+			(value.term.kind === "field" &&
+				!value.term.filters &&
+				!value.term.role) ||
+			(value.term.kind === "literal" && typeof value.term.value === "string")
+		)
+			return { value, side };
+	}
+}
+
+export function restoredPropertyById(expression: Expression) {
+	if (
+		expression.kind !== "project" ||
+		expression.value.kind !== "restored-property" ||
+		expression.value.attribute
+	)
+		return;
+	const key = restoredCaseKey(expression.of);
+	return key && { ...key, property: expression.value.name };
+}
+
+/** A final case read copies the selected leaf; a function of that read
+ * produces a new value. System timestamps have their own typed semantics. */
+export function copiesCaseProperty(expression: Expression) {
+	if (expression.kind === "term" && expression.term.kind === "prop")
+		return !["date_opened", "last_modified", "closed_on"].includes(
+			expression.term.property,
+		);
+	return (
+		restoredPropertyById(expression) !== undefined ||
+		readChosenCaseProperty(expression) !== undefined
+	);
+}

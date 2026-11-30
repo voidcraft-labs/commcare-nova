@@ -405,6 +405,13 @@ function compiler(bindings: QueryBindings) {
 			}
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
+			if (name === "record-id") return { kind: "prop", property: "case_id" };
+			if (name === "stored-property" || name === "record-attribute")
+				return termSchema.parse({
+					kind: "restored-property",
+					name: string(args[0]),
+					...(name === "record-attribute" && { attribute: true }),
+				});
 			if (name === "record-type") return { kind: "case-row-type" };
 			if (name === "linked-record-id") {
 				if (!bindings.currentCaseType)
@@ -568,6 +575,16 @@ function compiler(bindings: QueryBindings) {
 				op: "quotient",
 				left,
 				right,
+			};
+		}
+		if (name === "cond") {
+			arity(name, args);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((arg, i) =>
+					i % 2 === 1 || i === args.length - 1 ? value(arg) : predicate(arg),
+				),
 			};
 		}
 		if (name === "position") {

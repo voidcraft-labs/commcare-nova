@@ -159,6 +159,13 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (
+			value.kind === "prop" &&
+			!value.caseType &&
+			!value.via &&
+			value.property === "case_id"
+		)
+			return "record-id()";
 		const reference = context.reference(value);
 		if (reference !== undefined) return reference;
 		switch (value.kind) {
@@ -206,7 +213,10 @@ export function queryPrinter(context: QueryPrintContext) {
 							: "@relationship"
 						: ".";
 			case "restored-property":
-				return (value.attribute ? "@" : "") + value.name;
+				return call(
+					value.attribute ? "record-attribute" : "stored-property",
+					quote(value.name),
+				);
 			case "search-result-field":
 				return call("result-field", quote(value.name));
 			case "case-row-type":
@@ -282,6 +292,15 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "unowned":
 				return call(value.kind);
 			case "call":
+				if (value.fn === "cond")
+					return call(
+						value.fn,
+						...value.args.map((arg, i) =>
+							i % 2 === 1 || i === value.args.length - 1
+								? expression(arg)
+								: predicate(arg),
+						),
+					);
 				if (value.fn === "position")
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")

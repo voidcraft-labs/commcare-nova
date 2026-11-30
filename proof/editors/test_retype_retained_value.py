@@ -270,8 +270,10 @@ def test_active_calculated_update_with_a_missing_or_nonnumeric_operand(
         assert observed["final"] == {"type": "visit", "properties": {"kept": expected}}
 
 
+@pytest.mark.parametrize(("choice", "republish"), [("if", False), ("if", True), ("cond", True)],
+                         ids=["original-if", "republished-if", "republished-cond"])
 def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
-    hq, editor_driver, formplayer_runner,
+    hq, editor_driver, formplayer_runner, choice, republish,
 ):
     document = corpus_document("hq-questions")
     configuration = document.exports["minimum"].configuration.hq()
@@ -281,15 +283,19 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
     database = replace(DATABASE, cases=restored)
     def copy(root, _form):
         [writer] = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
-        writer.set("calculate", "if(/data/age > 20, /data/age, instance('casedb')/casedb/case[@case_id = /data/full_name]/kept)")
+        lookup = "instance('casedb')/casedb/case[@case_id = /data/full_name]/kept"
+        calculation = (f"if(/data/age > 20, /data/age, {lookup})" if choice == "if" else
+                       f"cond(/data/age > 20, /data/age, /data/age = 19, {lookup}, 12)")
+        writer.set("calculate", calculation)
     with hq_check(configuration) as (unit, _):
         app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=copy)
         from corehq import privileges
         from proof.hq import redis as hq_redis
+        from proof.hq.conftest import nova_shaped_upload
         from proof.hq.seams import also_granted, api_rate_limits
         from proof.matrix.author import READER
         from proof.matrix.registry import BASES
-        from proof.matrix.retain import app_reads, project_data_reads, reading_input
+        from proof.matrix.retain import app_reads, project_data_reads, reading_input, run_bundle
 
         author = Authoring(unit, {document.id: document}, base=document.id, operation=unit.operation)
         base = next(base for base in BASES if base.id == document.id)
@@ -297,12 +303,37 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
             credential = operations.seed_api_user(unit, READER)
             answers = app_reads(author, app_id, credential)
             project_data, media = project_data_reads(author, app_id, credential)
-            write_evidence("copy-case-source", reading_input(answers, project_data, media, base, claims="full"))
-        for origin, age, expected in (("held-number", 19, "007"), ("held-blue", 19, "blue"), ("held-blue", 21, "21")):
+            source_input = reading_input(answers, project_data, media, base, claims="full")
+            write_evidence(f"copy-case-source-{choice}", source_input)
+            if republish:
+                [incoming] = run_bundle([{
+                    "id": f"copy-case-{choice}", "mode": "first-read", "input": source_input,
+                    "emitApplication": {"appId": app_id, "domain": unit.domain},
+                }])
+                assert incoming["kind"] == "read", incoming.get("findings")
+                application = incoming["application"]
+                held = operations.held_app(unit, app_id)
+                menu_id, form_id = held.modules[0].unique_id, held.modules[0].forms[0].unique_id
+                xmlns = held.modules[0].forms[0].xmlns
+                with unit.operation("publish-case-copy", choice.encode()):
+                    result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+                assert result.status == 200 and result.response["success"], result
+                held = operations.held_app(unit, app_id)
+                assert (held.modules[0].unique_id, held.modules[0].forms[0].unique_id, held.modules[0].forms[0].xmlns) == (menu_id, form_id, xmlns)
+                reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
+                assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+                receipt["republished"] = {"id": app_id, "menu": menu_id, "form": form_id, "xmlns": xmlns,
+                                          "reopened": _operations(reopened.stored_source)}
+
+
+        trials = [("held-number", 19, "007"), ("held-blue", 19, "blue"), ("held-blue", 21, "21")]
+        if choice == "cond":
+            trials.append(("held-blue", 20, "12"))
+        for origin, age, expected in trials:
             observed = _submitted(unit, document, app_id, formplayer_runner, full_name=origin,
                                   visit_date=None, age=age, database=database)
             receipt[f"{origin}-{age}"] = observed
-            write_evidence("copy-restored-property-or-record-number", receipt)
+            write_evidence(f"copy-restored-property-or-record-number-{choice}", receipt)
             assert observed["changes"]["again"]["kept"] == [expected]
             assert observed["final"] == {"type": "visit", "properties": {"kept": expected}}
             assert observed["neighbors"] == {

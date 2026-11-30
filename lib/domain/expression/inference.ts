@@ -97,6 +97,7 @@ import {
 	inferRecordQuery,
 	isValueStorageAssignable,
 	type NodeType,
+	numericCopyDestination,
 	type ScalarHeld,
 	scalarDataType,
 	typeOf,
@@ -1310,15 +1311,23 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 	): CasePropertyDataType | undefined {
+		const destination = caseTypes
+			.find((caseType) => caseType.name === write.caseType)
+			?.properties.find(
+				(property) => property.name === write.property,
+			)?.data_type;
+		const context = recordQueryContext({
+			caseTypes,
+			currentCaseType: write.currentCaseType,
+			formFieldTypes: this.formFieldTypes(write.form, hidden),
+			formFieldHeld: this.operationHeld,
+			operationIds: write.operationIds,
+		});
 		const outcome = inferRecordQuery(
 			write.value,
-			recordQueryContext({
-				caseTypes,
-				currentCaseType: write.currentCaseType,
-				formFieldTypes: this.formFieldTypes(write.form, hidden),
-				formFieldHeld: this.operationHeld,
-				operationIds: write.operationIds,
-			}),
+			context,
+			"value",
+			numericCopyDestination(write.value, context, destination),
 		);
 		const resolved = scalarDataType(outcome.type?.data);
 		if (
@@ -1332,11 +1341,7 @@ class Inference {
 		// not redefine the destination's type. A text literal can initialize a
 		// single-choice property, an integer can enter a decimal one, and an
 		// ISO date text a date one.
-		const destination = caseTypes
-			.find((caseType) => caseType.name === write.caseType)
-			?.properties.find(
-				(property) => property.name === write.property,
-			)?.data_type;
+
 		return destination !== undefined &&
 			isWriteAssignable(resolved, destination, writesIsoDateText(write.value))
 			? destination
