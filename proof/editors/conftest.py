@@ -92,6 +92,7 @@ DOCUMENTS = (
     "hq-expressions",
     "hq-advanced",
     "hq-lookups",
+    "hq-service-visits",
     "hq-questions",
     "case-operation-query",
     "case-choice-attendance",

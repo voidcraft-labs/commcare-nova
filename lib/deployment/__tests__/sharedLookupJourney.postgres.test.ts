@@ -1,20 +1,33 @@
 import AdmZip from "adm-zip";
 import type { MockAgent } from "undici";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { withProjectContext } from "@/lib/case-store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	getLookupFixtureData,
 	getLookupTable,
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
+import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { submitFormAction } from "@/lib/preview/engine/caseDataBinding";
+import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
+import { EngineController } from "@/lib/preview/engine/engineController";
+import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
+import {
+	restoreOpeningCases,
+	restoreOpeningLookup,
+} from "@/lib/preview/engine/formOpeningSnapshot";
+import { previewAsMe } from "@/lib/preview/engine/identity";
 import {
 	hqAuthoredDocument,
 	loadRetainedHqApp,
@@ -22,6 +35,7 @@ import {
 } from "@/proof/corpus/hqAuthored";
 import { importFile, PROOF_DOMAIN } from "@/proof/corpus/publish";
 import { type PeerTable, withTargetPeer } from "@/proof/corpus/targetPeer";
+import { edit as editServiceVisit } from "@/proof/matrix/hand/hq-service-visits/edit";
 import { edit } from "@/proof/matrix/hand/hq-shared-table-journey/edit";
 import { createInputFor, reviewOf } from "../reading/__tests__/adoptionFixture";
 import { createFromReview } from "../reading/create";
@@ -31,6 +45,16 @@ import { readTargetIdentity } from "../store";
 import { reloadHeadFor } from "./publishFixtures";
 import { publishFromSession } from "./publishWithGrant";
 
+const user = vi.hoisted(() => ({
+	id: "journey-editor",
+	name: "Visit coordinator",
+	email: "visits@example.invalid",
+}));
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({ user, session: { id: "visit-editor-session" } }),
+}));
+afterEach(() => vi.unstubAllEnvs());
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
 beforeEach(() => vi.mocked(decrypt).mockResolvedValue("journey-key"));
 
@@ -205,10 +229,7 @@ function fixtureTable(
 	};
 }
 
-it("keeps the source app and its shared lookup through renewed consent, publish, and manual delivery", async () => {
-	const retained = loadRetainedHqApp(base);
-	const remoteAppId = String(body(retained.application).id);
-	const key = { ...origin, projectId, remoteAppId };
+async function seedPublisher() {
 	await h.seedProjectMember(actorId, projectId, "owner");
 	await h
 		.db()
@@ -227,6 +248,13 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 			updated_at: new Date(),
 		})
 		.execute();
+}
+
+it("keeps the source app and its shared lookup through renewed consent, publish, and manual delivery", async () => {
+	const retained = loadRetainedHqApp(base);
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	await seedPublisher();
 	const actor = await authorizeBringIn(actorId, projectId);
 	if (!actor)
 		throw new Error(
@@ -505,3 +533,167 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(final.tableRevision).toBe(initial.tableRevision);
 	expect(final.rows).toEqual(initial.rows);
 }, 45_000);
+
+it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic service visit proof secret");
+	await seedPublisher();
+	await h.pool().query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		["visit-editor-session", actorId],
+	);
+	const retained = loadRetainedHqApp("hq-service-visits");
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor) throw new Error("The owner could not open the Project");
+	const { appId, source } = await withHttpPeer(async (peer) => {
+		const source = serveReading(peer, key, retained, false);
+		const review = reviewOf(await readHqAppForReview(actor, key, options));
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return { appId: created.receipt.appId, source };
+	});
+	const head = reloadHeadFor(appId, actorId);
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: { mutations: editServiceVisit((await head()).doc) },
+	});
+	const { doc, seq } = await head();
+	const service = Object.values(doc.fields).find((f) => f.id === "service");
+	if (
+		service?.kind !== "single_select" ||
+		service.optionsSource.kind !== "query"
+	)
+		throw new Error("The service question lost its source");
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	const cases = await withProjectContext(projectId, actorId, actorId);
+	for (const [site, code, name] of [
+		["north", "test", "Testing"],
+		["south", "reach", "Outreach"],
+		["north", "check", "Checkup"],
+	]) {
+		await cases.insert({
+			appId,
+			row: {
+				case_id: testUuid("service-" + code),
+				case_type: "visit",
+				case_name: name,
+				properties: { work_site: site, service_code: code },
+			},
+		});
+	}
+	const module = doc.moduleOrder[0];
+	const form = doc.formOrder[module][0];
+	const device = webAppsDevice();
+	const request = {
+		app: appId,
+		module,
+		form,
+		run: crypto.randomUUID(),
+		entry: testUuid("service-visit-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(previewAsMe(user, doc));
+		await controller.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			},
+		);
+		const choices = () =>
+			controller.store
+				.getState()
+				[service.uuid].choices?.map(({ label, value }) => [label, value]);
+		expect(
+			await controller.setValueAtAsync("/data/visit_name", "Visit from Nova"),
+		).toBe(true);
+		expect(await controller.setValueAtAsync("/data/site", "north")).toBe(true);
+		expect(choices()).toEqual([
+			["Checkup", "check"],
+			["Testing", "test"],
+		]);
+		expect(await controller.setValueAtAsync("/data/service", "test")).toBe(
+			true,
+		);
+		expect(await controller.setValueAtAsync("/data/site", "south")).toBe(true);
+		expect(choices()).toEqual([["Outreach", "reach"]]);
+		expect(await controller.setValueAtAsync("/data/service", "reach")).toBe(
+			true,
+		);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{},
+			request.entry,
+		);
+		if (!ready) throw new Error("Preview did not finish the registration");
+		const submitted = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: opened.evidence },
+			},
+			appId,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+		);
+		expect(submitted).toMatchObject({ kind: "registration" });
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const saved = await h
+		.pool()
+		.query(
+			"SELECT case_type, properties->>'service_code' AS code, properties->>'work_site' AS site FROM cases WHERE app_id=$1 AND case_name=$2",
+			[appId, "Visit from Nova"],
+		);
+	expect(saved.rows).toEqual([
+		{ case_type: "visit", code: "reach", site: "south" },
+	]);
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		const lookup = fixtureTable(retained);
+		peer.holdTables([lookup]);
+		peer.holdSource(source);
+		const sent = await publish(appId, origin);
+		if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+		expect(sent.hqAppAction).toBe("updated");
+		const received = peer.snapshot();
+		if (!received.source)
+			throw new Error("The source app did not receive the edited form");
+		expect(identities(received.source)).toEqual(
+			identities(body(retained.application)),
+		);
+		expect(JSON.stringify(received.source)).toContain(
+			"Which service did the person visit?",
+		);
+		expect(received.tables).toEqual([lookup]);
+		expect(peer.unexpected).toEqual([]);
+	});
+});
