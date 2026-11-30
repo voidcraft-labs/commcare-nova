@@ -38,13 +38,15 @@ def _districts():
                  "east west", "east we!st", id="nested-parent-multiple-values"),
     pytest.param("field-named-by-three-parent-links", "parent/parent/parent/village", "lower-house",
                  "three-links", VALUE, ENTERED, id="three-parent-links"),
+    pytest.param(None, "parent/" * 9 + "village", "ancestor-8", "nine-links", VALUE, ENTERED, id="nine-parent-links"),
 ])
 def test_hq_editor_and_worker_keep_the_parent_path_search_key(
     hq, core_runner, editor_driver, formplayer_runner, evidence, variant, key, reverse_link_id, expected, value, entered,
 ):
     from corehq.apps.case_search.models import CaseSearchConfig, IgnorePatterns
 
-    row = next(candidate for candidate in load_variants() if candidate.id == f"hq-search/{variant}")
+    base_variant = variant or "field-named-by-three-parent-links"
+    row = next(candidate for candidate in load_variants() if candidate.id == f"hq-search/{base_variant}")
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     fields = source["modules"][0]["search_config"]["properties"]
     assert fields[1]["name"] == "village"
@@ -54,6 +56,8 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
     else:
         assert row.change["pointer"] == f"{pointer}/name"
         fields[1]["name"] = row.change["value"]
+    if variant is None:
+        fields[1]["name"] = key
     assert fields[1]["name"] == key
     source["cloudcare_enabled"] = True
     stamp = "2025-12-01T08:00:00.000Z"
@@ -68,6 +72,10 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
     # XForm case transactions join multiple choices in their saved order.
     # HQ's case index receives that text, including the space between values.
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        *(case(f"ancestor-{level}", "household", "South", f"ancestor-{level - 1}" if level > 1 else "target-house")
+          for level in range(1, 9)),
+        case("nine-links", "client", "South", "ancestor-8"),
+        case("eight-links", "client", value, "ancestor-7"),
         case("target-house", "household", value, owner="other-worker"),
         case("other-house", "household", "west east" if value == "east west" else "North"),
         case("middle-house", "household", "South", "target-house"),
@@ -158,6 +166,7 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
     pytest.param("four-link-date-field-named-by-a-parent-path", 4, id="four-links"),
     pytest.param("five-link-date-field-named-by-a-parent-path", 5, id="five-links"),
     pytest.param("seven-link-date-field-named-by-a-parent-path", 7, id="seven-links"),
+    pytest.param(None, 12, id="twelve-links"),
 ])
 def test_hq_saved_parent_date_matches_the_exact_parent_text_in_web_apps(
     hq, core_runner, editor_driver, formplayer_runner, evidence, platform_name, variant, ancestors,
@@ -169,10 +178,13 @@ def test_hq_saved_parent_date_matches_the_exact_parent_text_in_web_apps(
     from proof.webapps import steps
     from proof.webapps.session import Session
 
-    row = next(candidate for candidate in load_variants() if candidate.id == f"hq-search/{variant}")
+    base_variant = variant or "seven-link-date-field-named-by-a-parent-path"
+    row = next(candidate for candidate in load_variants() if candidate.id == f"hq-search/{base_variant}")
     source = json.loads((HQ_APPS / row.base / "app.json").read_bytes())
     assert row.change["pointer"] == "/modules/0/search_config/properties/1"
-    held_prompt = row.change["value"]
+    held_prompt = dict(row.change["value"])
+    if variant is None:
+        held_prompt["name"] = "parent/" * ancestors + "village"
     key = held_prompt["name"]
     assert key == "/".join(["parent"] * ancestors + ["village"]) and held_prompt["input_"] == "date"
     source["modules"][0]["search_config"]["properties"][1] = held_prompt
