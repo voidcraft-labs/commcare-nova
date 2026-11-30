@@ -740,7 +740,7 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             assert code == expected[1]
 
 
-@pytest.mark.parametrize("source", ["named-question", "named-group", "hidden", "first-child", "repeat-rows", "designer-roster"])
+@pytest.mark.parametrize("source", ["named-question", "named-group", "form-root", "hidden", "first-child", "repeat-rows", "designer-roster"])
 def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner, source):
     """Vellum's advanced source and the worker both read a value in the open form."""
     document = corpus_document("hq-lookups")
@@ -754,6 +754,7 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             "named-question": ("/data/farmer_name[. != '']", "."),
             "first-child": ("/data/*[1][. != '']", "."),
             "named-group": ("/data/roster", "member"),
+            "form-root": ("/data", "farmer_name"),
             "hidden": ("/data/helper", "."),
             "repeat-rows": ("/data/roster", "member"),
             "designer-roster": ("/data/roster", "member"),
@@ -807,9 +808,10 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         assert not reopened.question_errors(), reopened.question_errors()
         held = _state(reopened.stored_source)
         assert held["nodeset"] == nodeset and held["label"] == [projection] and held["value"] == [projection], held
-        if source in {"named-question", "named-group"}:
+        if source in {"named-question", "named-group", "form-root"}:
             from proof.webapps.hq import ReleaseRefused
-            with pytest.raises(ReleaseRefused, match="not its closest containing") as refusal:
+            reason = "Cannot bind repeat" if source == "form-root" else "not its closest containing"
+            with pytest.raises(ReleaseRefused, match=reason) as refusal:
                 with formplayer.serve(unit, document, app_id, runner=formplayer_runner):
                     pytest.fail("HQ built a form control inside an undeclared repeat")
             write_evidence("main-instance-bound-" + source.removeprefix("named-"), {"editor": held, "build": str(refusal.value)})

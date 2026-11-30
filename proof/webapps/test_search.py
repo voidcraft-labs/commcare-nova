@@ -1622,6 +1622,39 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
+@pytest.mark.parametrize("default, expected", [("#,#north", "north"), ("#,#", None), ("north#,#south", None)])
+def test_hidden_search_for_blank_preserves_the_workers_actual_request(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, default, expected,
+):
+    from proof.hq import operations
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        prompt = next(p for p in menu.search_config.properties if p.name == "village")
+        prompt.hidden = True
+        prompt.allow_blank_value = True
+        prompt.default_value = f"'{default}'"
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        reopened = operations.held_app(project.unit, project.app_id).modules[0]
+        held = next(p for p in reopened.search_config.properties if p.name == "village")
+        evidence("hidden-blank-editor", {"hidden": held.hidden, "allowBlank": held.allow_blank_value, "default": held.default_value})
+        assert held.hidden and held.default_value == prompt.default_value
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                steps.SCREEN, *steps.type_prompt(0, "Worker entry"), *steps.run_search(), steps.SCREEN,
+            ])
+            requests = [entry["inputs"] for req in _menu_requests(run) if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            evidence("hidden-blank-worker", {"requests": requests, "screens": run.screens})
+            assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
+            assert requests == [{"client_name": "Worker entry", **({"village": expected} if expected is not None else {})}], requests
+
+
 @pytest.mark.parametrize("starting, guard", [(False, False), (True, False), (False, True)],
                          ids=["blank", "selected", "guarded-blank"])
 def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
