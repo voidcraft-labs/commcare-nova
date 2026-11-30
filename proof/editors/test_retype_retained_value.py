@@ -264,6 +264,10 @@ def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq, core_runne
     from proof.hq import redis as hq_redis
     from proof.hq.configuration import Configuration
 
+    def properties(row):
+        value = dict(row.properties)["kept"]
+        return {"kept": value, "other": "7" if value == "007" else value, "unrelated": row.name}
+
     def rows(state):
         return {
             row.case_id: {"type": case.type, "properties": case.case_json}
@@ -277,7 +281,7 @@ def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq, core_runne
                 seeds = [
                     CaseBlock(
                         case_id=row.case_id, create=True, case_type=row.case_type, case_name=row.name,
-                        owner_id="worker", update={**dict(row.properties), "unrelated": row.name},
+                        owner_id="worker", update=properties(row),
                     ).as_text()
                     for row in NEIGHBORS
                 ]
@@ -308,17 +312,19 @@ def test_hq_type_only_retype_retains_raw_values_on_existing_cases(hq, core_runne
                         session={"command": "m2-f1", "data": {"case_id": case_id}},
                         expressions=[f"string({row}/@case_type)", f"string({value})",
                                      f"number({value}) = 7", f"number({value}) < 8",
-                                     f"string({row}/unrelated)"],
+                                     f"string({row}/unrelated)",
+                                     f"string(if(true(), {value}, 9))", f"string(coalesce({value}, 9))",
+                                     f"{value} = {row}/other", f"number({value}) = number({row}/other)"],
                     )
                     observed[case_id] = [reading["value"] for reading in result["values"]]
     write_evidence("retyped-case-expression-readings", observed)
     assert observed == {
-        "held-blue": ["visit", "blue", "false", "false", "Unparsed text"],
-        "held-number": ["visit", "007", "true", "true", "Numeric text"],
+        "held-blue": ["visit", "blue", "false", "false", "Unparsed text", "blue", "blue", "true", "false"],
+        "held-number": ["visit", "007", "true", "true", "Numeric text", "007", "007", "false", "true"],
     }
     write_evidence("case-retype-existing-values", {"before": before, "after": after})
     assert before == {
-        row.case_id: {"type": "patient", "properties": {**dict(row.properties), "unrelated": row.name}}
+        row.case_id: {"type": "patient", "properties": properties(row)}
         for row in NEIGHBORS
     }
     assert after == {
