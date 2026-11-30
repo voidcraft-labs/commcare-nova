@@ -407,6 +407,25 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 key: later[key] for key in ("application", "source", "currentVersion")
             })
 
+            # The seasons table was available in HQ but the published form did
+            # not read it. Point the crop question at it through the form editor.
+            def choose_season(root, _form):
+                declaration, = root.xpath("//*[local-name()='instance' and @id='crop-types']")
+                declaration.set("id", "seasons")
+                declaration.set("src", "jr://fixture/item-list:seasons")
+                itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/crop']/*[local-name()='itemset']")
+                itemset.set("nodeset", "instance('seasons')/seasons_list/seasons")
+
+            ops.set_form_source(authoring, app_id, 0, 0, choose_season, what="first-season-reference")
+            reopened = ops.builder_save(authoring, app_id, 0, 0)
+            assert not reopened.question_errors() and "seasons_list/seasons" in reopened.stored_source
+            assert _identity(unit, app_id) == original
+            changed = _reads(unit, app_id, zero_occurrence_tables=("villages",))
+            write_evidence("indexed-villages-new-table", {
+                key: changed[key] for key in ("application", "source", "currentVersion")
+            })
+
+
 
 
 @pytest.mark.parametrize("indexed", [False, True], ids=["plain", "indexed"])
