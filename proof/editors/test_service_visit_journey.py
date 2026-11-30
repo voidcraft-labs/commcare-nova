@@ -36,7 +36,7 @@ def database():
     ))
 
 
-def _read_back(unit, app_id, document):
+def _reads(unit, app_id):
     from corehq import privileges
     from proof.hq.seams import also_granted, api_rate_limits
 
@@ -46,7 +46,14 @@ def _read_back(unit, app_id, document):
             ("application", operations.application_read), ("source", operations.source_read),
             ("currentVersion", operations.current_version_read),
         )}
-    write_evidence("service-visit-hq-later-reads", reads)
+        tables = operations.lookup_tables_read(unit, credential)
+        reads["lookupTables"] = tables.retained()
+        reads["fixtureRows"] = {table["tag"]: operations.fixture_rows_read(unit, table["id"], credential).retained()
+                                for table in json.loads(reads["lookupTables"]["body"])["objects"]}
+    return reads
+
+
+def _read_back(document, reads):
     stored = document.edit_document
     expected = copy.deepcopy(stored["doc"])
     name, = (field for field in expected["fields"].values() if field["id"] == "visit_name")
@@ -68,6 +75,7 @@ def test_service_visit_edited_in_nova_reopens_submits_and_takes_a_later_hq_edit(
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
         original = _identity(unit, app_id)
+        source = _reads(unit, app_id)
         with unit.operation("service-visits:nova-edit", DOCUMENT.encode()):
             refusal, lookups = publish.update(unit, app_id, document.edit.exports["minimum"].update, "service-visit-edit")
             assert refusal is None and (lookups is None or lookups["errors"] == []), (refusal, lookups)
@@ -106,5 +114,10 @@ def test_service_visit_edited_in_nova_reopens_submits_and_takes_a_later_hq_edit(
         })
         assert not save.question_errors() and HQ_EDIT in save.stored_source
         assert _identity(unit, app_id) == original
-        result = _read_back(unit, app_id, document)
+        later = _reads(unit, app_id)
+        assert source["lookupTables"] == later["lookupTables"] and source["fixtureRows"] == later["fixtureRows"]
+        write_evidence("service-visit-hq-edit-journey", {"opening": source, "later": {
+            key: later[key] for key in ("application", "source", "currentVersion")
+        }})
+        result = _read_back(document, later)
         write_evidence("service-visit-published-and-read-back", {"identity": original, "submitted": case.get("case_id"), "reading": result})
