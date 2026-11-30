@@ -2737,6 +2737,8 @@ Global transfer obtains a full authenticated restore and independent details for
 
 Bring-in can bind a verified HQ-managed assigned table by its definition and source link. It stores no worker projection at adoption. Preview and delivery still need and validate the projection for their worker.
 
+When HQ can restore a global table but cannot list its row IDs, bring-in and original-target publish verify reachable choice lists against the authenticated, ordered restore. Each request keeps the selected rows in encrypted temporary storage, checks the current definition again, and can reread the rows for each candidate document. Evidence is bound to the source table, worker, index flags, ordered contents and candidate. The request releases the storage and key when the reading ends. The deployment keeps the link to HQ. Copying or taking over the table still requires inventory identities.
+
 Promoting a verified generation reconciles the current HQ field, row-attribute and value-property definitions through the same identity and reference governance as inline refresh. An admin transferring a complete global generation rechecks its exact active generation, original source grant, ordered administrative digest and two complete native fixture observations. Transfer binds index flags from those fixtures, materializes stable editable rows and lexical value slots under the table lock, and rechecks the grant before changing custody. The previous generation retires in the same transaction.
 
 

@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { classifyError } from "@/lib/commcare/validator/gate";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { verifyWorkerChoices } from "@/lib/deployment/workerChoiceProof";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
@@ -12,7 +13,7 @@ import {
 	type SelectOptionsSource,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { matchNone } from "@/lib/domain/expression";
+import { eq, literal, matchNone, tableColumn } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	lookupMemberIdSchema,
@@ -459,6 +460,70 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 		).toEqual([]);
 	});
 });
+
+it.each(
+	["plain", "value", "district"].flatMap((index) =>
+		["absent", "first", "later"].map((present) => ({ index, present })),
+	),
+)(
+	"reads sparse scalar fields from the physical fixture in forms and Search ($index index, field $present)",
+	async ({ index, present }) => {
+		const base = table();
+		const district = ABSENT_COL;
+		const definition: LookupTableDefinition = {
+			...base,
+			columns: [
+				...base.columns,
+				{
+					id: district,
+					wireName: "district",
+					label: "District",
+					dataType: "text",
+				},
+			],
+		};
+		for (const c of definition.columns)
+			if (c.wireName === index) c.index = "indexed";
+		const source = {
+			...SOURCE,
+			filter: eq(tableColumn(TABLE, district), literal("north")),
+		};
+		const rows = ["first", "later"].map((at) => ({
+			...row(
+				vals({
+					[VALUE_COL]: at,
+					[LABEL_COL]: at,
+					...(at === present && { [district]: "north" }),
+				}),
+			),
+			occurrences: at === present ? {} : { [district]: [] },
+		}));
+		const data = snapshot(definition, rows);
+		const refused =
+			index !== "district" &&
+			(present === "absent" || (index === "value" && present === "later"));
+		for (const doc of [carrierDoc(source), searchPromptDoc(source)]) {
+			expect(
+				lookupSelectSourceRowFindings(doc, data).map((e) => e.code),
+			).toEqual(refused ? ["LOOKUP_CHOICE_FILTER_INVALID_PATH"] : []);
+			const result = await verifyWorkerChoices(
+				doc,
+				definition,
+				async function* () {
+					for (const row of rows) yield { row };
+				},
+				{
+					rowCount: rows.length,
+					workerBinding: "sparse districts",
+					reopenRow: async (p) => ({ row: rows[p - 1] }),
+				},
+			);
+			expect(result.issues.map((e) => e.kind)).toEqual(
+				refused ? ["invalid-filter-path"] : [],
+			);
+		}
+	},
+);
 
 it("keeps filtered-out invalid codes and still checks the same code when offered", () => {
 	const doc = carrierDoc({ ...SOURCE, filter: matchNone() });

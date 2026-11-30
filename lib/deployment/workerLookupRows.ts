@@ -1,5 +1,8 @@
 import { v7 } from "uuid";
-import type { LookupWorkerProjection } from "@/lib/commcare/hq/lookupRestore";
+import {
+	cleanLookupFixtureField,
+	type WorkerLookupRow,
+} from "@/lib/commcare/hq/lookupRestore";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import { LookupError } from "@/lib/lookup/errors";
 import type {
@@ -9,12 +12,12 @@ import type {
 
 /** Bind the authorized device fixture by schema, never by matching values
  * to inventory rows. Row identities are local to this one worker snapshot. */
-export function bindWorkerFixtureRows(
-	definition: LookupTableDefinition,
-	projection: Pick<LookupWorkerProjection, "rows">,
-): LookupFixtureRow[] {
+export function workerFixtureRowBinder(definition: LookupTableDefinition) {
 	const columns = new Map(
-		definition.columns.map((column) => [column.wireName, column]),
+		definition.columns.map((column) => [
+			cleanLookupFixtureField(column.wireName),
+			column,
+		]),
 	);
 	const attributes = new Map(
 		definition.attributes?.map((member) => [member.wireName, member]),
@@ -24,7 +27,7 @@ export function bindWorkerFixtureRows(
 			"managed_in_hq",
 			`The worker's copy of “${definition.name}” has different columns or details. You can refresh the table in Project data and open the app again.`,
 		);
-	return projection.rows.map((incoming) => {
+	return (incoming: WorkerLookupRow) => {
 		const attributesById: NonNullable<LookupFixtureRow["attributes"]> = {};
 		const occurrences: NonNullable<LookupFixtureRow["occurrences"]> = {};
 		const row: LookupFixtureRow = {
@@ -53,7 +56,8 @@ export function bindWorkerFixtureRows(
 			byColumn.set(field.name, group);
 		}
 		for (const column of definition.columns) {
-			const fields = byColumn.get(column.wireName) ?? [];
+			const fields =
+				byColumn.get(cleanLookupFixtureField(column.wireName)) ?? [];
 			if (
 				!column.repeated &&
 				fields.length === 1 &&
@@ -76,5 +80,5 @@ export function bindWorkerFixtureRows(
 			});
 		}
 		return row;
-	});
+	};
 }

@@ -72,6 +72,10 @@ export interface ExportCarrierFindingsInput {
 	readonly manualLookupInstaller?: boolean;
 	/** One generation of the tables the document reads: definitions and rows. */
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly restoreTableIds?: ReadonlySet<LookupTableId>;
 	readonly assignments?: ReadonlyMap<
 		LookupTableId,
@@ -422,6 +426,14 @@ export function exportCarrierFindings(
 	const rowFindings = [
 		...alternatives,
 		...lookupExportFindings(doc, mode, {
+			verifiedSources:
+				mode === "hq-upload"
+					? new Map(
+							[...(input.verifiedSources ?? [])].filter(([id]) =>
+								leftOutIds.has(id),
+							),
+						)
+					: undefined,
 			fixtureData: narrowSnapshot(
 				fixtureData,
 				referenced.filter(
@@ -732,6 +744,10 @@ function organizationExportFindings(
 /** The row-bearing generation each mode's lookup verdicts are drawn from. */
 interface LookupRowVerdictInput {
 	readonly fixtureData: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: ReadonlyMap<
+		LookupTableId,
+		readonly ValidationError[]
+	>;
 	readonly textFindings: readonly ValidationError[];
 	/** Built for `ccz` only: the bytes the archive would embed. */
 	readonly fixtures?: CompiledLookupFixtureSet;
@@ -793,7 +809,11 @@ function lookupExportFindings(
 		: snapshot;
 	return [
 		...lookupRows.textFindings,
-		...lookupSelectSourceRowFindings(doc, workerSnapshot),
+		...lookupSelectSourceRowFindings(
+			doc,
+			workerSnapshot,
+			lookupRows.verifiedSources,
+		),
 		...(lookupRows.fixtures === undefined
 			? []
 			: lookupFixtureBudgetFindings(lookupRows.fixtures)),

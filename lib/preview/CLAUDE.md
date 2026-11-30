@@ -1141,6 +1141,8 @@ ordinary name and `item-list:<tag>` for a name the runtime also uses. A
 form-link slot reads the same table under `item-list:<tag>`,
 the id the suite declares (`includeFixtureAliases`).
 
+A restored lookup table can have a storage index. Its first physical row supplies the template for an indexed fixture. Positional predicates see the iteration order of the selected platform, including the order after leading indexed comparisons. The full-scan iterator can use a covering index. Android switches to dense record-ID iteration above 1,000 and below 100,000 rows for a freshly rebuilt table. A choice retains its original fixture-row identity across these orders. The Android and Formplayer comparisons live in `proof/editors/test_lookup_itemset_position.py`.
+
 Data is ONE Project fixture snapshot (definitions + complete ordered rows for
 the doc's referenced tables): `PreviewLookupDataProvider` fetches it
 generation-keyed on the reconciler scope epoch, refreshes per-table on the

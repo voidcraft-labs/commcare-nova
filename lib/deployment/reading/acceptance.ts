@@ -164,6 +164,9 @@ export interface AcceptReadingInput {
 	 * document reads no table.
 	 */
 	readonly lookup: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: (
+		doc: BlueprintDoc,
+	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
 	/** Each omitted media reference and what its file verdict says a worker saw. */
 	readonly mediaClaims: readonly HqMediaClaim[];
 	/**
@@ -530,6 +533,7 @@ export function* acceptReadingSteps(
 					doc,
 					mode: "hq-upload",
 					fixtureData: input.lookup,
+					verifiedSources: input.verifiedSources?.(doc),
 					lookupTarget: input.target,
 				});
 				const rows = found.rowFindings.filter(

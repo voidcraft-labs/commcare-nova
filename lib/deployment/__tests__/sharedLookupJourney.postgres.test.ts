@@ -164,7 +164,9 @@ function retainedWorkerRestore(file: string) {
 function serveWorkerFixture(
 	peer: MockAgent,
 	key: ReadingKey,
-	retained: ReturnType<typeof loadRetainedHqApp>,
+	retained: ReturnType<typeof loadRetainedHqApp> & {
+		lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
+	},
 	restoreFile: string,
 ) {
 	const root = `/a/${key.domain}`;
@@ -188,7 +190,8 @@ function serveWorkerFixture(
 				const table = tables.find(
 					(t) => path === `${root}/api/lookup_table/v1/${t.id}/`,
 				);
-				return JSON.stringify(table);
+				const detail = table && retained.lookupDefinitions?.[table.id];
+				return detail?.body ?? JSON.stringify(table);
 			},
 			{ headers: retained.lookupTables.headers },
 		)

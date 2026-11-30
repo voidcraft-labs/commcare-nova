@@ -1,3 +1,6 @@
+import { withCandidate } from "@/lib/commcare/reader/candidate";
+import { verifiedGlobalChoiceFindings } from "@/lib/deployment/globalChoiceFixture";
+import { applyMutations } from "@/lib/doc/mutations";
 import { installationReviewNames } from "../targetIdentity";
 import "server-only";
 
@@ -203,6 +206,7 @@ export interface GatherInput {
 	 *  create publishes them (`mediaStore.ts::projectMediaStaging`), which the create discards
 	 *  when it ends. */
 	readonly stageMedia: MediaStaging | null;
+	readonly choiceScratch?: DisposableStack;
 	/** Stage and file-count events. `gatherReading` never emits `done` or `failed`. */
 	readonly onEvent: (event: ReadingEvent) => void;
 	readonly cancel?: AbortSignal;
@@ -1260,6 +1264,7 @@ export async function gatherReading(
 		readingId: input.readingId,
 		appId: input.appId,
 		stageMedia: input.stageMedia,
+		choiceScratch: input.choiceScratch,
 		onEvent,
 		...(input.cancel !== undefined && { cancel: input.cancel }),
 		creds: credentials.creds,
@@ -1289,8 +1294,9 @@ export async function gatherFromHq(input: GatherFromHqInput): Promise<{
 	readonly claims: GatherClaims | null;
 }> {
 	const pieces = new Pieces(input.cancel);
+	const local = new DisposableStack();
 	try {
-		return await gatherFromHqWith(input, pieces);
+		return await gatherFromHqWith(input, pieces, input.choiceScratch ?? local);
 	} catch (error) {
 		if (!(error instanceof WorkCancelled)) throw error;
 		/* A reading whose caller cancelled it stops at its next step, and answers as a read of
@@ -1304,6 +1310,8 @@ export async function gatherFromHq(input: GatherFromHqInput): Promise<{
 			}),
 			claims: null,
 		};
+	} finally {
+		local.dispose();
 	}
 }
 
@@ -1322,6 +1330,7 @@ type GatherFromHqInput = Omit<GatherInput, "actor"> &
 async function gatherFromHqWith(
 	input: GatherFromHqInput,
 	pieces: Pieces,
+	scratch: DisposableStack,
 ): Promise<{
 	readonly result: GatherResult;
 	readonly facts: GatherFacts;
@@ -1542,10 +1551,27 @@ async function gatherFromHqWith(
 		data,
 		reads,
 		draft.doc,
+		scratch,
 		cancel,
 	);
-	if ("success" in choiceFixtures)
+	if ("success" in choiceFixtures) {
+		const index = choiceFixtures.invalidFixtureIndex;
+		if (index)
+			return answer(
+				accountOf(
+					[
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					],
+					appName,
+					false,
+				),
+			);
 		return answer(failedRead(classifyHqFailure(choiceFixtures, "lookup-rows")));
+	}
 	data = choiceFixtures.data;
 	tally.expressionRounds = draft.facts.expressionRounds;
 	const planned = await pieces.at("the project data plan").run(() => {
@@ -1813,6 +1839,24 @@ async function checkWith(
 		);
 		if (read.kind === "outcome") claims = read.outcome.claims;
 	}
+	if (
+		read.kind === "outcome" &&
+		read.outcome.kind === "read" &&
+		data.sourceWorkerFixtures?.size
+	) {
+		const draft = read.outcome.draft;
+		for (const fixture of data.sourceWorkerFixtures.values()) {
+			await fixture.verify(draft.doc);
+			for (const choice of choicesOf(draft).choices) {
+				if (choice.mutations.length)
+					await fixture.verify(
+						withCandidate(draft.doc, (working) => {
+							applyMutations(working, choice.mutations);
+						}),
+					);
+			}
+		}
+	}
 	const stage = await pieces.at("the stage").run(() => {
 		if (read.kind === "contract")
 			return { kind: "contract" as const, broke: read.broke };
@@ -1934,6 +1978,12 @@ async function checkWith(
 				...files.findings,
 			]),
 			lookup,
+			verifiedSources: (doc) =>
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					lookup.definitions,
+				),
 			mediaClaims: judgedPlan.claims,
 			media: { files: mediaFiles, rows: readingMediaRows(plan) },
 			heldExpansions: pieces.expansions,

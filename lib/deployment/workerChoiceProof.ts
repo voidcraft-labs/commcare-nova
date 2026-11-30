@@ -29,7 +29,15 @@ import {
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
 import type { FixtureAtomBytes } from "@/lib/commcare/lookup/streamFixture";
-import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
+import { lookupTableManagedInDomain } from "@/lib/commcare/lookup/xmlText";
+import {
+	type ValidationErrorCode,
+	validationError,
+} from "@/lib/commcare/validator/errors";
+import {
+	collectLookupOptionsSourceCarriers,
+	describeLookupOptionsSourceOwner,
+} from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
@@ -590,8 +598,7 @@ async function checkWorkerFixture(
 					selector.fixtureFilter ||
 					selector.projection ||
 					selector.population.kind === "filtered",
-			) &&
-			table.columns.some((column) => column.repeated)
+			)
 		) {
 			const fixture = { ...table, rowElementName: table.tag };
 			const shape = new LookupFixtureShape(
@@ -740,4 +747,107 @@ async function checkWorkerFixture(
 			release();
 		}
 	}
+}
+
+export function workerChoiceFindings(
+	doc: BlueprintDoc,
+	table: LookupTableDefinition,
+	checked: Awaited<ReturnType<typeof verifyWorkerChoices>>,
+) {
+	const carriers = collectLookupOptionsSourceCarriers(doc);
+	const owners = new Map<string, (typeof carriers)[number]>(
+		carriers.map(
+			(c) =>
+				[
+					c.owner.kind === "field" ? c.owner.fieldUuid : c.owner.inputUuid,
+					c,
+				] as const,
+		),
+	);
+	const managedInDomain = lookupTableManagedInDomain(table);
+	return checked.issues.map((issue) => {
+		const carrier = owners.get(issue.owner);
+		if (!carrier) throw new Error("Missing owner of a verified choice list.");
+		const owner = describeLookupOptionsSourceOwner(carrier.owner);
+		const source = carrier.source;
+		const read =
+			issue.role === "sort"
+				? source.sortColumnId
+				: issue.role === "label"
+					? source.labelColumnId
+					: source.valueColumnId;
+		const column = read && resolveLookupRead(table, read);
+		const details = {
+			tableId: table.id,
+			tableName: table.name,
+			tableTag: table.tag,
+			...(managedInDomain && { managedInDomain }),
+			...(column && { columnLabel: column.label }),
+			...(column?.column && { columnId: column.column.id }),
+			...(column?.member && { memberId: column.member.id }),
+			offendingRowCount: String(issue.count),
+			offendingRowPositions: issue.firstPositions.join(","),
+		};
+		const findings: Record<Issue, [ValidationErrorCode, string]> = {
+			"index-unobserved": [
+				"LOOKUP_CHOICE_INDEX_UNOBSERVED",
+				"The choices depend on the table's indexes. You can reconnect to its project space to check the current worker fixture.",
+			],
+			"filter-unverified": [
+				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+				"Nova could not verify which rows a worker can reach together.",
+			],
+			"invalid-filter-path": [
+				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+				"The choice filter reads a path the worker's device cannot evaluate.",
+			],
+			unavailable: [
+				"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
+				"The choice list refers to a column or detail that is unavailable.",
+			],
+			"empty-source": [
+				"LOOKUP_SELECT_SOURCE_EMPTY",
+				"The worker receives no rows for this choice list.",
+			],
+			ambiguous: [
+				"LOOKUP_SELECT_SOURCE_AMBIGUOUS",
+				"A selected detail supplies several values in the same row.",
+			],
+			duplicate: [
+				"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
+				"Several choices a worker can see together share a saved value.",
+			],
+			whitespace: [
+				"LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE",
+				"A saved choice value contains spaces, tabs or line breaks.",
+			],
+			blank:
+				issue.role === "label"
+					? [
+							"LOOKUP_SELECT_SOURCE_LABEL_BLANK",
+							"A choice has no visible label.",
+						]
+					: [
+							"LOOKUP_SELECT_SOURCE_VALUE_BLANK",
+							"A choice has no saved value.",
+						],
+		};
+		const [code, problem] = findings[issue.kind];
+		const positions = issue.firstPositions.length
+			? ` Affected rows include ${issue.firstPositions.join(", ")}.`
+			: "";
+		const remedy =
+			issue.kind === "index-unobserved"
+				? ""
+				: managedInDomain
+					? ` You can review the choices and source rows in ${managedInDomain} on CommCare HQ.`
+					: " You can review the choices and source rows in Project data.";
+		return validationError(
+			code,
+			carrier.location.scope,
+			`${owner} uses “${table.name}”. ${problem}${positions}${remedy}`,
+			carrier.location,
+			details,
+		);
+	});
 }

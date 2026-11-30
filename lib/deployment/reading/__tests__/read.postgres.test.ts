@@ -63,7 +63,9 @@ import {
 } from "../types";
 import {
 	createInputFor,
+	FIXTURE_DOMAIN,
 	FIXTURE_PATHS,
+	fixtureSourceWithXml,
 	serveAnswer,
 	serveFixtureApp,
 } from "./adoptionFixture";
@@ -784,12 +786,43 @@ describe("readHqAppForReview", () => {
 				},
 			},
 			{
+				code: "table-index-unusable",
+				serving: (peer) => {
+					const failing = { status: 500, headers: {} };
+					serveFixtureApp(peer, {
+						tables: districtFields((fields) => [
+							...fields,
+							{ field_name: "région", properties: [] },
+						]),
+						rows: failing,
+					});
+					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					const xml = `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
+<Sync xmlns="http://commcarehq.org/sync"><restore_id>test-1</restore_id></Sync>
+<Registration xmlns="http://openrosa.org/user/registration"><username>account</username><uuid>worker</uuid><user_data><data key="commcare_project">clinic</data><data key="commcare_user_type">web</data></user_data></Registration>
+<schema id="item-list:district"><indices><index>région</index></indices></schema>
+<fixture id="item-list:district" user_id="worker" indexed="true"><district_list><district><région>Est</région></district></district_list></fixture></OpenRosaResponse>`;
+					peer
+						.get(HOST)
+						.intercept({
+							path: `/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+							method: "GET",
+						})
+						.reply(200, xml);
+				},
+			},
+			{
 				/* CommCare HQ fails the table's rows twice, as it does every time. */
 				code: "table-rows-unreadable",
 				serving: (peer) => {
 					const failing = { status: 500, headers: {} };
 					serveFixtureApp(peer, { rows: failing });
 					serveAnswer(peer, FIXTURE_PATHS.rows, failing);
+					serveAnswer(
+						peer,
+						`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+						failing,
+					);
 				},
 			},
 			{
@@ -828,6 +861,28 @@ describe("readHqAppForReview", () => {
 								if (first === undefined || second === undefined)
 									throw new Error("The district table holds two rows.");
 								(second.fields as Body).code = (first.fields as Body).code;
+								return body;
+							},
+						),
+					}),
+			},
+			{
+				code: "table-choice-filter-unverified",
+				serving: (peer) =>
+					serveFixtureApp(peer, {
+						source: fixtureSourceWithXml((xml) =>
+							xml.replace(
+								'/district_list/district"',
+								'/district_list/district[name = concat(/data/note, &apos; District&apos;)]"',
+							),
+						),
+						rows: changed(
+							retainedGroupRead(
+								"targeted-hq-side-lookup/fixture-rows-district",
+							),
+							(body) => {
+								for (const row of body.objects as Body[])
+									(row.fields as Body).code = "shared";
 								return body;
 							},
 						),

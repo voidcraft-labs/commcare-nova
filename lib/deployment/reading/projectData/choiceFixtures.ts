@@ -1,18 +1,15 @@
 import "server-only";
 
-import {
-	type CommCareCredentials,
-	HQ_MALFORMED_ANSWER,
-} from "@/lib/commcare/hq/http";
+import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import { readGlobalLookupIndex } from "@/lib/commcare/hq/lookupCoverage";
-import { readLookupWorkerRestore } from "@/lib/commcare/hq/lookupRestore";
-import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
+import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
+
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
-import { bindWorkerFixtureRows } from "@/lib/deployment/workerLookupRows";
+import {
+	type GlobalChoiceFixture,
+	observeGlobalChoiceFixture,
+} from "@/lib/deployment/globalChoiceFixture";
 import type { BlueprintDoc } from "@/lib/domain";
-import type { LookupTableId } from "@/lib/domain/lookupIds";
-import type { LookupFixtureRow } from "@/lib/lookup/types";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import type { ReaderProjectDataReads, ReadingProjectData } from "./index";
 import { readingLookupSnapshot } from "./lookupTables";
 
@@ -25,6 +22,7 @@ export async function readChoiceFixtures(
 	data: ReadingProjectData,
 	reads: ReaderProjectDataReads,
 	doc: BlueprintDoc,
+	scratch: DisposableStack,
 	cancel?: AbortSignal,
 ) {
 	const snapshot = readingLookupSnapshot(data, reads);
@@ -37,18 +35,13 @@ export async function readChoiceFixtures(
 			)
 			.map((e) => e.details?.tableId),
 	);
+	for (const table of snapshot.definitions)
+		if (needsFixtureIndexWitness(table)) needed.add(table.id);
 	if (!needed.size) return { data };
 	const indices = new Map<string, ReadonlySet<string>>();
-	const fixtures = new Map<
-		string,
-		{
-			tableId: LookupTableId;
-			rows: readonly LookupFixtureRow[];
-			digest: string;
-		}
-	>();
+	const fixtures = new Map<string, GlobalChoiceFixture>();
 	const { origin } = data.gathered;
-	for (const { read, binding } of data.gathered.tables) {
+	for (const { read, binding, rowsUnreadable } of data.gathered.tables) {
 		if (
 			read.kind !== "read" ||
 			!binding ||
@@ -79,32 +72,30 @@ export async function readChoiceFixtures(
 			indices.set(read.table.id, new Set(result.indexedFields));
 			continue;
 		}
-		const observed = await readLookupWorkerRestore(
+		const observed = await observeGlobalChoiceFixture(
 			creds,
 			origin.domain,
 			read.table,
-			{ username: creds.username },
-			{ binding: read.canonical.digest, cancel },
-		);
-		if ("success" in observed) return observed;
-		if (observed.read !== "full") return HQ_MALFORMED_ANSWER;
-		const change = await verifyHqLookupDefinition(
-			creds,
-			origin.domain,
-			read.table,
+			definition,
+			read.canonical.digest,
+			scratch,
 			cancel,
 		);
-		if (change) return change;
-		indices.set(read.table.id, new Set(observed.indexedFields));
-		fixtures.set(read.table.id, {
-			tableId: binding.tableId,
-			rows: bindWorkerFixtureRows(definition, observed),
-			digest: canonicalJsonDigest([
-				observed.sourceDigest,
-				observed.workerId,
-				observed.rows,
-			]),
-		});
+		if ("success" in observed) {
+			// Preserve the scoped finding when both native resources fail to
+			// serialize the rows. Access and transport failures keep their own remedy.
+			if (
+				rowsUnreadable &&
+				observed.status === 500 &&
+				!observed.cause &&
+				!observed.edgeRefusal
+			)
+				continue;
+			return observed;
+		}
+		indices.set(read.table.id, observed.indexedFields);
+		await observed.verify(doc);
+		fixtures.set(read.table.id, observed);
 	}
 	return {
 		data: { ...data, sourceIndices: indices, sourceWorkerFixtures: fixtures },

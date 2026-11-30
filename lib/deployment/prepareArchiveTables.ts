@@ -5,11 +5,11 @@ import {
 import "server-only";
 import { ApiError } from "@/lib/apiError";
 import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
+import type { ValidationError } from "@/lib/commcare/validator/errors";
 import {
-	type ValidationError,
-	validationError,
-} from "@/lib/commcare/validator/errors";
-import { verifyWorkerChoices } from "@/lib/deployment/workerChoiceProof";
+	verifyWorkerChoices,
+	workerChoiceFindings,
+} from "@/lib/deployment/workerChoiceProof";
 import type { BlueprintDoc } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { ExportMode } from "@/lib/export/boundaryFindings";
@@ -78,29 +78,7 @@ export async function prepareArchiveTables(
 			issues.push(lookupRuntimeValueFinding(definition));
 			continue;
 		}
-		for (const issue of checked.issues) {
-			const message =
-				issue.kind === "index-unobserved"
-					? `The choices from “${definition.name}” depend on its lookup indexes. You can reconnect to the project space to read its current fixture.`
-					: issue.kind === "filter-unverified"
-						? `“${definition.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`
-						: `“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? ` at row ${issue.firstPositions.join(", ")}` : ""}. You can review those choices in Project data.`;
-			issues.push(
-				validationError(
-					issue.kind === "index-unobserved"
-						? "LOOKUP_CHOICE_INDEX_UNOBSERVED"
-						: issue.kind === "invalid-filter-path"
-							? "LOOKUP_CHOICE_FILTER_INVALID_PATH"
-							: issue.kind === "filter-unverified"
-								? "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
-								: "LOOKUP_WORKER_SOURCE_UNAVAILABLE",
-					"app",
-					message,
-					{},
-					{ tableId: definition.id, tableName: definition.name },
-				),
-			);
-		}
+		issues.push(...workerChoiceFindings(doc, definition, checked));
 		tables.set(definition.id, { definition, reader, count: size.rowCount });
 	}
 	return { tables, issues };

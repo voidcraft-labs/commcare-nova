@@ -939,6 +939,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "The app points at {name}, and no platform that can run the rest of this app plays that file's format.",
 		next: "You can replace it in CommCare HQ with a PNG or JPEG picture, an MP3 sound or an H.264 MP4 video, then check again.",
 	},
+	"table-index-unusable": {
+		title: "CommCare cannot load this table’s index",
+		body: "CommCare HQ indexed the field {name}. CommCare cannot install a lookup index with this name on the worker’s device.",
+		next: "You can turn off indexing for this field in the lookup workbook in CommCare HQ, then check again.",
+	},
 	"table-rows-unreadable": {
 		title: "CommCare HQ couldn't send this table's rows",
 		body: "CommCare HQ listed the lookup table {name} and then couldn't send its rows. A row that holds a field with no value is one cause Nova knows of.",

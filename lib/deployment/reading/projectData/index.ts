@@ -1,5 +1,10 @@
 import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { resolveLookupRead } from "@/lib/commcare/lookup/read";
+import type { ValidationError } from "@/lib/commcare/validator/errors";
+import {
+	type GlobalChoiceFixture,
+	verifiedGlobalChoiceFindings,
+} from "@/lib/deployment/globalChoiceFixture";
 /**
  * The project data of one reading of a CommCare HQ app: the lookup tables it
  * may read, the levels and places of its project space, and what is decided
@@ -115,14 +120,7 @@ export interface ReadingLookupTable {
 export interface ReadingProjectData {
 	/** Fresh index evidence for source tables whose choice verdict depends on it.
 	 * Held for this reading; the Project inventory keeps its own provenance. */
-	readonly sourceWorkerFixtures?: ReadonlyMap<
-		string,
-		{
-			tableId: LookupTableId;
-			rows: readonly LookupFixtureRow[];
-			digest: string;
-		}
-	>;
+	readonly sourceWorkerFixtures?: ReadonlyMap<string, GlobalChoiceFixture>;
 	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
@@ -706,6 +704,11 @@ export function readingProjectDataFindingsFor(
 			...tableChoicesUnusable(
 				doc,
 				snapshot,
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					snapshot.definitions,
+				),
 				new Set(
 					data.gathered.tables
 						.filter((table) => table.rowsUnreadable)
@@ -786,6 +789,7 @@ function unrepresentableCellFindings(
 function tableChoicesUnusable(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
+	verified: ReadonlyMap<string, readonly ValidationError[]>,
 	unreadable: ReadonlySet<string>,
 ): readonly Finding[] {
 	const byId = new Map(
@@ -794,7 +798,7 @@ function tableChoicesUnusable(
 	const carriers = collectLookupOptionsSourceCarriers(doc);
 	const named = new Set<string>();
 	const findings: Finding[] = [];
-	for (const error of lookupSelectSourceRowFindings(doc, snapshot)) {
+	for (const error of lookupSelectSourceRowFindings(doc, snapshot, verified)) {
 		const tableId = error.details?.tableId as LookupTableId;
 		if (named.has(tableId)) continue;
 		const table = byId.get(tableId);
@@ -810,7 +814,11 @@ function tableChoicesUnusable(
 		)
 			continue;
 		named.add(tableId);
-		if (unreadable.has(table.tag) && !snapshot.rowsByTable.has(tableId)) {
+		if (
+			unreadable.has(table.tag) &&
+			!snapshot.rowsByTable.has(tableId) &&
+			!verified.has(tableId)
+		) {
 			findings.push(
 				circumstanceFinding(
 					"table-rows-unreadable",

@@ -718,9 +718,13 @@ it.each(
 	},
 );
 
-it.each([false, true])(
-	"evaluates a transformed earlier select for every answer before checking shared codes (overlap %s)",
-	async (overlap) => {
+it.each(
+	[false, true].flatMap((required) =>
+		[false, true].map((overlap) => ({ required, overlap })),
+	),
+)(
+	"evaluates a transformed earlier select before checking shared codes (required=$required, overlap=$overlap)",
+	async ({ required, overlap }) => {
 		const { table, rows, context } = lookupAppFixture();
 		const [code, label, district] = table.columns;
 		const region = testUuid("finite-district-answer");
@@ -737,6 +741,7 @@ it.each([false, true])(
 									kind: "single_select",
 									id: "district",
 									uuid: region,
+									required,
 									optionsSource: {
 										kind: "inline",
 										options: ["P1", "P2"].map((value) => ({

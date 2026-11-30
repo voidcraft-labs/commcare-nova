@@ -385,16 +385,29 @@ function emptySourceFinding(
 export function lookupSelectSourceRowFindings(
 	doc: BlueprintDoc,
 	snapshot: LookupFixtureDataSnapshot,
+	verifiedSources?: ReadonlyMap<string, readonly ValidationError[]>,
 ): ValidationError[] {
 	const tablesById = new Map(
 		snapshot.definitions.map((table) => [table.id, table]),
 	);
 	const errors: ValidationError[] = [];
+	const reportedSources = new Set<string>();
 	for (const carrier of collectLookupOptionsSourceCarriers(doc)) {
 		const table = tablesById.get(carrier.source.tableId);
 		if (table === undefined) continue;
 		const rows = snapshot.rowsByTable.get(carrier.source.tableId);
 		if (rows === undefined) {
+			const observed = verifiedSources?.get(table.id);
+			if (
+				observed &&
+				table.hq?.managedBy === "commcare-hq" &&
+				table.hq.source?.distribution === "global" &&
+				table.hq.source.inventory === "unavailable"
+			) {
+				if (!reportedSources.has(table.id)) errors.push(...observed);
+				reportedSources.add(table.id);
+				continue;
+			}
 			errors.push(
 				validationError(
 					"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
@@ -472,9 +485,7 @@ function choiceFindingsForTable(
 	const testRow = fixtureMembershipTest(doc, carrier, table, population);
 	const fixture = { ...table, rowElementName: table.tag };
 	const needsShape =
-		testRow ||
-		carrier.projections ||
-		(population.kind === "filtered" && table.columns.some((c) => c.repeated));
+		testRow || carrier.projections || population.kind === "filtered";
 	const shape = new LookupFixtureShape(indexed.length !== 0);
 	if (needsShape) for (const row of rows) shape.observe(fixture, row);
 	const template = needsShape ? shape.template() : undefined;

@@ -289,11 +289,7 @@ export function choicePopulation(
 					f.optionsSource.kind === "inline" &&
 					!f.default_value &&
 					!f.receiveFrom &&
-					!externalResults.has(f.uuid) &&
-					!f.validate &&
-					!f.relevant &&
-					!f.required &&
-					doc.fieldParent[f.uuid] === carrier.location.formUuid
+					!externalResults.has(f.uuid)
 				)
 					questions.set(f.uuid, [
 						"",
@@ -565,8 +561,8 @@ export function choiceMemberships(
 
 /** A boolean or nodeset predicate has no implicit numeric position. A
  * nested position() can still distinguish two possible full-scan orders. */
-function mayReadRowPosition(carrier: LookupOptionsSourceCarrier) {
-	return carrier.predicates.some((p) => {
+export function predicatesReadFixtureOrder(predicates: readonly Expression[]) {
+	return predicates.some((p) => {
 		let explicit = false;
 		walkExpression(p, {
 			visitExpression(e) {
@@ -656,7 +652,9 @@ export function possibleChoiceFixtures(
 			variants.push(withFixtureIndex(table, indexed));
 		}
 	}
-	const readsPosition = carriers.some(mayReadRowPosition);
+	const readsPosition = carriers.some((c) =>
+		predicatesReadFixtureOrder(c.predicates),
+	);
 	return variants.flatMap((table): ChoiceFixtureCandidate[] => {
 		const candidates: ChoiceFixtureCandidate[] = [{ table }];
 		if (readsPosition) {

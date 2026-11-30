@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/apiError";
+import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
 import { withAppTx } from "@/lib/db/pg";
 import {
 	hasUnobservedFixtureShape,
@@ -42,6 +43,7 @@ import type { ProjectAccess } from "@/lib/db/appAccess";
 import { loadAssetsByIds, type MediaAssetRecord } from "@/lib/db/mediaAssets";
 import type { DestinationOwnerAccess } from "@/lib/deployment/destinationRowOwners";
 import {
+	collectLookupOptionsSourceCarriers,
 	extractLookupReferenceTargets,
 	type LookupReferenceExtractorRegistry,
 	type LookupReferenceTargetSet,
@@ -283,9 +285,10 @@ export interface ExportBoundaryReads {
 	readonly globalSourceChoices?: (
 		scope: LookupScope,
 		table: LookupTableDefinition,
+		doc: BlueprintDoc,
 	) => Promise<{
 		definition: LookupTableDefinition;
-		rows: readonly LookupFixtureRow[];
+		findings: readonly ValidationError[];
 	}>;
 	/** The Project's rows for the requested uploaded media ids. */
 	readonly mediaRows: (
@@ -305,10 +308,10 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
-	globalSourceChoices: async (scope, table) => {
-		const verified = await readGlobalSourceChoices(scope.actorId, table);
+	globalSourceChoices: async (scope, table, doc) => {
+		const verified = await readGlobalSourceChoices(scope.actorId, table, doc);
 		await withAppTx(verified.check);
-		return { definition: verified.definition, rows: verified.rows };
+		return { definition: verified.definition, findings: verified.findings };
 	},
 	lookupFixtureIndex: async (scope, table, rows) => {
 		const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
@@ -498,11 +501,18 @@ async function prepareWithRegistry(
 			: undefined;
 	let fixtureData = assignment?.snapshot ?? genericData;
 	const lookupTarget = input.lookupTarget;
+	const verifiedSources = new Map<LookupTableId, readonly ValidationError[]>();
 	if (input.mode === "hq-upload" && lookupTarget && reads.globalSourceChoices) {
+		const choices = new Set(
+			collectLookupOptionsSourceCarriers(input.doc).map(
+				(c) => c.source.tableId,
+			),
+		);
 		const definitions = [...fixtureData.definitions];
-		const rowsByTable = new Map(fixtureData.rowsByTable);
+		const rowsByTable = fixtureData.rowsByTable;
 		for (const [i, table] of definitions.entries()) {
 			if (
+				(!choices.has(table.id) && !needsFixtureIndexWitness(table)) ||
 				table.hq?.managedBy !== "commcare-hq" ||
 				table.hq.server !== lookupTarget.server ||
 				table.hq.domain !== lookupTarget.domain ||
@@ -511,9 +521,9 @@ async function prepareWithRegistry(
 				rowsByTable.has(table.id)
 			)
 				continue;
-			const observed = await reads.globalSourceChoices(scope, table);
+			const observed = await reads.globalSourceChoices(scope, table, input.doc);
 			definitions[i] = observed.definition;
-			rowsByTable.set(table.id, observed.rows);
+			verifiedSources.set(table.id, observed.findings);
 		}
 		fixtureData = { ...fixtureData, definitions, rowsByTable };
 	}
@@ -536,7 +546,10 @@ async function prepareWithRegistry(
 			const definitions = [...fixtureData.definitions];
 			for (const [i, table] of definitions.entries()) {
 				const rows = fixtureData.rowsByTable.get(table.id);
-				if (rows && dependent.has(table.id))
+				if (
+					rows &&
+					(dependent.has(table.id) || needsFixtureIndexWitness(table))
+				)
 					definitions[i] = await reads.lookupFixtureIndex(scope, table, rows);
 			}
 			fixtureData = { ...fixtureData, definitions };
@@ -558,6 +571,7 @@ async function prepareWithRegistry(
 			mode: input.mode,
 			manualLookupInstaller: input.manualLookupInstaller,
 			fixtureData,
+			verifiedSources,
 			assignments: assignment?.owners,
 			restoreTableIds: new Set(restoreIds),
 			...(input.lookupTarget !== undefined && {

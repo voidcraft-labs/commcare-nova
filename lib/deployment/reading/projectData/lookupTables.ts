@@ -1290,19 +1290,6 @@ export function readingLookupSnapshot(
 		);
 		if (!restricted) rowsByTable.set(binding.tableId, source.rows);
 	}
-	for (const definition of definitions) {
-		const origin = definition.hq;
-		if (
-			origin?.managedBy !== "commcare-hq" ||
-			origin.domain !== data.gathered.origin.domain ||
-			origin.server !== data.gathered.origin.server ||
-			rowsByTable.has(definition.id)
-		)
-			continue;
-		const worker = data.sourceWorkerFixtures?.get(origin.remoteId);
-		if (worker?.tableId === definition.id)
-			rowsByTable.set(definition.id, worker.rows);
-	}
 
 	return {
 		projectId: data.gathered.project.projectId,

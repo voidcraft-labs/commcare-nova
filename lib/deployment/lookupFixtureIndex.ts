@@ -1,14 +1,19 @@
 import "server-only";
 
 import type { Transaction } from "kysely";
+import type { CommCareApiError } from "@/lib/commcare/hq/http";
 import {
 	cleanLookupFixtureField,
 	lookupDeviceWitness,
 	readGlobalLookupRestoreWitness,
-	readLookupWorkerRestore,
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import {
+	choiceComparisonText,
+	predicatesReadFixtureOrder,
+} from "@/lib/commcare/lookup/choiceReachability";
+import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
 import { lookupReadNodes, resolveLookupRead } from "@/lib/commcare/lookup/read";
 import {
 	withFixtureIndex,
@@ -25,8 +30,12 @@ import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
-import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	expressionChildPath,
+	walkExpression,
+} from "@/lib/domain/expression/walk";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import type { LookupRead } from "@/lib/domain/lookupRead";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { LookupError } from "@/lib/lookup/errors";
 import { requiresLookupProjection } from "@/lib/lookup/source";
@@ -36,7 +45,7 @@ import type {
 } from "@/lib/lookup/types";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { bindWorkerFixtureRows } from "./workerLookupRows";
+import { observeGlobalChoiceFixture } from "./globalChoiceFixture";
 
 export function hasUnobservedFixtureShape(table: LookupTableDefinition) {
 	return (
@@ -51,9 +60,10 @@ export function hasUnobservedFixtureShape(table: LookupTableDefinition) {
  * Include non-choice reads, such as a form calculation looking up a case. */
 export function fixtureIndexReads(doc: BlueprintDoc) {
 	const order = new Set<LookupTableId>();
+	const sorts = new Map<LookupTableId, LookupRead[]>();
+	const choices = new Set<string>();
 	const tables = new Set<LookupTableId>();
 	function inspect(tableId: LookupTableId, predicates: readonly Expression[]) {
-		order.add(tableId);
 		for (const step of predicates) {
 			if (
 				(step.kind !== "eq" && step.kind !== "neq") ||
@@ -81,28 +91,77 @@ export function fixtureIndexReads(doc: BlueprintDoc) {
 			break;
 		}
 	}
-	for (const carrier of collectLookupOptionsSourceCarriers(doc))
-		inspect(
-			carrier.source.tableId,
-			carrier.source.filter
-				? [simplifyForEmission(carrier.source.filter)]
-				: carrier.predicates,
-		);
+	for (const carrier of collectLookupOptionsSourceCarriers(doc)) {
+		const { source, owner } = carrier;
+		const predicates = source.filter
+			? [simplifyForEmission(source.filter)]
+			: carrier.predicates;
+		inspect(source.tableId, predicates);
+		if (owner.kind === "field") choices.add(owner.fieldUuid);
+		const sort =
+			source.sortColumnId ??
+			(owner.kind === "search-input" ? source.labelColumnId : undefined);
+		if (
+			!sort ||
+			predicatesReadFixtureOrder(predicates) ||
+			carrier.projections?.sort
+		)
+			order.add(source.tableId);
+		else {
+			const keys = sorts.get(source.tableId) ?? [];
+			keys.push(sort);
+			sorts.set(source.tableId, keys);
+		}
+	}
 	for (const [entity, owners] of [
 		["field", doc.fields],
 		["form", doc.forms],
 		["module", doc.modules],
 	] as const)
 		for (const { uuid } of Object.values(owners))
-			for (const { expression } of expressionSlotValues(doc, { entity, uuid }))
+			for (const { expression, ref } of expressionSlotValues(doc, {
+				entity,
+				uuid,
+			})) {
+				const counts = new Set<string>();
 				walkExpression(expression, {
-					visitExpression(expr) {
-						if (expr.kind === "table-lookup")
+					visitExpression(expr, path) {
+						if (
+							expr.kind === "count" &&
+							expr.via.kind === "table-rows" &&
+							!expr.where
+						)
+							counts.add(
+								JSON.stringify(
+									expressionChildPath(
+										"count",
+										{ kind: "operand", slot: "via" },
+										path,
+									),
+								),
+							);
+						if (expr.kind === "table-lookup") {
+							order.add(expr.tableId);
 							inspect(expr.tableId, [simplifyForEmission(expr.where)]);
-						if (expr.kind === "table-rows") inspect(expr.tableId, expr.where);
+						}
+						if (expr.kind === "table-rows") {
+							if (
+								!path.length &&
+								ref.slot === "choice_rows" &&
+								choices.has(uuid)
+							)
+								return;
+							inspect(expr.tableId, expr.where);
+							if (
+								!counts.has(JSON.stringify(path)) ||
+								predicatesReadFixtureOrder(expr.where)
+							)
+								order.add(expr.tableId);
+						}
 					},
 				});
-	return { comparisons: tables, order };
+			}
+	return { comparisons: tables, order, sorts };
 }
 
 /** A read of an attribute or a varying set of occurrences can distinguish
@@ -114,8 +173,24 @@ export function readsUnobservedFixtureShape(
 	rows?: readonly LookupFixtureRow[],
 ) {
 	if (!hasUnobservedFixtureShape(table)) return false;
-	if (reads.comparisons.has(table.id)) return true;
-	if (reads.order.has(table.id)) {
+	if (reads.comparisons.has(table.id) || needsFixtureIndexWitness(table))
+		return true;
+	// A stable sort can expose the fixture iterator only through a tie.
+	const sortTies = reads.sorts.get(table.id)?.some((read) => {
+		const resolved = resolveLookupRead(table, read);
+		if (!rows || !resolved) return true;
+		const seen = new Set<string>();
+		for (const row of rows) {
+			const nodes = lookupReadNodes(row, read, resolved);
+			const first = nodes.next();
+			if (!first.done && !nodes.next().done) return true;
+			const text = choiceComparisonText(read, first.value?.text ?? "");
+			if (seen.has(text)) return true;
+			seen.add(text);
+		}
+		return false;
+	});
+	if (reads.order.has(table.id) || sortTies) {
 		if (!rows) return true;
 		// A full scan can use any unobserved index. When every candidate is
 		// already ordered on this restore, proving its actual index adds
@@ -145,6 +220,20 @@ export function readsUnobservedFixtureShape(
 			(r) => r.tableId === table.id && r.columnId === undefined,
 		)
 	);
+}
+
+/** This finding belongs to an authenticated restore, whose declared field
+ * Core validates while installing its index. A fresh grant cannot repair it. */
+export function fixtureIndexFailure(
+	failure: CommCareApiError,
+	definition: LookupTableDefinition,
+) {
+	const index = failure.invalidFixtureIndex;
+	if (index?.table === definition.tag)
+		throw new LookupError(
+			"managed_in_hq",
+			`CommCare cannot install the index for “${index.field}” in “${definition.name}”. You can turn off indexing for this field in the lookup workbook in CommCare HQ, then refresh the table.`,
+		);
 }
 
 async function globalFixtureSource(
@@ -215,8 +304,11 @@ export async function readInlineFixtureIndex(
 			]),
 		},
 	);
-	if ("success" in observed || observed.count !== rows.length)
+	if ("success" in observed) {
+		fixtureIndexFailure(observed, definition);
 		throw unavailable();
+	}
+	if (observed.count !== rows.length) throw unavailable();
 	const fixture = { ...definition, rowElementName: definition.tag };
 	const witness = lookupDeviceWitness();
 	const attributes = (items: Iterable<{ name: string; text: string }>) =>
@@ -250,33 +342,34 @@ export async function readInlineFixtureIndex(
 export async function readGlobalSourceChoices(
 	actorUserId: string,
 	definition: LookupTableDefinition,
+	doc: BlueprintDoc,
 ) {
 	const { origin, connection, table, unavailable, check } =
 		await globalFixtureSource(actorUserId, definition);
-	const proof = await readLookupWorkerRestore(
-		connection.creds,
-		origin.domain,
-		table,
-		{ username: connection.creds.username },
-		{
-			binding: canonicalJsonDigest([
+	const scratch = new DisposableStack();
+	try {
+		const fixture = await observeGlobalChoiceFixture(
+			connection.creds,
+			origin.domain,
+			table,
+			definition,
+			canonicalJsonDigest([
 				connection.connectionDigest,
 				definition.id,
 				definition.definitionRevision,
 				table.id,
 			]),
-		},
-	);
-	if (
-		"success" in proof ||
-		proof.read !== "full" ||
-		(await verifyHqLookupDefinition(connection.creds, origin.domain, table))
-	)
-		throw unavailable();
-	const indexed = withFixtureIndex(definition, new Set(proof.indexedFields));
-	return {
-		definition: indexed,
-		rows: bindWorkerFixtureRows(indexed, proof),
-		check,
-	};
+			scratch,
+		);
+		if ("success" in fixture) {
+			fixtureIndexFailure(fixture, definition);
+			throw unavailable();
+		}
+		await fixture.verify(doc);
+		const findings = fixture.findings(doc);
+		if (!findings) throw unavailable();
+		return { definition: fixture.definition, findings, check };
+	} finally {
+		scratch.dispose();
+	}
 }
