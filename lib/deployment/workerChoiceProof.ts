@@ -610,7 +610,8 @@ async function checkWorkerChoicePass(
 		if (
 			unverified.has(owner) &&
 			kind !== "empty-source" &&
-			kind !== "unavailable"
+			kind !== "unavailable" &&
+			kind !== "invalid-filter-path"
 		)
 			kind = "filter-unverified";
 		offences.add(owner, role, kind, position);
@@ -654,7 +655,7 @@ async function checkWorkerChoicePass(
 			const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
 			if (
 				(population.kind === "during-entry" && !fixtureFilter) ||
-				(population.kind === "filtered" && population.possibleOnly)
+				("possibleOnly" in population && population.possibleOnly)
 			)
 				unverified.add(id);
 			const reads = [

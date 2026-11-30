@@ -4,7 +4,7 @@ import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { proseText } from "@/lib/domain";
-import { and, eq, formField, tableColumn } from "@/lib/domain/expression";
+import { and, eq, formField, tableColumn, term } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import {
@@ -302,6 +302,90 @@ it.each([
 	},
 );
 
+it.each([
+	{ districts: ["a", "bb", "cc"], duplicate: false },
+	{ districts: ["a", "a", "bb"], duplicate: false },
+	{ districts: ["a", "bb", "bb"], duplicate: true },
+])(
+	"checks the reachable district after a length guard ($districts)",
+	async ({ districts, duplicate }) => {
+		const { table, rows, context } = lookupAppFixture();
+		const [code, label, district] = table.columns;
+		const question = testUuid("earlier-district-answer");
+		const answer = term(formField(question));
+		const column = (id: typeof code.id) => term(tableColumn(table.id, id));
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Districts",
+					forms: [
+						{
+							name: "Village",
+							type: "survey",
+							fields: [
+								f({ kind: "text", id: "district", uuid: question }),
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: {
+											kind: "table-rows",
+											tableId: table.id,
+											where: [
+												eq(column(district.id), answer),
+												{
+													kind: "gte",
+													left: {
+														kind: "call",
+														fn: "string-length",
+														args: [answer],
+													},
+													right: term({ kind: "literal", value: 2 }),
+												},
+											],
+										},
+										rowLabel: column(label.id),
+										rowValue: column(code.id),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const source = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: {
+					...row.values,
+					[code.id]: "common",
+					[district.id]: districts[i],
+				},
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+		});
+		expect(ordinary.map((x) => x.code)).toEqual(
+			duplicate ? ["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE"] : [],
+		);
+		const verified = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{ workerBinding: "districts", reopenRow: async (p) => source[p - 1] },
+		);
+		expect(verified.issues.map((x) => [x.kind, x.firstPositions])).toEqual(
+			duplicate ? [["duplicate", [2, 3]]] : [],
+		);
+	},
+);
+
 it("groups by province and district together, and ignores districts an earlier select cannot offer", async () => {
 	const { table, rows, context } = lookupAppFixture();
 	const [code, district, province] = table.columns;
@@ -408,9 +492,11 @@ it.each([
 	{ indexed: true, dynamic: false },
 	{ indexed: false, dynamic: true },
 	{ indexed: true, dynamic: true },
+	{ indexed: false, dynamic: true, required: true },
+	{ indexed: true, dynamic: true, required: true },
 ])(
 	"checks a prefix over a sparse repeated column without opening unrelated large attributes (indexed $indexed, dynamic $dynamic)",
-	async ({ indexed, dynamic }) => {
+	async ({ indexed, dynamic, required }) => {
 		const { table, rows, context } = lookupAppFixture(false, true);
 		const [code, alias, district] = table.columns;
 		if (!indexed) delete alias.index;
@@ -424,7 +510,15 @@ it.each([
 							name: "Choice",
 							type: "survey",
 							fields: [
-								f({ kind: "text", id: "prefix", uuid: prefix }),
+								f({
+									kind: "text",
+									id: "prefix",
+									uuid: prefix,
+									...(required && {
+										required: true,
+										default_value: term({ kind: "literal", value: "nor" }),
+									}),
+								}),
 								f({
 									kind: "single_select",
 									id: "visit",

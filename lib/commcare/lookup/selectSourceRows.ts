@@ -650,7 +650,7 @@ function choiceFindingsForTable(
 	});
 	if (
 		((population.kind === "during-entry" && !testRow) ||
-			(population.kind === "filtered" && population.possibleOnly)) &&
+			("possibleOnly" in population && population.possibleOnly)) &&
 		findings.length
 	) {
 		return [

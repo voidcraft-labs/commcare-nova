@@ -55,8 +55,12 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 
 export type ChoicePopulation =
 	| { kind: "all" | "none" | "during-entry" }
-	| { kind: "fixture-filter"; predicates: Expression[] }
-	| { kind: "closed-answers"; questions: ReadonlyMap<Uuid, readonly string[]> }
+	| { kind: "fixture-filter"; predicates: Expression[]; possibleOnly?: true }
+	| {
+			kind: "closed-answers";
+			/** Each earlier answer is either a finite list or the column that a leading equality requires it to match. */
+			questions: ReadonlyMap<Uuid, readonly string[] | { column: string }>;
+	  }
 	| { kind: "ordinal"; positions?: ReadonlySet<number> }
 	| {
 			kind: "filtered";
@@ -198,6 +202,7 @@ export function choicePopulation(
 	// that entry evaluates the same column paths and contains every row a
 	// nonempty prefix can offer. Earlier predicates retain their own order.
 	// Substitution before a later positional predicate would change its ranks.
+	let blankReachable = true;
 	function widestTextMatch(predicate: Expression): Expression {
 		if (predicate.kind === "and") {
 			const [first, ...rest] = predicate.clauses;
@@ -224,12 +229,15 @@ export function choicePopulation(
 			field.receiveFrom ||
 			externalResults.has(field.uuid) ||
 			field.androidApp ||
-			field.relevant ||
-			field.default_value ||
-			field.required ||
-			field.validate
+			field.relevant
 		)
 			return predicate;
+		// A required or constrained answer may not reach the empty string.
+		// The path to this column is still evaluated for every actual answer.
+		if (field.default_value || field.required || field.validate) {
+			if (predicate !== predicates.at(-1)) return predicate;
+			blankReachable = false;
+		}
 		const blank: Expression = {
 			kind: "term",
 			term: { kind: "literal", value: "" },
@@ -244,7 +252,9 @@ export function choicePopulation(
 	if (widest !== last) {
 		const candidate = [...predicates.slice(0, -1), widest];
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
-			return { kind: "fixture-filter", predicates: candidate };
+			return blankReachable
+				? { kind: "fixture-filter", predicates: candidate }
+				: { kind: "fixture-filter", predicates: candidate, possibleOnly: true };
 	}
 	// A pure string transform of form answers has one value throughout an
 	// itemset evaluation. Equalities to it partition the rows even when its
@@ -423,7 +433,42 @@ export function choicePopulation(
 	};
 	if (predicates[0]?.kind === "match-none") return { kind: "none" };
 	if (!predicates.every(visit)) {
-		const questions = new Map<Uuid, readonly string[]>();
+		const questions = new Map<Uuid, readonly string[] | { column: string }>();
+		// An equality on a preceding text answer binds that answer to the
+		// current row. Subsequent predicates then have a concrete form
+		// instance to read, including guards and positions within each group.
+		for (const predicate of predicates) {
+			if (predicate.kind !== "eq") break;
+			const [field, column] =
+				predicate.left.kind === "term" && predicate.left.term.kind === "field"
+					? [predicate.left, predicate.right]
+					: [predicate.right, predicate.left];
+			if (
+				field.kind !== "term" ||
+				field.term.kind !== "field" ||
+				field.term.filters ||
+				field.term.role ||
+				column.kind !== "term" ||
+				column.term.kind !== "table-column"
+			)
+				break;
+			const input = doc.fields[field.term.uuid];
+			const read = column.term.columnId;
+			const definition = table.columns.find((c) => c.id === read);
+			if (
+				input?.kind !== "text" ||
+				!definition ||
+				column.term.tableId !== table.id ||
+				!sharedRow(field.term) ||
+				fieldFacts?.get(input.uuid)?.repeats.length !== 0 ||
+				input.receiveFrom ||
+				input.androidApp ||
+				externalResults.has(input.uuid) ||
+				input.validate
+			)
+				break;
+			questions.set(input.uuid, { column: definition.wireName });
+		}
 		for (const predicate of predicates)
 			walkExpressionTerms(predicate, (term) => {
 				if (
@@ -577,20 +622,35 @@ export function fixtureMembershipTest(
 		path: pathOf(uuid),
 		values,
 	}));
-	const sequences = new Map<number, number[]>();
+	const sequences = predicatesReadFixtureOrder(carrier.predicates)
+		? new Map<string, number[]>()
+		: undefined;
 	return (row: XPathNode) => {
-		let key = 0;
+		const assignment: string[] = [];
 		const reached: string[] = [];
 		function choose(i: number) {
 			if (i === answers.length) {
-				const counts = sequences.get(key) ?? [];
-				sequences.set(key, counts);
-				if (matches(row, context, counts)) reached.push(String(key));
-				key++;
+				const key = JSON.stringify(assignment);
+				const counts = sequences?.get(key) ?? [];
+				sequences?.set(key, counts);
+				if (matches(row, context, counts)) reached.push(key);
 				return;
 			}
 			const { path, values } = answers[i];
-			for (const value of values) {
+			const candidates =
+				"column" in values
+					? [
+							...new Set(
+								row
+									.children(values.column)
+									.map((node) => javaTrim(String(node.value() ?? ""))),
+							),
+						]
+					: values;
+			// An absent element in a valid fixture path is an empty nodeset.
+			// Evaluating the real predicate also checks the delivery template.
+			for (const value of candidates.length ? candidates : [""]) {
+				assignment[i] = value;
 				instance.set(path, value);
 				choose(i + 1);
 			}
