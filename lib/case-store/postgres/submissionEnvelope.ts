@@ -1980,6 +1980,10 @@ async function resolveOperationProgram(
 			// presence guard. A relevant blank still participates.
 			if (
 				(write.fromLinkedRecord ||
+					(write.via &&
+						program.openingReads &&
+						((instance.envelope.own && operation.action !== "create") ||
+							operation.target.kind === "worker-record")) ||
 					(operation.target.kind === "worker-record" &&
 						operation.forEach !== undefined)) &&
 				instance.absentFields !== undefined
@@ -2785,13 +2789,16 @@ async function resolveOperationProgram(
 			(await storedValuesOf(target.caseId))?.caseName === preparedRename
 		)
 			preparedRename = undefined;
+		const emptyBlocks = new Set<string>();
+		if (parentUserCaseId !== undefined) emptyBlocks.add(parentUserCaseId);
 		const linkedTargets = new Map<
 			string,
 			{ caseId: string; caseType: string }
 		>();
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const skipped = skippedWrites.get(index)?.has(writeIndex);
-			if (skipped && !write.fromLinkedRecord) continue;
+			if (skipped && !write.fromLinkedRecord && !(opening && write.via))
+				continue;
 			// HQ calculates the linked case ID from the entry snapshot. A
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
@@ -2822,17 +2829,8 @@ async function resolveOperationProgram(
 						opening,
 						currentAccess,
 					));
-				const allowed = instance.envelope.linkedRecordTypes?.get(
-					step.identifier,
-				);
-				if (allowed?.size && !allowed.has(linked.caseType))
-					throw new SubmissionRejectedError({
-						kind: "target",
-						operationUuid: operation.uuid,
-						slot: `write:${writeIndex}`,
-						reason: "case-type-mismatch",
-					});
 				linkedTargets.set(step.identifier, linked);
+				emptyBlocks.add(linked.caseId);
 				if (skipped) continue;
 				destinationCaseId = linked.caseId;
 				actualType = linked.caseType;
@@ -2899,7 +2897,9 @@ async function resolveOperationProgram(
 				}
 				actualType = destination.caseType;
 				destinationCaseId = reached;
+				if (opening) emptyBlocks.add(reached);
 			}
+			if (skipped) continue;
 			if (
 				actualType === USERCASE_CASE_TYPE &&
 				(USERCASE_BUILT_IN_KEYS.includes(write.property) ||
@@ -3059,8 +3059,6 @@ async function resolveOperationProgram(
 		const targetTypes = new Map<string, string>();
 		for (const linked of linkedTargets.values())
 			targetTypes.set(linked.caseId, linked.caseType);
-		const emptyBlocks = new Set(targetTypes.keys());
-		if (parentUserCaseId !== undefined) emptyBlocks.add(parentUserCaseId);
 		for (const write of viaWrites) emptyBlocks.delete(write.caseId);
 
 		resolvedInstances.push({
@@ -4101,8 +4099,8 @@ async function lockParentUserWrite(
 	return terminal;
 }
 
-/** Compare the signed direct connection with the one held by the current
- * transaction. The caller holds the app relationship writer lock. */
+/** CommCare submits the destination ID from its device snapshot. Lock and
+ * authorize both signed endpoints under the current worker scope. */
 async function lockLinkedRecord(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -4146,10 +4144,7 @@ async function lockLinkedRecord(
 	const start = signedRow(origin);
 	const destination = signedRow(edge.ancestor_id);
 	if (!start || !destination) return reject("not-found-or-out-of-scope");
-	if (
-		edge.target_case_type !== destination.case_type ||
-		RESERVED_CASE_OPERATION_TYPES.has(destination.case_type)
-	)
+	if (RESERVED_CASE_OPERATION_TYPES.has(destination.case_type))
 		return reject("case-type-mismatch");
 	const rows = await loadTargetRows(
 		trx,
@@ -4163,23 +4158,9 @@ async function lockLinkedRecord(
 	if (!current || !rows.has(origin)) return reject("not-found-or-out-of-scope");
 	if (
 		rows.get(origin)?.caseType !== start.case_type ||
-		current.caseType !== edge.target_case_type
+		current.caseType !== destination.case_type
 	)
 		return reject("case-type-mismatch");
-	const live = await trx
-		.selectFrom("case_indices")
-		.select(["ancestor_id", "relationship", "target_case_type"])
-		.where("case_id", "=", origin)
-		.where("depth", "=", 1)
-		.where("identifier", "=", identifier)
-		.execute();
-	if (
-		live.length !== 1 ||
-		live[0]?.ancestor_id !== edge.ancestor_id ||
-		live[0].relationship !== edge.relationship ||
-		live[0].target_case_type !== edge.target_case_type
-	)
-		return reject("missing-connection");
 	return current;
 }
 

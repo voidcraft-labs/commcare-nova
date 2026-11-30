@@ -153,7 +153,6 @@ export interface EnvelopeCaseOperation {
 	 * type's schema lock before any effect and converts the value to that
 	 * type's declared property.
 	 */
-	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;

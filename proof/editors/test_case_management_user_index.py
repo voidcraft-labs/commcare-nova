@@ -9,7 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step, person_cases
 from proof.editors import compare
-from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app
+from proof.editors.conftest import TWO_LANGUAGE_APP, publish_hq_app, write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -35,22 +35,22 @@ def _source(xmlns, bind_type="string"):
     </h:html>"""
 
 
-def _restore(linked, identifier="user"):
+def _restore(linked, identifier="user", declared="household"):
     result = etree.fromstring(person_cases(TEMPLATE_RESTORE.read_bytes(), [ORIGIN, LINKED]))
     cases = {case.get("case_id"): case for case in result.iter(f"{{{CASE}}}case")}
     cases[LINKED].find(f"{{{CASE}}}create/{{{CASE}}}case_type").text = "household"
     if linked:
         index = etree.SubElement(cases[ORIGIN], f"{{{CASE}}}index")
-        etree.SubElement(index, f"{{{CASE}}}{identifier}", case_type="household").text = LINKED
+        etree.SubElement(index, f"{{{CASE}}}{identifier}", case_type=declared).text = LINKED
     return etree.tostring(result)
 
 
-def _visit_run(core_runner, app, form, linked):
+def _visit_run(core_runner, app, form, linked, declared="household"):
     table = load_answer_table()
     table["novaKinds"]["index-note"] = ["A visit"]
     trace = core_runner.session(
         app,
-        restore=_restore(linked),
+        restore=_restore(linked, declared=declared),
         answer_table=table,
         question_kinds={"/data/note": "index-note"},
     )
@@ -89,6 +89,7 @@ def test_basic_case_management_writes_through_user_index_and_refuses_a_missing_l
             assert admission["admitted"], admission["problems"]
             accepted = _visit_run(core_runner, admission["app"], form, linked=True)
             missing = _visit_run(core_runner, admission["app"], form, linked=False)
+            different = _visit_run(core_runner, admission["app"], form, linked=True, declared="outreach")
 
         assert accepted["end"] == "submitted", accepted.get("refusal")
         snapshot = etree.fromstring(form_step(accepted)["caseDb"].encode())
@@ -112,6 +113,37 @@ def test_basic_case_management_writes_through_user_index_and_refuses_a_missing_l
         assert result.refusal is None
         assert result.touched[ORIGIN].case.case_json == {"local_note": "A visit"}
         assert result.touched[LINKED].case.case_json == {"linked_note": "A visit"}
+        # The device loaded one record, while a second HQ submission repointed
+        # its index before this one arrived. HQ receives the already-resolved ID.
+        assert different["end"] == "submitted", different.get("refusal")
+        wire, _ = unmarked_submission(different)
+        emitted = [c.get("case_id") for c in etree.fromstring(wire).iter(f"{{{CASE}}}case")]
+        assert sorted(emitted) == sorted([ORIGIN, LINKED]), emitted
+        neighbor = "other-household"
+        def connection(target):
+            return f'<index><user case_type="outreach">{target}</user></index>'
+        initial = operations.process_case_blocks(state, _submission(
+            _case(ORIGIN, _create("person", "Person") + connection(LINKED)),
+            _case(LINKED, _create("household", "Original household")),
+            _case(neighbor, _create("household", "Other household")),
+        ))
+        assert initial.refusal is None, initial.refusal
+        cases = {key: entry.case for key, entry in initial.touched.items()}
+        relink = operations.process_case_blocks(state, _submission(_case(ORIGIN, connection(neighbor))), cases=cases.values())
+        assert relink.refusal is None, relink.refusal
+        cases.update({key: entry.case for key, entry in relink.touched.items()})
+        result = operations.process_case_blocks(state, wire, cases=cases.values())
+        assert result.refusal is None, result.refusal
+        assert set(result.touched) == {ORIGIN, LINKED}
+        edge, = result.touched[ORIGIN].case.indices
+        assert (edge.referenced_id, edge.referenced_type) == (neighbor, "outreach")
+        assert result.touched[LINKED].case.case_json == {"linked_note": "A visit"}
+        assert not cases[neighbor].case_json
+        write_evidence("linked-form-after-repoint", {
+            "declaredType": edge.referenced_type, "currentLink": edge.referenced_id,
+            "submittedIds": emitted, "saved": result.touched[LINKED].case.case_json,
+            "actualType": result.touched[LINKED].case.type,
+        })
         assert missing["end"] == "submission-refused"
         assert form_step(missing)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
 

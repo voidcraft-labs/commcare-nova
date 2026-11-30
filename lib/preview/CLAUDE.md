@@ -2811,4 +2811,4 @@ ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return
 arrives. Chosen files use the normal staged capture owner and cleanup.
 
-Signed openings for a case write with `fromLinkedRecord` include the selected case, the direct index and its destination. Submission compares both case IDs, their types, the literal identifier and the relationship against current authorized rows under the relationship lock. A changed or missing connection rejects the entire submission. The committed form supplies the answer type.
+Signed openings for a case write with `fromLinkedRecord` include the selected case, the direct index and its destination. Submission follows the signed index by identifier. It locks both signed cases and checks their actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.

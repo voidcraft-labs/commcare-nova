@@ -1234,11 +1234,6 @@ describe("engine → builder → executor acceptance", () => {
 				submit("missing-omitted", undefined, { omit: true }),
 			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			await connect("district-a", "district");
-			await expect(
-				submit("different-declared-type", undefined, {
-					types: ["household", "outreach"],
-				}),
-			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			const omitted = await submit("omitted", undefined, { omit: true });
 			expect(
 				omitted.caseDatabasePatch?.rows.find(
@@ -1253,9 +1248,6 @@ describe("engine → builder → executor acceptance", () => {
 					.execute(),
 			).toEqual([]);
 
-			await expect(
-				submit("repoint", () => connect("district-b", "district")),
-			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			await db
 				.updateTable("cases")
 				.set({ properties: JSON.stringify({ [property]: { invalid: true } }) })
@@ -1274,6 +1266,52 @@ describe("engine → builder → executor acceptance", () => {
 				.set({ properties: JSON.stringify({ contact: "keep" }) })
 				.where("case_id", "=", "district-a")
 				.execute();
+			// The index declares outreach, while the row it names is a district.
+			await connect("district-a", "outreach");
+			const repointed = await submit(
+				"repoint",
+				() => connect("district-b", "district"),
+				{ types: ["household", "outreach"] },
+			);
+			expect(
+				repointed.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === "district-a",
+				)?.properties,
+			).toEqual({
+				contact: "keep",
+				[property]: answer,
+			});
+			expect(
+				(
+					await db
+						.selectFrom("cases")
+						.select("properties")
+						.where("case_id", "=", "district-b")
+						.executeTakeFirstOrThrow()
+				).properties,
+			).toEqual({ contact: "keep" });
+			// Reset the first row so a later misdirected save is distinguishable.
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ contact: "keep" }) })
+				.where("case_id", "=", "district-a")
+				.execute();
+			await expect(
+				submit("lost-access", async () => {
+					await connect("district-a", "district");
+					await db
+						.updateTable("cases")
+						.set({ owner_id: "other-worker" })
+						.where("case_id", "=", "district-b")
+						.execute();
+				}),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			await db
+				.updateTable("cases")
+				.set({ owner_id: ACTOR })
+				.where("case_id", "=", "district-b")
+				.execute();
+			await connect("district-b", "district");
 			await expect(
 				submit("changed-type", async () => {
 					await db
@@ -1487,6 +1525,7 @@ describe("engine → builder → executor acceptance", () => {
 			answer: string,
 			cases: typeof snapshot,
 			without?: "opening" | "route-types",
+			blueprint = doc,
 		) => {
 			const audience = {
 				app: APP_ID,
@@ -1514,7 +1553,7 @@ describe("engine → builder → executor acceptance", () => {
 				sessionData: {},
 				complete: true,
 			});
-			const input = buildEngineInput(doc, form, null);
+			const input = buildEngineInput(blueprint, form, null);
 			if (!input) throw new Error("Expected the parent user form");
 			const engine = new FormEngine(input);
 			engine.setValue("/data/mode", mode);
@@ -1526,7 +1565,7 @@ describe("engine → builder → executor acceptance", () => {
 			const projection = validateCaptureSubmissionProjection(mutation);
 			const built = buildCaseOperationProgramFromDoc({
 				device: webAppsDevice(),
-				blueprint: doc,
+				blueprint,
 				mutation,
 				projection,
 				identity: IDENTITY,
@@ -1621,6 +1660,56 @@ describe("engine → builder → executor acceptance", () => {
 				"before",
 			);
 		}
+		// The same wire block rule applies with a single typed parent step.
+		const parentForm = structuredClone(doc.forms[form]);
+		const parentWrite = parentForm.caseOperations
+			?.flatMap((op) => op.writes ?? [])
+			.find((w) => w.via);
+		if (!parentWrite?.via) throw new Error("Missing the linked answer");
+		parentWrite.via = [parentWrite.via[0]];
+		const oneStep = { ...doc, forms: { ...doc.forms, [form]: parentForm } };
+		const familySchema = buildCaseTypeMap(oneStep);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "family",
+			caseTypeSchemas: familySchema,
+		});
+		const beforeParent = await read("family", middle);
+		await expect(
+			apply(
+				id("missing typed parent"),
+				"omit",
+				"",
+				{
+					...snapshot,
+					indices: snapshot.indices.filter(
+						(edge) => edge.case_id !== SESSION_CASE,
+					),
+				},
+				undefined,
+				oneStep,
+			),
+		).rejects.toMatchObject({ rejection: { reason: "missing-connection" } });
+		expect((await read("person", SESSION_CASE))?.properties.local_note).toBe(
+			"before",
+		);
+		const parentStamp = await apply(
+			id("present typed parent"),
+			"omit",
+			"",
+			snapshot,
+			undefined,
+			oneStep,
+		);
+		expect(parentStamp.caseDatabasePatch?.rows.map((r) => r.case_id)).toContain(
+			middle,
+		);
+		expect((await read("family", middle))?.properties).toEqual(
+			beforeParent?.properties,
+		);
+		expect((await read("family", middle))?.modified_on).not.toEqual(
+			beforeParent?.modified_on,
+		);
 		const before = await read("household", terminal);
 		const omitted = await apply(id("omitted"), "omit", "", snapshot);
 		expect(omitted.caseDatabasePatch?.rows.map((row) => row.case_id)).toContain(
