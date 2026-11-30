@@ -262,7 +262,7 @@ def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_d
 def _signed_lookup_restore(unit):
     from proof.observe import casedata
     worker = casedata.CaseDatabase(casedata.USER_ID, "journey-editor",
-                                   (("commcare_domain", unit.domain),), ())
+                                   (("commcare_project", unit.domain), ("commcare_user_type", "web")), ())
     return casedata.restore(worker, unit.domain, casedata.served_fixtures(unit)).decode("utf-8")
 
 
