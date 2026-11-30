@@ -20,7 +20,10 @@ import {
 	getLookupTable,
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { submitFormAction } from "@/lib/preview/engine/caseDataBinding";
 import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
 import { EngineController } from "@/lib/preview/engine/engineController";
@@ -136,13 +139,15 @@ function serveLookup(
 	serve: ReturnType<typeof answersFrom>,
 ) {
 	serve(`${root}/api/lookup_table/v1/?limit=1000`, first.lookupTables);
-	const [table] = body(first.lookupTables).objects as {
+	const tables = body(first.lookupTables).objects as {
 		id: string;
 		tag: string;
 	}[];
-	const rows = first.fixtureRows?.[table.tag];
-	if (!rows) throw new Error("The retained HQ table has no rows response.");
-	serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, rows);
+	for (const table of tables) {
+		const rows = first.fixtureRows?.[table.tag];
+		if (rows)
+			serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, rows);
+	}
 }
 
 function appScope(appId: string) {
@@ -200,36 +205,47 @@ function identities(source: Readonly<Record<string, unknown>>) {
 	};
 }
 
-function fixtureTable(
+function fixtureTables(
 	retained: ReturnType<typeof loadRetainedHqApp>,
-): PeerTable {
-	const [table] = body(retained.lookupTables).objects as {
-		id: string;
+): PeerTable[] {
+	const tables = body(retained.lookupTables).objects as {
 		tag: string;
-	}[];
-	const answer = retained.fixtureRows?.[table.tag];
-	if (!answer) throw new Error("The retained HQ table has no rows.");
-	const rows = body(answer).objects as {
 		id: string;
-		fields: Record<string, string>;
+		is_global: boolean;
+		item_attributes: string[];
+		fields: { field_name: string; properties: string[] }[];
 	}[];
-	return {
-		...table,
-		isGlobal: true,
-		fields: ["code", "name"].map((name) => ({ name, properties: [] })),
-		itemAttributes: [],
-		description: "",
-		rows: rows.map(({ id, fields }) => ({
-			id,
-			itemAttributes: {},
-			fields: Object.fromEntries(
-				Object.entries(fields).map(([name, value]) => [
-					name,
-					[{ value, properties: {} }],
-				]),
-			),
-		})),
-	};
+	return tables.flatMap((table) => {
+		const answer = retained.fixtureRows?.[table.tag];
+		if (!answer) return [];
+		const rows = body(answer).objects as {
+			id: string;
+			fields: Record<string, string>;
+		}[];
+		return [
+			{
+				id: table.id,
+				tag: table.tag,
+				isGlobal: table.is_global,
+				fields: table.fields.map((f) => ({
+					name: f.field_name,
+					properties: f.properties,
+				})),
+				itemAttributes: table.item_attributes,
+				description: "",
+				rows: rows.map(({ id, fields }) => ({
+					id,
+					itemAttributes: {},
+					fields: Object.fromEntries(
+						Object.entries(fields).map(([name, value]) => [
+							name,
+							[{ value, properties: {} }],
+						]),
+					),
+				})),
+			},
+		];
+	});
 }
 
 async function seedPublisher() {
@@ -328,7 +344,7 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(initial.hq).toMatchObject({
 		managedBy: "commcare-hq",
 		...origin,
-		remoteId: fixtureTable(retained).id,
+		remoteId: fixtureTables(retained)[0].id,
 	});
 	const sibling = await h.seedAppWithBlueprint(
 		buildDoc({
@@ -360,7 +376,7 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(extractLookupReferenceTargets(siblingBefore.doc).tableIds).toEqual([
 		tableId,
 	]);
-	const nativeTable = fixtureTable(retained);
+	const nativeTable = fixtureTables(retained)[0];
 
 	const adoptedBefore = await readTargetIdentity(appScope(appId), origin);
 	expect(adoptedBefore.entities).toHaveLength(2);
@@ -537,7 +553,7 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(final.rows).toEqual(initial.rows);
 }, 45_000);
 
-it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
+async function seedSignedPreview() {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic service visit proof secret");
 	await seedPublisher();
 	await h.pool().query(
@@ -545,6 +561,10 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		["visit-editor-session", actorId],
 	);
+}
+
+it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
+	await seedSignedPreview();
 	const captures = JSON.parse(
 		readFileSync(
 			join(process.cwd(), "proof/hq-reads/service-visit-journey.json"),
@@ -703,7 +723,7 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		{ case_type: "visit", code: "reach", site: "south" },
 	]);
 	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
-		const lookup = fixtureTable(retained);
+		const lookup = fixtureTables(retained)[0];
 		peer.holdTables([lookup]);
 		peer.holdSource(source);
 		const sent = await publish(appId, origin);
@@ -759,4 +779,161 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	expect(Object.keys(refreshed.fields).sort()).toEqual(
 		Object.keys(doc.fields).sort(),
 	);
+});
+
+it("imports a village code reused across districts, previews each district and publishes to its original HQ app", async () => {
+	await seedSignedPreview();
+	const original = loadRetainedHqApp("hq-lookups");
+	const capture = JSON.parse(
+		readFileSync(
+			join(process.cwd(), "proof/hq-reads/filtered-villages.json"),
+			"utf8",
+		),
+	) as Pick<
+		typeof original,
+		"source" | "application" | "currentVersion" | "lookupTables" | "fixtureRows"
+	>;
+	const retained = { ...original, ...capture };
+	const remoteAppId = String(body(retained.application).id),
+		key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor)
+		throw new Error("The Project owner could not bring in the survey.");
+	const { appId, source } = await withHttpPeer(async (peer) => {
+		const source = serveReading(
+			peer,
+			key,
+			{
+				...retained,
+				fixtureRows: Object.fromEntries(
+					Object.entries(retained.fixtureRows ?? {}).filter(
+						([tag]) => original.fixtureRows?.[tag],
+					),
+				),
+			},
+			false,
+		);
+		const review = reviewOf(await readHqAppForReview(actor, key, options));
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return { appId: created.receipt.appId, source };
+	});
+	const head = reloadHeadFor(appId, actorId);
+	const selected = Object.values((await head()).doc.fields).find(
+		(f) => f.id === "village",
+	);
+	if (selected?.kind !== "single_select")
+		throw new Error("The village question did not survive import.");
+	const label = "Which village did you visit?";
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: {
+			mutations: [
+				{
+					kind: "updateField",
+					uuid: selected.uuid,
+					targetKind: "single_select",
+					patch: { label: { parts: [{ kind: "text", text: label }] } },
+				},
+			],
+		},
+	});
+	const { doc, seq } = await head();
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	const module = doc.moduleOrder[0],
+		form = doc.formOrder[module][0],
+		device = androidDevice();
+	const request = {
+		app: appId,
+		module,
+		form,
+		run: crypto.randomUUID(),
+		entry: testUuid("village-visit-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(previewAsMe(user, doc));
+		await controller.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			},
+		);
+		for (const [district, village] of [
+			["d1", "Mbeya"],
+			["d2", "Rusumo"],
+		]) {
+			expect(
+				await controller.setValueAtAsync("/data/farmer_name", district),
+			).toBe(true);
+			expect(
+				controller.store
+					.getState()
+					[selected.uuid].choices?.map((c) => [c.label, c.value]),
+			).toEqual([[village, "shared"]]);
+			await controller.setValueAtAsync("/data/village", "shared");
+		}
+		const ready = await controller.computeSubmissionMutationAsync(
+			{},
+			request.entry,
+		);
+		if (!ready) throw new Error("Preview could not submit the village survey.");
+		const submitted = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: opened.evidence },
+			},
+			appId,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+		);
+		expect(submitted).toMatchObject({ kind: "survey" });
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		const tables = fixtureTables(retained);
+		peer.holdTables(tables);
+		peer.holdSource(source);
+		const outcome = await publish(appId, origin);
+		if (!outcome.landed) throw new Error(JSON.stringify(outcome.refusal));
+		expect(outcome.hqAppAction).toBe("updated");
+		const received = peer.snapshot();
+		if (!received.source)
+			throw new Error("The source app did not receive the village survey.");
+		expect(identities(received.source)).toEqual(
+			identities(body(retained.application)),
+		);
+		expect(JSON.stringify(received.source)).toContain(label);
+		expect(received.tables).toEqual(tables);
+		expect(peer.unexpected).toEqual([]);
+	});
 });
