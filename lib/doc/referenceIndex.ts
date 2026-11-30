@@ -101,6 +101,7 @@ import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
+import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
 import { columnPropertyBindings } from "@/lib/domain/columnRelation";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
@@ -887,6 +888,7 @@ function extractFormEdges(
 		if (type) sink.edge(casePropertyTargetKey(type, assignment.property), slot);
 	}
 	if (form.shadowOf) {
+		sink.markCtx();
 		sink.edge(entityTargetKey(form.shadowOf.form), "shared_form");
 		for (const choice of form.shadowOf.selections)
 			if (choice.kind === "replace")
@@ -956,6 +958,18 @@ function extractFormEdges(
 					// The form's own case takes the module's case type, so a
 					// module retype re-keys its writes.
 					if (operation.action === "own") sink.markCtx();
+					if (write.fromLinkedRecord) {
+						const scope = linkedWritePropertyScope(
+							doc,
+							form.uuid,
+							operation,
+							write,
+							relationTypes(),
+						);
+						for (const type of scope.types)
+							sink.edge(casePropertyTargetKey(type, write.property), slot.slot);
+						continue;
+					}
 					const caseType = writeDestinationType(
 						operation,
 						write,
@@ -1975,6 +1989,10 @@ export function planReferenceIndexMaintenance(
 			break;
 		}
 	}
+	for (const carrier of [...carriers]) {
+		const shared = ownRecordValue(doc.forms, carrier)?.shadowOf;
+		if (shared) carriers.add(shared.form);
+	}
 	const dependents = ownRecordValue(index.in, RELATION_CATALOG_TARGET);
 	if (dependents === undefined) return { carriers };
 	switch (mut.kind) {
@@ -2030,6 +2048,10 @@ export function applyReferenceIndexMaintenance(
 		}
 	}
 	if (carriers.size === 0) return;
+	for (const carrier of [...carriers]) {
+		const shared = ownRecordValue(doc.forms, carrier)?.shadowOf;
+		if (shared) carriers.add(shared.form);
+	}
 	const placement = batch.placement(doc);
 	const contexts = new Map<string, CarrierContext>();
 	const relationTypes = relationTypesForPass(doc);

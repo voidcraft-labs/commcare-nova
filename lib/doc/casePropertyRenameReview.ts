@@ -35,6 +35,8 @@ function issueReason(reason: CasePropertyRenamePlanIssue): string {
 			return "Nova-managed case properties cannot be renamed.";
 		case "source-missing":
 			return "This property is no longer in the app. Refresh the list.";
+		case "shared-write-changes-meaning":
+			return `A linked write in ${reason.dependent} could still save “${reason.from}”. You can rename the property on every case type the write reaches or change the form first.`;
 		case "related-read-changes-meaning":
 			return `This would change ${reason.dependent}. Choose which related cases it should read, or rename the property on every case type the link can reach.`;
 		case "shared-menu-property":

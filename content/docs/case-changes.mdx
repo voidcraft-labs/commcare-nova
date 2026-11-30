@@ -361,6 +361,7 @@ are different. The `user` link is a connection between cases. Both linked
 cases need to exist to submit the form. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
 Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
+When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
 
 When a value's condition is false, that property stays as it was. Preview skips

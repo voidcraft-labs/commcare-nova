@@ -20,11 +20,13 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 // changed in place.
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
+import { columnPropertyBindings, columnPropertyScope } from "./columnRelation";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
 import { formOfField } from "./fieldForm";
 import {
 	type CaseOperation,
+	type CaseOperationWrite,
 	type CaseWriteKey,
 	type CaseWriteVia,
 	caseWriteKeyOf,
@@ -35,6 +37,35 @@ import {
 } from "./forms";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
 import type { Uuid } from "./uuid";
+
+/** One unqualified write can run under several shared form entries. A
+ * rename has to describe the same submitted key for all their destinations. */
+export function linkedWritePropertyScope(
+	doc: BlueprintDoc,
+	form: Uuid,
+	operation: CaseOperation,
+	write: CaseOperationWrite,
+	caseTypes: readonly CaseType[],
+) {
+	const column = { via: write.via, field: write.property };
+	const types = new Set<string>();
+	let open = false;
+	for (const entry of Object.values(doc.forms)) {
+		if (entry.uuid !== form && entry.shadowOf?.form !== form) continue;
+		const origin = entryOperationCaseType(doc, entry.uuid, operation);
+		if (origin === undefined) {
+			open = true;
+			continue;
+		}
+		const scope = columnPropertyScope(column, origin, caseTypes);
+		open ||= scope.open;
+		for (const type of scope.open
+			? columnPropertyBindings(column, origin, caseTypes)
+			: scope.types)
+			types.add(type);
+	}
+	return { types: [...types], open };
+}
 
 /** The basic linked write whose native case block remains even when no answer is present. */
 export function isParentUserWritePath(

@@ -12,6 +12,8 @@ import {
 	type ProseTemplate,
 	readSlotValues,
 } from "@/lib/domain";
+import { linkedWritePropertyScope } from "@/lib/domain/caseWriteViews";
+import { nameAfterReachedPropertyRename } from "@/lib/domain/columnRelation";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	type CasePropertyNameResolver,
@@ -25,6 +27,7 @@ export interface FieldSlotRewriteOps {
 	caseTypes: readonly CaseType[];
 }
 export interface FormSlotRewriteContext extends FieldSlotRewriteOps {
+	doc: BlueprintDoc;
 	/** The case type of the form's module: the own arm's case type, which it
 	 *  does not store. Absent for a form in a module without one. */
 	moduleCaseType?: string;
@@ -125,7 +128,25 @@ export function rewriteFormReferenceSlots(
 						? ops.moduleCaseType
 						: (operation.retype ?? operation.caseType);
 				for (const write of operation.writes ?? []) {
-					if (write.fromLinkedRecord) continue;
+					if (write.fromLinkedRecord) {
+						const scope = linkedWritePropertyScope(
+							ops.doc,
+							form.uuid,
+							operation,
+							write,
+							ops.caseTypes,
+						);
+						const { name } = nameAfterReachedPropertyRename(
+							write.property,
+							scope,
+							ops.resolveCaseProperty,
+						);
+						if (name !== write.property) {
+							write.property = name;
+							changed++;
+						}
+						continue;
+					}
 					// A write keyed through `via` saves to the case its indices
 					// reach, so the property it names is that case's.
 					const destination = resolveRelationDestination(
