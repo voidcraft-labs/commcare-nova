@@ -15,6 +15,7 @@ import type {
 	SearchInputGroup,
 	Uuid,
 } from "@/lib/domain";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { RelationPath } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -54,6 +55,7 @@ import {
 	DEFAULT_FILTER_REQUEST_KEY,
 	isReservedSearchInputName,
 } from "../../suite/case-search/reservedInputNames";
+import { isBuiltInSearchSetting } from "../../suite/case-search/nativeFilters";
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
 import {
@@ -404,7 +406,11 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}address-receiver-on-an-unmatched-topic-without-a-component`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
-	addressReceiverDuplicate: refuse(
+	addressReceiverSingle: take(
+		`${S}address-receiver-single-choice-lookup-position`,
+		"schema:CaseSearchProperty.receiver_expression",
+	),
+	addressReceiverDuplicate: take(
 		`${S}address-receiver-shared-with-a-choice-field`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
@@ -607,7 +613,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)$/.exec(
+		? /^([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)(?:-([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*))?$/.exec(
 				source,
 			)
 		: null;
@@ -662,7 +668,7 @@ function addressPartsHeld(parts: readonly string[]): boolean {
 }
 
 /** Web Apps updates every DOM field with the same receive selector together.
- * Only a group of plain text receivers can share it safely. */
+ * A shared selector that includes a choice has distinct worker behavior. */
 function addressReceiverDuplicates(
 	prompts: readonly JsonCursor[],
 	sourceNames: ReadonlySet<string>,
@@ -994,6 +1000,7 @@ export function readSearchPrompts(
 				addressReceiver: {
 					kind: "address",
 					source: source.uuid,
+                    ...(configured.suffix !== undefined && {suffix: configured.suffix}),
 					parts: configured.fields.split("||") as Array<
 						(typeof SEARCH_ADDRESS_PARTS)[number]
 					>,
@@ -1141,36 +1148,32 @@ function parentPathPromptBinding(prompt: JsonCursor):
 						Math.min(parts.length, PARENT_PROMPT_CLAIMS.length) - 1
 					]
 				: undefined;
-	if (!property || !nameClaim || parts.some((part) => part !== "parent"))
+	const [first, ...rest] = parts;
+	if (
+		!property ||
+		!nameClaim ||
+		!first ||
+		!parts.every(isAdvancedCaseIndexIdentifier) ||
+		!isParentPathSearchProperty(property) ||
+		prompt.peek("exclude") === true
+	)
 		return undefined;
-	const via: Extract<RelationPath, { kind: "ancestor" }> = {
-		kind: "ancestor",
-		via: [
-			{ identifier: "parent" },
-			...parts.slice(1).map(() => ({ identifier: "parent" })),
-		],
+	return {
+		key,
+		property,
+		nameClaim,
+		via: {
+			kind: "ancestor",
+			via: [
+				{ identifier: first },
+				...rest.map((identifier) => ({ identifier })),
+			],
+		},
 	};
-	const required = prompt.peek("required");
-	const validations = prompt.peek("validations");
-	const itemset = prompt.peek("itemset");
-	return isParentPathSearchProperty(property) &&
-		prompt.peek("hidden") !== true &&
-		prompt.peek("exclude") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
-		!prompt.peek("group_key") &&
-		!prompt.peek("appearance") &&
-		!prompt.peek("receiver_expression") &&
-		!prompt.peek("default_value") &&
-		(!isJsonObject(required) || !required.test) &&
-		(!Array.isArray(validations) || validations.length === 0) &&
-		(!isJsonObject(itemset) ||
-			Object.keys(itemset).every((key) => key === "doc_type"))
-		? { key, property, via, nameClaim }
-		: undefined;
 }
 
 function reserveParentPromptAlias(key: string, occupied: Set<string>): string {
-	const base = key.replaceAll("/", "_");
+	const base = key.replace(/[^A-Za-z0-9_-]/gu, "_");
 	let name = base;
 	for (let suffix = 2; occupied.has(name); suffix++) name = `${base}_${suffix}`;
 	occupied.add(name);
@@ -1307,11 +1310,11 @@ function readPrompt(
 				texts: NO_ENTRIES,
 			};
 	const label = labelRead.texts;
-	const parentBinding =
-		!projectService && !grouped && sourceText(ctx, label).trim()
-			? parentPathPromptBinding(prompt)
-			: undefined;
-	const hintMap = hintRead.texts;
+	const parentBinding = !projectService
+		? parentPathPromptBinding(prompt)
+		: undefined;
+	const settingsPrompt = !projectService && !exclude && isBuiltInSearchSetting(name);
+    const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
 	// A key CommCare HQ reads as part of the request (a setting, a tag, an unsearched key, an
 	// owner, project space or reverse-index filter, CSQL) never searches the property it names.
@@ -1319,7 +1322,7 @@ function readPrompt(
 		projectService
 			? !exclude && !isProjectSearchParameter(name)
 			: name === DEFAULT_FILTER_REQUEST_KEY ||
-				(!exclude && isReservedSearchInputName(name))
+				(!exclude && !settingsPrompt && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
@@ -1407,13 +1410,14 @@ function readPrompt(
 			addressReceiver = { kind: "unsubscribed-topic", topic: sourceReceiver };
 		} else if (wire === null || (validSource && !addressPartsHeld(parts)))
 			refuseWith("receiver_expression", P.receiver);
-		else if (receiverDuplicate)
-			refuseWith("receiver_expression", P.addressReceiverDuplicate);
 		else {
-			const claim =
-				canonicalReceiver === undefined
-					? P.addressReceiver
-					: P.addressReceiverSuffix;
+			const claim = receiverDuplicate
+				? P.addressReceiverDuplicate
+				: canonicalReceiver !== undefined
+					? P.addressReceiverSuffix
+					: validSource && prompt.peek("input_") === "select1"
+						? P.addressReceiverSingle
+						: P.addressReceiver;
 			prompt.take("receiver_expression", claim, String).value;
 			if (canonicalReceiver !== undefined)
 				sameState(
@@ -1426,6 +1430,7 @@ function readPrompt(
 				kind: "unsubscribed",
 				topic: wire[1],
 				fields: wire[2],
+                ...(wire[3] !== undefined && {suffix: wire[3]}),
 			};
 		}
 	}
@@ -1446,7 +1451,7 @@ function readPrompt(
 	// is read as a Hidden Value, and each key whose meaning the refusal names (its checks, its
 	// widget, `exclude`) stands under the refusal's finding.
 	const widget = carriesWidget(prompt);
-	const hiddenArm = hidden && (exclude || projectService) && !widget;
+	const hiddenArm = hidden && (exclude || projectService || settingsPrompt) && !widget;
 	let hiddenRefused = false;
 	let addressRefused: Finding | undefined;
 	const allowsBlank = prompt.used("allow_blank_value");
@@ -2234,7 +2239,7 @@ function readPrompt(
 			kind: "hidden",
 			...(addressReceiver !== undefined && { addressReceiver }),
 			...(allowBlank && { allowBlank: true as const }),
-			...(projectService && !exclude && { sendAnswer: true as const }),
+			...((projectService || settingsPrompt) && !exclude && { sendAnswer: true as const }),
 			...(defaultIndex !== undefined && {
 				value: pendingPlaceholder("value"),
 			}),
@@ -2268,7 +2273,7 @@ function readPrompt(
 		// A refused field reads no property: it stands in the provisional document only so the
 		// expressions that read it bind.
 		entry = (
-			projectService
+			projectService || settingsPrompt
 				? { ...widget, kind: "parameter", sendAnswer: !exclude }
 				: exclude || refused
 					? {

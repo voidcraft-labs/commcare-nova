@@ -1362,31 +1362,35 @@ def variant_differences(base_source: dict, variant_source: dict, claims, entries
         by_id = _entries_by_id(manifest())
         for key, where, entry in lookup_parity.changed_form_condition_refusals(base_source, variant_source):
             uses.append(Decided(manifest_usage.Use(key, "app.json", where), manifest_usage.REFUSED, (by_id[entry],)))
-    # Bind the receiver by identity even on an app with unusable lookup data.
-    # Independently judge the data finding using the *same reading's* HQ rows.
-    data_differences = []
-    if address_options:
-        from proof.checks.manifest_value_classes import single_choice_receives_from_address
-        held = manifest()
-        wire_entry = _entries_by_id(held)["case-search/address-picker-receiver-on-a-search-screen"]
-        defect = "case-search/address-receiver-single-choice-lookup-position"
-        for use in source_uses(variant_source, held).uses:
-            if use.key != "schema:CaseSearchProperty.receiver_expression" or use.where not in address_options:
-                continue
-            use.at.app.address_options = address_options
-            broken = single_choice_receives_from_address(use, held)
-            if broken is None:
-                continue
-            uses.append(Decided(use, manifest_usage.HELD, (wire_entry,)))
-            menu = int(use.where.split("/")[2])
-            prompt = use.at.nearest("CaseSearchProperty")
-            actual = any(f.get("code") == defect and f.get("standing") == "fix-in-hq" and
-                         f.get("place", {}).get("menu") == menu and f.get("detail", {}).get("name") == prompt["name"]
-                         for f in findings)
-            if broken != actual:
-                data_differences.append(_difference(document, (use.key, "app.json", use.where), STANDING,
-                                                    {"wrongAddressValue": broken}, {"wrongAddressValue": actual}))
+    receiver_uses, data_differences = address_receiver_verdicts(
+        source_uses(variant_source).uses, address_options, findings, document,
+    ) if address_options else ([], [])
+    uses.extend(receiver_uses)
     return uses, join(uses, claims, document=document) + data_differences
+
+
+def address_receiver_verdicts(extracted, address_options, findings, document):
+    # Check the actual data alongside the source-only classification. Even a set of
+    # option keys which selects another label is an ordinary, publishable receiver.
+    from proof.checks.manifest_value_classes import single_choice_receives_from_address, wrong_address_positions
+    held = manifest()
+    entry = _entries_by_id(held)["case-search/address-receiver-single-choice-lookup-position"]
+    uses, differences = [], []
+    for use in extracted:
+        if use.key != "schema:CaseSearchProperty.receiver_expression" or use.where not in address_options:
+            continue
+        if not single_choice_receives_from_address(use, held):
+            continue
+        uses.append(Decided(use, manifest_usage.HELD, (entry,)))
+        menu = int(use.where.split("/")[2])
+        prompt = use.at.nearest("CaseSearchProperty")
+        for finding in findings:
+            if (finding.get("code") == entry.id and finding.get("place", {}).get("menu") == menu
+                    and finding.get("detail", {}).get("name") == prompt["name"]):
+                differences.append(_difference(document, (use.key, "app.json", use.where), STANDING,
+                                               {"held": True, "positionChangesSelection": wrong_address_positions(address_options[use.where])},
+                                               {"finding": finding}))
+    return uses, differences
 
 
 def _identity(decided: Decided):
@@ -1612,13 +1616,11 @@ def _authored_reads(document, records, name):
 _CLAIMS: dict = {}
 
 
-def claims_logs(document, records) -> dict:
-    """The reader's claim log over each configuration's ``authored`` read, by configuration: one bundle run for the
-    document, mode ``claims``, kept while the document's checks run."""
+def claim_answers(document, records) -> dict:
+    """Keep the findings beside each claim log from the same source and project data."""
     owner = (document.kind, document.id)
     if _CLAIMS.get("owner") == owner:
-        return _CLAIMS["logs"]
-    _CLAIMS.clear()
+        return _CLAIMS["answers"]
     requests, names = [], []
     for name in sorted(document.exports):
         reads = _authored_reads(document, records, name)
@@ -1627,12 +1629,15 @@ def claims_logs(document, records) -> dict:
         lane_input, _ = proof6.first_read_input(document, reads, claims="full")
         requests.append({"id": f"{document.id}@{name}@claims", "mode": "claims", "input": lane_input})
         names.append(name)
-    logs = {}
-    if requests:
-        answers = readerbundle.run_reader(requests, log_name=f"claims-{document.id}")
-        logs = {name: answer.get("claims") or "" for name, answer in zip(names, answers, strict=True)}
-    _CLAIMS.update(owner=owner, logs=logs)
-    return logs
+    results = readerbundle.run_reader(requests, log_name=f"claims-{document.id}") if requests else []
+    answers = dict(zip(names, results, strict=True))
+    _CLAIMS.clear()
+    _CLAIMS.update(owner=owner, answers=answers)
+    return answers
+
+
+def claims_logs(document, records) -> dict:
+    return {name: answer["claims"] for name, answer in claim_answers(document, records).items()}
 
 
 def claim_places_of(document, records) -> changes.ClaimPlaces:
@@ -1671,6 +1676,15 @@ def differences(document, records, *, claims=None) -> list[Difference]:
         if uses is None:
             continue
         decided, _ = decided_uses(uses)
+        source = observations.answer_json(reads["source"])
+        address_options = lookup_parity.address_receiver_options(source, reads.get("projectData"))
+        if address_options:
+            answers = claim_answers(document, records)
+            receivers, data_differences = address_receiver_verdicts(
+                uses.uses, address_options, answers[name].get("findings", ()), document.id,
+            )
+            decided += receivers
+            found += data_differences
         found += join(decided, claims[name], document=document.id, extracted=uses.uses)
         found += unseen(uses.uses, claims[name], document=document.id)
         found += lookup_parity.differences(document.id, manifest(), uses.lookup_tags, reads, records_of(claims[name]))

@@ -5,6 +5,8 @@
  * its unique ID across all restored types. The checker, printer and server
  * compiler use the same project shapes for both reads.
  */
+
+import { FUNCTION_REGISTRY } from "../expressionFunctions";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isCalendarCaseProperty,
@@ -12,6 +14,7 @@ import {
 import type { Uuid } from "../uuid";
 import type { Expression, Term } from "./types";
 import { restoredCaseAttribute } from "./types";
+import { walkExpression } from "./walk";
 
 export type ChosenCaseDatum = Extract<Term, { kind: "session-datum" }> & {
 	readonly datum: { readonly kind: "selected-case"; readonly module: Uuid };
@@ -112,10 +115,43 @@ export function readChosenCaseProperty(
 	};
 }
 
+/** CommCare evaluates the comparison inside each candidate case. A scalar
+ * calculated from the same form answers and constants is one key for the
+ * whole restore. A relative read or a volatile call can vary per candidate. */
+function formSuppliesCaseKey(expression: Expression): boolean {
+	let supplied = true;
+	walkExpression(expression, {
+		visitTerm(term) {
+			if (term.kind === "field" && !term.filters && !term.role) return;
+			if (term.kind === "literal" || term.kind === "choice") return;
+			supplied = false;
+		},
+		visitRelation() {
+			supplied = false;
+		},
+		visitExpression(node) {
+			if (
+				node.kind === "here" ||
+				node.kind === "now" ||
+				node.kind === "today" ||
+				(node.kind === "call" &&
+					(node.fn === "position" || FUNCTION_REGISTRY.get(node.fn)?.volatile))
+			)
+				supplied = false;
+		},
+	});
+	return supplied;
+}
+
 /** The worker reads a single restored case by its exact id. With no case-type
  * predicate the leaf is the actual stored key on whichever case the id names. */
 export function restoredCaseKey(of: Expression) {
-	if (of.kind !== "cases" || of.source !== "casedb" || of.where.length !== 1)
+	if (
+		of.kind !== "cases" ||
+		of.source !== "casedb" ||
+		of.where.length !== 1 ||
+		(of.restoredPosition !== undefined && of.restoredPosition !== 1)
+	)
 		return;
 	const [test] = of.where;
 	if (test.kind !== "eq") return;
@@ -130,14 +166,7 @@ export function restoredCaseKey(of: Expression) {
 			key.term.via
 		)
 			continue;
-		if (value.kind !== "term") continue;
-		if (
-			(value.term.kind === "field" &&
-				!value.term.filters &&
-				!value.term.role) ||
-			(value.term.kind === "literal" && typeof value.term.value === "string")
-		)
-			return { value, side };
+		if (formSuppliesCaseKey(value)) return { value, side };
 	}
 }
 

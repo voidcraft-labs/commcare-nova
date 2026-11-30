@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { matchingResolver } from "../../identity";
+import { knownCalculatedSearchSettingsOf, externalIdentityMap } from "../../identityMap";
 import { requestOrderText } from "@/lib/commcare/suite/case-search/requestOrder";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -14,6 +17,70 @@ import {
 	readLists,
 	searchOf,
 } from "../../caseList/__tests__/listReading";
+
+it.each([
+	["commcare_sort", "result-order"],
+	["case_type", "requested-type"],
+	["x_commcare_custom_related_case_property", "related-id-property"],
+])(
+	"carries the calculated %s setting through the same editor row",
+	async (property, kind) => {
+		const value = "concat('-case', '_name')";
+		const result = await readLists(patients([], { search: {} }), {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property, defaultValue: value },
+				];
+			},
+		});
+		expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+		const filters = listOf(result).searchFilters;
+		expect(filters).toMatchObject([{ target: { kind } }]);
+		const again = await readLists(
+			patients([], { search: {}, list: { searchFilters: filters } }),
+		);
+		expect(closedCodes(again)).toEqual([]);
+		expect(again.app.modules[0].search_config.default_properties).toMatchObject(
+			[
+				{
+					property,
+					defaultValue: expect.stringContaining("concat("),
+				},
+			],
+		);
+	},
+);
+
+it.each([
+    ["result-order", "-case_name"], ["requested-type", "patient"],
+    ["related-id-property", "followup"], ["related-id-property", ""],
+] as const)("keeps the builder's %s expression control and identity when its value is %j", async (kind, value) => {
+    const filter = {uuid: uuid(61), target: { kind }, value: term(literal(value))};
+    const doc = patients([], {search:{}, list:{searchFilters:[filter]}});
+    const reading = await readLists(doc, {input: base => ({
+        ...base,
+        resolver: matchingResolver(doc.appId, externalIdentityMap(doc, DERIVED_WIRE_IDENTITY)),
+        knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(doc),
+    })});
+    expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
+    expect(listOf(reading).searchFilters).toEqual([filter]);
+});
+
+it.each([false, true])("retains a literal comparison beside a calculated reset, reversed=%s", async reverse => {
+    const values = ["'+priority:unknown'", "concat('+priority', ':')"];
+    if (reverse) values.reverse();
+    const result = await readLists(patients([], {search: {}}), {edit: app => {
+        app.modules[0].search_config.default_properties = values.map(defaultValue => ({property: "commcare_sort", defaultValue}));
+    }});
+    expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+    const filters = listOf(result).searchFilters;
+    expect(filters).toMatchObject(values.map(() => ({target:{kind:"result-order"}})));
+    const again = await readLists(patients([], {search:{},list:{searchFilters:filters}}));
+    expect(closedCodes(again)).toEqual([]);
+    const emitted = again.app.modules[0].search_config.default_properties;
+    expect(emitted).toMatchObject(values.map(text => ({property:"commcare_sort", defaultValue:
+        text.startsWith("concat") ? expect.stringContaining("concat(") : text})));
+});
 
 it("keeps the order, comparison and editor placement of the server's sort and exclusion", async () => {
 	const primary = [
@@ -916,13 +983,15 @@ it.each([
 		);
 		const refusal =
 			"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom";
-		if (control === "another receiver" || control === "dynamic order") {
-			expect(closedCodes(reading)).toContain(
-				control === "another receiver"
-					? "unrecognized:schema:DefaultCaseSearchProperty.property"
-					: refusal,
-			);
-		} else {
+		if (control === "another receiver") {
+            expect(closedCodes(reading)).toContain("unrecognized:schema:DefaultCaseSearchProperty.property");
+        } else if (control === "dynamic order") {
+            expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
+            expect(listOf(reading).searchFilters).toMatchObject([
+                {target:{kind:"result-order"},value:term(literal("+priority::ignored"))},
+                {target:{kind:"result-order"}},
+            ]);
+        } else {
 			expect(closedCodes(reading)).not.toContain(refusal);
 			const first = listOf(reading).searchFilters?.[0];
 			expect(first).toMatchObject({

@@ -1495,18 +1495,12 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The search screen has no title in ${det(e, "languages", "some languages")}, which would show the first language's title there instead. ${det(e, "reason", "Give the title text there, or leave it blank in the first language too.")}`,
 	CASE_LIST_SEARCH_ADDRESS_FIELD: (e) => {
 		switch (e.details?.reason) {
-			case "project-search":
-				return "A Search supplied by the project space uses its own fields. You can add the address to a case Search screen.";
 			case "saved-default":
 				return "This address field keeps a value saved in CommCare HQ. You can keep it on a Search screen workers fill in, with no connected fields.";
 			case "receiver-type":
-				return "An address can only fill a visible text or multiple-choice field. You can link one of those fields or clear the link.";
-			case "single-choice":
-				return "Web Apps may choose a different answer when an address fills a single-choice field. You can link a text or multiple-choice field.";
+				return "An address can fill a text or choice field. You can link one of those fields or clear the link.";
 			case "source-link":
 				return "This link needs an address field from the same Search screen. You can choose one there or clear the link.";
-			case "duplicate-receiver":
-				return "Linked choice fields need different address parts or different address fields. You can change one of the links.";
 			default:
 				return "The address settings need attention. You can open the Search screen to review them.";
 		}
@@ -2478,8 +2472,8 @@ const USER_MESSAGE_BY_CODE: Record<
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} contain spaces or line breaks there. Saved values can't contain whitespace. ${selectSourceRowRemedy(e, "Tidy those rows", "another value column")}`,
-	LOOKUP_SEARCH_ANDROID_DUPLICATE: (e) => e.message,
-	LOOKUP_SEARCH_ADDRESS_POSITION: (e) => e.message,
+	LOOKUP_SEARCH_ANDROID_DUPLICATE: () =>
+		"Android can’t reopen this Search field when two choices share the selected value. You can change one value or filter the choices so only one appears at a time.",
 	LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} offers the same value in several rows a worker can see together. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_LABEL_BLANK: (e) =>

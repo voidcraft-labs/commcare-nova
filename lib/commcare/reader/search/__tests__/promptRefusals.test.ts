@@ -804,6 +804,26 @@ async function documentOf(edit: (body: JsonObject) => void) {
 	};
 }
 
+it.each(["commcare_sort", "case_type", "x_commcare_custom_related_case_property", "x_commcare_include_all_related_cases"])(
+    "imports and reopens the worker's %s request setting", async name => {
+        const {doc} = await documentOf(body => {
+            const fields = promptsOf(body);
+            const prompt = {...fields[0], name, exclude:false, default_value:null, required:null,
+                label:{en:"Search setting"}, validations:[]};
+            fields.splice(0, fields.length, prompt);
+        });
+        const input = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];
+        expect(input).toMatchObject({kind:"parameter",name,sendAnswer:true});
+        expect(runValidation(doc,LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+        const published = exportedBody(doc);
+        expect(promptsOf(published)).toMatchObject([{name}]);
+        expect(first(published).exclude ?? false).toBe(false);
+        const opened = readHqApp(await inputFor(published,{resolver:matchingResolver(doc.appId,externalIdentityMap(doc,DERIVED_WIRE_IDENTITY))}));
+        expect(opened.kind).toBe("read");
+        if(opened.kind === "read")
+            expect(opened.draft.doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0]).toEqual(input);
+    });
+
 async function account(edit: (body: JsonObject) => void) {
 	const body = exportedBody(PROMPTS);
 	edit(body);
@@ -1139,14 +1159,16 @@ describe("a plain native parent Search field", () => {
 	const village = { name: "parent/village", label: { en: "Village" } };
 
 	it.each([
-		["parent/village", 1],
-		["parent/parent/village", 2],
-		["parent/parent/parent/village", 3],
-		["parent/parent/parent/parent/village", 4],
-		[`${"parent/".repeat(9)}village`, 9],
+		"parent/village",
+		"parent/parent/village",
+		"parent/parent/parent/village",
+		"parent/parent/parent/parent/village",
+		`${"parent/".repeat(9)}village`,
+		"host/parent/village",
+		"host/caregiver/village",
 	] as const)(
 		"holds %s independently of a safe, unoccupied authoring name",
-		async (key, hops) => {
+		async (key) => {
 			const alias = key.replaceAll("/", "_");
 			const { doc } = await documentOf((body) => {
 				promptsOf(body).push(
@@ -1166,7 +1188,10 @@ describe("a plain native parent Search field", () => {
 				property: "village",
 				via: {
 					kind: "ancestor",
-					via: Array.from({ length: hops }, () => ({ identifier: "parent" })),
+					via: key
+						.split("/")
+						.slice(0, -1)
+						.map((identifier) => ({ identifier })),
 				},
 			});
 			const renamed = produce(doc, (draft) => {
@@ -1220,6 +1245,19 @@ describe("a plain native parent Search field", () => {
 			).toMatchObject({ uuid: parent?.uuid, name: "related_village" });
 		},
 	);
+
+	it("keeps the starting value and blank option on a named ancestor Search", async () => {
+		const saved = {
+			...village,
+			name: "host/caregiver/village",
+			default_value: "'Starting village'",
+			allow_blank_value: true,
+		};
+		const { doc } = await documentOf((body) => {
+			promptsOf(body).push(saved);
+		});
+		expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject(saved);
+	});
 
 	it("refuses a dependent formula while retaining the parent match", async () => {
 		const { doc } = await documentOf((body) => {
@@ -1287,24 +1325,24 @@ describe("a plain native parent Search field", () => {
 		},
 	);
 
-	it.each([
-		["parent/village", "daterange"],
-		["host/parent/village", undefined],
-	])("refuses an unproved field %s with widget %s", async (key, widget) => {
-		expect(
-			await account((body) => {
-				promptsOf(body).push({
-					...village,
-					name: key,
-					...(widget === undefined ? {} : { input_: widget }),
-				});
-			}),
-		).toContainEqual([
-			`${S}prompt-key-outside-nova-s-name-grammar`,
-			"search",
-			key,
-		]);
-	});
+	it.each([["parent/village", "daterange"]])(
+		"refuses an unproved field %s with widget %s",
+		async (key, widget) => {
+			expect(
+				await account((body) => {
+					promptsOf(body).push({
+						...village,
+						name: key,
+						...(widget === undefined ? {} : { input_: widget }),
+					});
+				}),
+			).toContainEqual([
+				`${S}prompt-key-outside-nova-s-name-grammar`,
+				"search",
+				key,
+			]);
+		},
+	);
 });
 
 describe("a Search field Nova cannot hold", () => {
@@ -1390,7 +1428,7 @@ describe("a Search field Nova cannot hold", () => {
 		});
 	});
 
-	it("keeps two text subscriptions but refuses sharing with a lookup choice at commit", async () => {
+	it("keeps the shared subscription when a text receiver becomes a lookup choice", async () => {
 		const { doc } = await documentOf(sharedAddress);
 		const module = doc.modules[doc.moduleOrder[0]];
 		const config = module.caseListConfig;
@@ -1441,10 +1479,7 @@ describe("a Search field Nova cannot hold", () => {
 			},
 			module.uuid,
 		);
-		expect(errors.map(({ code }) => code)).toEqual([
-			"CASE_LIST_SEARCH_ADDRESS_FIELD",
-			"CASE_LIST_SEARCH_ADDRESS_FIELD",
-		]);
+		expect(errors).toEqual([]);
 	});
 
 	it("places an unknown membership on the field without changing its sibling group", async () => {
@@ -1540,7 +1575,7 @@ describe("a Search field Nova cannot hold", () => {
 			prompt.itemset = TABLE;
 		};
 
-		it("refuses each source field sharing a receive selector with a lookup choice", async () => {
+		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);
 			overTable(body);
 			promptsOf(body)[0].input_ = "select";
@@ -1555,25 +1590,22 @@ describe("a Search field Nova cannot hold", () => {
 				},
 			});
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account") throw new Error("Expected a refusal.");
-			expect(
-				outcome.findings.map(({ code, standing, detail }) => [
-					code,
-					standing,
-					detail.name,
-				]),
-			).toEqual([
-				[
-					`${S}address-receiver-shared-with-a-choice-field`,
-					"fix-in-hq",
-					"case_name",
-				],
-				[
-					`${S}address-receiver-shared-with-a-choice-field`,
-					"fix-in-hq",
-					promptsOf(body)[2].name,
-				],
-			]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = outcome.draft.doc;
+			const fields =
+				doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+			const home = fields.find((f) => f.name === "home");
+			expect(home?.kind).toBe("address");
+			for (const prompt of promptsOf(body).slice(1, 3)) {
+				expect(fields.find((f) => f.name === prompt.name)).toMatchObject({
+					addressReceiver: {
+						kind: "address",
+						source: home?.uuid,
+						parts: ["region"],
+					},
+				});
+			}
 		});
 
 		it.each(["", "address"])(

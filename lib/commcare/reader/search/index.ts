@@ -203,7 +203,7 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 		`${S}default-properties-entry-keyed-commcare-sort-x-commcare-custom`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
-	runtimeKey: refuse(
+	runtimeKey: take(
 		`${S}a-commcare-sort-x-commcare-custom-related-case-property-or-case`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
@@ -347,11 +347,9 @@ const NAMING_KEYS = new Set([
  */
 function keyFinding(
 	key: string,
-	value: string,
 	ownersExpression: boolean,
 	relatedPropertySet: boolean,
 ) {
-	if (NAMING_KEYS.has(key) && !isLiteralValue(value)) return C.runtimeKey;
 	if (key === "x_commcare_custom_related_case_property" && relatedPropertySet)
 		return C.relatedTwice;
 	if (key === "commcare_blacklisted_owner_ids")
@@ -524,9 +522,12 @@ function readDefaultFilters(
 		if (property !== "_xpath_query") {
 			// A literal order is held among the filters, where it arrived; one
 			// naming a property Nova reserves is refused under its own entry.
-			let sortRefusal: ReturnType<typeof requestOrderTextRefusal>;
+			const heldCalculation = NAMING_KEYS.has(property) && ctx.input.knownCalculatedSearchSettings?.has(
+                ctx.input.resolver.uuidOf(externalKey.searchFilter(module.uniqueId, property, names.get(property)?.length ?? 0))
+            ) === true;
+            let sortRefusal: ReturnType<typeof requestOrderTextRefusal>;
 			let unmappedComparison = false;
-			if (property === "commcare_sort") {
+			if (property === "commcare_sort" && !heldCalculation) {
 				const text = literalSortText(value);
 				const parsedOrder =
 					text === undefined ? undefined : readRequestOrderText(text);
@@ -597,23 +598,28 @@ function readDefaultFilters(
 				}
 			}
 			// The row's value is the filter the refusal names, and stands under its finding.
+			const calculatedSetting =
+				NAMING_KEYS.has(property) && (heldCalculation || !isLiteralValue(value) ||
+                    (property === "commcare_sort" && builtInReceiver && texts.some(text => text === undefined)));
 			const claim =
-				sortRefusal === "reserved"
-					? C.sortReserved
-					: sortRefusal === "device-only"
-						? C.sortDeviceOnly
-						: unmappedComparison
-							? C.unmappedOrderComparison
-							: keyFinding(
-									property,
-									value,
-									ownersExpression,
-									relatedPropertySet,
-								);
+				calculatedSetting &&
+				!(
+					property === "x_commcare_custom_related_case_property" &&
+					relatedPropertySet
+				)
+					? undefined
+					: sortRefusal === "reserved"
+						? C.sortReserved
+						: sortRefusal === "device-only"
+							? C.sortDeviceOnly
+							: unmappedComparison
+								? C.unmappedOrderComparison
+								: keyFinding(property, ownersExpression, relatedPropertySet);
 			if (claim === undefined) {
 				if (
-					property === "case_type" ||
-					property === "x_commcare_custom_related_case_property"
+					!calculatedSetting &&
+					(property === "case_type" ||
+						property === "x_commcare_custom_related_case_property")
 				) {
 					const parsed = readFormSyntax(value);
 					const name =
@@ -697,8 +703,9 @@ function readDefaultFilters(
 					ok = false;
 					return;
 				}
-				const claim =
-					target.kind === "excluded-owners"
+				const claim = calculatedSetting
+					? C.runtimeKey
+					: target.kind === "excluded-owners"
 						? C.ownersKey
 						: target.kind === "include-related-records"
 							? C.requestRelatedRecords
@@ -710,6 +717,14 @@ function readDefaultFilters(
 									? C.plainKey
 									: C.projectKey;
 				row.take("property", claim, String).value;
+				if (target.kind === "result-order") {
+					accounting.claimEntry(
+						{ json: row, key: "property" },
+						claim.entry,
+						"csql-key:commcare_sort",
+						row.place,
+					);
+				}
 				if (property === "owner_id")
 					accounting.claimEntry(
 						{ json: row, key: "property" },

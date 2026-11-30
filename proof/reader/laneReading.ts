@@ -52,7 +52,8 @@ import { serializeClaimLog } from "@/lib/commcare/reader/accounting";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import {
 	externalIdentityMap,
-	knownParentPathSearchNamesOf,
+	knownCalculatedSearchSettingsOf,
+    knownParentPathSearchNamesOf,
 } from "@/lib/commcare/reader/identityMap";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
@@ -1057,6 +1058,7 @@ async function readBack(
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
 		knownCaseTypes: knownCaseTypesOf(doc),
 		knownFormEntryChoices: knownFormEntryChoicesOf(doc),
+		knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(doc),
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
 		knownLanguageCodes: knownLanguageCodesOf(doc),

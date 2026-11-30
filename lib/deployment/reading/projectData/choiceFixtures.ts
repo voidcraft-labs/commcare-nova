@@ -175,6 +175,7 @@ export async function readingLookupDeclarations(
 	const snapshot = readingLookupSnapshot(data, reads);
 	const byChoice = new Map<string, readonly Finding[]>();
 	const excludedTables = new Map<Platform, Set<string>>();
+	const searchFindings = new Map<Platform, Finding[]>();
 	const permissionTables = new Map<Platform, Set<string>>();
 	if (snapshot.definitions.length) {
 		for (const [choice, doc] of candidateDocuments(draft)) {
@@ -193,6 +194,16 @@ export async function readingLookupDeclarations(
 							denied.add(issue.place.tag);
 							permissionTables.set(choice.runsOnlyOn, denied);
 						} else tables.add(issue.place.tag);
+					} else if (issue.place.kind === "search") {
+						const reasons = searchFindings.get(choice.runsOnlyOn) ?? [];
+						if (
+							!reasons.some(
+								(existing) =>
+									JSON.stringify(existing) === JSON.stringify(issue),
+							)
+						)
+							reasons.push(issue);
+						searchFindings.set(choice.runsOnlyOn, reasons);
 					}
 				excludedTables.set(choice.runsOnlyOn, tables);
 			}
@@ -218,6 +229,7 @@ export async function readingLookupDeclarations(
 			for (const platform of choice.runsOnlyOn
 				? [choice.runsOnlyOn]
 				: PLATFORMS) {
+				searchFindings.delete(platform);
 				excludedTables.delete(platform);
 				permissionTables.delete(platform);
 			}
@@ -242,6 +254,7 @@ export async function readingLookupDeclarations(
 	return {
 		declarations,
 		permissionTables,
+		searchFindings,
 		needsMobileAccess,
 		excludedTables,
 		findings:

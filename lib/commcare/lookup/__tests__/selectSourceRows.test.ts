@@ -631,35 +631,30 @@ it.each([
 			["1", "Upper"],
 			["0", "Plain"],
 		],
-		wrong: [],
 	},
 	{
 		cells: [
 			["1", "Upper"],
 			["3", "Plain"],
 		],
-		wrong: [1, 2],
 	},
 	{
 		cells: [
 			["0", "Plain"],
 			["2", "Upper"],
 		],
-		wrong: [2],
 	},
 	{
 		cells: [
 			["3", "Same"],
 			["2", "Same"],
 		],
-		wrong: [],
 	},
 	{
 		cells: [
 			["-1", "Same"],
 			["2", "Same"],
 		],
-		wrong: [1],
 	},
 	{
 		cells: [
@@ -667,25 +662,22 @@ it.each([
 			["2", "Upper"],
 			["0", "Upper"],
 		],
-		wrong: [],
 	},
 	{
 		cells: [
 			["00", "Leading zero"],
 			["0", "Plain"],
 		],
-		wrong: [1],
 	},
 	{
 		cells: [
 			["__proto__", "Hidden"],
 			["0", "Plain"],
 		],
-		wrong: [],
 	},
 ])(
-	"judges the unique labels and saved positions on a Search picker, including streamed rows: $cells",
-	async ({ cells, wrong }) => {
+	"admits Web Apps address choices with their original values, including streamed rows: $cells",
+	async ({ cells }) => {
 		const doc = searchPromptDoc(SOURCE, true);
 		doc.appSettings.runsOnlyOn = "web-apps";
 		const definition = table();
@@ -696,11 +688,7 @@ it.each([
 			doc,
 			snapshot(definition, rows),
 		);
-		expect(
-			findings.map((e) => [e.code, e.details?.offendingRowPositions]),
-		).toEqual(
-			wrong.length ? [["LOOKUP_SEARCH_ADDRESS_POSITION", wrong.join(",")]] : [],
-		);
+		expect(findings).toEqual([]);
 		const result = await verifyWorkerChoices(
 			doc,
 			definition,
@@ -713,16 +701,12 @@ it.each([
 				reopenRow: async (p) => ({ row: rows[p - 1] }),
 			},
 		);
-		expect(
-			result.issues.map((i) => [
-				i.kind,
-				i.firstPositions.toSorted((a, b) => a - b),
-			]),
-		).toEqual(wrong.length ? [["address-position", wrong]] : []);
+
+		expect(result.issues).toEqual([]);
 	},
 );
 
-it("checks address positions within each answer a Search field can send, in memory and in a worker restore", async () => {
+it("admits the displayed address positions within each answer a Search field can send, in memory and in a worker restore", async () => {
 	const district = ABSENT_COL;
 	const definition = {
 		...table(),
@@ -757,10 +741,7 @@ it("checks address positions within each answer a Search field can send, in memo
 		sendAnswer: true,
 		type: "text",
 	});
-	for (const [last, wrong] of [
-		["0", []],
-		["1", [3]],
-	] as const) {
+	for (const last of ["0", "1"]) {
 		const rows = [
 			["0", "First", "north"],
 			["1", "Second", "north"],
@@ -772,9 +753,7 @@ it("checks address positions within each answer a Search field can send, in memo
 			doc,
 			snapshot(definition, rows),
 		);
-		expect(
-			findings.map((e) => [e.code, e.details?.offendingRowPositions]),
-		).toEqual(wrong.length ? [["LOOKUP_SEARCH_ADDRESS_POSITION", "3"]] : []);
+		expect(findings).toEqual([]);
 		const verified = await verifyWorkerChoices(
 			doc,
 			definition,
@@ -787,9 +766,7 @@ it("checks address positions within each answer a Search field can send, in memo
 				reopenRow: async (p) => ({ row: rows[p - 1] }),
 			},
 		);
-		expect(verified.issues.map((i) => [i.kind, i.firstPositions])).toEqual(
-			wrong.length ? [["address-position", [3]]] : [],
-		);
+		expect(verified.issues).toEqual([]);
 	}
 });
 
