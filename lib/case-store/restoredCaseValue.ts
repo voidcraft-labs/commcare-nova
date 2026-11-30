@@ -6,7 +6,7 @@ import type { CaseRow } from "./store";
 
 type RestoredRow = Pick<
 	CaseRow,
-	"case_id" | "owner_id" | "modified_by" | "properties"
+	"case_id" | "owner_id" | "modified_by" | "properties" | "decimalUserId"
 >;
 
 /** Core looks up the dynamic case-id key in its ID slot. The owner's
@@ -34,6 +34,8 @@ export function restoredCaseValue(
 		value = Object.hasOwn(row.properties, "userid")
 			? row.properties.userid
 			: row.owner_id || row.modified_by || undefined;
+		if (row.decimalUserId && typeof value === "number")
+			return openJdk17DoubleToString(value);
 	}
 	return typeof value === "string"
 		? normalizeCaseScalarTextValue(value)

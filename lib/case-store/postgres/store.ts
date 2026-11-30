@@ -1610,6 +1610,7 @@ export class PostgresCaseStore implements CaseStore {
 				calcAliases,
 				[],
 				args.searchPopulation !== undefined,
+				args.caseTypeSchemas,
 			),
 		);
 	}
@@ -1702,7 +1703,16 @@ export class PostgresCaseStore implements CaseStore {
 				args.appId,
 				rows.map((row) => row.case_type),
 			);
-			return { rows, indices, propertyTypes };
+			return {
+				rows: rows.map((row) =>
+					markDecimalUser(
+						row,
+						propertyTypes[row.case_type]?.userid === "decimal",
+					),
+				),
+				indices,
+				propertyTypes,
+			};
 		}, true);
 	}
 
@@ -1937,7 +1947,16 @@ export class PostgresCaseStore implements CaseStore {
 			rows.map((row) => row.case_type),
 			args.boundedFlatClose,
 		);
-		return { rows, indices, propertyTypes };
+		return {
+			rows: rows.map((row) =>
+				markDecimalUser(
+					row,
+					propertyTypes[row.case_type]?.userid === "decimal",
+				),
+			),
+			indices,
+			propertyTypes,
+		};
 	}
 
 	/**
@@ -2083,6 +2102,7 @@ export class PostgresCaseStore implements CaseStore {
 		calcAliases: ReadonlyArray<{ alias: string; uuid: string }>,
 		extraAliases: readonly string[] = [],
 		searchResult = false,
+		schemas?: ReadonlyMap<string, CaseType>,
 	): CaseRowWithCalculated {
 		const calculatedMap: Record<string, CalculatedValue> = {};
 		for (const { alias, uuid } of calcAliases) {
@@ -2110,7 +2130,15 @@ export class PostgresCaseStore implements CaseStore {
 			: undefined;
 		delete cleaned[HELD_ON_DEVICE_ALIAS];
 		return {
-			...(cleaned as unknown as CaseRow),
+			...markDecimalUser(
+				cleaned as unknown as CaseRow,
+				schemas
+					?.get(String(cleaned.case_type))
+					?.properties.some(
+						(property) =>
+							property.name === "userid" && property.data_type === "decimal",
+					),
+			),
 			calculated: calculatedMap,
 			...(held !== undefined && { heldOnDevice: held }),
 		};
@@ -2245,6 +2273,7 @@ export class PostgresCaseStore implements CaseStore {
 				calcAliases,
 				GROUPED_ROW_ALIASES,
 				args.searchPopulation !== undefined,
+				args.caseTypeSchemas,
 			);
 			if (last !== undefined && last.key === key) last.rows.push(shaped);
 			else groups.push({ key, rows: [shaped] });
@@ -3141,7 +3170,7 @@ export class PostgresCaseStore implements CaseStore {
 			updateCase: (trx, a) => this.updateInTransaction(trx, a, true),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
-				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType),
+				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType, true),
 		};
 	}
 
@@ -3536,6 +3565,7 @@ export class PostgresCaseStore implements CaseStore {
 		trx: Transaction<Database>,
 		args: { appId: string; caseId: string },
 		lockedFlatCloseCaseType?: string,
+		submitted = false,
 	): Promise<void> {
 		if (lockedFlatCloseCaseType === undefined) {
 			const discovered = await trx
@@ -3548,23 +3578,36 @@ export class PostgresCaseStore implements CaseStore {
 			if (discovered === undefined) return;
 			await this.getValidator(args.appId, discovered.case_type, trx);
 		}
-		const close = trx
+		let close = trx
 			.updateTable("cases as c")
-			.set({
-				owner_id: sql<
-					string | null
-				>`case when c.closed_on is null then coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()}) else c.owner_id end`,
-				closed_on: sql<Date>`coalesce(c.closed_on, now())`,
-				modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
-				modified_by: sql<
-					string | null
-				>`case when c.closed_on is null then ${this.requireOwnerId()} else c.modified_by end`,
-				status: "closed",
-			})
+			.set(
+				submitted
+					? {
+							status: "closed",
+							closed_on: sql<Date>`now()`,
+							modified_on: sql<Date>`greatest(now(), c.modified_on)`,
+							modified_by: this.requireOwnerId(),
+							owner_id: sql<string>`coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()})`,
+						}
+					: {
+							owner_id: sql<
+								string | null
+							>`case when c.closed_on is null then coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()}) else c.owner_id end`,
+							closed_on: sql<Date>`coalesce(c.closed_on, now())`,
+							modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
+							modified_by: sql<
+								string | null
+							>`case when c.closed_on is null then ${this.requireOwnerId()} else c.modified_by end`,
+							status: "closed",
+						},
+			)
 			.where("c.app_id", "=", args.appId)
 			.where("c.case_id", "=", args.caseId)
-			.where("c.project_id", "=", this.requireProjectId())
-			.where((eb) =>
+			.where("c.project_id", "=", this.requireProjectId());
+		// Every fresh form is a new HQ transaction, including another close.
+		// A replay returns its receipt without executing this update.
+		if (!submitted)
+			close = close.where((eb) =>
 				eb.or([
 					eb("c.closed_on", "is", null),
 					eb("c.status", "is distinct from", "closed"),
@@ -6032,6 +6075,15 @@ function publicCaseRow<T extends object>(row: T): Omit<T, PrivateCaseColumn> {
 		...visible
 	} = row as T & Partial<Record<PrivateCaseColumn, unknown>>;
 	return visible;
+}
+
+function markDecimalUser<T extends CaseRow>(
+	row: T,
+	decimal: boolean | undefined,
+): T {
+	return decimal && typeof row.properties.userid === "number"
+		? { ...row, decimalUserId: true }
+		: row;
 }
 
 /**

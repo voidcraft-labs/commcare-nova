@@ -14,6 +14,10 @@ import type { CaseType } from "@/lib/domain";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import {
+	caseRowDisplayValue,
+	caseRowToFormPreload,
+} from "@/lib/preview/engine/caseDataBindingClient";
+import {
 	type CaseDatabaseSnapshot,
 	caseDatabaseXPathInstance,
 } from "@/lib/preview/engine/xpathInstances";
@@ -142,18 +146,18 @@ function submit(
 		{ kind: "followup" | "close" }
 	>,
 	rest: EnvelopeCaseOperation[] = [],
+	entry = ++receipt,
 ) {
-	receipt += 1;
 	return store.applySubmission({
 		appId: APP_ID,
 		ordinary,
 		operations: ownCaseProgram(ordinary.kind, ordinary.caseIds, rest),
 		submissionReceipt: {
-			entryKey: `followup-touch-${receipt}`,
+			entryKey: `followup-touch-${entry}`,
 			formUuid: FORM_UUID,
 			expectedAppMutationSeq: 0,
 			blueprintDigest: "0".repeat(64),
-			requestDigest: `followup-touch-request-${receipt}`,
+			requestDigest: `followup-touch-request-${entry}`,
 		},
 	});
 }
@@ -253,6 +257,55 @@ describe("a follow-up that writes nothing", () => {
 		).toEqual([[ALICE, ACTOR, ACTOR]]);
 	});
 
+	it("a fresh close records its worker on an already closed case and a receipt replay leaves later edits alone", async () => {
+		const store = makeStore();
+		await seedPatient(store, ALICE, "Parent");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: BOB,
+				case_type: "patient",
+				case_name: "Child",
+				status: "open",
+				parent_case_id: ALICE,
+				properties: "{}",
+			},
+		});
+		await sql`update cases set status='closed', closed_on=${BEFORE}, owner_id=null, modified_by='former' where case_id=${ALICE}`.execute(
+			dbHandle.db,
+		);
+		const restore = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(restore.rows.find((row) => row.case_id === ALICE)?.modified_by).toBe(
+			"former",
+		);
+		const close = {
+			kind: "close",
+			caseIds: [ALICE],
+			caseType: "patient",
+			selection: { kind: "single", maximum: 1 },
+		} as const;
+		const entry = ++receipt;
+		await submit(store, close, [], entry);
+		const db = dbHandle.db as Kysely<Database>;
+		const row = () =>
+			db
+				.selectFrom("cases")
+				.select(["owner_id", "modified_by", "closed_on"])
+				.where("case_id", "=", ALICE)
+				.executeTakeFirstOrThrow();
+		const first = await row();
+		expect(first).toMatchObject({ owner_id: ACTOR, modified_by: ACTOR });
+		expect(first.closed_on?.getTime()).toBeGreaterThan(BEFORE.getTime());
+		await sql`update cases set modified_by='later' where case_id=${ALICE}`.execute(
+			dbHandle.db,
+		);
+		await submit(store, close, [], entry);
+		expect(await row()).toEqual({ ...first, modified_by: "later" });
+	});
+
 	it("opens the next form with the unchanged decimal owner and then the explicitly cleared owner and ID child", async () => {
 		const store = makeStore();
 		await seedPatient(store, ALICE, "Alice");
@@ -283,6 +336,12 @@ describe("a follow-up that writes nothing", () => {
 			restoreScope: { ownerIds: [ACTOR] },
 		});
 		expect(fields(initial)).toEqual(["7.0", ["7.0"], []]);
+		const preload = caseRowToFormPreload(initial.rows[0]);
+		expect([
+			preload.get("userid"),
+			preload.get("owner_id"),
+			caseRowDisplayValue(initial.rows[0], "owner_id", "casedb"),
+		]).toEqual(["7.0", "7.0", "7.0"]);
 		const unchanged = await submit(store, ordinary);
 		expect(fields(unchanged.caseDatabasePatch)).toEqual(["7.0", ["7.0"], []]);
 		const cleared = await submit(store, ordinary, [
