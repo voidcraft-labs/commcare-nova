@@ -334,16 +334,17 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
                 assert result == {"choices": [village], "submitted": "shared"}, result
                 write_evidence(f"filtered-villages-{label}-{answer}", result)
 
-        predicate = "[district = /data/farmer_name][string-length(/data/farmer_name) >= 2][id = 'shared']"
-        _replace_village_filter(authoring, app_id, predicate, "district-with-answer-guard")
-        reopened = ops.builder_save(authoring, app_id, 0, 0)
-        assert not reopened.question_errors(), reopened.question_errors()
-        assert _state(reopened.stored_source)["nodeset"].endswith(predicate)
-        for answer, village in (("d", None), ("d1", "Mbeya"), ("d2", "Rusumo")):
-            result = _village_choices(unit, app_id, formplayer_runner, document, "guarded-" + answer,
-                                      earlier=answer, submit=village is not None)
-            assert result == ({"choices": [village], "submitted": "shared"} if village else {"choices": []}), result
-            write_evidence("filtered-villages-length-" + answer, result)
+        with unit.fork():
+            predicate = "[district = /data/farmer_name][string-length(/data/farmer_name) >= 2][id = 'shared']"
+            _replace_village_filter(authoring, app_id, predicate, "district-with-answer-guard")
+            reopened = ops.builder_save(authoring, app_id, 0, 0)
+            assert not reopened.question_errors(), reopened.question_errors()
+            assert _state(reopened.stored_source)["nodeset"].endswith(predicate)
+            for answer, village in (("d", None), ("d1", "Mbeya"), ("d2", "Rusumo")):
+                result = _village_choices(unit, app_id, formplayer_runner, document, "guarded-" + answer,
+                                          earlier=answer, submit=village is not None)
+                assert result == ({"choices": [village], "submitted": "shared"} if village else {"choices": []}), result
+                write_evidence("filtered-villages-length-" + answer, result)
 
         # The inventory preserves padding. Core parses element text before
         # evaluating the itemset predicate and choosing the saved code.
@@ -600,6 +601,26 @@ def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, 
                         differences.append((label, "missing template path", screen))
                 elif expected is not None or "multiple" not in refusal:
                     differences.append((label, expected, screen))
+        # A required, prefilled district answer changes membership; evaluating
+        # the alias path still needs a template on the delivered fixture.
+        predicate = "[id != 'v3'][starts-with(alias, /data/farmer_name)]"
+        _replace_village_filter(authoring, app_id, predicate, "required-prefix")
+        def required_prefix(root, _):
+            [bind] = root.xpath("//*[local-name()='bind' and @nodeset='/data/farmer_name']")
+            bind.set("required", "true()")
+            [node] = root.xpath("//*[local-name()='instance' and not(@src)]/*[1]/*[local-name()='farmer_name']")
+            node.text = "nor"
+        ops.set_form_source(authoring, app_id, 0, 0, required_prefix, what="defaulted-required-text")
+        saved = ops.builder_save(authoring, app_id, 0, 0)
+        assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+        screen = _worker(unit, app_id, formplayer_runner, document, "defaulted-prefix")
+        if indexed:
+            assert "alias which is not a valid question or value" in screen.get("exception", "").lower(), screen
+            observed["required-prefix"] = screen
+        else:
+            [q] = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village"]
+            assert q["choices"] == ["Mbeya"], q
+            observed["required-prefix"] = q["choices"]
         write_evidence("fixture-filter-comparisons-" + ("indexed" if indexed else "plain"), observed)
         assert not differences, differences
 

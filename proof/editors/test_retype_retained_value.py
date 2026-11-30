@@ -78,7 +78,9 @@ def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=Non
             answers[question_map["/data/visit_time"]["ix"]] = visit_time
         if weight is not None:
             answers[question_map["/data/weight"]["ix"]] = str(weight)
-        date_question = question_map["/data/visit_date"]
+        date_question = question_map.get("/data/visit_date")
+        if visit_date is not None or must_answer_date:
+            assert date_question is not None, question_map
         if visit_date is not None:
             answers[date_question["ix"]] = visit_date
         session = screen["session_id"]
