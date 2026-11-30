@@ -33,7 +33,7 @@ import {
 	entryDatumSupplies,
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	walkExpressionNodes,
@@ -416,7 +416,7 @@ function jsonXPathValue(
 	 * instance: numbers and booleans therefore arrive as strings just like
 	 * values parsed from an XML restore. */
 	return dataType === "decimal" && typeof value === "number"
-		? openJdk17DoubleToString(value)
+		? numericAnswerText(value)
 		: String(value);
 }
 

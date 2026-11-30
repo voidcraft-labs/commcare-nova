@@ -115,11 +115,13 @@ import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
 	canReturnNumericCaseText,
+	caseScalarEquality,
 	compileCaseScalar,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileTemporalValues,
 	type ExpressionCompileContext,
+	numericCaseValue,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -135,7 +137,6 @@ import {
 } from "./compileTerm";
 import { compileCoreDayNumber } from "./coreDayNumber";
 import {
-	coreNumber,
 	JAVA_TRIMMED_CHARACTERS,
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
@@ -639,17 +640,11 @@ function compileEquality(
 				type === "text" ||
 				type === "single_select";
 			if (supported(operand(left)) && supported(operand(right))) {
-				const a = compileCaseScalar(left, context);
-				const b = compileCaseScalar(right, context);
-				// XPathEqExpr compares two case leaves as text. It converts both
-				// scalars to numbers if either evaluates to an actual number.
-				const aText = sql<string>`coalesce(lhs #>> '{}', '')`;
-				const bText = sql<string>`coalesce(rhs #>> '{}', '')`;
-				const aNumber = coreNumber(aText, ctx.bindings.viewerTimeZone);
-				const bNumber = coreNumber(bText, ctx.bindings.viewerTimeZone);
-				return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'number' or jsonb_typeof(rhs) = 'number'
-					then abs(${aNumber} - ${bNumber}) < 1e-12 else ${aText} = ${bText} end
-					from (select (${a}) as lhs, (${b}) as rhs offset 0) as compared_case_values)`;
+				return caseScalarEquality(
+					compileCaseScalar(left, context),
+					compileCaseScalar(right, context),
+					context,
+				);
 			}
 		}
 	}
@@ -990,13 +985,25 @@ function compileOrderedComparison(
 	) {
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
-		let mode = searchIndexedComparison(
-			operator === "=",
-			left,
-			leftType,
-			right,
-			scalarDataType(typeOf(right, typing)?.data),
-		);
+		const rightType = scalarDataType(typeOf(right, typing)?.data);
+		// HQ does not attach the app's property declaration to the ES query.
+		// An authored numeric field can contain text carried across a retype.
+		const numberProperty = leftType === "int" || leftType === "decimal";
+		let mode =
+			numberProperty &&
+			(rightType === "int" ||
+				rightType === "decimal" ||
+				(rightType === "text" && operator === "="))
+				? operator === "="
+					? ("exact-text" as const)
+					: ("number" as const)
+				: searchIndexedComparison(
+						operator === "=",
+						left,
+						leftType,
+						right,
+						rightType,
+					);
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);
 			mode =
@@ -1017,7 +1024,7 @@ function compileOrderedComparison(
 			const raw = compileStoredText(left.term, ctx);
 			if (
 				mode === "exact-text" &&
-				leftType === "date" &&
+				(leftType === "date" || numberProperty) &&
 				right.kind === "term" &&
 				right.term.kind === "literal" &&
 				typeof right.term.value === "number"
@@ -1029,7 +1036,7 @@ function compileOrderedComparison(
 					operator,
 					eb.val(
 						Number.isInteger(right.term.value)
-							? String(right.term.value)
+							? formatNumeric(right.term.value)
 							: openJdk17DoubleToString(right.term.value),
 					),
 				);
@@ -1097,6 +1104,19 @@ function compileOrderedComparison(
 		for (const operand of [left, right])
 			if (constantComparand(operand, ctx)?.blank)
 				return eb.lit(false) as Expression<SqlBool>;
+	}
+	if (operator !== "=" && ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnNumericCaseText(left, context) ||
+			canReturnNumericCaseText(right, context)
+		) {
+			const operand = (value: DomainExpression) =>
+				canReturnNumericCaseText(value, context)
+					? numericCaseValue(value, context)
+					: compileExpression(value, context);
+			return eb(operand(left), operator, operand(right));
+		}
 	}
 	const [a, b] = compileTemporalValues(
 		[left, right],

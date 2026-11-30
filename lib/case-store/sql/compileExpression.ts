@@ -240,13 +240,8 @@ export function compileExpression(
 		case "concat":
 			return compileConcat(expr.parts, ctx);
 		case "coalesce":
-			if (canReturnNumericCaseText(expr, ctx)) {
-				const number = coreNumber(
-					caseScalarText(expr, ctx),
-					ctx.bindings.viewerTimeZone,
-				);
-				return sql`nullif(${number}, 'NaN'::float8)`;
-			}
+			if (canReturnNumericCaseText(expr, ctx))
+				return numericCaseValue(expr, ctx);
 			return compileCoalesce(expr.values, ctx);
 		case "if":
 			return compileIf(expr.cond, expr.then, expr.else, ctx);
@@ -415,13 +410,66 @@ export function compileCaseScalar(
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
 	}
-	if (isNumericOperand(expr, ctx))
-		return sql`to_jsonb(${compileCast(expr, "numeric", ctx)})`;
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		// The tag survives a missing numeric result (Core's NaN). An absent
+		// case leaf is instead a blank string. JSONB represents both with
+		// SQL NULL if the type distinction is discarded here.
+		return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
 }
 
+/** A computed number retains its numeric type, even when its value is NaN.
+ * Raw case leaves enter numeric comparison through Core's text conversion. */
+function caseScalarNumber(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const parsed = coreNumber(
+		sql`(${value} #>> '{}')`,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<number>`(case when jsonb_typeof(${value}) = 'array'
+		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
+}
+
+export function caseScalarEquality(
+	left: AliasableExpression<unknown>,
+	right: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const lhs = sql.ref("compared_case_values.lhs");
+	const rhs = sql.ref("compared_case_values.rhs");
+	return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
+		then (select case when sign(x) <> sign(y) and greatest(abs(x), abs(y)) >= 1 then false
+			else abs(x - y) < 1e-12 end
+			from (select ${caseScalarNumber(lhs, ctx)} as x, ${caseScalarNumber(rhs, ctx)} as y offset 0) as numbers)
+		else coalesce(lhs #>> '{}', '') = coalesce(rhs #>> '{}', '') end
+		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
+}
+
+export function numericCaseValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)::numeric
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
 function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
-	return sql<string>`((${compileCaseScalar(expr, ctx)}) #>> '{}')`;
+	return sql<string>`(select case when jsonb_typeof(v) = 'array' then
+		case when n is null then 'NaN' when abs(n) < 1e-12 then '0'
+		when n between -2147483648 and 2147483647 and abs(n - trunc(n)) < 1e-12 then trunc(n)::int::text
+		else public.nova_java_double_text(n) end
+		else v #>> '{}' end
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as scalar_value
+		cross join lateral (select case when jsonb_typeof(v) = 'array' then (v->>0)::float8 end as n offset 0) as number_value)`;
 }
 
 /** HQ's `json_format_datetime` as a Postgres pattern: UTC, six fraction
@@ -514,7 +562,9 @@ export function compileSubmissionValue(
 	ctx: ExpressionCompileContext,
 	savedAsText: boolean,
 ): AliasableExpression<unknown> {
-	if (canReturnNumericCaseText(expr, ctx)) return compileCaseScalar(expr, ctx);
+	if (canReturnNumericCaseText(expr, ctx))
+		return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end
+			from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as saved_case_value)`;
 	const compiled = compileExpression(expr, ctx);
 	if (!savedAsText) return compiled;
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
@@ -573,6 +623,8 @@ function compileCast(
 	cast: "date" | "timestamptz" | "numeric",
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (cast === "numeric" && canReturnNumericCaseText(value, ctx))
+		return numericCaseValue(value, ctx);
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
 		cast === "numeric"
@@ -1030,15 +1082,13 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		const text =
+		const blank =
 			branch === compileCaseScalar
-				? sql<string>`(${value} #>> '{}')`
-				: eb.cast(value, "text");
-		valueExprs.push(eb.case().when(text, "=", "").then(null).else(value).end());
-		valueContext = withNumericBranchCondition(
-			valueContext,
-			eb.or([eb(value, "is", null), eb(text, "=", "")]),
-		);
+				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
+				: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
+		valueContext = withNumericBranchCondition(valueContext, blank);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -1103,15 +1153,23 @@ function compileIf(
 }
 
 /** Compile `switch` through a simple-CASE dispatch and one selected branch. */
-function compileSwitch(
+function switchDispatch(
 	on: DomainExpression,
 	cases: ReadonlyArray<SwitchCase>,
-	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
-	branch: BranchCompiler = compileBranchValue,
-): AliasableExpression<unknown> {
-	const nullSelector =
-		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
+) {
+	if (
+		ctx.reading !== "search" &&
+		canReturnNumericCaseText(on, ctx) &&
+		cases.length > 0
+	) {
+		const clauses = cases.map((entry, index) => {
+			const match = compileCaseScalar({ kind: "term", term: entry.when }, ctx);
+			return sql`when ${caseScalarEquality(sql.ref("selector.v"), match, ctx)} then ${eb.lit(index)}`;
+		});
+		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
+			from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as selector)`;
+	}
 	const comparisonValues = compileTemporalValues(
 		[
 			on,
@@ -1126,27 +1184,35 @@ function compileSwitch(
 		if (type === "int" || type === "decimal")
 			comparisonValues[0] = compileCast(on, "numeric", ctx);
 	}
-	const alias = branchAlias(ctx, "switch");
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch
 			.when(comparisonValues[index + 1])
 			.then(eb.lit(index)) as unknown as typeof dispatch;
 	}
+	return (
+		dispatch as unknown as {
+			else: (e: AliasableExpression<unknown>) => {
+				end: () => AliasableExpression<unknown>;
+			};
+		}
+	)
+		.else(eb.lit(cases.length))
+		.end();
+}
+
+function compileSwitch(
+	on: DomainExpression,
+	cases: ReadonlyArray<SwitchCase>,
+	fallback: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
+): AliasableExpression<unknown> {
+	const nullSelector =
+		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
+	const alias = branchAlias(ctx, "switch");
 	const projection = projectBranchValue(
-		// A literal null cannot match. Keep the result CASE below so its
-		// unreachable branches still supply the fallback's ordinary SQL type.
-		nullSelector
-			? eb.lit(cases.length)
-			: (
-					dispatch as unknown as {
-						else: (e: AliasableExpression<unknown>) => {
-							end: () => AliasableExpression<unknown>;
-						};
-					}
-				)
-					.else(eb.lit(cases.length))
-					.end(),
+		nullSelector ? eb.lit(cases.length) : switchDispatch(on, cases, ctx),
 		alias,
 		ctx,
 	);

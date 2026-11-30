@@ -2079,14 +2079,14 @@ test("a list of values matches each item as the exact text the case holds, a num
 			...Expression[],
 		],
 	});
-	// HQ's terms compare the stored text. Nova stores a number as its JSONB
-	// number, so each of these is the text Nova stores for it, `'5'`.
+	// Each term reaches Elasticsearch unchanged. These spellings only find
+	// rows that actually retained them.
 	expect(
 		await matchedIds(
 			db,
 			eq(prop("patient", "age"), list("5.0", "05", " 5", "5e0")),
 		),
-	).toEqual(["five"]);
+	).toEqual([]);
 	expect(
 		await matchedIds(db, eq(prop("patient", "age"), list("five", "50"))),
 	).toEqual([]);
@@ -2109,6 +2109,28 @@ test("a list of values matches each item as the exact text the case holds, a num
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("abc"))),
 	).toEqual(["absent", "empty", "five", "thirty"]);
+});
+
+test("search matches numeric property values by stored spelling and orders them by HQ's numeric index", async ({
+	db,
+}) => {
+	await seedProperties(db, [
+		["question", { bmi: 7 }],
+		["decimal-text", { bmi: "7.0" }],
+		["padded", { bmi: "007" }],
+		["exponent", { bmi: "7.0E0" }],
+		["color", { bmi: "blue" }],
+	]);
+	for (const [predicate, expected] of [
+		[eq(prop("patient", "bmi"), literal(7)), ["question"]],
+		[eq(prop("patient", "bmi"), literal("7.0")), ["decimal-text"]],
+		[eq(prop("patient", "bmi"), literal("007")), ["padded"]],
+		[
+			gt(prop("patient", "bmi"), literal(6)),
+			["decimal-text", "exponent", "padded", "question"],
+		],
+	] as const)
+		expect(await matchedIds(db, predicate)).toEqual(expected);
 });
 
 test("a date or a number equal to text HQ's search does not convert finds the cases holding that exact text", async ({

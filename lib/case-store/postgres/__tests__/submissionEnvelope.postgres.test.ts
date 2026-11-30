@@ -33,6 +33,7 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
+	arith,
 	coalesce,
 	concat,
 	double,
@@ -44,8 +45,11 @@ import {
 	literal,
 	lt,
 	matchAll,
+	matchNone,
 	ownerLocationAtLevel,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
 	unowned,
 } from "@/lib/domain/expression";
@@ -3957,8 +3961,21 @@ describe("retype", () => {
 				const field = term(prop("scored", key));
 				const selected = ifExpr(matchAll(), field, term(literal(9)));
 				const fallback = coalesce(field, term(literal(9)));
+				const numericFallback = ifExpr(
+					matchNone(),
+					field,
+					arith("div", term(literal(1)), term(literal(2))),
+				);
+				const tolerance = switchExpr(
+					field,
+					[switchCase(literal(7.0000000000005), term(literal("match")))],
+					term(literal("other")),
+				);
 				for (const [predicate, matches] of [
 					[eq(concat(field), literal(value)), true],
+					[eq(concat(numericFallback), literal("0.5")), true],
+					[eq(tolerance, literal("match")), value === "007"],
+					[eq(field, double(field)), value !== "blue"],
 					[eq(concat(selected), literal(value)), true],
 					[eq(concat(fallback), literal(value)), true],
 					[eq(double(fallback), literal(9)), false],
@@ -4023,6 +4040,33 @@ describe("retype", () => {
 				copy: value,
 				age: 3,
 			});
+			await update({ copy: 7 });
+			const decimal = term(prop("scored", "copy"));
+			for (const [predicate, matches] of [
+				[eq(concat(decimal), literal("7")), true],
+				[eq(decimal, literal("7.0")), false],
+				[eq(decimal, literal(7)), true],
+			] as const) {
+				expect((await store.query({ ...query, predicate })).length).toBe(
+					matches ? 1 : 0,
+				);
+			}
+			const missing = term(prop("scored", "prior_age"));
+			for (const [predicate, matches] of [
+				[eq(missing, double(missing)), false],
+				[
+					eq(
+						concat(ifExpr(matchAll(), missing, term(literal(9)))),
+						literal(""),
+					),
+					true,
+				],
+				[eq(coalesce(missing, term(literal(9))), literal(9)), true],
+			] as const) {
+				expect((await store.query({ ...query, predicate })).length).toBe(
+					matches ? 1 : 0,
+				);
+			}
 			await update({ notes: 4 });
 			expect(await searchList("004")).toEqual([]);
 			expect(await searchList("4.0")).toEqual([]);
@@ -4031,7 +4075,7 @@ describe("retype", () => {
 			]);
 			expect((await store.query(query))[0]?.properties).toEqual({
 				notes: 4,
-				copy: value,
+				copy: 7,
 				age: 3,
 			});
 			expect(

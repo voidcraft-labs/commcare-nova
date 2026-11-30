@@ -117,7 +117,8 @@ test("reads every property with its actual SQL type and value", async ({
 			...properties,
 			registered_at: "2026-01-01T12:00:00+00:00",
 			nickname_type: "text",
-			age_type: "integer",
+			// A retained fractional answer still reads as fractional on a Whole Number property.
+			age_type: "double precision",
 			bmi_type: "numeric",
 			dob_type: "date",
 			appointment_at_type: "time without time zone",

@@ -54,6 +54,7 @@ import {
 	CORE_DATE_PARITY_ZONES,
 	type CoreDateParityZone,
 } from "@/lib/preview/xpath/__tests__/fixtures/coreDateParity";
+import doubleTextOracle from "@/lib/preview/xpath/__tests__/fixtures/double-text-openjdk17.json";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import type { EvalContext } from "@/lib/preview/xpath/types";
 import {
@@ -68,6 +69,51 @@ import { expect, makeCaseRow, test } from "./setup";
 // ---------------------------------------------------------------
 // Stable fixture IDs / schema
 // ---------------------------------------------------------------
+
+test("reads stored decimal numbers with the pinned OpenJDK spellings for the same binary64 values", async ({
+	db,
+}) => {
+	const expected = doubleTextOracle.map(([, text]) => text);
+	const { rows } = await sql<{
+		text: string;
+	}>`select public.nova_java_double_text(spelling::float8) as text
+		from unnest(${expected}::text[]) with ordinality as sample(spelling, ordinal)
+		order by ordinal`.execute(db);
+	expect(rows.map((row) => row.text)).toEqual(expected);
+});
+
+test("reads a Decimal written by a case update with the untyped bind's native numeric answer text", async ({
+	db,
+}) => {
+	const values = [
+		"-0",
+		"7",
+		"2.5",
+		"1.0000000005",
+		"2147483648",
+		"10000000.5",
+		"9223372036854775808",
+		"-9223372036854775808",
+		"1e23",
+	];
+	const { rows } = await sql<{
+		text: string;
+	}>`select public.nova_case_number_text(v::float8) as text
+		from unnest(${values}::text[]) with ordinality as sample(v,n) order by n`.execute(
+		db,
+	);
+	expect(rows.map((row) => row.text)).toEqual([
+		"0",
+		"7",
+		"2.5",
+		"1",
+		"2147483648",
+		"1.00000005E7",
+		"9223372036854775807",
+		"-9223372036854775808",
+		"9.999999999999999E22",
+	]);
+});
 
 const APP_ID = "app-expression-compiler";
 const OWNER_ID = "owner-expression-compiler";

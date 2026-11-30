@@ -1106,6 +1106,14 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
+	if (read === "stored-text" && dataType === "decimal") {
+		const raw = (eb as DynamicExprBuilder)
+			.ref(propertiesRef, "->")
+			.key(property);
+		return sql<string>`(select case when jsonb_typeof(v) = 'number'
+			then public.nova_case_number_text((v #>> '{}')::float8)
+			else v #>> '{}' end from (select ${raw} as v offset 0) as decimal_value)`;
+	}
 	if (read === "stored-text")
 		return storedJsonbText(
 			propertiesRef,

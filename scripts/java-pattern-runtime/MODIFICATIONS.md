@@ -23,6 +23,8 @@ Nova makes these bounded portability changes:
   `lib/domain/expression/openJdk17DoubleString.ts`, replacing its private
   `FDBigInteger` storage with exact JavaScript BigInt arithmetic while retaining
   the JDK 17 digit-generation, stopping, rounding, and formatting rules.
+  The case-store migration `20261210010000_core_number_text` uses PostgreSQL
+  integer and numeric arithmetic for the same conversion in SQL-backed reads.
 - Extracts `FdLibm.Pow` and its double-bit helpers into
   `openjdkmath/FdLibmPow.java`, retaining the OpenJDK 17 computation while
   exposing it through a separate small TeaVM entry point from the regex

@@ -443,9 +443,9 @@ when the snapshot holds no `commcare-user` row for the worker
 The casedb projection separates schema from cardinality. Dynamic property and
 index names remain valid through template metadata, but an absent property or
 index identifier is an empty nodeset and `count(...)` is zero; Preview never
-materializes a blank synthetic element. Property text follows the declared
-case-property type before it enters XPath, including Java `Double.toString`
-lexical output for decimals (`0` is `0.0`). Index `@case_type` comes from the
+materializes a blank synthetic element. A numeric Decimal value reads as the text the untyped case update
+saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
+A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
 The device snapshot carries the stored schema's property types for every row
 case type, including a type retired from the current blueprint. Stored types
