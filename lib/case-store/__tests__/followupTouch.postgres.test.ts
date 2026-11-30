@@ -109,7 +109,8 @@ function envOp(operation: EnvelopeCaseOperation["operation"]) {
 
 /** The follow-up's program: its own case, which writes nothing, then
  * `rest`. */
-function followupProgram(
+function ownCaseProgram(
+	formType: "followup" | "close",
 	caseIds: readonly string[],
 	rest: EnvelopeCaseOperation[] = [],
 ): CaseOperationProgram {
@@ -119,7 +120,7 @@ function followupProgram(
 			envOp({ uuid: OWN_UUID, id: "patient", action: "own" }),
 			...rest,
 		],
-		ownCase: { caseType: "patient", formType: "followup" },
+		ownCase: { caseType: "patient", formType },
 		scopes: [{ iterations: [{ formFields: new Map() }] }],
 		sessionCaseIds: caseIds,
 		caseTypeSchemas: SCHEMAS,
@@ -138,7 +139,7 @@ function submit(
 	return store.applySubmission({
 		appId: APP_ID,
 		ordinary,
-		operations: followupProgram(ordinary.caseIds, rest),
+		operations: ownCaseProgram(ordinary.kind, ordinary.caseIds, rest),
 		submissionReceipt: {
 			entryKey: `followup-touch-${receipt}`,
 			formUuid: FORM_UUID,
@@ -193,6 +194,55 @@ describe("a follow-up that writes nothing", () => {
 			modified_by: ACTOR,
 			modified_on: null,
 		});
+	});
+
+	it("keeps an unassigned parent's device owner until sync and assigns the submitted case in HQ", async () => {
+		const store = makeStore();
+		await seedPatient(store, ALICE, "Parent");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_id: BOB,
+				case_name: "Child",
+				status: "open",
+				parent_case_id: ALICE,
+				properties: "{}",
+			},
+		});
+		await sql`update cases set owner_id = null, modified_by = 'former-worker' where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
+			dbHandle.db,
+		);
+		const restore = () =>
+			store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const before = await restore();
+		expect(before.rows.find((row) => row.case_id === ALICE)).toMatchObject({
+			owner_id: null,
+			modified_by: "former-worker",
+		});
+		const visit = await submit(store, {
+			kind: "followup",
+			caseIds: [ALICE],
+			selection: { kind: "single", maximum: 1 },
+			caseType: "patient",
+		});
+		expect(
+			visit.caseDatabasePatch?.rows.find((row) => row.case_id === ALICE)
+				?.owner_id,
+		).toBe("former-worker");
+		await submit(store, {
+			kind: "close",
+			caseIds: [BOB],
+			selection: { kind: "single", maximum: 1 },
+			caseType: "patient",
+		});
+		const after = await restore();
+		expect(
+			after.rows.map((row) => [row.case_id, row.owner_id, row.modified_by]),
+		).toEqual([[ALICE, ACTOR, ACTOR]]);
 	});
 
 	it("moves its case's modified_on when its only writes are child cases", async () => {

@@ -21,6 +21,7 @@ test("a saved menu badge follows the worker's platform in Preview", {
 	});
 	await label.press("Enter");
 	expect((await saved).ok()).toBe(true);
+	await expect(page.getByText(/^Saved just now$/)).toBeVisible();
 
 	await openBuilder(page, `/build/${caseWorkspace.appId}`);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();

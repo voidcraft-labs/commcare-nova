@@ -2126,6 +2126,13 @@ function compilePropertyAbsenceCheck(
 		);
 	}
 
+	if (
+		ctx.reading === "casedb" &&
+		reservedColumnFor(propertyName, ctx)?.blankable !== false
+	) {
+		return blankText(compileStoredText(property, ctx));
+	}
+
 	// Reserved scalars live outside the JSONB document. A non-blankable one
 	// (a timestamp column) collapses to `IS NULL`: `''` is not a value the
 	// column can hold, and comparing a timestamp with `''` is a Postgres type

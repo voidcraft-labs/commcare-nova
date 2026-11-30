@@ -87,7 +87,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreNumber } from "./coreSortNumber";
+import { coreNumber, JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -720,17 +720,13 @@ export function compileChosenCaseProperty(
 ): AliasableExpression<unknown> {
 	const { caseType, property } = read;
 	const caseId = eb.cast<string>(eb.val(chosenCaseId(read.datum, ctx)), "text");
-	const reserved = reservedColumnFor(property, ctx);
-	const value =
-		reserved !== undefined
-			? scalarColumnRef(CHOSEN_CASE_ALIAS, reserved.column)
-			: jsonbColumnRead({
-					sourceAlias: CHOSEN_CASE_ALIAS,
-					read: reading,
-					viewerTimeZone: ctx.bindings.viewerTimeZone,
-					property,
-					dataType: lookupDataType(caseType, property, ctx.caseTypeSchemas),
-				});
+	const value = compileSelfViaPropertyRef({
+		anchorAlias: CHOSEN_CASE_ALIAS,
+		caseType,
+		property,
+		read: reading,
+		ctx,
+	});
 	return restoredCaseValue(
 		ctx,
 		caseId,
@@ -753,7 +749,11 @@ export function compileRestoredCaseLeaf(
 			property,
 			true,
 		);
-		return sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
+		const spelled = sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
+		// A child named owner_id is distinct from the device owner attribute.
+		return property === "owner_id"
+			? eb.fn("btrim", [spelled, eb.val(JAVA_TRIMMED_CHARACTERS)])
+			: casePropertyText(CHOSEN_CASE_ALIAS, property, "casedb", spelled);
 	};
 	const { name, attribute } = leaf;
 	const read = () => {
@@ -774,7 +774,13 @@ export function compileRestoredCaseLeaf(
 					"location_id",
 				].includes(name))
 		) {
-			const value = scalarColumnRef(CHOSEN_CASE_ALIAS, column.column);
+			const value = reservedColumnRead(
+				CHOSEN_CASE_ALIAS,
+				column,
+				name,
+				"typed",
+				"casedb",
+			);
 			return compileReadingDate(value, name, ctx);
 		}
 		return raw(name);
@@ -859,14 +865,25 @@ function compileWorkerProperty(
 				),
 			),
 		)
-		.select((builder) => {
+		.select(() => {
 			const scalar = RESERVED_SCALAR_COLUMN_BY_PROPERTY.get(field);
 			const value: AliasableExpression<unknown> =
 				scalar === undefined
-					? builder.ref("worker_case.properties", "->>").key(field)
+					? casePropertyText(
+							"worker_case",
+							field,
+							"casedb",
+							storedJsonbText("worker_case.properties", field, true),
+						)
 					: eb.cast(
 							compileReadingDate(
-								scalarColumnRef("worker_case", scalar.column),
+								reservedColumnRead(
+									"worker_case",
+									scalar,
+									field,
+									"typed",
+									"casedb",
+								),
 								field,
 								{ ...ctx, reading: "casedb" },
 							),
@@ -1029,12 +1046,19 @@ function compileSelfViaPropertyRef(args: {
 	const { anchorAlias, caseType, property, ctx, read = "typed" } = args;
 	const reserved = reservedColumnFor(property, ctx);
 	if (reserved !== undefined) {
-		return reservedColumnRead(anchorAlias, reserved, property, read);
+		return reservedColumnRead(
+			anchorAlias,
+			reserved,
+			property,
+			read,
+			ctx.reading,
+		);
 	}
 	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		sourceAlias: anchorAlias,
 		viewerTimeZone: ctx.bindings.viewerTimeZone,
+		reading: ctx.reading,
 		property,
 		dataType,
 		read,
@@ -1103,7 +1127,13 @@ function compileNonSelfViaPropertyRef(args: {
 	const leafReserved = reservedColumnFor(property, ctx);
 	let innerRead: AliasableExpression<unknown>;
 	if (leafReserved !== undefined) {
-		innerRead = reservedColumnRead(leafAlias, leafReserved, property, read);
+		innerRead = reservedColumnRead(
+			leafAlias,
+			leafReserved,
+			property,
+			read,
+			ctx.reading,
+		);
 	} else {
 		const dataType =
 			native === undefined
@@ -1117,9 +1147,15 @@ function compileNonSelfViaPropertyRef(args: {
 		// Preserve the device's space-delimited rendering of any stored list.
 		innerRead =
 			native !== undefined && dataType === "text"
-				? storedJsonbText(`${leafAlias}.properties`, property, true)
+				? casePropertyText(
+						leafAlias,
+						property,
+						ctx.reading,
+						storedJsonbText(`${leafAlias}.properties`, property, true),
+					)
 				: jsonbColumnRead({
 						sourceAlias: leafAlias,
+						reading: ctx.reading,
 						viewerTimeZone: ctx.bindings.viewerTimeZone,
 						property,
 						dataType,
@@ -1163,6 +1199,7 @@ function compileNonSelfViaPropertyRef(args: {
 function jsonbColumnRead(args: {
 	viewerTimeZone: string | undefined;
 	sourceAlias: string;
+	reading: CaseReading;
 	property: string;
 	dataType: CasePropertyDataType;
 	read?: PropertyRead;
@@ -1173,24 +1210,30 @@ function jsonbColumnRead(args: {
 		const raw = (eb as DynamicExprBuilder)
 			.ref(propertiesRef, "->")
 			.key(property);
-		return sql<string>`(select case when jsonb_typeof(v) = 'number'
+		const value = sql<string>`(select case when jsonb_typeof(v) = 'number'
 			then public.nova_case_number_text((v #>> '{}')::float8)
 			else v #>> '{}' end from (select ${raw} as v offset 0) as decimal_value)`;
+		return casePropertyText(sourceAlias, property, args.reading, value);
 	}
 	if (read === "stored-text")
-		return storedJsonbText(
-			propertiesRef,
+		return casePropertyText(
+			sourceAlias,
 			property,
-			dataType === "multi_select",
+			args.reading,
+			storedJsonbText(propertiesRef, property, dataType === "multi_select"),
 		);
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
 	const readOperator = JSONB_READ_OPERATOR_FOR_DATA_TYPE[dataType];
 	// Type-erased: the runtime alias prefix can't be enumerated
 	// against `Database` statically, but every concrete site names
 	// a `cases`-shaped row at the alias position.
-	const jsonRead = (eb as DynamicExprBuilder)
+	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
+	const jsonRead =
+		readOperator === "->>"
+			? casePropertyText(sourceAlias, property, args.reading, raw)
+			: raw;
 	if (dataType === "int" || dataType === "decimal") {
 		// CommCare retypes leave text untouched. Only read that text as a
 		// number here. Lexical consumers still read the original JSON value.
@@ -1282,6 +1325,26 @@ export function storedJsonbText(
 		.end();
 }
 
+/** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
+ * with its own special slots for a case's ID and user. */
+function casePropertyText(
+	alias: string,
+	property: string,
+	reading: CaseReading,
+	raw: AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	if (reading !== "casedb") return raw;
+	const properties = scalarColumnRef(alias, "properties");
+	let value = raw;
+	if (property === "case-id") {
+		value = sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
+	} else if (property === "owner_id" || property === "userid") {
+		value = sql`case when jsonb_exists(${properties}, 'userid') then ${storedJsonbText(alias + ".properties", "userid", true)}
+			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
+	}
+	return eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)]);
+}
+
 /** A reserved column as the read asks for it. Only a text column has stored
  * text; a timestamp column never reaches a `stored-text` read. */
 function reservedColumnRead(
@@ -1289,6 +1352,7 @@ function reservedColumnRead(
 	reserved: ReservedScalarColumn,
 	property: string,
 	read: PropertyRead,
+	reading: CaseReading,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1299,7 +1363,11 @@ function reservedColumnRead(
 					"Only a list of values reads a property's stored text, and CSQL representability refuses a list opposite a system date (`representability.ts::admitsValueList`).",
 			}),
 		);
-	return scalarColumnRef(alias, reserved.column);
+	const value = scalarColumnRef(alias, reserved.column);
+	return reserved.blankable &&
+		["case_name", "external_id", "owner_id", "location_id"].includes(property)
+		? casePropertyText(alias, property, reading, value)
+		: value;
 }
 
 /**

@@ -397,7 +397,7 @@ never to be repurposed/dropped. The two axes are orthogonal:
 Case submissions record the modifying worker in `cases.modified_by`. A dependency
 can reach a worker without having an assigned owner. HQ’s restore uses that case’s
 last modifier as the effective owner. Preview uses it for the restored owner and
-inline result owner. The SQL restore population still follows assignments and
+inline result owner. Submitting a block for an unassigned case gives the persisted case to the submitting worker. A device that already holds the case keeps its previous owner until sync unless the block changes it. Case filters, signed form writes and save-only-if-changed comparisons read Core’s restored text. The SQL restore population still follows assignments and
 links. The nullable column is added to the live ledger and existing app-test
 namespaces before application rollout. Older receipts and historical rows can
 lack a modifier. Recovery preserves the recorded identities and leaves unknown

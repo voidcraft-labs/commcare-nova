@@ -167,6 +167,7 @@ import {
 	openingLinkedRoute,
 	prepareSubmissionEnvelope,
 	type SubmissionEnvelopeHost,
+	submittedCaseStamp,
 } from "./submissionEnvelope";
 import {
 	completeSubmissionReceipt,
@@ -2873,13 +2874,17 @@ export class PostgresCaseStore implements CaseStore {
 			if (flatCloseCaseType !== undefined)
 				await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);
 			else await this.lockSubmissionSchemas(trx, args);
-			const { deviceExternalIds, reachedWriteCaseIds, ...effects } =
-				await executeSubmissionEnvelope(
-					trx,
-					this.submissionEnvelopeHost(flatCloseCaseType),
-					args,
-					prepared,
-				);
+			const {
+				deviceExternalIds,
+				deviceOwners,
+				reachedWriteCaseIds,
+				...effects
+			} = await executeSubmissionEnvelope(
+				trx,
+				this.submissionEnvelopeHost(flatCloseCaseType),
+				args,
+				prepared,
+			);
 			const affectedCaseIds = [
 				...effects.primaryCaseIds,
 				...effects.createdChildren.map((child) => child.caseId),
@@ -2896,6 +2901,7 @@ export class PostgresCaseStore implements CaseStore {
 					...(prepared.flatClose && { boundedFlatClose: true }),
 				}),
 				deviceExternalIds,
+				deviceOwners,
 			);
 			if (prepared.flatClose) assertFlatCloseCaseBytes(caseDatabasePatch);
 			const result: SubmissionEnvelopeResult = {
@@ -3147,7 +3153,7 @@ export class PostgresCaseStore implements CaseStore {
 					copiedCaseLeaves,
 				),
 			updateCase: (trx, a, copiedCaseLeaves) =>
-				this.updateInTransaction(trx, a, copiedCaseLeaves),
+				this.updateInTransaction(trx, a, copiedCaseLeaves, true),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
 				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType),
@@ -3371,6 +3377,7 @@ export class PostgresCaseStore implements CaseStore {
 			preserveExistingProperties?: boolean;
 		},
 		copiedCaseLeaves?: ReadonlySet<string>,
+		submitted = false,
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
 		// lock before re-reading the case `FOR UPDATE`. This preserves the global
@@ -3477,6 +3484,7 @@ export class PostgresCaseStore implements CaseStore {
 		await trx
 			.updateTable("cases as c")
 			.set({
+				...(submitted && submittedCaseStamp(this.requireOwnerId())),
 				...normalizedPatch,
 				modified_by: this.requireOwnerId(),
 				modified_on: sql<Date>`now()`,
@@ -3561,6 +3569,9 @@ export class PostgresCaseStore implements CaseStore {
 		const close = trx
 			.updateTable("cases as c")
 			.set({
+				owner_id: sql<
+					string | null
+				>`case when c.closed_on is null then coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()}) else c.owner_id end`,
 				closed_on: sql<Date>`coalesce(c.closed_on, now())`,
 				modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
 				modified_by: sql<
@@ -3743,6 +3754,9 @@ export class PostgresCaseStore implements CaseStore {
 			const result = await trx
 				.updateTable("cases as c")
 				.set({
+					owner_id: sql<
+						string | null
+					>`case when c.closed_on is null then coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()}) else c.owner_id end`,
 					closed_on: sql<Date>`coalesce(c.closed_on, now())`,
 					modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
 					modified_by: sql<
@@ -5989,15 +6003,27 @@ function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 function devicePatch(
 	patch: DeviceCaseDatabase,
 	deviceExternalIds: ReadonlyMap<string, string | null>,
+	deviceOwners: ReadonlyMap<string, string | null>,
 ): DeviceCaseDatabase {
-	if (deviceExternalIds.size === 0) return patch;
+	if (!deviceOwners.size && !deviceExternalIds.size) return patch;
 	return {
 		...patch,
-		rows: patch.rows.map((row) =>
-			deviceExternalIds.has(row.case_id)
-				? { ...row, external_id: deviceExternalIds.get(row.case_id) ?? null }
-				: row,
-		),
+		rows: patch.rows.map((row) => {
+			const owner = deviceOwners.get(row.case_id);
+			const external = deviceExternalIds.get(row.case_id);
+			if (owner === undefined && external === undefined) return row;
+			return {
+				...row,
+				...(external !== undefined && { external_id: external }),
+				...(owner !== undefined && {
+					owner_id: owner,
+					...(owner === null && { modified_by: null }),
+					...(Object.hasOwn(row.properties, "userid") && {
+						properties: { ...row.properties, userid: owner ?? "" },
+					}),
+				}),
+			};
+		}),
 	};
 }
 
