@@ -106,6 +106,7 @@ import {
 } from "@/lib/domain/basicCaseSlots";
 import {
 	caseWriteValueField,
+	isCaseWriteConnection,
 	isLinkedRecordWritePath,
 } from "@/lib/domain/caseWriteViews";
 import {
@@ -1884,13 +1885,14 @@ function validateVia(
 				?.type;
 		const basic =
 			operation.action === "own" &&
-			ctx.form.type === "followup" &&
+			(ctx.form.type === "followup" || ctx.form.type === "close") &&
 			placement?.kind === "basic";
 		const advanced =
-			operation.action === "update" && placement?.kind === "advanced";
+			(operation.action === "update" || operation.action === "own") && placement?.kind === "advanced";
 		if (
 			(!basic && !advanced) ||
 			!isLinkedRecordWritePath(via) ||
+			(basic && via.some(step => !isCaseWriteConnection(step.identifier))) ||
 			!answer ||
 			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
@@ -1898,13 +1900,13 @@ function validateVia(
 			write.property.length > MAX_CASE_PROPERTY_LENGTH ||
 			!answerType ||
 			answerType === "datetime" ||
-			isStandardCaseListProperty(write.property) ||
-			write.property === "location_id" ||
-			write.property === "hq_user_id"
+			(isStandardCaseListProperty(write.property) &&
+				!isWritableStandardCaseProperty(write.property) &&
+				!isFacetWriteThroughIndex(write))
 		)
 			return refuse(
 				"placement",
-				"This change needs an ordinary answer and a path of parent, host or user connections from the selected record.",
+				"Choose an answer and a connection path that this form can follow from its selected record.",
 			);
 		return undefined;
 	}

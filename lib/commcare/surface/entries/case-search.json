@@ -4128,7 +4128,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A visible text Search field subscribes to an unmatched two-part topic without an address component",
+		"item": "A Search text or choice field subscribes to an unmatched event name without an address component",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.receiver_expression",
 			"parser:QueryPromptParser/prompt@receive"

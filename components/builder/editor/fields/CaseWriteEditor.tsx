@@ -105,6 +105,7 @@ import {
 	fieldCaseWriteViewKey,
 	getModuleCaseTypes,
 	humanizeId,
+	isAdvancedWriteConnection,
 	isCaptureField,
 	type Module,
 	USERCASE_CASE_TYPE,
@@ -453,6 +454,8 @@ function DestinationRow({
 	const [creating, setCreating] = useState<false | "property" | "linked">(
 		false,
 	);
+	const connectionNameId = useId();
+	const [connectionName, setConnectionName] = useState("");
 	const [connections, setConnections] = useState<string[]>([]);
 	const linkedOrigin = useLinkedAnswerOrigin(context?.form.uuid);
 	const [newCaseType, setNewCaseType] = useState("");
@@ -780,7 +783,7 @@ function DestinationRow({
 			if (!linkedOrigin || !firstConnection) return;
 			choose(
 				{
-					caseType: linkedOrigin,
+					caseType: linkedOrigin.caseType,
 					property: parsedNewName.data,
 					fromLinkedRecord: true,
 					via: [
@@ -803,6 +806,7 @@ function DestinationRow({
 				? view.caseType
 				: (names[0] ?? ""),
 		);
+		setConnectionName("");
 		setConnections(view?.via?.map((step) => step.identifier) ?? []);
 		setNewName(
 			kind === "linked" && view?.fromLinkedRecord ? view.property : "",
@@ -1143,6 +1147,16 @@ function DestinationRow({
 									</Button>
 								)}
 							</div>
+							{linkedOrigin?.namedConnections && (
+								<div>
+									<label htmlFor={connectionNameId} className={INSPECTOR_LABEL_CLS}>Named connection</label>
+									<Input id={connectionNameId} value={connectionName} onChange={(event) => setConnectionName(event.target.value)} />
+									<Button type="button" variant="outline" disabled={!isAdvancedWriteConnection(connectionName)}
+										onClick={() => { setConnections((path) => [...path, connectionName]); setConnectionName(""); }}>
+										Add named connection
+									</Button>
+								</div>
+							)}
 						</fieldset>
 					) : (
 						<div>

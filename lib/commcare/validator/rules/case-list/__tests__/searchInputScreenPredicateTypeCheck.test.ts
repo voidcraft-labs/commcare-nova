@@ -14,6 +14,7 @@ import {
 } from "@/lib/domain";
 import {
 	and,
+	dateLiteral,
 	type Expression,
 	eq,
 	gt,
@@ -61,6 +62,13 @@ describe("search-screen slot admission", () => {
 		);
 		expect(run([first, prompt])).toEqual([]);
 	});
+	it("admits numeric comparisons of two textual Search operands", () => {
+		const prompt = simpleSearchInputDef(second, "other", "Other", "text", "case_name", {
+			required: { when: gt(input(second), literal("5")) },
+			validation: { rule: gt(literal("A"), literal("B")), message: "Check" },
+		});
+		expect(run([first, prompt])).toEqual([]);
+	});
 	it.each(["required", "validation"] as const)(
 		"refuses case data and operand-type errors in %s with exact slot identities",
 		(slot) => {
@@ -69,7 +77,7 @@ describe("search-screen slot admission", () => {
 					eq(prop("patient", "case_name"), literal("A")),
 					"CASE_DATA_UNAVAILABLE",
 				],
-				[gt(input(second), literal("5")), "TYPE_ERROR"],
+				[gt(input(second), dateLiteral("2026-01-01")), "TYPE_ERROR"],
 			] as const) {
 				const prompt = simpleSearchInputDef(
 					second,
@@ -148,7 +156,7 @@ describe("search-screen slot admission", () => {
 		},
 		{
 			name: "operand types",
-			predicate: gt(literal("A"), literal("B")),
+			predicate: gt(literal("A"), dateLiteral("2026-01-01")),
 			code: "CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_TYPE_ERROR",
 		},
 	] satisfies {

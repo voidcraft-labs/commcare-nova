@@ -18,6 +18,7 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	isAdvancedWriteConnection,
 	isCaseScalarTextProperty,
 	isCaseWriteConnection,
 	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
@@ -1418,8 +1419,9 @@ export function indexTarget(
 
 export function linkedAnswerPath(
 	indices: readonly string[],
+	placement: "basic" | "advanced",
 ): CaseWriteVia | undefined {
-	if (!indices.length || !indices.every(isCaseWriteConnection))
+	if (!indices.length || !indices.every(placement === "basic" ? isCaseWriteConnection : isAdvancedWriteConnection))
 		return undefined;
 	return indices.map((identifier) => ({ identifier })) as CaseWriteVia;
 }
@@ -1960,7 +1962,7 @@ function readUpdateMap(
 		let via: CaseWriteVia | undefined;
 		let fromLinkedRecord = false;
 		if (slot === "own" && indices.length > 0) {
-			const route = linkedAnswerPath(indices);
+			const route = linkedAnswerPath(indices, "basic");
 			if (!route) {
 				refuseEntry(cursor, BASIC_CLAIMS.viaOther, key);
 				continue;
@@ -1973,13 +1975,8 @@ function readUpdateMap(
 			const mixedUserRoute = indices.includes("user") && !typedUserPath;
 			fromLinkedRecord =
 				(steps === undefined || mixedUserRoute) &&
-				property !== "location_id" &&
-				property !== "external_id" &&
-				property !== "hq_user_id" &&
 				!RESERVED_CASE_OPERATION_TYPES.has(r.caseType) &&
 				r.type === "followup" &&
-				property !== "name" &&
-				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
 			if (fromLinkedRecord) via = route;
 			else if (mixedUserRoute) {

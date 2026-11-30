@@ -15,7 +15,6 @@ import {
 	MATCH_MODES,
 	type MatchMode,
 	restoredCasePosition,
-	type Term,
 } from "./types";
 import { walkExpression } from "./walk";
 

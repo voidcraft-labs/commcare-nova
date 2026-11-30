@@ -334,23 +334,28 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
 
 # query.js::updateReceiver selects every element that shares the subscription.
 # The first widget and the labels on all member widgets affect the value.
-@pytest.mark.parametrize(("first", "second", "same_labels", "picked", "cleared", "separate"), [
-    ("text", "select1", True, ("Upper valley", ""), ("", ""), False),
-    ("select", "text", True, ("", "Upper valley"), ("", ""), False),
-    ("select1", "select1", True, ("", ""), ("", ""), False),
-    ("select1", "select", False, ("1", "1"), ("", ""), False),
-    ("select", "select1", False, ("1", "1"), ("1", "1"), False),
-    ("select", "select", True, ("", ""), ("", ""), False),
-    ("select1", "select1", True, ("1", "1"), ("", ""), True),
-], ids=["text-first", "text-last", "same-singles", "single-first", "multiple-first", "same-multiples", "separate-suffixes"])
+@pytest.mark.parametrize(("first", "second", "same_labels", "picked", "cleared", "subscriptions"), [
+    ("text", "select1", True, ("Upper valley", ""), ("", ""), "shared"),
+    ("select", "text", True, ("", "Upper valley"), ("", ""), "shared"),
+    ("select1", "select1", True, ("", ""), ("", ""), "shared"),
+    ("select1", "select", False, ("1", "1"), ("", ""), "shared"),
+    ("select", "select1", False, ("1", "1"), ("1", "1"), "shared"),
+    ("select", "select", True, ("", ""), ("", ""), "shared"),
+    ("select1", "select1", True, ("1", "1"), ("", ""), "separate"),
+    ("select", "select1", True, ("", "1"), ("", ""), "unmatched"),
+], ids=["text-first", "text-last", "same-singles", "single-first", "multiple-first", "same-multiples", "separate-suffixes", "unmatched-choice"])
 @pytest.mark.parametrize("republished", [False, True], ids=["original", "republished"])
 def test_shared_address_receivers_keep_each_displayed_and_submitted_value(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, first, second, same_labels, picked, cleared, separate, republished,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, first, second, same_labels, picked, cleared, subscriptions, republished,
 ):
     from copy import deepcopy
     from proof.observe.search_address import rebuild_reviewed_receivers, save_search_prompts, set_district_choices
     document = webapps_documents["hq-search"]
-    selectors = {"village": "home-region-primary", "district": "home-region-secondary"} if separate else dict.fromkeys(("village", "district"), "home-region")
+    selectors = dict.fromkeys(("village", "district"), "home-region")
+    if subscriptions == "separate":
+        selectors = {"village": "home-region-primary", "district": "home-region-secondary"}
+    elif subscriptions == "unmatched":
+        selectors["village"] = "home||city||region"
     def change(app):
         _geocoder_fields(app, "combined")
         fields = app["modules"][0]["search_config"]["properties"]
@@ -366,7 +371,7 @@ def test_shared_address_receivers_keep_each_displayed_and_submitted_value(
                     field["itemset"]["label"] = "id"
             else:
                 field.pop("itemset", None)
-    observed = {"eval": """() => [...document.querySelectorAll('[data-receive^="home-region"]')].map(el => ({
+    observed = {"eval": """() => [...document.querySelectorAll('.query-field[data-receive]')].map(el => ({
         tag: el.tagName, value: el.value, choices: [...(el.options || [])].map(o => [o.value, o.text.trim()]),
         multiple: !!el.multiple
     }))"""}

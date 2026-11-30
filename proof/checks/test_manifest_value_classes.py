@@ -9959,7 +9959,9 @@ def test_retained_search_matches_only_proven_parent_prompt_paths(manifest, name,
     ("home||city", "home", "select", False),
     ("home", "home", None, False),
     ("home-city-extra", "home", None, False),
-    ("home||city||region", "home", None, False),
+    ("home||city||region", "home", None, True),
+    ("absent", "home", None, True),
+    ("absent", "absent", None, False),
 ])
 def test_retained_search_unmatched_topic_is_scoped_to_plain_text_and_no_publisher(manifest, receive, publisher, input_, held):
     from proof.checks import parity

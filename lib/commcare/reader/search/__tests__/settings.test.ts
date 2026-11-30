@@ -401,19 +401,12 @@ describe("a search's settings", () => {
 		},
 	);
 
-	it.each([
-		{ right: "userid", admitted: true },
-		{ right: "appversion", admitted: true },
-		{ right: "assembled version", admitted: false },
-	])(
-		"accounts for the list filter's owner clause when a device ID is ordered against $right",
-		async ({ right, admitted }) => {
-			// The list mirrors the same request. An unsupported ordering should
-			// yield the Search refusal alone, without a second list finding.
+	it.each(["userid", "appversion", "assembled version"] as const)(
+		"reads the owner exclusion and its list clause when a device ID is ordered against %s",
+		async (right) => {
 			const context = "instance('commcaresession')/session/context";
-			const operand = admitted
-				? `${context}/${right}`
-				: `concat(${context}/appversion, '')`;
+			const assembled = right === "assembled version";
+			const operand = assembled ? `concat(${context}/appversion, '')` : `${context}/${right}`;
 			const expression = `if(${context}/deviceid < ${operand}, 'a', 'b')`;
 			const reading = await readLists(
 				doc({ excludedOwnerIds: term(literal("abc")) }),
@@ -436,24 +429,17 @@ describe("a search's settings", () => {
 					},
 				},
 			);
-			if (admitted) {
-				expect(closedCodes(reading)).toEqual([]);
-				expect(searchOf(reading)?.excludedOwnerIds).toMatchObject({
-					kind: "if",
-					cond: {
-						kind: "lt",
-						left: term(sessionContext("deviceid")),
-						right: {
-							kind: "term",
-							term: { kind: "session-context", field: right },
-						},
-					},
-				});
-			} else {
-				expect(closedCodes(reading)).toEqual([
-					"case-search/blacklisted-owner-ids-expression-outside-valueexpression",
-				]);
-			}
+			expect(closedCodes(reading)).toEqual([]);
+			expect(searchOf(reading)?.excludedOwnerIds).toMatchObject({
+				kind: "if",
+				cond: {
+					kind: "lt",
+					left: term(sessionContext("deviceid")),
+					right: assembled
+						? concat(term(sessionContext("appversion")), term(literal("")))
+						: term(sessionContext(right)),
+				},
+			});
 		},
 	);
 
@@ -904,7 +890,7 @@ describe("a search's default filters", () => {
 
 	/** The patients' search with one more default filter, keyed and valued as given, and the
 	 *  search's related-case property where one is given. */
-	const keyed = (property: string, defaultValue: string, related?: string) =>
+	const keyed = (property: string, defaultValue: string, related?: string, firstPassOnly = true) =>
 		readLists(doc(), {
 			edit: (app) => {
 				const config = app.modules[0]?.search_config;
@@ -919,7 +905,7 @@ describe("a search's default filters", () => {
 				if (related !== undefined)
 					config.custom_related_case_property = related;
 			},
-			firstPassOnly: true,
+			firstPassOnly,
 		});
 	const runtime =
 		"case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case";
@@ -932,14 +918,18 @@ describe("a search's default filters", () => {
 		"x_commcare_custom_related_case_property",
 		"case_type",
 	])
-		it(`raises a \`${key}\` filter whose value is computed at runtime by its refusal, not by the key's own row`, async () => {
-			const reading = await keyed(
-				key,
-				"instance('commcaresession')/session/data/choice",
-			);
-			expect(codes(reading)).toContain(runtime);
-			expect(codes(reading)).not.toContain(sortKey);
-			expect(codes(reading)).not.toContain(typeKey);
+		it(`binds the calculated ${key} value and reports an unknown session choice at the expression`, async () => {
+			const missing = await keyed(key, "instance('commcaresession')/session/data/choice", undefined, false);
+			expect(missing.findings).toEqual(expect.arrayContaining([expect.objectContaining({
+				place: expect.objectContaining({ kind: "search" }),
+			})]));
+			expect(codes(missing)).not.toContain(sortKey);
+			expect(codes(missing)).not.toContain(typeKey);
+			const bound = await keyed(key, "concat('paper', '_record')", undefined, false);
+			expect(closedCodes(bound)).toEqual([]);
+			expect(listOf(bound).searchFilters).toEqual(expect.arrayContaining([expect.objectContaining({
+				value: concat(term(literal("paper")), term(literal("_record"))),
+			})]));
 		});
 
 	it("holds a literal sort Nova reads, and raises one it does not and a literal case type by their own rows", async () => {
