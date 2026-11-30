@@ -368,7 +368,6 @@ async function answer(request: Request): Promise<Answer> {
 		asked: reading.asked,
 		claims: reading.claims,
 	};
-	if (request.mode === "claims") return base;
 	if (reading.kind === "account")
 		return { ...base, findings: reading.findings };
 	if (reading.kind === "declaration-not-offered")
@@ -379,6 +378,7 @@ async function answer(request: Request): Promise<Answer> {
 			ownerRuleChoices: reading.stated,
 			ownerRuleLevels: reading.askedLevels,
 		};
+	if (request.mode === "claims") return base;
 	// Where two assets of the document are one file, the expected document names the one the read
 	// back names it by.
 	const expectedDoc =

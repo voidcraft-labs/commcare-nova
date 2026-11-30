@@ -1,0 +1,586 @@
+{
+  "doc_type": "Application",
+  "application_version": "2.0",
+  "name": "Question kinds",
+  "langs": [
+    "en"
+  ],
+  "auto_gps_capture": false,
+  "location_fixture_restore": "project_default",
+  "cloudcare_enabled": true,
+  "use_grid_menus": false,
+  "grid_form_menus": "none",
+  "modules": [
+    {
+      "doc_type": "Module",
+      "module_type": "basic",
+      "unique_id": "fd63934f6f964830af809b4836424d31",
+      "name": {
+        "en": "Questions"
+      },
+      "case_type": "",
+      "put_in_root": false,
+      "root_module_id": null,
+      "forms": [
+        {
+          "doc_type": "Form",
+          "form_type": "module_form",
+          "unique_id": "b2156a6fbdd44aa6bffbe75f239065f0",
+          "name": {
+            "en": "Survey"
+          },
+          "xmlns": "http://openrosa.org/formdesigner/b8a7e12c-ed31-41e0-b9aa-920a17983aab",
+          "requires": "none",
+          "version": null,
+          "actions": {
+            "doc_type": "FormActions",
+            "open_case": {
+              "doc_type": "OpenCaseAction",
+              "name_update": {
+                "question_path": null
+              },
+              "external_id": null,
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "update_case": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "close_case": {
+              "doc_type": "FormAction",
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "case_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "subcases": [],
+            "usercase_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "usercase_update": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "load_from_form": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            }
+          },
+          "case_references_data": {
+            "load": {},
+            "save": {
+              "/data/nova_operations/mk": {
+                "doc_type": "CaseSaveReference",
+                "case_type": "patient",
+                "properties": [
+                  "kept",
+                  "case_type",
+                  "case_name",
+                  "owner_id"
+                ],
+                "create": true,
+                "close": false
+              },
+              "/data/nova_operations/nova_guard_mk_text": {
+                "doc_type": "CaseSaveReference",
+                "case_type": "patient",
+                "properties": [
+                  "case_type"
+                ],
+                "create": false,
+                "close": false
+              },
+              "/data/nova_operations/again": {
+                "doc_type": "CaseSaveReference",
+                "case_type": "patient",
+                "properties": [
+                  "case_type",
+                  "kept"
+                ],
+                "create": false,
+                "close": false
+              },
+              "/data/nova_operations/nova_guard_again_retype": {
+                "doc_type": "CaseSaveReference",
+                "case_type": "visit",
+                "properties": [
+                  "case_type"
+                ],
+                "create": false,
+                "close": false
+              }
+            },
+            "doc_type": "CaseReferences"
+          },
+          "form_filter": null,
+          "post_form_workflow": "default",
+          "post_form_workflow_fallback": null,
+          "media_image": {},
+          "media_audio": {},
+          "custom_icons": [],
+          "custom_assertions": [],
+          "custom_instances": [],
+          "form_links": [],
+          "comment": "",
+          "auto_gps_capture": false,
+          "session_endpoint_id": "",
+          "respect_relevancy": true
+        },
+        {
+          "doc_type": "Form",
+          "form_type": "module_form",
+          "unique_id": "37079b0645914126ba389a2e750454e4",
+          "name": {
+            "en": "Survey"
+          },
+          "xmlns": "http://openrosa.org/formdesigner/e63200d0-b3ce-4993-9565-345a056737ee",
+          "requires": "none",
+          "version": null,
+          "actions": {
+            "doc_type": "FormActions",
+            "open_case": {
+              "doc_type": "OpenCaseAction",
+              "name_update": {
+                "question_path": null
+              },
+              "external_id": null,
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "update_case": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "close_case": {
+              "doc_type": "FormAction",
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "case_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "subcases": [],
+            "usercase_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "usercase_update": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "load_from_form": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            }
+          },
+          "case_references_data": {
+            "load": {},
+            "save": {},
+            "doc_type": "CaseReferences"
+          },
+          "form_filter": null,
+          "post_form_workflow": "default",
+          "post_form_workflow_fallback": null,
+          "media_image": {},
+          "media_audio": {},
+          "custom_icons": [],
+          "custom_assertions": [],
+          "custom_instances": [],
+          "form_links": [],
+          "comment": "",
+          "auto_gps_capture": false,
+          "session_endpoint_id": "",
+          "respect_relevancy": true
+        },
+        {
+          "doc_type": "Form",
+          "form_type": "module_form",
+          "unique_id": "7e9f24c439cc44f19e499ea81fdd2892",
+          "name": {
+            "en": "Survey"
+          },
+          "xmlns": "http://openrosa.org/formdesigner/b01dc38c-cda1-46d1-9842-5e1b07672fa1",
+          "requires": "none",
+          "version": null,
+          "actions": {
+            "doc_type": "FormActions",
+            "open_case": {
+              "doc_type": "OpenCaseAction",
+              "name_update": {
+                "question_path": null
+              },
+              "external_id": null,
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "update_case": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "close_case": {
+              "doc_type": "FormAction",
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "case_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "subcases": [],
+            "usercase_preload": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "usercase_update": {
+              "doc_type": "UpdateCaseAction",
+              "update": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            },
+            "load_from_form": {
+              "doc_type": "PreloadAction",
+              "preload": {},
+              "condition": {
+                "type": "never",
+                "question": null,
+                "answer": null,
+                "operator": "=",
+                "doc_type": "FormActionCondition"
+              }
+            }
+          },
+          "case_references_data": {
+            "load": {},
+            "save": {},
+            "doc_type": "CaseReferences"
+          },
+          "form_filter": null,
+          "post_form_workflow": "default",
+          "post_form_workflow_fallback": null,
+          "media_image": {},
+          "media_audio": {},
+          "custom_icons": [],
+          "custom_assertions": [],
+          "custom_instances": [],
+          "form_links": [],
+          "comment": "",
+          "auto_gps_capture": false,
+          "session_endpoint_id": "",
+          "respect_relevancy": true
+        }
+      ],
+      "case_details": {
+        "doc_type": "DetailPair",
+        "short": {
+          "doc_type": "Detail",
+          "display": "short",
+          "columns": [
+            {
+              "doc_type": "DetailColumn",
+              "header": {
+                "en": "Name"
+              },
+              "field": "name",
+              "useXpathExpression": false,
+              "model": "case",
+              "format": "plain",
+              "calc_xpath": ".",
+              "filter_xpath": "",
+              "advanced": "",
+              "late_flag": 30,
+              "time_ago_interval": 365.25,
+              "hasNodeset": false,
+              "hasAutocomplete": false,
+              "isTab": false,
+              "enum": [],
+              "graph_configuration": null,
+              "relevant": "",
+              "case_tile_field": null,
+              "grid_x": null,
+              "grid_y": null,
+              "width": null,
+              "height": null,
+              "horizontal_align": null,
+              "vertical_align": null,
+              "font_size": null,
+              "show_border": null,
+              "show_shading": null,
+              "nodeset": "",
+              "date_format": "%d/%m/%y"
+            }
+          ],
+          "sort_elements": [],
+          "tabs": [],
+          "filter": null,
+          "lookup_enabled": false,
+          "lookup_autolaunch": false,
+          "lookup_display_results": false,
+          "lookup_name": null,
+          "lookup_image": null,
+          "lookup_action": null,
+          "lookup_field_template": null,
+          "lookup_field_header": {},
+          "lookup_extras": [],
+          "lookup_responses": [],
+          "persist_case_context": null,
+          "persistent_case_context_xml": "case_name",
+          "persist_tile_on_forms": null,
+          "persistent_case_tile_from_module": null,
+          "pull_down_tile": null,
+          "case_tile_template": null,
+          "custom_xml": null,
+          "no_items_text": {
+            "en": "List is empty."
+          }
+        },
+        "long": {
+          "doc_type": "Detail",
+          "display": "long",
+          "columns": [
+            {
+              "doc_type": "DetailColumn",
+              "header": {
+                "en": "Name"
+              },
+              "field": "name",
+              "useXpathExpression": false,
+              "model": "case",
+              "format": "plain",
+              "calc_xpath": ".",
+              "filter_xpath": "",
+              "advanced": "",
+              "late_flag": 30,
+              "time_ago_interval": 365.25,
+              "hasNodeset": false,
+              "hasAutocomplete": false,
+              "isTab": false,
+              "enum": [],
+              "graph_configuration": null,
+              "relevant": "",
+              "case_tile_field": null,
+              "grid_x": null,
+              "grid_y": null,
+              "width": null,
+              "height": null,
+              "horizontal_align": null,
+              "vertical_align": null,
+              "font_size": null,
+              "show_border": null,
+              "show_shading": null,
+              "nodeset": "",
+              "date_format": "%d/%m/%y"
+            }
+          ],
+          "sort_elements": [],
+          "tabs": [],
+          "filter": null,
+          "lookup_enabled": false,
+          "lookup_autolaunch": false,
+          "lookup_display_results": false,
+          "lookup_name": null,
+          "lookup_image": null,
+          "lookup_action": null,
+          "lookup_field_template": null,
+          "lookup_field_header": {},
+          "lookup_extras": [],
+          "lookup_responses": [],
+          "persist_case_context": null,
+          "persistent_case_context_xml": "case_name",
+          "persist_tile_on_forms": null,
+          "persistent_case_tile_from_module": null,
+          "pull_down_tile": null,
+          "case_tile_template": null,
+          "custom_xml": null
+        }
+      },
+      "case_list": {
+        "doc_type": "CaseList",
+        "show": false,
+        "label": {},
+        "media_image": {},
+        "media_audio": {},
+        "custom_icons": []
+      },
+      "case_list_form": {
+        "doc_type": "CaseListForm",
+        "form_id": null,
+        "label": {}
+      },
+      "search_config": {
+        "doc_type": "CaseSearch",
+        "search_button_label": {
+          "en": "Search All Cases"
+        },
+        "properties": [],
+        "auto_launch": true,
+        "default_search": false,
+        "inline_search": false,
+        "include_all_related_cases": false,
+        "default_properties": [],
+        "title_label": {
+          "en": ""
+        },
+        "description": {
+          "en": ""
+        }
+      },
+      "display_style": "list",
+      "media_image": {},
+      "media_audio": {},
+      "custom_icons": [],
+      "is_training_module": false,
+      "module_filter": null,
+      "auto_select_case": false,
+      "parent_select": {
+        "active": false,
+        "relationship": "parent",
+        "module_id": null
+      },
+      "comment": "",
+      "session_endpoint_id": "",
+      "case_list_session_endpoint_id": ""
+    }
+  ],
+  "profile": {
+    "properties": {
+      "cc-show-saved": "no",
+      "cc-show-incomplete": "no"
+    }
+  },
+  "_attachments": {
+    "b2156a6fbdd44aa6bffbe75f239065f0.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Survey</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/b8a7e12c-ed31-41e0-b9aa-920a17983aab\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Survey\"><nova_operations><mk vellum:role=\"SaveToCase\" vellum:case_type=\"patient\"><case case_id=\"\" date_modified=\"\" user_id=\"\" xmlns=\"http://commcarehq.org/case/transaction/v2\"><create><case_type/><case_name/><owner_id/></create><update><kept/></update></case></mk><nova_guard_mk_text vellum:role=\"SaveToCase\" vellum:case_type=\"patient\"><case case_id=\"\" date_modified=\"\" user_id=\"\" xmlns=\"http://commcarehq.org/case/transaction/v2\"><update><case_type/></update></case></nova_guard_mk_text><again vellum:role=\"SaveToCase\" vellum:case_type=\"patient\"><case case_id=\"\" date_modified=\"\" user_id=\"\" xmlns=\"http://commcarehq.org/case/transaction/v2\"><update><case_type/><kept/></update></case></again><nova_guard_again_retype vellum:role=\"SaveToCase\" vellum:case_type=\"visit\"><case case_id=\"\" date_modified=\"\" user_id=\"\" xmlns=\"http://commcarehq.org/case/transaction/v2\"><update><case_type/></update></case></nova_guard_again_retype></nova_operations><intro/><full_name/><phone/><pin/><age/><weight/><visit_date/><visit_time/><seen_at_date/><seen_at_time/><seen_at/><location/><tag_code/><colour/><crops/><crop_count/><photo/><sign/><voice/><clip/><document/><double_age/><opening_count/><details><nickname/></details><household_size/><members jr:template=\"\"><member_name/></members><visits_due/><checks jr:template=\"\"><check_note/></checks><adults/><nova_constraint_adults_0/><children/><nova_constraint_message_children/><rounds ids=\"\" count=\"\" current_index=\"\" vellum:role=\"Repeat\"><item id=\"\" index=\"\" jr:template=\"\"><round_note/></item></rounds></data></instance><instance src=\"jr://instance/casedb\" id=\"casedb\"/><bind vellum:nodeset=\"#form/intro\" nodeset=\"/data/intro\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/full_name\" nodeset=\"/data/full_name\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/phone\" nodeset=\"/data/phone\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/pin\" nodeset=\"/data/pin\"/><bind type=\"xsd:int\" vellum:nodeset=\"#form/age\" nodeset=\"/data/age\" constraint=\". &gt;= 0 and . &lt;= 120\" jr:constraintMsg=\"jr:itext(&apos;age-constraintMsg&apos;)\"/><bind type=\"xsd:double\" vellum:nodeset=\"#form/weight\" nodeset=\"/data/weight\"/><bind type=\"xsd:date\" vellum:nodeset=\"#form/visit_date\" nodeset=\"/data/visit_date\"/><bind type=\"xsd:time\" vellum:nodeset=\"#form/visit_time\" nodeset=\"/data/visit_time\"/><bind type=\"xsd:date\" vellum:nodeset=\"#form/seen_at_date\" nodeset=\"/data/seen_at_date\"/><bind type=\"xsd:time\" vellum:nodeset=\"#form/seen_at_time\" nodeset=\"/data/seen_at_time\"/><bind type=\"xsd:dateTime\" vellum:nodeset=\"#form/seen_at\" nodeset=\"/data/seen_at\" vellum:calculate=\"date(format-date(if(#form/seen_at_date = &apos;&apos; or #form/seen_at_time = &apos;&apos;, &apos;&apos;, concat(#form/seen_at_date, &apos;T&apos;, #form/seen_at_time)), &apos;%Y-%m-%dT%H:%M:%S.%3%Z&apos;))\" calculate=\"date(format-date(if(/data/seen_at_date = &apos;&apos; or /data/seen_at_time = &apos;&apos;, &apos;&apos;, concat(/data/seen_at_date, &apos;T&apos;, /data/seen_at_time)), &apos;%Y-%m-%dT%H:%M:%S.%3%Z&apos;))\"/><bind type=\"geopoint\" vellum:nodeset=\"#form/location\" nodeset=\"/data/location\"/><bind type=\"barcode\" vellum:nodeset=\"#form/tag_code\" nodeset=\"/data/tag_code\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/colour\" nodeset=\"/data/colour\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/crops\" nodeset=\"/data/crops\"/><bind vellum:nodeset=\"#form/crop_count\" nodeset=\"/data/crop_count\" vellum:calculate=\"count-selected(#form/crops)\" calculate=\"count-selected(/data/crops)\"/><bind type=\"binary\" vellum:nodeset=\"#form/photo\" nodeset=\"/data/photo\"/><bind type=\"binary\" vellum:nodeset=\"#form/sign\" nodeset=\"/data/sign\"/><bind type=\"binary\" vellum:nodeset=\"#form/voice\" nodeset=\"/data/voice\"/><bind type=\"binary\" vellum:nodeset=\"#form/clip\" nodeset=\"/data/clip\"/><bind type=\"binary\" vellum:nodeset=\"#form/document\" nodeset=\"/data/document\"/><bind vellum:nodeset=\"#form/double_age\" nodeset=\"/data/double_age\" vellum:calculate=\"cond(#form/age &gt; 20, #form/age, #form/age = 19, instance(&apos;casedb&apos;)/casedb/case[@case_id = #form/full_name]/kept, 12)\" calculate=\"cond(/data/age &gt; 20, /data/age, /data/age = 19, instance(&apos;casedb&apos;)/casedb/case[@case_id = /data/full_name]/kept, 12)\"/><bind type=\"xsd:double\" vellum:nodeset=\"#form/opening_count\" nodeset=\"/data/opening_count\" calculate=\"1\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/details/nickname\" nodeset=\"/data/details/nickname\"/><bind type=\"xsd:int\" vellum:nodeset=\"#form/household_size\" nodeset=\"/data/household_size\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/members/member_name\" nodeset=\"/data/members/member_name\"/><bind vellum:nodeset=\"#form/visits_due\" nodeset=\"/data/visits_due\" calculate=\"2\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/checks/check_note\" nodeset=\"/data/checks/check_note\"/><bind type=\"xsd:int\" nodeset=\"/data/nova_constraint_adults_0\" relevant=\"count(/data/adults) &gt; 0\" calculate=\"count(/data/members/member_name[./. != &apos;&apos;])\"/><bind type=\"xsd:int\" vellum:nodeset=\"#form/adults\" nodeset=\"/data/adults\" constraint=\". &lt;= /data/nova_constraint_adults_0\" jr:constraintMsg=\"jr:itext(&apos;adults-constraintMsg&apos;)\"/><bind type=\"xsd:int\" vellum:nodeset=\"#form/children\" nodeset=\"/data/children\" constraint=\". &gt;= 0\" jr:constraintMsg=\"if(jr:itext(&apos;children-constraintMsg;__nova_mode&apos;) = &apos;media&apos;, jr:itext(&apos;children-constraintMsg&apos;), if(count(/data/children) &gt; 1, &apos;&apos;, concat(json-property(jr:itext(&apos;children-constraintMsg;__nova_piece_0&apos;), &apos;v&apos;), /data/children, json-property(jr:itext(&apos;children-constraintMsg;__nova_piece_2&apos;), &apos;v&apos;))))\"/><bind type=\"xsd:string\" nodeset=\"/data/nova_constraint_message_children\" relevant=\"false()\" readonly=\"true()\"/><bind nodeset=\"/data/rounds/@current_index\" calculate=\"count(/data/rounds/item)\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/rounds/item/round_note\" nodeset=\"/data/rounds/item/round_note\"/><bind nodeset=\"/data/nova_operations/mk/case/create/case_type\" calculate=\"&apos;patient&apos;\"/><bind nodeset=\"/data/nova_operations/mk/case/create/case_name\" calculate=\"replace(/data/full_name, &apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;)\"/><bind nodeset=\"/data/nova_operations/mk/case/create/owner_id\" calculate=\"replace(/data/meta/userID, &apos;^[\\x00-\\x20]+|[\\x00-\\x20]+$&apos;, &apos;&apos;)\"/><bind nodeset=\"/data/nova_operations/mk/case/update/kept\" calculate=\"/data/full_name\"/><bind type=\"xsd:dateTime\" nodeset=\"/data/nova_operations/mk/case/@date_modified\" calculate=\"/data/meta/timeEnd\"/><bind nodeset=\"/data/nova_operations/mk/case/@user_id\" calculate=\"/data/meta/userID\"/><bind nodeset=\"/data/nova_operations/nova_guard_mk_text/case/update/case_type\" calculate=\"&apos;patient&apos;\"/><bind type=\"xsd:dateTime\" nodeset=\"/data/nova_operations/nova_guard_mk_text/case/@date_modified\" calculate=\"/data/meta/timeEnd\"/><bind nodeset=\"/data/nova_operations/nova_guard_mk_text/case/@user_id\" calculate=\"/data/meta/userID\"/><bind nodeset=\"/data/nova_operations/nova_guard_mk_text/case/@case_id\" calculate=\"if(string-length(current()/../../../mk/case/create/case_name) &gt; 0 and string-length(current()/../../../mk/case/create/case_name) &lt;= 255 and string-length(current()/../../../mk/case/create/owner_id) &gt; 0 and string-length(current()/../../../mk/case/create/owner_id) &lt;= 255, current()/../../../mk/case/@case_id, &apos;&apos;)\"/><bind nodeset=\"/data/nova_operations/again/case/update/case_type\" calculate=\"&apos;visit&apos;\"/><bind nodeset=\"/data/nova_operations/again/case/update/kept\" relevant=\"/data/age &gt; 18\" calculate=\"/data/double_age\"/><bind type=\"xsd:dateTime\" nodeset=\"/data/nova_operations/again/case/@date_modified\" calculate=\"/data/meta/timeEnd\"/><bind nodeset=\"/data/nova_operations/again/case/@user_id\" calculate=\"/data/meta/userID\"/><bind nodeset=\"/data/nova_operations/again/case/@case_id\" calculate=\"current()/../../../mk/case/@case_id\"/><bind nodeset=\"/data/nova_operations/nova_guard_again_retype/case/update/case_type\" calculate=\"&apos;visit&apos;\"/><bind type=\"xsd:dateTime\" nodeset=\"/data/nova_operations/nova_guard_again_retype/case/@date_modified\" calculate=\"/data/meta/timeEnd\"/><bind nodeset=\"/data/nova_operations/nova_guard_again_retype/case/@user_id\" calculate=\"/data/meta/userID\"/><bind nodeset=\"/data/nova_operations/nova_guard_again_retype/case/@case_id\" calculate=\"if(not(starts-with(current()/../../../again/case/@case_id, &apos;nova-case-v1:&apos;)), current()/../../../again/case/@case_id, &apos;&apos;)\"/><setvalue event=\"xforms-ready\" ref=\"/data/nova_operations/mk/case/@case_id\" value=\"uuid()\"/><setvalue event=\"xforms-ready\" ref=\"/data/rounds/@ids\" value=\"join(&apos; &apos;, instance(&apos;casedb&apos;)/casedb/case/@case_id)\"/><setvalue event=\"xforms-ready\" ref=\"/data/rounds/@count\" value=\"count-selected(/data/rounds/@ids)\"/><setvalue event=\"jr-insert\" ref=\"/data/rounds/item/@index\" value=\"int(/data/rounds/@current_index)\"/><setvalue event=\"jr-insert\" ref=\"/data/rounds/item/@id\" value=\"selected-at(/data/rounds/@ids, ../@index)\"/><itext><translation lang=\"en\" default=\"\"><text id=\"intro-label\"><value>Answer each question. The visit was on <output value=\"format-date(date(/data/visit_date), &apos;%e/%n/%y&apos;)\" vellum:value=\"format-date(date(#form/visit_date), &apos;%e/%n/%y&apos;)\"/>.</value></text><text id=\"full_name-label\"><value>Which restored record should supply the value?</value></text><text id=\"full_name-hint\"><value>First name and family name</value></text><text id=\"full_name-help\"><value>The name the household is known by</value></text><text id=\"phone-label\"><value>Phone number</value></text><text id=\"phone-hint\"><value>Ten digits, **no spaces**</value></text><text id=\"pin-label\"><value>Household PIN</value></text><text id=\"pin-help\"><value>Keep the PIN *private*</value><value form=\"markdown\">Keep the PIN *private*</value></text><text id=\"age-label\"><value>Age</value></text><text id=\"age-constraintMsg\"><value>Enter an age from 0 to 120</value></text><text id=\"weight-label\"><value>Weight in kilograms</value></text><text id=\"visit_date-label\"><value>Visit date</value></text><text id=\"visit_time-label\"><value>Visit time</value></text><text id=\"seen_at_date-label\"><value>Seen at</value><value form=\"markdown\">Seen at</value></text><text id=\"seen_at_time-label\"><value>Seen at</value><value form=\"markdown\">Seen at</value></text><text id=\"location-label\"><value>Location</value></text><text id=\"tag_code-label\"><value>Tag code</value></text><text id=\"colour-label\"><value>Door colour</value></text><text id=\"colour-opt0-label\"><value>Red</value></text><text id=\"colour-opt1-label\"><value>Blue</value></text><text id=\"crops-label\"><value>Crops grown</value></text><text id=\"crops-opt0-label\"><value>Maize</value></text><text id=\"crops-opt1-label\"><value>Beans</value></text><text id=\"crops-opt2-label\"><value>Rice</value></text><text id=\"photo-label\"><value>Photo of the house</value></text><text id=\"sign-label\"><value>Signature</value></text><text id=\"voice-label\"><value>Voice note</value></text><text id=\"clip-label\"><value>Video of the field</value></text><text id=\"document-label\"><value>Land document</value></text><text id=\"details-label\"><value>Details</value></text><text id=\"details-nickname-label\"><value>Nickname</value></text><text id=\"household_size-label\"><value>People in the household</value></text><text id=\"members-label\"><value>Members</value></text><text id=\"members-member_name-label\"><value>Member name</value></text><text id=\"checks-label\"><value>Checks</value></text><text id=\"checks-check_note-label\"><value>Check note</value></text><text id=\"adults-label\"><value>Adults</value></text><text id=\"adults-constraintMsg\"><value>There are not that many members</value></text><text id=\"children-label\"><value>Children</value></text><text id=\"children-constraintMsg\"><value>You entered <output value=\"/data/children\" vellum:value=\"#form/children\"/>, and a count starts at zero</value><value form=\"__nova_identity\">children-constraintMsg</value><value form=\"__nova_mode\">plain</value><value form=\"__nova_mode;markdown\">plain</value><value form=\"__nova_locale\">en</value><value form=\"__nova_locale;markdown\">en</value><value form=\"__nova_piece_0\">{&quot;v&quot;:&quot;You entered &quot;}</value><value form=\"__nova_piece_0;markdown\">{&quot;v&quot;:&quot;You entered &quot;}</value><value form=\"__nova_piece_2\">{&quot;v&quot;:&quot;, and a count starts at zero&quot;}</value><value form=\"__nova_piece_2;markdown\">{&quot;v&quot;:&quot;, and a count starts at zero&quot;}</value></text><text id=\"rounds-label\"><value>Rounds</value></text><text id=\"rounds-round_note-label\"><value>Round note</value></text></translation></itext></model></h:head><h:body><group ref=\"/data/nova_operations\"/><trigger appearance=\"minimal\" ref=\"/data/intro\"><label ref=\"jr:itext(&apos;intro-label&apos;)\"/></trigger><input ref=\"/data/full_name\"><label ref=\"jr:itext(&apos;full_name-label&apos;)\"/><hint ref=\"jr:itext(&apos;full_name-hint&apos;)\"/><help ref=\"jr:itext(&apos;full_name-help&apos;)\"/></input><input appearance=\"numeric\" ref=\"/data/phone\"><label ref=\"jr:itext(&apos;phone-label&apos;)\"/><hint ref=\"jr:itext(&apos;phone-hint&apos;)\"/></input><secret ref=\"/data/pin\"><label ref=\"jr:itext(&apos;pin-label&apos;)\"/><help ref=\"jr:itext(&apos;pin-help&apos;)\"/></secret><input ref=\"/data/age\"><label ref=\"jr:itext(&apos;age-label&apos;)\"/><alert ref=\"jr:itext(&apos;age-constraintMsg&apos;)\"/></input><input ref=\"/data/weight\"><label ref=\"jr:itext(&apos;weight-label&apos;)\"/></input><input ref=\"/data/visit_date\"><label ref=\"jr:itext(&apos;visit_date-label&apos;)\"/></input><input ref=\"/data/visit_time\"><label ref=\"jr:itext(&apos;visit_time-label&apos;)\"/></input><input ref=\"/data/seen_at_date\"><label ref=\"jr:itext(&apos;seen_at_date-label&apos;)\"/></input><input ref=\"/data/seen_at_time\"><label ref=\"jr:itext(&apos;seen_at_time-label&apos;)\"/></input><input ref=\"/data/location\"><label ref=\"jr:itext(&apos;location-label&apos;)\"/></input><input ref=\"/data/tag_code\"><label ref=\"jr:itext(&apos;tag_code-label&apos;)\"/></input><select1 ref=\"/data/colour\"><label ref=\"jr:itext(&apos;colour-label&apos;)\"/><item><label ref=\"jr:itext(&apos;colour-opt0-label&apos;)\"/><value>red</value></item><item><label ref=\"jr:itext(&apos;colour-opt1-label&apos;)\"/><value>blue</value></item></select1><select ref=\"/data/crops\"><label ref=\"jr:itext(&apos;crops-label&apos;)\"/><item><label ref=\"jr:itext(&apos;crops-opt0-label&apos;)\"/><value>maize</value></item><item><label ref=\"jr:itext(&apos;crops-opt1-label&apos;)\"/><value>beans</value></item><item><label ref=\"jr:itext(&apos;crops-opt2-label&apos;)\"/><value>rice</value></item></select><upload mediatype=\"image/*\" ref=\"/data/photo\"><label ref=\"jr:itext(&apos;photo-label&apos;)\"/></upload><upload mediatype=\"image/*\" appearance=\"signature\" ref=\"/data/sign\"><label ref=\"jr:itext(&apos;sign-label&apos;)\"/></upload><upload mediatype=\"audio/*\" ref=\"/data/voice\"><label ref=\"jr:itext(&apos;voice-label&apos;)\"/></upload><upload mediatype=\"video/*\" ref=\"/data/clip\"><label ref=\"jr:itext(&apos;clip-label&apos;)\"/></upload><upload mediatype=\"application/*,text/*\" ref=\"/data/document\"><label ref=\"jr:itext(&apos;document-label&apos;)\"/></upload><group appearance=\"field-list\" ref=\"/data/details\"><label ref=\"jr:itext(&apos;details-label&apos;)\"/><input ref=\"/data/details/nickname\"><label ref=\"jr:itext(&apos;details-nickname-label&apos;)\"/></input></group><input ref=\"/data/household_size\"><label ref=\"jr:itext(&apos;household_size-label&apos;)\"/></input><group><label ref=\"jr:itext(&apos;members-label&apos;)\"/><repeat jr:noAddRemove=\"true()\" nodeset=\"/data/members\" jr:count=\"/data/household_size\" vellum:jr__count=\"#form/household_size\"><input ref=\"/data/members/member_name\"><label ref=\"jr:itext(&apos;members-member_name-label&apos;)\"/></input></repeat></group><group><label ref=\"jr:itext(&apos;checks-label&apos;)\"/><repeat jr:noAddRemove=\"true()\" nodeset=\"/data/checks\" jr:count=\"/data/visits_due\" vellum:jr__count=\"#form/visits_due\"><input ref=\"/data/checks/check_note\"><label ref=\"jr:itext(&apos;checks-check_note-label&apos;)\"/></input></repeat></group><input ref=\"/data/adults\"><label ref=\"jr:itext(&apos;adults-label&apos;)\"/><alert ref=\"jr:itext(&apos;adults-constraintMsg&apos;)\"/></input><input ref=\"/data/children\"><label ref=\"jr:itext(&apos;children-label&apos;)\"/></input><input ref=\"/data/nova_constraint_message_children\"><label ref=\"jr:itext(&apos;children-constraintMsg&apos;)\"/></input><group><label ref=\"jr:itext(&apos;rounds-label&apos;)\"/><repeat jr:noAddRemove=\"true()\" nodeset=\"/data/rounds/item\" vellum:nodeset=\"#form/rounds/item\" jr:count=\"/data/rounds/@count\"><input ref=\"/data/rounds/item/round_note\"><label ref=\"jr:itext(&apos;rounds-round_note-label&apos;)\"/></input></repeat></group></h:body></h:html>",
+    "37079b0645914126ba389a2e750454e4.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\" vellum:ignore=\"markdown\"><h:head><h:title>Survey</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/e63200d0-b3ce-4993-9565-345a056737ee\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Survey\"><contact><contact_phone/></contact><said/></data></instance><bind type=\"xsd:string\" vellum:nodeset=\"#form/contact/contact_phone\" nodeset=\"/data/contact/contact_phone\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/said\" nodeset=\"/data/said\"/><itext><translation lang=\"en\" default=\"\"><text id=\"contact-label\"><value>Contact</value></text><text id=\"contact-contact_phone-label\"><value>Contact<output value=\"json-property(&apos;{&quot;v&quot;:&quot;\\u00a0&quot;}&apos;, &apos;v&apos;)\"/>phone</value></text><text id=\"said-label\"><value>Write *exactly* what was said</value></text></translation></itext></model></h:head><h:body><group appearance=\"field-list\" ref=\"/data/contact\"><label ref=\"jr:itext(&apos;contact-label&apos;)\"/><input ref=\"/data/contact/contact_phone\"><label ref=\"jr:itext(&apos;contact-contact_phone-label&apos;)\"/></input></group><input ref=\"/data/said\"><label ref=\"jr:itext(&apos;said-label&apos;)\"/></input></h:body></h:html>",
+    "7e9f24c439cc44f19e499ea81fdd2892.xml": "<?xml version=\"1.0\"?>\n<h:html xmlns:h=\"http://www.w3.org/1999/xhtml\" xmlns:orx=\"http://openrosa.org/jr/xforms\" xmlns=\"http://www.w3.org/2002/xforms\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:jr=\"http://openrosa.org/javarosa\" xmlns:vellum=\"http://commcarehq.org/xforms/vellum\"><h:head><h:title>Survey</h:title><model><instance><data xmlns=\"http://openrosa.org/formdesigner/b01dc38c-cda1-46d1-9842-5e1b07672fa1\" xmlns:jrm=\"http://dev.commcarehq.org/jr/xforms\" uiVersion=\"1\" version=\"1\" name=\"Survey\"><round_summary/><visits ids=\"\" count=\"\" current_index=\"\" vellum:role=\"Repeat\"><item id=\"\" index=\"\" jr:template=\"\"><visit_note/></item></visits></data></instance><instance src=\"jr://instance/casedb\" id=\"casedb\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/round_summary\" nodeset=\"/data/round_summary\"/><bind nodeset=\"/data/visits/@current_index\" calculate=\"count(/data/visits/item)\"/><bind vellum:nodeset=\"#form/visits/item\" nodeset=\"/data/visits/item\" relevant=\"true()\"/><bind type=\"xsd:string\" vellum:nodeset=\"#form/visits/item/visit_note\" nodeset=\"/data/visits/item/visit_note\"/><setvalue event=\"xforms-ready\" ref=\"/data/visits/@ids\" value=\"join(&apos; &apos;, instance(&apos;casedb&apos;)/casedb/case/@case_id)\"/><setvalue event=\"xforms-ready\" ref=\"/data/visits/@count\" value=\"count-selected(/data/visits/@ids)\"/><setvalue event=\"jr-insert\" ref=\"/data/visits/item/@index\" value=\"int(/data/visits/@current_index)\"/><setvalue event=\"jr-insert\" ref=\"/data/visits/item/@id\" value=\"selected-at(/data/visits/@ids, ../@index)\"/><itext><translation lang=\"en\" default=\"\"><text id=\"round_summary-label\"><value>Round summary</value></text><text id=\"visits-label\"><value>Visits</value></text><text id=\"visits-visit_note-label\"><value>Visit note</value></text></translation></itext></model></h:head><h:body><input ref=\"/data/round_summary\"><label ref=\"jr:itext(&apos;round_summary-label&apos;)\"/></input><group><label ref=\"jr:itext(&apos;visits-label&apos;)\"/><repeat jr:noAddRemove=\"true()\" nodeset=\"/data/visits/item\" vellum:nodeset=\"#form/visits/item\" jr:count=\"/data/visits/@count\"><input ref=\"/data/visits/item/visit_note\"><label ref=\"jr:itext(&apos;visits-visit_note-label&apos;)\"/></input></repeat></group></h:body></h:html>"
+  }
+}

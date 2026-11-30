@@ -642,9 +642,9 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
-		if (name === "numeric") {
+		if (name === "numeric" || name === "string-length") {
 			arity(name, args);
-			return { kind: "call", fn: "number", args: [value(args[0])] };
+			return { kind: "call", fn: name === "numeric" ? "number" : "string-length", args: [value(args[0])] };
 		}
 		if (["date", "datetime", "number"].includes(name)) {
 			arity(name, args);
@@ -848,19 +848,7 @@ function compiler(bindings: QueryBindings) {
 			const kind = comparisons[node.operator];
 			if (kind) {
 				const left = value(node.left);
-				// The slot checker admits this only as an ordered comparison
-				// between two direct Text columns in a Search choice filter.
-				const right =
-					bindings.typeContext.rows.at(-1)?.kind === "table" &&
-					node.right.kind === "call" &&
-					node.right.name === "string-length" &&
-					node.right.args.length === 1
-						? {
-								kind: "call",
-								fn: "string-length",
-								args: [value(node.right.args[0])],
-							}
-						: value(node.right);
+				const right = value(node.right);
 				return {
 					kind,
 					left: comparisonOperand(node.left, left, right),

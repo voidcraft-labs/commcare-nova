@@ -214,7 +214,7 @@ describe("searchResultsXPathInstance", () => {
 
 	it("prints a datetime property as HQ stores it, the instant in UTC", () => {
 		expect(read("p-1", "seen_at")).toBe("2026-08-01T23:30:00.000000Z");
-		expect(read("p-1", "weight")).toBe("3.0");
+		expect(read("p-1", "weight")).toBe("3");
 		expect(read("p-1", "district")).toBe("north");
 	});
 

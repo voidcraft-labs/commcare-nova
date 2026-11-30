@@ -384,6 +384,7 @@ export interface RecordQueryContext {
 		 * `hiddenHeld`), the one the gate reads, so a yes or no Hidden Value
 		 * stands as a condition here as it does there. Absent is the class
 		 * its type gives. */
+		readonly calculationOf?: (id: Uuid) => Expression | undefined;
 		readonly formFieldHeld: ReadonlyMap<Uuid, ScalarHeld>;
 		readonly knownInputs: readonly SearchInputDecl[];
 		readonly operationIds: ReadonlySet<Uuid>;
@@ -572,6 +573,7 @@ export function recordQueryContext(input: {
 	readonly lookupTables?: LookupTypeIndex;
 	readonly lookupTableId?: LookupTableId;
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
+	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
 	readonly knownInputs?: readonly SearchInputDecl[];
 	readonly organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
@@ -599,6 +601,7 @@ export function recordQueryContext(input: {
 		lookupTables: input.lookupTables ?? new Map(),
 		bindings: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
+			calculationOf: input.calculationOf,
 			formFieldHeld: input.formFieldHeld ?? new Map(),
 			knownInputs: input.knownInputs ?? [],
 			operationIds: input.operationIds ?? new Set(),
@@ -1601,9 +1604,6 @@ export function slotContext(
 			)
 				profile = {
 					...profile,
-					...(input.kind === "simple" &&
-						input.type === "text" &&
-						input.hidden !== true && { searchTextDefault: true }),
 					expectation: {
 						kind: "value",
 						type: SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES[input.type],

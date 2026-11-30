@@ -76,12 +76,12 @@ import type { ModuleExpressionSlotRef } from "@/lib/domain/expression/types";
 import {
 	type RestoredCaseNameSearchOptions,
 	searchInputRequestKey,
+	searchInputSendsAnswer,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import { savedAddressDefaultWire } from "./savedAddressDefault";
 import { groupedSearchWire, searchGroupElement } from "./searchGroups";
-import { simpleArmNeedsXPathQueryEmission } from "./simpleArmDerivation";
 
 /**
  * The Element-returning shape `buildSearchPrompts` produces for the
@@ -532,10 +532,7 @@ export function buildSearchPrompts(
  * instance, never to match a case property named after it.
  */
 export function searchInputSuppressesAutoMatch(input: SearchInputDef): boolean {
-	if (input.kind === "parameter" || input.kind === "hidden")
-		return !input.sendAnswer;
-	if (input.kind !== "simple") return true;
-	return simpleArmNeedsXPathQueryEmission(input);
+	return !searchInputSendsAnswer(input);
 }
 
 /**

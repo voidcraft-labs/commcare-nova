@@ -478,63 +478,24 @@ export function readsRestoredCaseTypeQuery(
 	return reads;
 }
 
-/** Core numerically coerces two text columns on the same fixture row. */
-export function searchChoiceColumnOrder(
-	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
-): boolean {
-	return (
-		(kind === "gt" || kind === "lt" || kind === "gte" || kind === "lte") &&
-		left.kind === "term" &&
-		left.term.kind === "table-column" &&
-		right.kind === "term" &&
-		right.term.kind === "table-column" &&
-		left.term.tableId === right.term.tableId
-	);
+/** A worker computes these Search values on-device. HQ evaluates the
+ * server query in other slots with its own comparison rules. */
+export function workerSearchValue(slot: string): boolean {
+	return [
+		"search_input_default", "search_input_hidden_value", "search_input_options",
+		"search_input_required_when", "search_input_validation_rule", "excluded_owner_ids",
+		"search_filter_value", "project_search_parameter", "search_button_display_condition",
+	].includes(slot);
 }
 
-/** A fixture-row text comparison can append fixed text before Core's coercion. */
-export function searchChoiceSuffixedColumn(
-	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
+/** XPathCmpExpr converts both scalar operands to numbers in either order.
+ * Keep the ordinary date and instant contracts for typed calendar values. */
+export function ordersSearchText(
+	slot: string, kind: ComparisonKind, left?: ScalarType, right?: ScalarType,
 ): boolean {
-	if (right.kind !== "concat" || right.parts.length !== 2) return false;
-	const [column, suffix] = right.parts;
-	return (
-		searchChoiceColumnOrder(kind, left, column) &&
-		suffix.kind === "term" &&
-		suffix.term.kind === "literal" &&
-		suffix.term.data_type === undefined &&
-		typeof suffix.term.value === "string" &&
-		suffix.term.value !== ""
-	);
-}
-
-/** A choice can order a text column against the length of another text
- * value on the same fixture row. Core compares the column numerically. */
-export function searchChoiceLengthColumn(
-	kind: ComparisonKind,
-	left: Expression,
-	right: Expression,
-): Extract<Term, { kind: "table-column" }> | undefined {
-	if (
-		right.kind !== "call" ||
-		right.fn !== "string-length" ||
-		right.args.length !== 1
-	)
-		return undefined;
-	const column = right.args[0];
-	return left.kind === "term" &&
-		left.term.kind === "table-column" &&
-		typeof left.term.columnId === "string" &&
-		column.kind === "term" &&
-		column.term.kind === "table-column" &&
-		typeof column.term.columnId === "string" &&
-		searchChoiceColumnOrder(kind, left, column)
-		? column.term
-		: undefined;
+	const numericText = (type?: ScalarType) => type === "text" || type === "int" || type === "decimal" || type === ANY_TYPE;
+	return kind !== "eq" && kind !== "neq" && workerSearchValue(slot) &&
+		numericText(left) && numericText(right) && (left === "text" || right === "text");
 }
 
 /** Core coerces these session operands before comparing them. */

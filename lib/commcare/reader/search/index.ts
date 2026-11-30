@@ -409,6 +409,7 @@ function readDefaultFilters(
 				!(objectMembers(prompts) ?? []).some(
 					(prompt) =>
 						prompt.is_group !== true &&
+						prompt.exclude !== true &&
 						typeof prompt.name === "string" &&
 						BUILT_IN_ORDER_REQUEST_OVERRIDES.has(prompt.name),
 				))) &&

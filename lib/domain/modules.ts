@@ -3003,6 +3003,18 @@ export function simpleSearchInputHasCoherentRangeWidget(
 	);
 }
 
+/** Whether this input's answer is sent to the matching service under its own
+ * key. A condition-only input can have the same name as a service setting. */
+export function searchInputSendsAnswer(input: SearchInputDef): boolean {
+	if (input.kind === "hidden" || input.kind === "parameter") return input.sendAnswer === true;
+	if (input.kind !== "simple") return false;
+	if (input.matching === "project-space") return true;
+	if ((input.via !== undefined && input.via.kind !== "self") || input.name !== input.property) return false;
+	const mode = effectiveSimpleSearchModeKind(input);
+	return mode === "range" || (mode === "exact" && input.type !== "date" &&
+		!CASE_NODE_ATTRIBUTE_PROPERTIES.has(input.property));
+}
+
 /** The ordinary dynamic properties a parent-path Search field can match. */
 export function isParentPathSearchProperty(property: string): boolean {
 	return (
