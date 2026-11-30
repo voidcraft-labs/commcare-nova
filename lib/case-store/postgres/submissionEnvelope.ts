@@ -2843,22 +2843,33 @@ async function resolveOperationProgram(
 				if (skipped) continue;
 				destinationCaseId = linked.caseId;
 				actualType = linked.caseType;
-				const answer = caseWriteValueField(write.value);
-				const answerType =
-					answer && !answer.link && program.formFieldTypes?.get(answer.field);
-				if (!answerType)
-					throw new CaptureSubmissionRejectedError(
-						"The answer type could not be verified. Reopen the form.",
+				// Name, owner, external ID and location have their own case columns.
+				// Only a dynamic property can add an entry to the reached type's schema.
+				if (
+					!isFacetWriteThroughIndex(write) &&
+					!isScalarColumnWrite(write.property)
+				) {
+					const answer = caseWriteValueField(write.value);
+					const answerType =
+						answer && !answer.link && program.formFieldTypes?.get(answer.field);
+					if (!answerType)
+						throw new CaptureSubmissionRejectedError(
+							"The answer type could not be verified. Reopen the form.",
+						);
+					linkedWrite = {
+						appId,
+						caseType: actualType,
+						caseId: destinationCaseId,
+						property: write.property,
+						answerType,
+						catalog: program.caseTypeSchemas.get(actualType),
+					};
+					linkedType = await host.linkedPropertyType(
+						trx,
+						linkedWrite,
+						"lookup",
 					);
-				linkedWrite = {
-					appId,
-					caseType: actualType,
-					caseId: destinationCaseId,
-					property: write.property,
-					answerType,
-					catalog: program.caseTypeSchemas.get(actualType),
-				};
-				linkedType = await host.linkedPropertyType(trx, linkedWrite, "lookup");
+				}
 			} else if (
 				isParentUserWritePath(write.via) &&
 				parentUserCaseId !== undefined &&

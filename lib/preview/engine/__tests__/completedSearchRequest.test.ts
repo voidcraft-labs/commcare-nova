@@ -48,11 +48,12 @@ describe("completedSearchRequest", () => {
 		const mod = moduleWith([
 			{ ...village, name: "commcare_sort", property: "commcare_sort" },
 		]);
+		if (!mod.caseListConfig) throw new Error("Missing Search configuration");
 		const uuid = testUuid("calculated-order");
 		const module = {
 			...mod,
 			caseListConfig: {
-				...mod.caseListConfig!,
+				...mod.caseListConfig,
 				searchFilters: [
 					{
 						uuid,

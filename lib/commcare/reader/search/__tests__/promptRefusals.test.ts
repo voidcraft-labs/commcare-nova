@@ -121,12 +121,6 @@ it.each([
 		entry: "address-receiver-uses-a-reserved-component-name",
 		standing: "fix-in-hq",
 	},
-	{
-		webAppsOn: true,
-		receive: "home||city||region",
-		entry: "receiver-expression",
-		standing: "not-yet",
-	},
 ])(
 	"accounts for $receive at its source with Web Apps enabled = $webAppsOn",
 	async ({ webAppsOn, receive, entry, standing }) => {
@@ -223,46 +217,47 @@ it.each(["home-region", "other-region"])(
 	},
 );
 
-it("keeps an unmatched topic byte for byte beside a live address subscription", async () => {
-	const { doc } = await documentOf((body) => {
-		sharedAddress(body);
-		promptsOf(body)[1].receiver_expression = "home||city";
-	});
-	const [picker, unmatched, live] =
-		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
-	expect(unmatched).toMatchObject({
-		addressReceiver: { kind: "unsubscribed-topic", topic: "home||city" },
-	});
-	expect(live).toMatchObject({
-		addressReceiver: {
-			kind: "address",
-			source: picker.uuid,
-			parts: ["region"],
-		},
-	});
-	expect(
-		promptsOf(exportedBody(doc))
-			.slice(1, 3)
-			.map((field) => field.receiver_expression),
-	).toEqual(["home||city", "home-region"]);
+it.each(["home||city", "home||city||region", "absent", "a||b||c||d||e"])(
+	"keeps the unmatched topic %s beside a live address subscription",
+	async (topic) => {
+		const { doc } = await documentOf((body) => {
+			sharedAddress(body);
+			promptsOf(body)[1].receiver_expression = topic;
+		});
+		const [picker, unmatched, live] =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+		expect(unmatched).toMatchObject({
+			addressReceiver: { kind: "unsubscribed-topic", topic },
+		});
+		expect(live).toMatchObject({
+			addressReceiver: {
+				kind: "address",
+				source: picker.uuid,
+				parts: ["region"],
+			},
+		});
+		expect(
+			promptsOf(exportedBody(doc))
+				.slice(1, 3)
+				.map((field) => field.receiver_expression),
+		).toEqual([topic, "home-region"]);
 
-	const runtimeTarget = {
-		server: "production",
-		domain: "clinic",
-		appId: "app",
-	} as const;
-	const expanded = expandDoc(doc, { runtimeTarget });
-	const archive = new AdmZip(
-		compileCcz(expanded, doc.appName, doc, { runtimeTarget }),
-	);
-	expect(archive.readAsText("suite.xml")).toContain('receive="home||city"');
-	expect(archive.readAsText("suite.xml")).toContain('receive="home-region"');
-});
+		const runtimeTarget = {
+			server: "production",
+			domain: "clinic",
+			appId: "app",
+		} as const;
+		const expanded = expandDoc(doc, { runtimeTarget });
+		const archive = new AdmZip(
+			compileCcz(expanded, doc.appName, doc, { runtimeTarget }),
+		);
+		expect(archive.readAsText("suite.xml")).toContain(`receive="${topic}"`);
+		expect(archive.readAsText("suite.xml")).toContain('receive="home-region"');
+	},
+);
 
 it.each([
-	"home",
 	"home-city",
-	"home||city||region",
 	"home||city ",
 	"home.foo||city",
 	"instance('casedb')/casedb/case",
@@ -796,9 +791,15 @@ async function documentOf(edit: (body: JsonObject) => void) {
 it("keeps a worker case type field when a sibling condition reads its answer", async () => {
 	const { doc } = await documentOf((body) => renameFirst(body, "case_type"));
 	const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
-	expect(inputs?.[0]).toMatchObject({ kind: "parameter", name: "case_type", sendAnswer: true });
+	expect(inputs?.[0]).toMatchObject({
+		kind: "parameter",
+		name: "case_type",
+		sendAnswer: true,
+	});
 	const published = exportedBody(doc);
-	expect(promptsOf(published)[1].required).toMatchObject({ test: expect.stringContaining("[@name = 'case_type']") });
+	expect(promptsOf(published)[1].required).toMatchObject({
+		test: expect.stringContaining("[@name = 'case_type']"),
+	});
 });
 
 it.each([
@@ -819,7 +820,8 @@ it.each([
 			validations: [],
 		};
 		fields.splice(0, fields.length, prompt);
-		const config = (body.modules as JsonObject[])[0].search_config as JsonObject;
+		const config = (body.modules as JsonObject[])[0]
+			.search_config as JsonObject;
 		config.default_properties = [];
 	});
 	const input = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0];

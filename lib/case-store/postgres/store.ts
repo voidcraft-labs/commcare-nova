@@ -3381,7 +3381,10 @@ export class PostgresCaseStore implements CaseStore {
 			.executeTakeFirst();
 		if (discovered === undefined) throw new CaseNotFoundError(args.caseId);
 
-		const validator = await this.getValidator(
+		// A verified link can reach a restored type outside the app's catalog.
+		// Its case columns have fixed types even before it has a property schema.
+		const updatingLinkedColumns = args.preserveExistingProperties && args.patch.properties === undefined;
+		const validator = updatingLinkedColumns ? undefined : await this.getValidator(
 			args.appId,
 			discovered.case_type,
 			trx,
@@ -3409,7 +3412,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		let mergedProperties: Record<string, unknown> | undefined;
-		if (args.patch.properties !== undefined) {
+		if (validator && args.patch.properties !== undefined) {
 			const inherited: Record<string, unknown> = {};
 			for (const [key, value] of Object.entries(existing.properties)) {
 				if (validator.declared.has(key)) inherited[key] = value;

@@ -20,6 +20,7 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 // changed in place.
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
+import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import { columnPropertyBindings, columnPropertyScope } from "./columnRelation";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
@@ -67,10 +68,19 @@ export function linkedWritePropertyScope(
 	return { types: [...types], open };
 }
 
-/** The case management editors resolve each of these connection names on the selected record. */
+/** Link prefixes the basic Case Management editor keeps. */
 export function isCaseWriteConnection(identifier: string): boolean {
 	return (
 		identifier === "parent" || identifier === "host" || identifier === "user"
+	);
+}
+
+/** An advanced load accepts the HQ property-path grammar on each link.
+ * The name also appears in the submitted form and the worker's lookup. */
+export function isAdvancedWriteConnection(identifier: string): boolean {
+	return (
+		/^[A-Za-z][\p{L}\p{N}_-]*$/u.test(identifier) &&
+		isAdvancedCaseIndexIdentifier(identifier)
 	);
 }
 
@@ -81,7 +91,7 @@ export function isLinkedRecordWritePath(
 		!!via?.length &&
 		via.every(
 			(step) =>
-				isCaseWriteConnection(step.identifier) &&
+				isAdvancedWriteConnection(step.identifier) &&
 				step.throughCaseType === undefined,
 		)
 	);

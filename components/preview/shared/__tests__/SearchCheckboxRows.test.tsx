@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
@@ -69,16 +69,14 @@ it("keeps duplicate-code checkboxes independent during entry and restores them b
 		rowsByTable: new Map([
 			[
 				table.id,
-				rows
-					.slice(0, 2)
-					.map((row, i) => ({
-						...row,
-						values: {
-							...row.values,
-							[code.id]: "shared",
-							[label.id]: i === 0 ? "Plain" : "Upper valley",
-						},
-					})),
+				rows.slice(0, 2).map((row, i) => ({
+					...row,
+					values: {
+						...row.values,
+						[code.id]: "shared",
+						[label.id]: i === 0 ? "Plain" : "Upper valley",
+					},
+				})),
 			],
 		]),
 	});
@@ -99,8 +97,12 @@ it("keeps duplicate-code checkboxes independent during entry and restores them b
 		onChange,
 	};
 	const search = render(<SearchInputForm {...props} value={new Map()} />);
-	const plain = search.getByRole<HTMLInputElement>("checkbox", { name: "Plain" });
-	const upper = search.getByRole<HTMLInputElement>("checkbox", { name: "Upper valley" });
+	const plain = screen.getByRole<HTMLInputElement>("checkbox", {
+		name: "Plain",
+	});
+	const upper = screen.getByRole<HTMLInputElement>("checkbox", {
+		name: "Upper valley",
+	});
 	fireEvent.click(plain);
 	expect(plain.checked).toBe(true);
 	expect(upper.checked).toBe(false);
@@ -125,7 +127,12 @@ it("keeps duplicate-code checkboxes independent during entry and restores them b
 	const saved = new Map([["district", "shared"]]);
 	await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(saved));
 	search.unmount();
-	const reopened = render(<SearchInputForm {...props} value={saved} />);
-	expect(reopened.getByRole<HTMLInputElement>("checkbox", { name: "Plain" }).checked).toBe(true);
-	expect(reopened.getByRole<HTMLInputElement>("checkbox", { name: "Upper valley" }).checked).toBe(true);
+	render(<SearchInputForm {...props} value={saved} />);
+	expect(
+		screen.getByRole<HTMLInputElement>("checkbox", { name: "Plain" }).checked,
+	).toBe(true);
+	expect(
+		screen.getByRole<HTMLInputElement>("checkbox", { name: "Upper valley" })
+			.checked,
+	).toBe(true);
 });

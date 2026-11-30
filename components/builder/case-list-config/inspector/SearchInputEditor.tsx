@@ -419,16 +419,27 @@ function AddressFillSetting({
 		return null;
 	const linked = receiver?.kind === "address" ? receiver : undefined;
 	const clearing = receiver?.kind === "address-clear" ? receiver : undefined;
-	const group = linked ? inputs.filter(
-			(input) =>
-				input.kind !== "address" &&
-				input.addressReceiver?.kind === "address" &&
-				input.addressReceiver.source === linked.source &&
-				input.addressReceiver.suffix === linked.suffix &&
-				input.addressReceiver.parts.join("||") === linked.parts.join("||"),
-		) : [];
+	const group = linked
+		? inputs.filter(
+				(input) =>
+					input.kind !== "address" &&
+					input.addressReceiver?.kind === "address" &&
+					input.addressReceiver.source === linked.source &&
+					input.addressReceiver.suffix === linked.suffix &&
+					input.addressReceiver.parts.join("||") === linked.parts.join("||"),
+			)
+		: [];
 	const first = group[0];
-	const assignsPosition = first && first.kind !== "hidden" && first.kind !== "address" && first.type === "select" && !group.some(input => input.kind === "hidden" || (input.kind !== "address" && input.type === "text"));
+	const assignsPosition =
+		first &&
+		first.kind !== "hidden" &&
+		first.kind !== "address" &&
+		first.type === "select" &&
+		!group.some(
+			(input) =>
+				input.kind === "hidden" ||
+				(input.kind !== "address" && input.type === "text"),
+		);
 	const source = addresses.find(
 		(input) => input.uuid === (linked?.source ?? clearing?.source),
 	);
@@ -460,10 +471,9 @@ function AddressFillSetting({
 			)}
 			{assignsPosition && (
 				<p className="text-sm text-muted-foreground">
-					Web Apps fills the saved value matching the label’s position,
-					starting at 0. This can select a different choice or clear the
-					field. When no label matches uniquely, Web Apps looks for the
-					value -1.
+					Web Apps fills the saved value matching the label’s position, starting
+					at 0. This can select a different choice or clear the field. When no
+					label matches uniquely, Web Apps looks for the value -1.
 				</p>
 			)}
 			{review && (
@@ -493,7 +503,9 @@ function AddressFillSetting({
 												kind: "address",
 												source: selected.uuid,
 												parts: linked?.parts ?? ["city"],
-												...(linked?.suffix !== undefined && { suffix: linked.suffix }),
+												...(linked?.suffix !== undefined && {
+													suffix: linked.suffix,
+												}),
 											},
 							);
 						}}
@@ -524,7 +536,7 @@ function AddressFillSetting({
 				</Button>
 			)}
 			{linked?.parts.map((part, index) => (
-				<DropdownMenu key={part}>
+				<DropdownMenu key={`${part}-${linked.parts.slice(0, index).filter(value => value === part).length}`}>
 					<DropdownMenuTrigger
 						render={<Button type="button" variant="outline" />}
 					>
@@ -564,7 +576,7 @@ function AddressFillSetting({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			))}
-			{linked && linked.parts.length < SEARCH_ADDRESS_PARTS.length && (
+			{linked && SEARCH_ADDRESS_PARTS.some(part => !linked.parts.includes(part)) && (
 				<DropdownMenu>
 					<DropdownMenuTrigger
 						render={<Button type="button" variant="ghost" />}
