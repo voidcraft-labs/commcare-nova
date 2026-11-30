@@ -785,6 +785,11 @@ def address_picker_and_two_receivers(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select")
 
 
+def address_picker_and_shared_choice(authoring, app_id):
+    address_picker_and_two_receivers(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/properties/2/receiver_expression", "home-region")
+
+
 def address_picker_and_single_choice(authoring, app_id):
     _address_picker_for_lookup(authoring, app_id, "select1")
 

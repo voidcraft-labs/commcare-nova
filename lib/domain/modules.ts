@@ -1811,6 +1811,10 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("address"),
 		source: uuidSchema,
 		parts: z.array(z.enum(SEARCH_ADDRESS_PARTS)).min(1),
+		suffix: z
+			.string()
+			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
+			.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("address-clear"),
@@ -1821,6 +1825,10 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
 		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		suffix: z
+			.string()
+			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
+			.optional(),
 		fields: z
 			.string()
 			.regex(/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/),
@@ -3027,7 +3035,6 @@ export function searchInputSendsAnswer(input: SearchInputDef): boolean {
 /** The ordinary dynamic properties a parent-path Search field can match. */
 export function isParentPathSearchProperty(property: string): boolean {
 	return (
-		/^[A-Za-z][A-Za-z0-9_]*$/.test(property) &&
 		authoredCasePropertyNameSchema.safeParse(property).success &&
 		!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, property) &&
 		!isDeviceOnlyCaseProperty(property) &&
@@ -3044,39 +3051,20 @@ function parentPathSearchKey(
 	return path?.kind === "ancestor" &&
 		(input.type === "text" || input.type === "date") &&
 		(input.mode === undefined || input.mode.kind === "exact") &&
-		path.via.every(
-			(step) =>
-				step.identifier === "parent" && step.throughCaseType === undefined,
-		) &&
+		path.via.every((step) => isAdvancedCaseIndexIdentifier(step.identifier)) &&
 		isParentPathSearchProperty(input.property)
-		? `${"parent/".repeat(path.via.length)}${input.property}`
+		? [...path.via.map((step) => step.identifier), input.property].join("/")
 		: undefined;
 }
 
 /** The worker sends the typed parent path. Nova authors address the field by
- * its UUID and see its own name. Each hop repeats the same typed edge. */
+ * its UUID and see its own name. Each hop carries its own saved link identifier. */
 export function parentPathSearchRequestKey(
 	input: SearchInputDef,
 ): string | undefined {
 	return input.kind === "simple" && input.matching === "project-space"
 		? parentPathSearchKey(input)
 		: undefined;
-}
-
-/** Settings that would give a parent Search field another runtime use. */
-export function parentPathSearchSettingsFit(
-	input: SimpleSearchInputDef,
-): boolean {
-	return (
-		input.group === undefined &&
-		input.default === undefined &&
-		!input.hidden &&
-		input.required === undefined &&
-		input.validation === undefined &&
-		!input.allowBlank &&
-		input.addressReceiver === undefined &&
-		input.label.trim() !== ""
-	);
 }
 
 export function searchInputRequestKey(input: SearchInputDef): string {
@@ -3146,6 +3134,8 @@ export function searchForBlankRefusal(
 ): string | undefined {
 	// A hidden checkbox cannot add a term unless an address picker toggles it.
 	if (input.hidden && input.addressReceiver?.kind !== "address")
+		return undefined;
+	if (input.matching === "project-space" && parentPathSearchKey(input))
 		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
@@ -3587,6 +3577,9 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
 	z.strictObject({ kind: z.literal("include-related-records") }),
+	z.strictObject({ kind: z.literal("result-order") }),
+	z.strictObject({ kind: z.literal("requested-type") }),
+	z.strictObject({ kind: z.literal("related-id-property") }),
 	z.strictObject({
 		kind: z.literal("record-name"),
 		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
@@ -3941,8 +3934,6 @@ export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
 		"A saved address topic without a picker can stay on a text field. Clear the topic to change the field’s type.",
 	"source-link":
 		"Choose an address field from this Search screen or clear the link.",
-	"duplicate-receiver":
-		"Choose different address parts or a different address field for each linked choice field.",
 };
 
 export function searchAddressReceiverProblem(
@@ -3975,27 +3966,7 @@ export function searchAddressReceiverProblem(
 				: source.name === receiver.topic),
 	);
 	if (active !== (receiver.kind === "address")) return "source-link";
-	if (receiver.kind === "address") {
-		const parts = receiver.parts.join("||");
-		if (
-			inputs.some(
-				(other) =>
-					other.uuid !== input.uuid &&
-					(other.kind === "hidden" ||
-						(isVisibleSearchInput(other) &&
-							other.hidden !== true &&
-							(other.type === "text" ||
-								other.type === "select" ||
-								other.type === "multi-select"))) &&
-					other.addressReceiver?.kind === "address" &&
-					other.addressReceiver.source === receiver.source &&
-					other.addressReceiver.parts.join("||") === parts &&
-					(type !== "text" ||
-						(other.kind !== "hidden" && other.type !== "text")),
-			)
-		)
-			return "duplicate-receiver";
-	}
+
 	return undefined;
 }
 

@@ -236,6 +236,52 @@ export function requestOrderText(order: SearchFilterOrder): string {
 		.join(",");
 }
 
+/** HQ reads the results of all order expressions and prompts in the order received.
+ * A colon with no comparison resets the entire order, including an earlier
+ * unmapped comparison. Without a colon the comparison is exact. */
+export function evaluatedRequestOrder(values: readonly string[]) {
+	type Key = {
+		key: string;
+		direction: "asc" | "desc";
+		type: "number" | "text" | "date";
+		missing?: "last";
+	};
+	const order: Key[] = [];
+	let unsupported: string | undefined;
+	for (const text of values) {
+		for (const part of text.split(",")) {
+			const [key, comparison = "exact"] = part.replace(/^[+-]+/, "").split(":");
+			const direction = part.startsWith("-") ? "desc" : "asc";
+			if (comparison === "") {
+				order.length = 0;
+				unsupported = undefined;
+				for (const type of ["number", "date", "text"] as const)
+					order.push({ key, direction, type, missing: "last" });
+			} else if (
+				comparison === "exact" ||
+				comparison === "numeric" ||
+				comparison === "date"
+			) {
+				order.push({
+					key,
+					direction,
+					type:
+						comparison === "exact"
+							? "text"
+							: comparison === "numeric"
+								? "number"
+								: "date",
+				});
+			} else {
+				unsupported = comparison;
+			}
+		}
+	}
+	return unsupported === undefined
+		? ({ order } as const)
+		: ({ unsupported } as const);
+}
+
 /** Read all literal default orders in the sequence the built-in receiver
  * consumes. An empty comparison discards every earlier term, including those
  * in preceding filter rows. Each filter keeps its own identity and spelling. */

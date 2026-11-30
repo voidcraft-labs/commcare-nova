@@ -30,6 +30,7 @@ PLACE = {
 # after an address match and after clearing the picker.
 ADDRESS_LOOKUP_CASES = {
     "single-positional": ((("0", "Plain"), ("1", "Upper valley")), ("Upper valley", "1"), ""),
+    "single-duplicate": ((("shared", "Plain"), ("shared", "Upper valley")), ("", None), ""),
     "single-sparse": ((("0", "Plain"), ("2", "Upper valley")), ("", None), ""),
     "single-wrong-key": ((("1", "Plain"), ("2", "Upper valley")), ("Plain", "1"), ""),
     "single-clear-key": ((("-1", "Plain"), ("1", "Upper valley")), ("", None), "Plain"),
@@ -268,7 +269,7 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
         if mode in ADDRESS_LOOKUP_CASES:
             set_district_choices(project, ADDRESS_LOOKUP_CASES[mode][0])
         change = lambda app: _geocoder_fields(app, mode)
-        if mode in ("single-positional", "single-ambiguous", "duplicate-key"):
+        if mode in ADDRESS_LOOKUP_CASES or mode == "single":
             menu_id = save_search_prompts(project, change)
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
@@ -330,3 +331,70 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
         assert cleared["city"] == ""
         assert cleared["district"] == (ADDRESS_LOOKUP_CASES[mode][2] if mode in ADDRESS_LOOKUP_CASES else filled["district"])
     assert actual == [expected], actual
+
+# query.js::updateReceiver selects every element that shares the subscription.
+# The first widget and the labels on all member widgets affect the value.
+@pytest.mark.parametrize(("first", "second", "same_labels", "picked", "cleared", "separate"), [
+    ("text", "select1", True, ("Upper valley", ""), ("", ""), False),
+    ("select", "text", True, ("", "Upper valley"), ("", ""), False),
+    ("select1", "select1", True, ("", ""), ("", ""), False),
+    ("select1", "select", False, ("1", "1"), ("", ""), False),
+    ("select", "select1", False, ("1", "1"), ("1", "1"), False),
+    ("select", "select", True, ("", ""), ("", ""), False),
+    ("select1", "select1", True, ("1", "1"), ("", ""), True),
+], ids=["text-first", "text-last", "same-singles", "single-first", "multiple-first", "same-multiples", "separate-suffixes"])
+@pytest.mark.parametrize("republished", [False, True], ids=["original", "republished"])
+def test_shared_address_receivers_keep_each_displayed_and_submitted_value(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, first, second, same_labels, picked, cleared, separate, republished,
+):
+    from copy import deepcopy
+    from proof.observe.search_address import rebuild_reviewed_receivers, save_search_prompts, set_district_choices
+    document = webapps_documents["hq-search"]
+    selectors = {"village": "home-region-primary", "district": "home-region-secondary"} if separate else dict.fromkeys(("village", "district"), "home-region")
+    def change(app):
+        _geocoder_fields(app, "combined")
+        fields = app["modules"][0]["search_config"]["properties"]
+        itemset = next(f["itemset"] for f in fields if f["name"] == "district")
+        for i, (name, widget) in enumerate((("village", first), ("district", second))):
+            field = next(f for f in fields if f["name"] == name)
+            field["receiver_expression"] = selectors[name]
+            field["input_"] = None if widget == "text" else widget
+            field["appearance"] = None
+            if widget != "text":
+                field["itemset"] = deepcopy(itemset)
+                if i and not same_labels:
+                    field["itemset"]["label"] = "id"
+            else:
+                field.pop("itemset", None)
+    observed = {"eval": """() => [...document.querySelectorAll('[data-receive^="home-region"]')].map(el => ({
+        tag: el.tagName, value: el.value, choices: [...(el.options || [])].map(o => [o.value, o.text.trim()]),
+        multiple: !!el.multiple
+    }))"""}
+    def values(run, at):
+        return tuple(row["value"] for row in run.value(at))
+    opening = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"), steps.SCREEN]
+    choose = [TYPE_ADDRESS, {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                              "within": 8000}, steps.SETTLE, observed]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        set_district_choices(project, (("0", "Plain"), ("1", "Upper valley")))
+        menu = save_search_prompts(project, change)
+        save = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert save.save and save.save.status == 200 and not save.refused, save.alerts
+        if republished:
+            rebuild_reviewed_receivers(project, selectors, evidence=evidence)
+            reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}}, *opening, observed,
+                *choose, CLEAR_ADDRESS, steps.SETTLE, observed, *choose, *steps.run_search(), steps.SCREEN,
+            ])
+    at = len(opening) + 1
+    sent = [row["inputs"] for req in _menu_requests(run) if req["searched"]
+            for row in req["queryData"].values() if isinstance(row, dict) and row.get("execute")]
+    evidence("shared-address-options", {"initial": run.value(at), "picked": run.value(at + len(choose)),
+                                       "cleared": run.value(at + len(choose) + 3), "sent": sent})
+    assert not run.page_errors, run.page_errors
+    assert values(run, at + len(choose)) == picked
+    assert values(run, at + len(choose) + 3) == cleared
+    assert sent == [{k: v for k, v in zip(("village", "district"), picked) if v}], sent

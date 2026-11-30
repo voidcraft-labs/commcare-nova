@@ -212,7 +212,50 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 			]),
 			{ searchAddressPicker: true },
 		).get("district");
-	const positional = [
+	const shared = [
+		receiver("select"),
+		{
+			...receiver("multi-select"),
+			uuid: testUuid("extra-district"),
+			name: "extra",
+		},
+	];
+	const choices = (labels: string[]) =>
+		labels.map((label, i) => ({ key: String(i), value: String(i), label }));
+	const sharedOptions = new Map([
+		[INPUT, choices(["Plain", "Upper valley"])],
+		[shared[1].uuid, choices(["0", "1"])],
+	]);
+	const both = applySearchAddressMessage(
+		new Map(),
+		shared,
+		picker,
+		{ region: "Upper valley" },
+		sharedOptions,
+		{ searchAddressPicker: true },
+	);
+	expect([...both]).toEqual([
+		["district", "1"],
+		["extra", "1"],
+	]);
+	const ambiguous = applySearchAddressMessage(
+		both,
+		shared,
+		picker,
+		{ region: "Upper valley" },
+		new Map([
+			[INPUT, choices(["Plain", "Upper valley"])],
+			[shared[1].uuid, choices(["Other", "Upper valley"])],
+		]),
+		{ searchAddressPicker: true },
+	);
+	expect([...ambiguous]).toEqual([]);
+	const separate = shared.map((field,i) => ({...field, addressReceiver: {kind:"address" as const,
+        source:picker,parts:["region" as const],suffix:i === 0 ? "primary" : "secondary"}}));
+    const independent = applySearchAddressMessage(new Map(), separate, picker, {region:"Upper valley"},
+        new Map(separate.map(field => [field.uuid,choices(["Plain","Upper valley"])])), {searchAddressPicker:true});
+    expect([...independent]).toEqual([["district","1"],["extra","1"]]);
+    const positional = [
 		["1", "Upper valley"],
 		["0", "Plain"],
 	];

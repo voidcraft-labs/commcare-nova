@@ -24,6 +24,7 @@
 import type { BlueprintDoc, Module, Uuid } from "@/lib/domain";
 import { projectSearchOf } from "@/lib/domain/modules";
 import { isProjectSearchParameter } from "../../../hq/projectSearch";
+import { isBuiltInSearchSetting } from "../../../suite/case-search/nativeFilters";
 import {
 	DEFAULT_FILTER_REQUEST_KEY,
 	isReservedSearchInputName,
@@ -121,8 +122,9 @@ export function searchInputReservedName(
 	if (
 		inputs.some(
 			(field) =>
-				field.kind === "parameter" ||
-				(field.kind === "hidden" && field.sendAnswer),
+				(field.kind === "parameter" ||
+					(field.kind === "hidden" && field.sendAnswer)) &&
+				!isBuiltInSearchSetting(field.name),
 		)
 	)
 		return [
@@ -140,7 +142,11 @@ export function searchInputReservedName(
 			input.name === DEFAULT_FILTER_REQUEST_KEY
 				? "CASE_LIST_SEARCH_INPUT_NAME_IS_DEFAULT_FILTER"
 				: !searchInputSuppressesAutoMatch(input) &&
-						isReservedSearchInputName(input.name)
+						isReservedSearchInputName(input.name) &&
+						!(
+							(input.kind === "parameter" || input.kind === "hidden") &&
+							isBuiltInSearchSetting(input.name)
+						)
 					? "CASE_LIST_SEARCH_INPUT_NAME_RESERVED"
 					: undefined;
 		if (code === undefined) continue;

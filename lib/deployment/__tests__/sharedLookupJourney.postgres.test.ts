@@ -41,6 +41,7 @@ import {
 	restoreOpeningLookup,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { previewAsMe } from "@/lib/preview/engine/identity";
+import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import {
 	hqAuthoredDocument,
 	loadRetainedHqApp,
@@ -1115,6 +1116,102 @@ it.each(["copy-restored-case", "copy-restored-case-hidden"])(
 			},
 		});
 		expect(refreshed.forms).toEqual(doc.forms);
+	},
+);
+
+it.each([
+	"single-duplicate",
+	"checkbox-duplicate",
+	"isolated-single",
+	"isolated-checkbox",
+])(
+	"reads the HQ Search widget with two reachable shared codes (%s)",
+	async (fixture) => {
+		await seedPublisher();
+		const base = loadRetainedHqApp("hq-search");
+		const capture = JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					"proof/hq-reads/worker-choice-journeys",
+					`search-${fixture}.json`,
+				),
+				"utf8",
+			),
+		) as Pick<typeof base, "source" | "application" | "currentVersion"> & {
+			projectData: {
+				lookupTables: RetainedHqAnswer;
+				fixtureRows: Record<string, RetainedHqAnswer>;
+				lookupDefinitions: Record<string, RetainedHqAnswer>;
+				workerRestore: { username: string; answer: RetainedHqAnswer };
+			};
+			projectSpaces: {
+				all: RetainedHqAnswer;
+				flagged: RetainedHqAnswer;
+				caseListActions: RetainedHqAnswer;
+			};
+		};
+		const retained = { ...base, ...capture, ...capture.projectData };
+		const key = {
+			...origin,
+			projectId,
+			remoteAppId: String(body(retained.application).id),
+		};
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor)
+			throw new Error("The Project owner could not bring in the search.");
+		await h
+			.db()
+			.updateTable("user_settings")
+			.set({ commcare_username: retained.workerRestore.username })
+			.where("user_id", "=", actorId)
+			.execute();
+		await withHttpPeer(async (peer) => {
+			serveReading(peer, key, retained, false);
+			const result = await readHqAppForReview(actor, key, options);
+			const review = reviewOf(result);
+			expect(
+				review.review.runsOn.some((c) => c.runsOnlyOn !== "android"),
+				JSON.stringify(review.review.platformsOut),
+			).toBe(true);
+			const android = review.review.platformsOut.find(
+				(p) => p.platform === "android",
+			);
+			if (fixture === "isolated-single") {
+				expect(android?.searchFindings).toContainEqual(
+					expect.objectContaining({
+						code: "android-search-choice-duplicate",
+						place: expect.objectContaining({ kind: "search" }),
+						detail: { name: "district" },
+					}),
+				);
+			} else if (fixture === "isolated-checkbox") {
+				expect(android).toBeUndefined();
+				expect(
+					review.review.runsOn.some(
+						(choice) => choice.runsOnlyOn !== "web-apps",
+					),
+				).toBe(true);
+			} else {
+				expect(android?.features).toEqual(
+					expect.arrayContaining([
+						"forms-read-search",
+						"search-field-single-date",
+					]),
+				);
+			}
+			if (android)
+				expect(
+					platformOutBlock(android).features,
+					JSON.stringify(android),
+				).not.toHaveLength(0);
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
+			);
+			expect(created.kind, JSON.stringify(created)).toBe("created");
+		});
 	},
 );
 

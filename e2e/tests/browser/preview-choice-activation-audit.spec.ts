@@ -379,7 +379,7 @@ timed(
 				root: expect.arrayContaining([
 					expect.objectContaining({ value: "Fictional visitor" }),
 					expect.objectContaining({ value: "35" }),
-					expect.objectContaining({ value: "14:30:00.000Z" }),
+					expect.objectContaining({ value: "14:30:00.000" }),
 				]),
 			},
 		});

@@ -1244,6 +1244,8 @@ describe("readHqAppForReview", () => {
 			 * pixels than CommCare HQ stores are driven where their verdicts are worded, in
 			 * projectData/media.test.ts. A new code with no case fails here. */
 			const elsewhere: readonly ReadCircumstance[] = [
+				// Full and isolated Android Search widgets in sharedLookupJourney.postgres.test.ts.
+				"android-search-choice-duplicate",
 				"too-large",
 				"too-intricate",
 				"nova-busy",

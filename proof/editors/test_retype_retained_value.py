@@ -273,8 +273,9 @@ def test_active_calculated_update_with_a_missing_or_nonnumeric_operand(
 
 
 @pytest.mark.parametrize(("choice", "republish"), [("if", False), ("if", True), ("cond", True),
-                                                          ("edited-cond", True), ("hidden-cond", False), ("edited-hidden-cond", True)],
-                         ids=["original-if", "republished-if", "republished-cond", "edited-cond", "hidden-cond", "edited-hidden-cond"])
+                                                          ("edited-cond", True), ("hidden-cond", False), ("edited-hidden-cond", True),
+                                                          ("computed-key", False), ("computed-key", True)],
+                         ids=["original-if", "republished-if", "republished-cond", "edited-cond", "hidden-cond", "edited-hidden-cond", "original-computed-key", "republished-computed-key"])
 def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
     hq, editor_driver, formplayer_runner, choice, republish,
 ):
@@ -286,7 +287,8 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
     database = replace(DATABASE, cases=restored)
     def copy(root, _form):
         [writer] = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
-        lookup = "instance('casedb')/casedb/case[@case_id = /data/full_name]/kept"
+        key = "concat('held-', /data/full_name)" if choice == "computed-key" else "/data/full_name"
+        lookup = f"instance('casedb')/casedb/case[@case_id = {key}]/kept"
         calculation = (f"if(/data/age > 20, /data/age, {lookup})" if choice == "if" else
                        f"cond(/data/age > 20, /data/age, /data/age = 19, {lookup}, 12)")
         if choice in ("hidden-cond", "edited-hidden-cond"):
@@ -358,7 +360,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
         if choice != "if":
             trials.append(("held-blue", 20, "12"))
         for origin, age, expected in trials:
-            observed = _submitted(unit, document, app_id, formplayer_runner, full_name=origin,
+            observed = _submitted(unit, document, app_id, formplayer_runner, full_name=origin.removeprefix("held-") if choice == "computed-key" else origin,
                                   visit_date=None, age=age, database=database)
             receipt[f"{origin}-{age}"] = observed
             write_evidence(f"copy-restored-property-or-record-number-{choice}", receipt)

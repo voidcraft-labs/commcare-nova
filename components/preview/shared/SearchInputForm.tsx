@@ -1403,11 +1403,16 @@ function MultiSelectRow({
 		readonly choices: readonly LookupChoice[] | undefined;
 		readonly keys: ReadonlySet<string>;
 	}>(() => ({ value, choices, keys: choiceKeysForAnswer(value, choices) }));
-	const sameRows = selection.choices === choices || (
-        choices !== undefined && selection.choices?.length === choices.length &&
-        choices.every((row, index) => row.key === selection.choices?.[index].key && row.value === selection.choices?.[index]?.value)
-    );
-    if (selection.value !== value || !sameRows) {
+	const sameRows =
+		selection.choices === choices ||
+		(choices !== undefined &&
+			selection.choices?.length === choices.length &&
+			choices.every(
+				(row, index) =>
+					row.key === selection.choices?.[index].key &&
+					row.value === selection.choices?.[index]?.value,
+			));
+	if (selection.value !== value || !sameRows) {
 		setSelection({ value, choices, keys: choiceKeysForAnswer(value, choices) });
 	}
 	const chosen = selection.keys;
