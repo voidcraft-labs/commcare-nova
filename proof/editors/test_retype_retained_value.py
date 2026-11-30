@@ -273,8 +273,8 @@ def test_active_calculated_update_with_a_missing_or_nonnumeric_operand(
 
 
 @pytest.mark.parametrize(("choice", "republish"), [("if", False), ("if", True), ("cond", True),
-                                                          ("edited-cond", True), ("hidden-cond", False)],
-                         ids=["original-if", "republished-if", "republished-cond", "edited-cond", "hidden-cond"])
+                                                          ("edited-cond", True), ("hidden-cond", False), ("edited-hidden-cond", True)],
+                         ids=["original-if", "republished-if", "republished-cond", "edited-cond", "hidden-cond", "edited-hidden-cond"])
 def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
     hq, editor_driver, formplayer_runner, choice, republish,
 ):
@@ -289,7 +289,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
         lookup = "instance('casedb')/casedb/case[@case_id = /data/full_name]/kept"
         calculation = (f"if(/data/age > 20, /data/age, {lookup})" if choice == "if" else
                        f"cond(/data/age > 20, /data/age, /data/age = 19, {lookup}, 12)")
-        if choice == "hidden-cond":
+        if choice in ("hidden-cond", "edited-hidden-cond"):
             hidden, = root.xpath("//*[local-name()='bind' and @nodeset='/data/double_age']")
             # Vellum edits its hashtag spelling of an existing calculate. A
             # source upload that changes only the runtime XPath reopens with
@@ -301,7 +301,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
         writer.set("calculate", calculation)
     with hq_check(configuration) as (unit, _):
         app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=copy)
-        if choice == "hidden-cond":
+        if choice in ("hidden-cond", "edited-hidden-cond"):
             source = operations.held_app(unit, app_id).modules[0].forms[0].source
             saved, = etree.fromstring(source.encode()).xpath("//*[local-name()='bind' and @nodeset='/data/double_age']")
             assert saved.get("calculate").startswith("cond(") and "]/kept" in saved.get("calculate")
@@ -331,12 +331,13 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
                 held = operations.held_app(unit, app_id)
                 menu_id, form_id = held.modules[0].unique_id, held.modules[0].forms[0].unique_id
                 xmlns = held.modules[0].forms[0].xmlns
-                if choice == "edited-cond":
+                if choice in ("edited-cond", "edited-hidden-cond"):
                     # Use the exact multipart app file checked by the production signed Preview journey.
                     directory = Path(__file__).resolve().parents[1] / "hq-reads" / "worker-choice-journeys"
-                    capture = json.loads((directory / "copy-restored-case.json").read_text())
+                    fixture = "copy-restored-case-hidden" if choice == "edited-hidden-cond" else "copy-restored-case"
+                    capture = json.loads((directory / f"{fixture}.json").read_text())
                     assert json.loads(capture["application"]["body"])["id"] == app_id
-                    application = json.loads((directory / "copy-restored-case-update.json").read_text())
+                    application = json.loads((directory / f"{fixture}-update.json").read_text())
                 with unit.operation("publish-case-copy", choice.encode()):
                     result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
                 assert result.status == 200 and result.response["success"], result
@@ -344,7 +345,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
                 assert (held.modules[0].unique_id, held.modules[0].forms[0].unique_id, held.modules[0].forms[0].xmlns) == (menu_id, form_id, xmlns)
                 reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
                 assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
-                if choice == "edited-cond":
+                if choice in ("edited-cond", "edited-hidden-cond"):
                     assert "Which restored record should supply the value?" in reopened.stored_source
                     second = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
                     assert second.loaded and second.saved and not second.page_errors
@@ -367,7 +368,7 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in restored
             }
 
-        if choice == "edited-cond":
+        if choice in ("edited-cond", "edited-hidden-cond"):
             from proof.editors.test_service_visit_journey import _identity, _reads
             edited = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id, edit={
                 "way": "builder-model", "path": "/data/age", "label": "Number recorded at the visit",

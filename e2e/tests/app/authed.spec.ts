@@ -2369,8 +2369,7 @@ test.describe("authenticated builder", () => {
 
 			await test.step("a preloaded answer is readable, not blank", async () => {
 				// A followup opened on a seeded row. The date reads its day, and
-				// the time reads its written clock through its `Z` tag,
-				// unconverted.
+				// the UTC time reads in the worker's Asia/Kolkata time zone.
 				await expect(dateTrigger).not.toHaveText(/Pick a date/, {
 					timeout: 20_000,
 				});

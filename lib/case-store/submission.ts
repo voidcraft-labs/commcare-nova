@@ -267,6 +267,8 @@ export interface CaseOperationProgram {
 	/** Schema map for expression compilation (`buildCaseTypeMap` at the
 	 * caller's boundary). */
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType>;
+	/** Calculations from the committed form, for verifying a case-to-case copy through a hidden answer. */
+	readonly formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	readonly formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
 	/** What CommCare holds each answer as (`TermCompileContext.formFieldHeld`):
 	 * the truth of an answer read where a condition belongs. */

@@ -903,7 +903,6 @@ export function readSearchPrompts(
 			.filter((prompt) =>
 				canReadAddressPrompt(
 					prompt,
-					projectService,
 					addressDefaults.has(prompt),
 				),
 			)
@@ -1039,7 +1038,7 @@ function readStoredAddressDefaults(
 			prompt.peek("exclude") === true ||
 			prompt.peek("group_key") ||
 			receiverTopics.has(String(prompt.peek("name"))) ||
-			!canReadAddressPrompt(prompt, projectService, true)
+			!canReadAddressPrompt(prompt, true)
 		)
 			continue;
 		const parsed = readFormSyntax(stored);
@@ -1080,14 +1079,12 @@ function storedAddressConcat(parts: readonly FormSyntax[]) {
 
 function canReadAddressPrompt(
 	prompt: JsonCursor,
-	projectService: boolean,
 	withStoredDefault: boolean,
 ): boolean {
 	const required = prompt.peek("required");
 	const validations = prompt.peek("validations");
 	const itemset = prompt.peek("itemset");
 	return (
-		!projectService &&
 		typeof prompt.peek("name") === "string" &&
 		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
@@ -1339,7 +1336,6 @@ function readPrompt(
 	}
 	const address = canReadAddressPrompt(
 		prompt,
-		projectService,
 		storedAddressDefault !== undefined,
 	);
 	const inputType = editorAppearance(prompt);

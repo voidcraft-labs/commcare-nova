@@ -1,4 +1,7 @@
-import { restoredCaseKey } from "@/lib/domain/expression/chosenCase";
+import {
+	restoredCaseKey,
+	restoredLeafType,
+} from "@/lib/domain/expression/chosenCase";
 import {
 	activeRowScope,
 	type CaseRowScope,
@@ -1064,24 +1067,23 @@ function instancePath(
 	});
 	if (projected.length === 0) return base;
 	if (
-		context.slot.slot === "case_operation_write_value" &&
+		(context.slot.slot === "case_operation_write_value" ||
+			context.slot.slot === "calculate") &&
 		restoredCaseKey(base) &&
 		projected.length === 1 &&
 		projected[0].where.length === 0
 	) {
 		const leaf = name(projected[0].node);
-		if (
-			leaf &&
-			!leaf.attribute &&
-			!isStandardCaseListProperty(leaf.name) &&
-			leaf.name !== "index" &&
-			leaf.name !== "attachment"
-		)
+		if (leaf && restoredLeafType(leaf.name, !!leaf.attribute))
 			return binder.remember(
 				{
 					kind: "project",
 					of: base,
-					value: { kind: "restored-property", name: leaf.name },
+					value: {
+						kind: "restored-property",
+						name: leaf.name,
+						...(leaf.attribute && { attribute: true }),
+					},
 				},
 				whole,
 			);

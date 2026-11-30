@@ -4188,6 +4188,7 @@ describe("retype", () => {
 										writes: [
 											{ property: "notes", value },
 											{ property: "copy", value: selected },
+											{ property: "age", value: term(formField(MEDS_FIELD)) },
 										],
 									}),
 								),
@@ -4196,14 +4197,21 @@ describe("retype", () => {
 								formFields: [
 									[KEY_FIELD, String(age)],
 									[FLAG_FIELD, age === 18 ? "missing" : SECOND_SESSION_CASE_ID],
+									[
+										MEDS_FIELD,
+										age === 18 ? "42" : age === 21 ? "21" : original,
+									],
 								],
 							},
 						),
+						formFieldCalculations: new Map([[MEDS_FIELD, selected]]),
 						formFieldTypes: new Map([
+							[MEDS_FIELD, "int"],
 							[KEY_FIELD, "int"],
 							[FLAG_FIELD, "text"],
 						]),
 						formFieldHeld: new Map([
+							[MEDS_FIELD, "string"],
 							[KEY_FIELD, "number"],
 							[FLAG_FIELD, "string"],
 						]),
@@ -4221,16 +4229,16 @@ describe("retype", () => {
 			});
 			expect(
 				rows.find((row) => row.case_name === "Copy 18")?.properties,
-			).toEqual({ notes: original, copy: 42 });
+			).toEqual({ notes: original, copy: 42, age: 42 });
 			expect(
 				rows.find((row) => row.case_name === "Copy 20")?.properties,
-			).toEqual({ notes: original, copy: original });
+			).toEqual({ notes: original, copy: original, age: original });
 			expect(
 				rows.find((row) => row.case_name === "Copy 19")?.properties,
-			).toEqual({ notes: original, copy: original });
+			).toEqual({ notes: original, copy: original, age: original });
 			expect(
 				rows.find((row) => row.case_name === "Copy 21")?.properties,
-			).toEqual({ notes: 21, copy: 21 });
+			).toEqual({ notes: 21, copy: 21, age: 21 });
 			expect(
 				rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
 			).toEqual({ notes: original });
