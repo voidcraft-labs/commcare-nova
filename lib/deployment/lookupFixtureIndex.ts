@@ -1,3 +1,4 @@
+import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
 import type { Transaction } from "kysely";
@@ -319,7 +320,7 @@ export async function readInlineFixtureIndex(
 			attributes: attributes(atoms.attributes),
 			fields: Array.from(atoms.children, (child) => ({
 				name: cleanLookupFixtureField(child.name),
-				text: child.text.replace(/\r\n?/g, "\n"),
+				text: hqFixtureElementText(child.text),
 				properties: attributes(child.attributes),
 			})),
 		});

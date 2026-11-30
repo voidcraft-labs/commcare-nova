@@ -138,7 +138,7 @@ export async function stagePagedLookupJson(
 			Object.values(content.fields).some((field) =>
 				field.some(
 					(item) =>
-						lookupRuntimeSlotTooLong(item.value, false) ||
+						lookupRuntimeSlotTooLong(item.value, false, true) ||
 						Object.values(item.properties).some(lookupRuntimeStringTooLong),
 				),
 			)

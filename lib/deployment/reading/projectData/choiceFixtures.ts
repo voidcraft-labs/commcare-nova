@@ -35,11 +35,17 @@ export async function readChoiceFixtures(
 	draft: ReadDraft,
 	scratch: DisposableStack,
 	cancel?: AbortSignal,
+	currentPlatform?: Platform,
 ) {
 	const snapshot = readingLookupSnapshot(data, reads);
 	if (!snapshot.definitions.length) return { data };
 	const needed = new Set(
-		[...candidateDocuments(draft).values()]
+		[
+			...candidateDocuments(
+				draft,
+				currentPlatform ? [currentPlatform] : PLATFORMS,
+			).values(),
+		]
 			.flatMap((doc) => lookupSelectSourceRowFindings(doc, snapshot))
 			.filter(
 				(e) =>
@@ -56,6 +62,7 @@ export async function readChoiceFixtures(
 		)
 			needed.add(table.id);
 	if (!needed.size) return { data };
+	const deniedIndexTags = new Set<string>();
 	const indices = new Map<string, ReadonlySet<string>>();
 	const fixtures = new Map<string, GlobalChoiceFixture>();
 	const { origin } = data.gathered;
@@ -86,7 +93,18 @@ export async function readChoiceFixtures(
 				read.canonical.digest,
 				cancel,
 			);
-			if ("success" in result) return result;
+			if ("success" in result) {
+				if (
+					result.status === 403 &&
+					result.workerRestore &&
+					!result.edgeRefusal &&
+					!needsFixtureIndexWitness(definition)
+				) {
+					deniedIndexTags.add(definition.tag);
+					continue;
+				}
+				return result;
+			}
 			indices.set(read.table.id, new Set(result.indexedFields));
 			continue;
 		}
@@ -115,7 +133,12 @@ export async function readChoiceFixtures(
 		fixtures.set(read.table.id, observed);
 	}
 	return {
-		data: { ...data, sourceIndices: indices, sourceWorkerFixtures: fixtures },
+		data: {
+			...data,
+			deniedIndexTags,
+			sourceIndices: indices,
+			sourceWorkerFixtures: fixtures,
+		},
 	};
 }
 
@@ -123,9 +146,12 @@ function candidateKey(choice: DeclarationChoice) {
 	return JSON.stringify([choice.runsOnlyOn, choice.split]);
 }
 
-function candidateDocuments(draft: ReadDraft) {
+function candidateDocuments(
+	draft: ReadDraft,
+	platforms: readonly Platform[] = PLATFORMS,
+) {
 	const documents = new Map<DeclarationChoice, BlueprintDoc>();
-	readingDeclarations(draft, PLATFORMS, (choice) => {
+	readingDeclarations(draft, platforms, (choice) => {
 		documents.set(
 			choice,
 			choice.mutations.length
@@ -149,6 +175,7 @@ export async function readingLookupDeclarations(
 	const snapshot = readingLookupSnapshot(data, reads);
 	const byChoice = new Map<string, readonly Finding[]>();
 	const excludedTables = new Map<Platform, Set<string>>();
+	const permissionTables = new Map<Platform, Set<string>>();
 	if (snapshot.definitions.length) {
 		for (const [choice, doc] of candidateDocuments(draft)) {
 			for (const fixture of data.sourceWorkerFixtures?.values() ?? [])
@@ -159,7 +186,14 @@ export async function readingLookupDeclarations(
 				const tables =
 					excludedTables.get(choice.runsOnlyOn) ?? new Set<string>();
 				for (const issue of issues)
-					if (issue.place.kind === "lookup-table") tables.add(issue.place.tag);
+					if (issue.place.kind === "lookup-table") {
+						if (issue.code === "cannot-read-worker-data") {
+							const denied =
+								permissionTables.get(choice.runsOnlyOn) ?? new Set<string>();
+							denied.add(issue.place.tag);
+							permissionTables.set(choice.runsOnlyOn, denied);
+						} else tables.add(issue.place.tag);
+					}
 				excludedTables.set(choice.runsOnlyOn, tables);
 			}
 		}
@@ -183,12 +217,37 @@ export async function readingLookupDeclarations(
 		for (const choice of allowed.choices)
 			for (const platform of choice.runsOnlyOn
 				? [choice.runsOnlyOn]
-				: PLATFORMS)
+				: PLATFORMS) {
 				excludedTables.delete(platform);
+				permissionTables.delete(platform);
+			}
+	function needsMobileAccess(
+		playsOn: readonly Platform[],
+		required?: { runsOnlyOn?: Platform },
+	) {
+		if (!data.deniedIndexTags?.size) return false;
+		const candidates = [...candidateDocuments(draft, playsOn).keys()].filter(
+			(choice) => !required || choice.runsOnlyOn === required.runsOnlyOn,
+		);
+		const issues = candidates.map(
+			(choice) => byChoice.get(candidateKey(choice)) ?? [],
+		);
+		return (
+			issues.every((group) => group.length > 0) &&
+			issues.some((group) =>
+				group.every((f) => f.code === "cannot-read-worker-data"),
+			)
+		);
+	}
 	return {
 		declarations,
+		permissionTables,
+		needsMobileAccess,
 		excludedTables,
-		findings: allowed.kind === "none" ? failures : [],
+		findings:
+			allowed.kind === "none"
+				? failures.filter((f) => f.standing !== "stop")
+				: [],
 	};
 }
 

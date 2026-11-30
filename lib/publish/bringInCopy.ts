@@ -413,6 +413,7 @@ export function platformOutBlock(entry: {
 	readonly platform: Platform;
 	readonly features: readonly PlatformFeatureId[];
 	readonly lookupTables?: readonly string[];
+	readonly workerAccessTables?: readonly string[];
 	readonly media: boolean;
 }): {
 	/** The features' lead, where `entry.features` is not empty; null where only files keep it out. */
@@ -426,7 +427,9 @@ export function platformOutBlock(entry: {
 	const lead =
 		entry.features.length > 0 || entry.lookupTables?.length
 			? `This app can't run ${where} because of what it uses:`
-			: null;
+			: entry.workerAccessTables?.length
+				? `Nova needs one more check for this app to run ${where}.`
+				: null;
 	const files = !entry.media
 		? null
 		: lead === null
@@ -436,6 +439,10 @@ export function platformOutBlock(entry: {
 		lead,
 		features: [
 			...entry.features.map((feature) => PLATFORM_FEATURES[feature].label),
+			...(entry.workerAccessTables ?? []).map(
+				(tag) =>
+					`Nova needs Mobile App Access in CommCare HQ to check choices from “${tag}” ${where}.`,
+			),
 			...(entry.lookupTables ?? []).map(
 				(tag) => `Choices from “${tag}” that cannot be used together ${where}.`,
 			),

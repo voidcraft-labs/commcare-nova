@@ -1,3 +1,4 @@
+import { hqWorkerRow } from "@/lib/commcare/lookup/hqFixtureText";
 import { lookupChoiceBaseFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { isQueriedChoiceSlot } from "@/lib/domain/expression/types";
 
@@ -72,10 +73,19 @@ export function previewLookupData(snapshot: {
 	readonly definitions: readonly LookupTableDefinition[];
 	readonly rowsByTable: ReadonlyMap<LookupTableId, readonly LookupFixtureRow[]>;
 }): PreviewLookupData {
+	const rowsByTable = new Map(snapshot.rowsByTable);
+	for (const table of snapshot.definitions) {
+		const rows = rowsByTable.get(table.id);
+		if (rows && table.hq?.managedBy === "commcare-hq")
+			rowsByTable.set(
+				table.id,
+				rows.map((row) => hqWorkerRow(table, row)),
+			);
+	}
 	return {
 		projectRevision: snapshot.projectRevision,
 		definitions: snapshot.definitions,
-		rowsByTable: snapshot.rowsByTable,
+		rowsByTable,
 		naming: lookupWireNaming(snapshot.definitions),
 		tablesById: new Map(snapshot.definitions.map((table) => [table.id, table])),
 	};

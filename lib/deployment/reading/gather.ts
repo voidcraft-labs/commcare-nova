@@ -1576,6 +1576,8 @@ async function gatherFromHqWith(
 	data = choiceFixtures.data;
 	tally.expressionRounds = draft.facts.expressionRounds;
 	const lookupChoices = await readingLookupDeclarations(data, reads, draft);
+	if (lookupChoices.needsMobileAccess(PLATFORMS))
+		return answer(stopOf(atApp("cannot-read-worker-data")));
 	const allowed = lookupChoices.declarations();
 	const planned = await pieces.at("the project data plan").run(() => {
 		const projectFindings = readingProjectDataFindingsFor(
@@ -1761,7 +1763,7 @@ export async function checkFetched(input: {
 	readonly actorUserId?: string;
 	readonly actorRole?: string;
 }): Promise<{
-	readonly result: Exclude<GatherResult, { kind: "stop" }>;
+	readonly result: GatherResult;
 	readonly facts: GatherFacts;
 }> {
 	const pieces = new Pieces();
@@ -1801,7 +1803,7 @@ async function checkWith(
 	tally: Tally,
 	scope: LogScope,
 ): Promise<{
-	readonly result: Exclude<GatherResult, { kind: "stop" }>;
+	readonly result: GatherResult;
 	readonly mediaClaims: readonly HqMediaClaim[];
 	/** What the reading met outside its source's keys, once the reader's outcome is judged; null
 	 *  before. */
@@ -1816,7 +1818,7 @@ async function checkWith(
 	let settled: Omit<SettledReads, "data"> | null = null;
 	let claims: ClaimLog | null = null;
 	const none = (
-		result: Exclude<GatherResult, { kind: "stop" }>,
+		result: GatherResult,
 		mediaClaims: readonly HqMediaClaim[] = [],
 	) => ({ result, mediaClaims, settled, claims });
 
@@ -1943,6 +1945,8 @@ async function checkWith(
 		claims: [...hqPlan.claims, ...files.claims],
 	};
 	/* `files.findings` holds what the source alone says of the files too. */
+	if (stage.lookupChoices.needsMobileAccess(files.playsOn))
+		return none(stopOf(atApp("cannot-read-worker-data")));
 	const projectAndFiles = [...projectFindings, ...files.findings];
 	const findings = [
 		...unsummarizedBeside(unsummarized, projectAndFiles),
@@ -2040,6 +2044,7 @@ async function checkWith(
 			judgedPlan,
 			playsOn: files.playsOn,
 			excludedTables: stage.lookupChoices.excludedTables,
+			permissionTables: stage.lookupChoices.permissionTables,
 			choices,
 			accepted,
 			lookup,
@@ -2157,6 +2162,7 @@ function* reviewOf(input: {
 	readonly judgedPlan: HqMediaPlan;
 	readonly playsOn: readonly Platform[];
 	readonly excludedTables: ReadonlyMap<Platform, ReadonlySet<string>>;
+	readonly permissionTables: ReadonlyMap<Platform, ReadonlySet<string>>;
 	readonly choices: Extract<DeclarationChoices, { kind: "choices" }>;
 	readonly accepted: Extract<AcceptedReading, { ok: true }>;
 	readonly lookup: LookupFixtureDataSnapshot;
@@ -2247,6 +2253,11 @@ function* reviewOf(input: {
 			platform,
 			features: PLATFORM_FEATURE_IDS.filter((feature) => uses.has(feature)),
 			media: !input.playsOn.includes(platform),
+			...(input.permissionTables.get(platform)?.size && {
+				workerAccessTables: [
+					...(input.permissionTables.get(platform) ?? []),
+				].sort(),
+			}),
 			...(input.excludedTables.get(platform)?.size && {
 				lookupTables: [...(input.excludedTables.get(platform) ?? [])].sort(),
 			}),

@@ -8,6 +8,7 @@ import "server-only";
  */
 
 import { isDeepStrictEqual } from "node:util";
+import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { readHqSourceFlag } from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
@@ -51,6 +52,7 @@ import { Pieces } from "../pieces";
 import {
 	assembleReadingProjectData,
 	type ReadingPlacesRead,
+	type ReadingProjectAnswers,
 	type ReadingProjectData,
 	rowsToMeasure,
 } from "./index";
@@ -69,6 +71,7 @@ export interface ReadingProjectSide {
 		readonly projectRevision: LookupRevision;
 		readonly definitions: readonly LookupTableDefinition[];
 		readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
+		readonly managedDigests?: ReadingProjectAnswers["managedDigests"];
 	}>;
 	/** The apps that reference each table, by table id. */
 	readonly referencingApps: (
@@ -140,6 +143,23 @@ export function postgresProjectSide(input: {
 						wanted.has(definition.tag),
 					);
 					const tableIds = definitions.map((definition) => definition.id);
+					const managedIds = definitions
+						.filter((t) => t.hq?.managedBy === "commcare-hq")
+						.map((t) => t.id);
+					const managed = managedIds.length
+						? await tx
+								.selectFrom("lookup_tables")
+								.select([
+									"id",
+									sql<string | null>`hq_canonical->>'digest'`.as("digest"),
+									sql<string | null>`hq_canonical->>'definitionDigest'`.as(
+										"definitionDigest",
+									),
+								])
+								.where("project_id", "=", projectId)
+								.where("id", "in", managedIds)
+								.execute()
+						: [];
 					const fixture = await readLookupFixtureDataInTransaction(
 						tx,
 						projectId,
@@ -150,6 +170,9 @@ export function postgresProjectSide(input: {
 						projectId,
 						projectRevision: all.projectRevision,
 						definitions,
+						managedDigests: recordFromEntries(
+							managed.map(({ id, ...digests }) => [id, digests]),
+						),
 						rowsByTable: recordFromEntries(fixture.rowsByTable),
 					};
 				});
@@ -578,6 +601,7 @@ export async function readReadingProjectData(input: {
 					projectId: projectTables.projectId,
 					projectRevision: projectTables.projectRevision,
 					definitions: projectTables.definitions,
+					managedDigests: projectTables.managedDigests,
 					rowsByTable: projectTables.rowsByTable,
 					apps,
 					siblings,

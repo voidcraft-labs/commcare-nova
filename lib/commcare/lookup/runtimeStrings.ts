@@ -4,6 +4,7 @@ import type {
 } from "@/lib/lookup/types";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { validationError } from "../validator/errors";
+import { hqFixtureElementText, hqWorkerRow } from "./hqFixtureText";
 import { type LookupLexicalSlot, lookupLexicalSlots } from "./lexicalSlots";
 import { lookupTableManagedInDomain } from "./xmlText";
 
@@ -34,8 +35,11 @@ export function lookupRuntimeStringTooLong(value: string): boolean {
 export function lookupRuntimeSlotTooLong(
 	text: string,
 	attribute: boolean,
+	hqElement = false,
 ): boolean {
-	return lookupRuntimeStringTooLong(attribute ? text : javaTrim(text));
+	return lookupRuntimeStringTooLong(
+		attribute ? text : javaTrim(hqElement ? hqFixtureElementText(text) : text),
+	);
 }
 
 /** Core trims element edges before storing them. Keep undecided trailing
@@ -98,7 +102,10 @@ export function lookupRuntimeRowFindings(
 ) {
 	const slots = [...lookupLexicalSlots(table)];
 	for (const row of rows) {
-		const slot = firstOversizedLookupSlot(slots, row);
+		const slot = firstOversizedLookupSlot(
+			slots,
+			table.hq?.managedBy === "commcare-hq" ? hqWorkerRow(table, row) : row,
+		);
 		if (slot) return [lookupRuntimeValueFinding(table, slot.target)];
 	}
 	return [];

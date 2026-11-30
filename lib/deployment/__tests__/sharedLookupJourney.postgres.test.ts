@@ -16,10 +16,16 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	readManagedTableReview,
+	takeOverManagedLookupTableInTransaction,
+} from "@/lib/lookup/managed";
+import {
 	getLookupFixtureData,
 	getLookupTable,
+	replaceLookupRows,
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -913,7 +919,7 @@ it.each([
 		function serveVillageApp(
 			peer: MockAgent,
 			reading: typeof retained,
-			newTable = false,
+			stage: "original" | "introduce" | "refresh" = "original",
 		) {
 			const source = serveReading(
 				peer,
@@ -921,8 +927,12 @@ it.each([
 				{
 					...reading,
 					fixtureRows: Object.fromEntries(
-						Object.entries(retained.fixtureRows ?? {}).filter(
-							([tag]) => newTable || original.fixtureRows?.[tag],
+						Object.entries(reading.fixtureRows ?? {}).filter(
+							([tag]) =>
+								stage === "introduce" ||
+								(stage === "refresh"
+									? tag !== "crop-types"
+									: original.fixtureRows?.[tag]),
 						),
 					),
 				},
@@ -1022,96 +1032,123 @@ it.each([
 				],
 			},
 		});
-		const { doc, seq } = await head();
-		await materializeCaseStoreSchemas({
-			appId,
-			blueprint: doc,
-			syncedSeq: seq,
-		});
-		const module = doc.moduleOrder[0],
-			form = doc.formOrder[module][0],
-			device = web ? webAppsDevice() : androidDevice();
-		const request = {
-			app: appId,
-			module,
-			form,
-			run: crypto.randomUUID(),
-			entry: testUuid("village-visit-entry"),
-			blueprintDigest: await blueprintRevisionDigest(doc),
-		};
-		await withHttpPeer(async (peer) => {
-			serveWorkerFixture(peer, key, retained, restore);
-			const opened = await readFormOpeningAction(request, device);
-			if (opened.kind !== "opening" || !opened.projection.complete)
-				throw new Error(JSON.stringify(opened));
-			const store = createBlueprintDocStore();
-			store.getState().load(doc);
-			const controller = new EngineController();
-			try {
-				controller.setDocStore(store);
-				controller.setPreviewDevice(device);
-				controller.setPreviewIdentity(previewAsMe(user, doc));
-				await controller.activateFormAsync(
-					form,
-					undefined,
-					restoreOpeningCases(opened.projection.cases),
-					undefined,
-					{
-						appId,
-						boundCases: [],
-						menuSelections: {},
-						openedEntryKey: request.entry,
-						heldEntryValues: opened.projection.resolvedEntries,
-						openingLookup: restoreOpeningLookup(opened.projection.lookup),
-					},
-				);
-				const visits = dense
-					? [["d1", "Mbeya", "v2"]]
-					: indexed
-						? [["d1", "Rusumo", "v3"]]
-						: [
-								["d1", "Mbeya", "shared"],
-								["d2", "Rusumo", "shared"],
-							];
-				for (const [district, village, code] of visits) {
-					expect(
-						await controller.setValueAtAsync("/data/farmer_name", district),
-					).toBe(true);
-					expect(
-						controller.store
-							.getState()
-							[selected.uuid].choices?.map((c) => [c.label, c.value]),
-					).toEqual([[village, code]]);
-					await controller.setValueAtAsync("/data/village", code);
-				}
-				const ready = await controller.computeSubmissionMutationAsync(
-					{},
-					request.entry,
-				);
-				if (!ready)
-					throw new Error("Preview could not submit the village survey.");
-				const submitted = await submitFormAction(
-					{
-						...ready.mutation,
-						formOpening: {
-							run: request.run,
-							module,
-							evidence: opened.evidence,
+		const runPreview = async (
+			reading: typeof retained,
+			fixture: ReturnType<typeof retainedWorkerRestore>,
+			laterSeason = false,
+		) => {
+			const { doc, seq } = await head();
+			await materializeCaseStoreSchemas({
+				appId,
+				blueprint: doc,
+				syncedSeq: seq,
+			});
+			const module = doc.moduleOrder[0],
+				form = doc.formOrder[module][0],
+				device = web ? webAppsDevice() : androidDevice();
+			const request = {
+				app: appId,
+				module,
+				form,
+				run: crypto.randomUUID(),
+				entry: testUuid(
+					laterSeason ? "later-season-entry" : "village-visit-entry",
+				),
+				blueprintDigest: await blueprintRevisionDigest(doc),
+			};
+			await withHttpPeer(async (peer) => {
+				serveWorkerFixture(peer, key, reading, fixture);
+				const opened = await readFormOpeningAction(request, device);
+				if (opened.kind !== "opening" || !opened.projection.complete)
+					throw new Error(JSON.stringify(opened));
+				const store = createBlueprintDocStore();
+				store.getState().load(doc);
+				const controller = new EngineController();
+				try {
+					controller.setDocStore(store);
+					controller.setPreviewDevice(device);
+					controller.setPreviewIdentity(previewAsMe(user, doc));
+					await controller.activateFormAsync(
+						form,
+						undefined,
+						restoreOpeningCases(opened.projection.cases),
+						undefined,
+						{
+							appId,
+							boundCases: [],
+							menuSelections: {},
+							openedEntryKey: request.entry,
+							heldEntryValues: opened.projection.resolvedEntries,
+							openingLookup: restoreOpeningLookup(opened.projection.lookup),
 						},
-					},
-					appId,
-					request.blueprintDigest,
-					undefined,
-					undefined,
-					undefined,
-					device,
-				);
-				expect(submitted).toMatchObject({ kind: "survey" });
-			} finally {
-				controller.dispose();
-				await controller.awaitSettled();
-			}
-		});
+					);
+					const visits = dense
+						? [["d1", "Mbeya", "v2"]]
+						: indexed
+							? [["d1", "Rusumo", "v3"]]
+							: [
+									["d1", "Mbeya", "shared"],
+									["d2", "Rusumo", "shared"],
+								];
+					for (const [district, village, code] of visits) {
+						expect(
+							await controller.setValueAtAsync("/data/farmer_name", district),
+						).toBe(true);
+						expect(
+							controller.store
+								.getState()
+								[selected.uuid].choices?.map((c) => [c.label, c.value]),
+						).toEqual([[village, code]]);
+						await controller.setValueAtAsync("/data/village", code);
+					}
+					if (laterSeason) {
+						const crop = Object.values(doc.fields).find((f) => f.id === "crop");
+						if (!crop)
+							throw new Error("Missing crop choice from the reopened HQ form");
+						expect(
+							controller.store
+								.getState()
+								[crop.uuid].choices?.map((c) => [c.label, c.value]),
+						).toEqual([
+							["Season long", "long"],
+							["Season short", "short"],
+						]);
+						expect(
+							await controller.setValueAtAsync("/data/crop", "short"),
+						).toBe(true);
+						expect(controller.store.getState()[crop.uuid].value).toBe("short");
+					}
+					const ready = await controller.computeSubmissionMutationAsync(
+						{},
+						request.entry,
+					);
+					if (!ready)
+						throw new Error("Preview could not submit the village survey.");
+					const submitted = await submitFormAction(
+						{
+							...ready.mutation,
+							formOpening: {
+								run: request.run,
+								module,
+								evidence: opened.evidence,
+							},
+						},
+						appId,
+						request.blueprintDigest,
+						undefined,
+						undefined,
+						undefined,
+						device,
+					);
+					expect(submitted).toMatchObject({ kind: "survey" });
+				} finally {
+					controller.dispose();
+					await controller.awaitSettled();
+				}
+			});
+		};
+		const { doc } = await head();
+		await runPreview(retained, restore);
 		await withTargetPeer(
 			targetPeer(origin.domain, remoteAppId),
 			async (peer) => {
@@ -1200,19 +1237,72 @@ it.each([
 			},
 		);
 		if (indexed) {
-			async function applyLater(file: string, newTable = false) {
+			if (!dense) {
+				// The Project previously took over its existing districts table. Its
+				// rows now exceed the inline archive read during a later HQ edit.
+				const { id, hq_canonical } = await h
+					.db()
+					.selectFrom("lookup_tables")
+					.select(["id", "hq_canonical"])
+					.where("project_id", "=", projectId)
+					.where("tag", "=", "districts")
+					.executeTakeFirstOrThrow();
+				const review = await readManagedTableReview(projectId, id);
+				const digest = hq_canonical?.digest;
+				if (!review || typeof digest !== "string")
+					throw new Error("Missing the district table review");
+				await h.withTransaction(async (tx) =>
+					takeOverManagedLookupTableInTransaction(
+						tx,
+						await authorizeLookupWriteInTransaction(tx, projectScope, "delete"),
+						id,
+						review,
+						new Date(),
+						{ sourceDigest: digest, indexedFields: [] },
+					),
+				);
+				const districts = await getLookupTable(projectScope, id);
+				const code = districts.columns.find((c) => c.wireName === "id"),
+					name = districts.columns.find((c) => c.wireName === "name");
+				if (!code || !name) throw new Error("Missing district columns");
+				await replaceLookupRows(projectScope, {
+					tableId: id,
+					expectedTableRevision: districts.tableRevision,
+					rows: [
+						...districts.rows.map((r) => r.values),
+						...Array.from({ length: 1001 }, (_, i) => ({
+							[code.id]: `district_${i}`,
+							[name.id]: `District ${i}`,
+						})),
+					],
+				});
+			}
+			async function applyLater(
+				file: string,
+				stage: "original" | "introduce" | "refresh" = "original",
+			) {
 				const later = JSON.parse(
 					readFileSync(
 						join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
 						"utf8",
 					),
-				) as Pick<typeof retained, "application" | "currentVersion" | "source">;
+				) as Pick<
+					typeof retained,
+					"application" | "currentVersion" | "source"
+				> &
+					Partial<typeof retained>;
 				expect(identities(body(later.application))).toEqual(
 					identities(body(retained.application)),
 				);
 				await withHttpPeer(async (peer) => {
-					serveVillageApp(peer, { ...retained, ...later }, newTable);
-					const scope = appScope(appId);
+					serveVillageApp(peer, { ...retained, ...later }, stage);
+					const scope = {
+						...appScope(appId),
+						dataGrant: {
+							kind: "session" as const,
+							sessionId: "visit-editor-session",
+						},
+					};
 					const offered = await reviewHqChanges(scope, origin, options);
 					if (offered.kind !== "changes")
 						throw new Error(
@@ -1226,27 +1316,43 @@ it.each([
 							}),
 						);
 					expect(offered.novaChanges).toEqual([]);
-					if (newTable)
+					if (stage !== "original")
 						expect(offered.tables).toContainEqual(
 							expect.objectContaining({
 								tag: "seasons",
-								standing: "new",
-								projectTable: null,
+								standing: stage === "introduce" ? "new" : "same-managed",
+								...(stage === "introduce" && { projectTable: null }),
 							}),
 						);
-					const applied = await bringInHqChanges(
-						scope,
-						origin,
-						{
-							readingId: offered.readingId,
-							reviewDigest: offered.reviewDigest,
-							tableChoices: {},
-							discardNovaChanges: false,
-						},
-						options,
-					);
+					const applyWith = (authority: typeof scope) =>
+						bringInHqChanges(
+							authority,
+							origin,
+							{
+								readingId: offered.readingId,
+								reviewDigest: offered.reviewDigest,
+								tableChoices: {},
+								discardNovaChanges: false,
+							},
+							options,
+						);
+					if (!dense && stage === "original") {
+						const before = await head();
+						await expect(
+							applyWith({
+								...scope,
+								dataGrant: {
+									kind: "session",
+									sessionId: "expired-visit-session",
+								},
+							}),
+						).rejects.toMatchObject({ code: "not_found", name: "LookupError" });
+						expect((await head()).seq).toBe(before.seq);
+					}
+					const applied = await applyWith(scope);
 					expect(applied.kind, JSON.stringify(applied)).toBe("brought-in");
 				});
+				return { ...retained, ...later };
 			}
 			await applyLater("indexed-villages-later.json");
 			const brought = (await head()).doc;
@@ -1268,7 +1374,7 @@ it.each([
 				expect(await seasons.executeTakeFirst()).toBeUndefined();
 				const crop = Object.values(brought.fields).find((f) => f.id === "crop");
 				if (!crop) throw new Error("Missing crop question");
-				await applyLater("indexed-villages-new-table.json", true);
+				await applyLater("indexed-villages-new-table.json", "introduce");
 				const { id } = await seasons.executeTakeFirstOrThrow();
 				const changed = (await head()).doc;
 				expect(changed.fields[selected.uuid]).toEqual(
@@ -1286,6 +1392,32 @@ it.each([
 					"long",
 					"short",
 				]);
+				const seasonReading = await applyLater(
+					"indexed-villages-season-label.json",
+					"refresh",
+				);
+				const refreshed = await getLookupTable(projectScope, id);
+				const local = refreshed.columns.find(
+					(c) => c.wireName === "local_name",
+				);
+				if (!local) throw new Error("Missing the season label HQ now reads");
+				expect(
+					refreshed.rows.map((row) => [
+						row.values[column.id],
+						row.values[local.id],
+					]),
+				).toEqual([
+					["long", "Season long"],
+					["short", "Season short"],
+				]);
+				expect((await head()).doc.fields[crop.uuid]).toMatchObject({
+					optionsSource: { tableId: id, labelColumnId: local.id },
+				});
+				await runPreview(
+					seasonReading,
+					retainedWorkerRestore("indexed-villages-season-restore.json"),
+					true,
+				);
 			}
 		}
 	},

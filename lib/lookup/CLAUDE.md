@@ -393,7 +393,7 @@ columns to CommCare HQ's fields by wire name: a new field adds a text column, a
 column with no field is removed unless an app's column edge or an accepted
 design names it, and then stays, empty, after CommCare HQ's columns; a row with an authenticated identity retains its Nova UUID only for the same source
 table and remote row ID. Refresh preserves exact ordered values. An unavailable
-source marks the retained data historical and advances both revision clocks. Every column
+source marks the retained data historical and advances both revision clocks when its observed state changes. A definition-only refresh binds new fields and keeps the previous rows and column identities for recovery. Worker reads use the delivered fixture until a complete inventory is available. Every column
 of a managed table is text. Taking CommCare HQ's table over a Project table
 (`adopt`) sets every column to text with no stored value coerced, since the
 rows that follow are CommCare HQ's strings, clears a takeover, and stamps

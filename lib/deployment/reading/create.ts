@@ -499,6 +499,8 @@ async function createInRoom(
 					}
 				: {}),
 		};
+		if (checked.result.kind === "stop")
+			return settle({ kind: "held", finding: checked.result.finding });
 		if (
 			checked.result.kind !== "clean" ||
 			checked.result.gathered.reviewDigest !== input.reviewDigest

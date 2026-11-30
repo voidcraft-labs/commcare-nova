@@ -1,3 +1,7 @@
+import {
+	hqWorkerRow,
+	hqWorkerValueReader,
+} from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -396,6 +400,18 @@ export async function verifyWorkerChoices(
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
 ) {
+	if (table.hq?.managedBy === "commcare-hq") {
+		const sourceRows = rows,
+			reopen = options.reopenRow;
+		const worker = (item: WorkerChoiceRow): WorkerChoiceRow => ({
+			row: hqWorkerRow(table, item.row),
+			read: hqWorkerValueReader(item.read),
+		});
+		rows = async function* () {
+			for await (const item of sourceRows()) yield worker(item);
+		};
+		options = { ...options, reopenRow: async (p) => worker(await reopen(p)) };
+	}
 	const sources = collectLookupOptionsSourceCarriers(doc).filter(
 		(c) => c.source.tableId === table.id,
 	);

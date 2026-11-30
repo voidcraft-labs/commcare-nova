@@ -53,6 +53,7 @@ import {
 	possibleChoiceFixtures,
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
+import { hqWorkerRow } from "./hqFixtureText";
 import {
 	deviceAtomText,
 	lookupReadNodes,
@@ -414,6 +415,7 @@ export function lookupSelectSourceRowFindings(
 		snapshot.definitions.map((table) => [table.id, table]),
 	);
 	const errors: ValidationError[] = [];
+	const delivered = new Map<string, readonly LookupFixtureRow[]>();
 	const verifiedTables = new Set<string>();
 	for (const table of snapshot.definitions) {
 		const observed = verifiedSources?.get(table.id);
@@ -431,7 +433,13 @@ export function lookupSelectSourceRowFindings(
 	for (const carrier of collectLookupOptionsSourceCarriers(doc)) {
 		const table = tablesById.get(carrier.source.tableId);
 		if (table === undefined) continue;
-		const rows = snapshot.rowsByTable.get(carrier.source.tableId);
+		let rows = snapshot.rowsByTable.get(carrier.source.tableId);
+		if (rows && table.hq?.managedBy === "commcare-hq") {
+			const normalized =
+				delivered.get(table.id) ?? rows.map((row) => hqWorkerRow(table, row));
+			delivered.set(table.id, normalized);
+			rows = normalized;
+		}
 		if (rows === undefined) {
 			if (verifiedTables.has(table.id)) continue;
 			errors.push(

@@ -1,3 +1,4 @@
+import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
@@ -47,7 +48,7 @@ export function lookupDeviceRow(
 				: value;
 		return occurrences.map((item) => ({
 			name,
-			text: item.value.replace(/\r\n?/g, "\n"),
+			text: hqFixtureElementText(item.value),
 			properties: item.properties,
 		}));
 	});

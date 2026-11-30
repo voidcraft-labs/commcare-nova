@@ -655,8 +655,12 @@ async function bringChangesIn(
 			"The check over the published files came back with a plan that holds no changes under the same digest. Look at checkHqChanges.",
 		);
 
-	/* The tables the changed app newly reads, written in the commit below. */
-	const tables = newTableWrites(answeredData, checked.newTags, review.tables);
+	/* The tables the changed app introduces or refreshes, written in the commit below. */
+	const tables = pendingTableWrites(
+		answeredData,
+		checked.pendingTags,
+		review.tables,
+	);
 
 	/* The explicit owner rule the person chose for each level the places cannot satisfy, and the
 	 * document the commit makes with it. */
@@ -705,7 +709,7 @@ async function bringChangesIn(
 			guard: {
 				mutations: admitMutationBatch([...plan.batch, ...ownerAnswer]),
 			},
-			/* The tables the change newly reads are written in the commit's own
+			/* The tables the change introduces or refreshes are written in the commit's own
 			 * transaction, before its gate reads them: a change that is turned
 			 * back (a moved head, a refused gate, a moved baseline) creates,
 			 * refreshes and adopts no table. */
@@ -737,7 +741,7 @@ async function bringChangesIn(
 		if (error instanceof AppHeadMovedError)
 			return changedNow(await headMovedBy(scope, fetched.head.seq));
 		if (error instanceof HqChangesBaselineMovedError) return changedNow();
-		/* A table the change newly reads is no longer what the review showed
+		/* A table the change introduces or refreshes is no longer what the review showed
 		 * (its revisions, the apps that read it, a tag taken since): the review
 		 * as it now stands. */
 		if (
@@ -806,13 +810,13 @@ function defect(
 	};
 }
 
-/** The table writes of the tags the changed app newly reads, under the person's answers. */
-function newTableWrites(
+/** The table writes of new references and refreshed managed sources, under the person's answers. */
+function pendingTableWrites(
 	data: CheckedHqChanges["data"],
-	newTags: readonly string[],
+	pendingTags: readonly string[],
 	offered: readonly ReviewTable[],
 ): readonly BroughtInTableWrite[] {
-	const wanted = new Set(newTags);
+	const wanted = new Set(pendingTags);
 	const reviewed = new Set(offered.map((table) => table.tag));
 	return data.gathered.tables.flatMap((table) => {
 		const tag = table.read.table.tag;
@@ -824,7 +828,7 @@ function newTableWrites(
 			(table.standing.kind === "choice" && table.choice === null)
 		)
 			throw new Error(
-				`The changed app newly reads a lookup table that reached the write with no binding or no answer (reading ${data.gathered.readingId}). The review offers only a table that can come in, and the bring-in checks every answer first.`,
+				`A lookup table in the changed app reached the write with no binding or no answer (reading ${data.gathered.readingId}). The review offers only a table that can come in, and the bring-in checks every answer first.`,
 			);
 		return [
 			{
@@ -892,7 +896,17 @@ async function takenFor(
 	const exported = exportIdentityOf(doc, checked.targetIdentity.next);
 
 	/* The next publish's body over that source and the document taken. */
+	const grant = scope.dataGrant;
 	const boundaryInput: PrepareExportBoundaryInput = {
+		...(grant && {
+			archiveActor: () => ({
+				appId: scope.appId,
+				grant,
+				recheck: async (tx) => {
+					await scope.requireOperation?.(tx);
+				},
+			}),
+		}),
 		mode: "hq-upload",
 		access: scope,
 		doc,
@@ -903,7 +917,7 @@ async function takenFor(
 		attachmentTarget: attachmentUrlTarget(target),
 		lookupTarget: target,
 	};
-	const newTags = new Set(tables.map((table) => table.read.table.tag));
+	const pendingTags = new Set(tables.map((table) => table.read.table.tag));
 	const boundary = tables.length
 		? await prepareHqChangeBoundary(
 				boundaryInput,
@@ -911,7 +925,7 @@ async function takenFor(
 					...checked.readsNow,
 					lookupFields: recordFromEntries(
 						Object.entries(checked.readsNow.lookupFields).filter(([tag]) =>
-							newTags.has(tag),
+							pendingTags.has(tag),
 						),
 					),
 				}),

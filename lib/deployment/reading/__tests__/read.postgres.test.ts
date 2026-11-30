@@ -527,7 +527,10 @@ describe("readHqAppForReview", () => {
 						translations: district.translations,
 						hashtagValue: district.hashtagValue,
 					},
-					note,
+					{
+						...note,
+						relevant: "count(instance('district')/district_list/district) > 0",
+					},
 				];
 				return body;
 			});
@@ -988,7 +991,7 @@ describe("readHqAppForReview", () => {
 						source: fixtureSourceWithXml((xml) =>
 							xml.replace(
 								'/district_list/district"',
-								'/district_list/district[starts-with(/data/note, name)]"',
+								'/district_list/district[substr(/data/note, 0, string-length(name)) = name]"',
 							),
 						),
 						rows: changed(
@@ -1079,7 +1082,7 @@ describe("readHqAppForReview", () => {
 					expect(answer).toMatchObject({ kind: "stop", finding: { code } });
 				} else {
 					expect(answer.kind).toBe("account");
-					expect(codes(answer)).toContain(code);
+					expect(codes(answer), JSON.stringify(answer)).toContain(code);
 					if (code === "table-value-too-long")
 						expect(answer).toMatchObject({
 							findings: [
@@ -1097,13 +1100,98 @@ describe("readHqAppForReview", () => {
 			},
 		);
 
-		it("brings in shared district codes separated by a transformed free-text answer", async () => {
+		it("offers Android when only Web Apps needs a worker's index to verify a positional choice", async () => {
+			const { answer, requests } = await read((peer) => {
+				const source = fixtureSourceWithXml((xml) =>
+					xml.replace(
+						'/district_list/district"',
+						'/district_list/district[2]"',
+					),
+				);
+				const page = (offset: number, length: number) =>
+					changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							const [row] = body.objects as Body[];
+							body.objects = Array.from({ length }, (_, index) => {
+								const n = index + offset;
+								return {
+									...row,
+									id: n.toString(16).padStart(32, "0"),
+									fields: {
+										code: n === 2 ? "" : String(n),
+										name: ["a", "c", "b"][n] ?? "z",
+									},
+								};
+							});
+							body.meta = {
+								limit: 1000,
+								offset,
+								total_count: 1001,
+								previous: null,
+								next: offset === 0 ? FIXTURE_PATHS.rows + "&offset=1000" : null,
+							};
+							return body;
+						},
+					);
+				serveFixtureApp(peer, { source, rows: page(0, 1000) });
+				serveAnswer(peer, FIXTURE_PATHS.rows, page(0, 1000));
+				serveAnswer(
+					peer,
+					FIXTURE_PATHS.rows + "&offset=1000",
+					page(1000, 1),
+					2,
+				);
+				serveAnswer(
+					peer,
+					`/a/${FIXTURE_DOMAIN}/phone/restore/?overwrite_cache=true`,
+					retainedGroupRead(
+						"worker-choice-journeys/worker-restore-without-mobile-access",
+					),
+				);
+			});
+			if (answer.kind !== "review")
+				throw new Error(JSON.stringify({ answer, requests }));
+			expect(
+				answer.review.runsOn.map((c) => c.runsOnlyOn),
+				JSON.stringify(answer.review.platformsOut),
+			).toEqual(["android"]);
+			expect(answer.review.platformsOut).toContainEqual(
+				expect.objectContaining({
+					platform: "web-apps",
+					workerAccessTables: ["district"],
+				}),
+			);
+		});
+
+		it("reads an HQ element whose worker value fits after XML end-of-line normalization", async () => {
+			const { answer } = await read((peer) =>
+				serveFixtureApp(peer, {
+					...calculationOnlyDistrict(),
+					rows: changed(
+						retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+						(body) => {
+							const [row] = body.objects as Body[];
+							(row.fields as Body).name =
+								"界".repeat(10922) + "\r\n\r\n" + "界".repeat(10922);
+							return body;
+						},
+					),
+				}),
+			);
+			expect(answer.kind, JSON.stringify(answer)).toBe("review");
+		});
+
+		it.each([
+			"name = concat(/data/note, &apos; District&apos;)",
+			"starts-with(/data/note, name)",
+		])("brings in shared district codes separated by %s", async (predicate) => {
 			const { answer } = await read((peer) =>
 				serveFixtureApp(peer, {
 					source: fixtureSourceWithXml((xml) =>
 						xml.replace(
 							'/district_list/district"',
-							'/district_list/district[name = concat(/data/note, &apos; District&apos;)]"',
+							`/district_list/district[${predicate}]"`,
 						),
 					),
 					rows: changed(

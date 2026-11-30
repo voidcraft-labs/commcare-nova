@@ -474,8 +474,8 @@ export interface CheckedHqChanges {
 	/** The reading now's draft. */
 	readonly draft: ReadDraft;
 	readonly readsNow: ReaderProjectDataReads;
-	/** The tags the reading now reads and the base does not. */
-	readonly newTags: readonly string[];
+	/** The new table references and changed HQ-managed tables the reviewed edit will take. */
+	readonly pendingTags: readonly string[];
 	readonly media: {
 		readonly base: ReadingMediaPlan;
 		readonly now: ReadingMediaPlan;
@@ -1564,6 +1564,7 @@ async function computeWith(
 		nowFirst.draft,
 		scratch,
 		cancel,
+		fetched.head.doc.appSettings.runsOnlyOn,
 	);
 	if ("success" in observed) {
 		const index = observed.invalidFixtureIndex;
@@ -1586,6 +1587,13 @@ async function computeWith(
 		reads,
 		nowFirst.draft,
 	);
+	if (
+		lookupChoices.needsMobileAccess(
+			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
+			fetched.head.doc.appSettings,
+		)
+	)
+		return answer({ kind: "stop", finding: atApp("cannot-read-worker-data") });
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const planned = await pieces.at("the media plan").run(() => ({
 		base: planChangeReadingMedia(
@@ -1905,6 +1913,16 @@ export async function checkHqChanges(
 		app: declaredBy(head.appSettings.runsOnlyOn),
 		hq: offeredBy(offered),
 	};
+	if (
+		stage.lookupChoices.needsMobileAccess(
+			files.playsOn.filter((platform) => runs.app.includes(platform)),
+			head.appSettings,
+		)
+	)
+		return {
+			kind: "answer",
+			review: { kind: "stop", finding: atApp("cannot-read-worker-data") },
+		};
 	const onHead = stage.lookupChoices.declarations(
 		files.playsOn.filter((platform) => runs.app.includes(platform)),
 	);
@@ -2120,19 +2138,24 @@ export async function checkHqChanges(
 		const baseTags = new Set(
 			Object.keys(projectDataReadsOf(data, readings.base).lookupFields),
 		);
-		const newTags = Object.keys(readsNow.lookupFields)
-			.filter((tag) => !baseTags.has(tag))
+		const refreshTags = new Set(
+			data.gathered.tables
+				.filter((t) => t.refreshManaged)
+				.map((t) => t.read.table.tag),
+		);
+		const pendingTags = Object.keys(readsNow.lookupFields)
+			.filter((tag) => !baseTags.has(tag) || refreshTags.has(tag))
 			.sort(compareText);
-		const newTagSet = new Set(newTags);
+		const pendingTagSet = new Set(pendingTags);
 		const tables =
-			newTags.length === 0
+			pendingTags.length === 0
 				? []
 				: projectDataReview(
 						data,
 						readsNow,
 						draft.doc,
 						resolverOf(fetched, data),
-					).tables.filter((table) => newTagSet.has(table.tag));
+					).tables.filter((table) => pendingTagSet.has(table.tag));
 		/* The owner rules of what the app takes that the places now cannot satisfy: each asks
 		 * the person, as a bring-in's review does. */
 		const ownerRules =
@@ -2198,7 +2221,7 @@ export async function checkHqChanges(
 			tables,
 			ownerRules,
 		});
-		return { newTags, tables, ownerRules, reviewDigest };
+		return { pendingTags, tables, ownerRules, reviewDigest };
 	});
 	const checked: CheckedHqChanges = {
 		removedFiles: unused.map((file) => file.digest),
@@ -2211,7 +2234,7 @@ export async function checkHqChanges(
 		readings,
 		draft,
 		readsNow,
-		newTags: built.newTags,
+		pendingTags: built.pendingTags,
 		media,
 		data,
 		targetIdentity: recorded,

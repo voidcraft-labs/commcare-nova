@@ -1,6 +1,7 @@
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { serializeXmlValue } from "../serializeXml";
 import { xmlTextIssue } from "../xmlText";
+import { hqWorkerRow, hqWorkerValueReader } from "./hqFixtureText";
 import type { LookupTableWireNaming } from "./naming";
 import { type FixtureAtom, workerFixtureAtoms } from "./row";
 import { LookupRuntimeSlot } from "./runtimeStrings";
@@ -100,6 +101,10 @@ export async function* streamWorkerFixtureRow(
 	onCell?: () => void,
 	checkRuntime = false,
 ): AsyncGenerator<Uint8Array> {
+	if (table.hqManaged) {
+		row = hqWorkerRow(table, row);
+		read = hqWorkerValueReader(read);
+	}
 	const root = workerFixtureAtoms(table, row);
 	yield encoder.encode(`<${root.name}`);
 	yield* tagAttributes(root.attributes, read, checkRuntime);

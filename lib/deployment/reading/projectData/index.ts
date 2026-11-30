@@ -116,9 +116,13 @@ export interface ReadingLookupTable {
 	 *  the definition comes in as a reference whose rows are unavailable, and a
 	 *  question that takes its choices from it says that HQ couldn't send them. */
 	readonly rowsUnreadable?: true;
+	/** The managing HQ source returned newer content for a table this app already uses. */
+	readonly refreshManaged?: true;
 }
 
 export interface ReadingProjectData {
+	/** Tables whose index-dependent declarations need mobile access. */
+	readonly deniedIndexTags?: ReadonlySet<string>;
 	/** Fresh index evidence for source tables whose choice verdict depends on it.
 	 * Held for this reading; the Project inventory keeps its own provenance. */
 	readonly sourceWorkerFixtures?: ReadonlyMap<string, GlobalChoiceFixture>;
@@ -184,6 +188,9 @@ export interface ReadingProjectAnswers {
 	readonly projectRevision: LookupRevision;
 	/** The Project's tables whose tag is a candidate's, each with its revisions. */
 	readonly definitions: readonly LookupTableDefinition[];
+	readonly managedDigests?: Readonly<
+		Record<string, { digest: string | null; definitionDigest: string | null }>
+	>;
 	readonly rowsByTable: Readonly<Record<string, readonly LookupFixtureRow[]>>;
 	readonly apps: Readonly<
 		Record<string, readonly LookupReferencingAppSummary[]>
@@ -370,6 +377,14 @@ export function assembleReadingProjectData(input: {
 			appReads: [],
 			mayAdminister: project.mayAdminister,
 		});
+		const previous = existing && project.managedDigests?.[existing.id];
+		const refreshManaged =
+			standing.kind === "same-managed" &&
+			previous &&
+			(read.canonical.remoteId !== existing?.hq?.remoteId ||
+				(read.canonical.source?.inventory === "complete"
+					? previous.digest !== read.canonical.digest
+					: previous.definitionDigest !== read.canonical.definitionDigest));
 		const [binding] = resolveLookupBindings(
 			[read],
 			recordFromEntries([[tag, standing]]),
@@ -383,6 +398,7 @@ export function assembleReadingProjectData(input: {
 			binding,
 			choice: null,
 			projectTable,
+			...(refreshManaged && { refreshManaged: true as const }),
 			...rowsUnreadable,
 		};
 	});
@@ -750,6 +766,7 @@ export function readingChoiceFindings(
 				.filter((table) => table.rowsUnreadable)
 				.map((table) => table.read.table.tag),
 		),
+		data.deniedIndexTags,
 	);
 }
 
@@ -801,6 +818,7 @@ function tableChoicesUnusable(
 	snapshot: LookupFixtureDataSnapshot,
 	verified: ReadonlyMap<string, readonly ValidationError[]>,
 	unreadable: ReadonlySet<string>,
+	deniedIndexTags?: ReadonlySet<string>,
 ): readonly Finding[] {
 	const byId = new Map(
 		snapshot.definitions.map((definition) => [definition.id, definition]),
@@ -847,6 +865,19 @@ function tableChoicesUnusable(
 		)
 			continue;
 		named.add(tableId);
+		if (
+			error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED" &&
+			deniedIndexTags?.has(table.tag)
+		) {
+			findings.push(
+				circumstanceFinding(
+					"cannot-read-worker-data",
+					{ kind: "lookup-table", tag: table.tag },
+					{},
+				),
+			);
+			continue;
+		}
 		const reported = [...lookupLexicalSlots(table)].find(
 			(slot) =>
 				slot.target.columnId === error.details?.columnId &&

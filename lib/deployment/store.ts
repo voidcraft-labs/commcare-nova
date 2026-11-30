@@ -11,6 +11,7 @@ import {
 	type Transaction,
 } from "kysely";
 import { greatestFoldBaselineSeq } from "@/lib/agent/change-set/baseLoader";
+import type { ProjectDataGrant } from "@/lib/auth/dataGrant";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import type { HqAppsSeen } from "@/lib/commcare/hq/apps";
 import type { CommCareServer } from "@/lib/commcare/servers";
@@ -169,6 +170,8 @@ export type HqManagementGrant = (
 	afterInstallationImport?: boolean,
 ) => void | Promise<void>;
 export interface DeploymentScope {
+	/** Credential for reads of paged Project data during an HQ change. */
+	readonly dataGrant?: ProjectDataGrant;
 	/** Recheck the calling credential in the transaction admitting its change.
 	 * A write already sent to HQ must still be accounted for when HQ answers. */
 	readonly requireOperation?: HqManagementGrant;
