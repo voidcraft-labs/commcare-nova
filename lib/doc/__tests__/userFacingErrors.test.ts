@@ -138,7 +138,6 @@ describe("userFacingError — voice", () => {
 	);
 
 	it.each([
-		["project-search", "add the address to a case Search screen"],
 		["receiver-type", "link one of those fields or clear the link"],
 		["single-choice", "Web Apps may choose a different answer"],
 		["source-link", "an address field from the same Search screen"],

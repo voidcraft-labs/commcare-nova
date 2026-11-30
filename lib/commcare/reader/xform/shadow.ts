@@ -205,7 +205,11 @@ const CARRIED_UNREAD = defineClaims("xform", {
 })["vellum-attributes-a-bind-carries-unread"];
 
 function carriedUnread(local: string): boolean {
-	return local === "required" || local.startsWith("vellum__");
+	return (
+		local === "required" ||
+		local === "jr__constraintMsg" ||
+		local.startsWith("vellum__")
+	);
 }
 
 // ── The comparison ───────────────────────────────────────────────────────

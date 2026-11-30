@@ -1,25 +1,4 @@
-import {
-	isOrdinaryCaseSearchConfig,
-	type Module,
-	type SearchFilter,
-	type SearchRequestOrder,
-	searchInputRequestKey,
-} from "./modules";
-
-export function moduleAllowsSearchIndexFallback(module: Module): boolean {
-	const search = module.caseSearchConfig;
-	return (
-		isOrdinaryCaseSearchConfig(search) &&
-		!search.projectSearch &&
-		!(module.caseListConfig?.searchInputs ?? []).some((input) =>
-			[
-				"commcare_sort",
-				"x_commcare_endpoint_id",
-				"x_commcare_data_registry",
-			].includes(searchInputRequestKey(input)),
-		)
-	);
-}
+import type { SearchFilter, SearchRequestOrder } from "./modules";
 
 export function searchOrderResetPosition(
 	filters: readonly SearchFilter[],

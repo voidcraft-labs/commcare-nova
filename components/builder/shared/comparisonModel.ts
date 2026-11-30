@@ -5,10 +5,7 @@ import {
 	type Expression,
 	term,
 } from "@/lib/domain/expression";
-import {
-	searchChoiceColumnOrder,
-	searchSessionTextOrder,
-} from "@/lib/domain/expression/ruleSets";
+import { ordersSearchText } from "@/lib/domain/expression/ruleSets";
 import { KIND_BUILDERS } from "./cards/comparisonSeed";
 import {
 	reseedValueForConstraint,
@@ -40,15 +37,8 @@ export function comparesNumericallyOrderedSearchText(
 	left: Expression | undefined,
 	right: Expression | undefined,
 ): boolean {
-	if (left === undefined || right === undefined) return false;
-	if (ctx.expressionContext.profile.searchTextDefault === true)
-		return searchSessionTextOrder(kind, left, right);
-	return (
-		ctx.expressionContext.slot.slot === "search_input_options" &&
-		searchChoiceColumnOrder(kind, left, right) &&
-		resolveExpressionType(left, ctx) === "text" &&
-		resolveExpressionType(right, ctx) === "text"
-	);
+	return ordersSearchText(ctx.expressionContext.slot.slot, kind,
+		resolveExpressionType(left, ctx), resolveExpressionType(right, ctx));
 }
 
 /** The comparison's value retargeted at a new subject, when it is a choice

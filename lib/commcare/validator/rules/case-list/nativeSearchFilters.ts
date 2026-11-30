@@ -15,7 +15,7 @@ import {
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
-import { moduleAllowsSearchIndexFallback } from "@/lib/domain/searchOrder";
+import { searchInputSuppressesAutoMatch } from "../../../suite/case-search/searchPrompts";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -32,6 +32,21 @@ import {
 	type LookupTypeIndex,
 	semanticCheckErrors,
 } from "../../lookupTypeContext";
+
+function moduleAllowsSearchIndexFallback(module: Module): boolean {
+	const search = module.caseSearchConfig;
+	return (
+		isOrdinaryCaseSearchConfig(search) &&
+		!search.projectSearch &&
+		!(module.caseListConfig?.searchInputs ?? []).some((input) =>
+			!searchInputSuppressesAutoMatch(input) && [
+				"commcare_sort",
+				"x_commcare_endpoint_id",
+				"x_commcare_data_registry",
+			].includes(searchInputRequestKey(input)),
+		)
+	);
+}
 
 export function nativeSearchFilters(
 	mod: Module,

@@ -50,7 +50,7 @@ import {
 	lookupReadNames,
 	lookupReadPath,
 } from "../../lookup/readPath";
-import { isReservedSearchInputName } from "../../suite/case-search/reservedInputNames";
+import { DEFAULT_FILTER_REQUEST_KEY, isReservedSearchInputName } from "../../suite/case-search/reservedInputNames";
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
 import {
@@ -903,7 +903,6 @@ export function readSearchPrompts(
 			.filter((prompt) =>
 				canReadAddressPrompt(
 					prompt,
-					projectService,
 					addressDefaults.has(prompt),
 				),
 			)
@@ -1039,7 +1038,7 @@ function readStoredAddressDefaults(
 			prompt.peek("exclude") === true ||
 			prompt.peek("group_key") ||
 			receiverTopics.has(String(prompt.peek("name"))) ||
-			!canReadAddressPrompt(prompt, projectService, true)
+			!canReadAddressPrompt(prompt, true)
 		)
 			continue;
 		const parsed = readFormSyntax(stored);
@@ -1080,14 +1079,12 @@ function storedAddressConcat(parts: readonly FormSyntax[]) {
 
 function canReadAddressPrompt(
 	prompt: JsonCursor,
-	projectService: boolean,
 	withStoredDefault: boolean,
 ): boolean {
 	const required = prompt.peek("required");
 	const validations = prompt.peek("validations");
 	const itemset = prompt.peek("itemset");
 	return (
-		!projectService &&
 		typeof prompt.peek("name") === "string" &&
 		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
@@ -1200,6 +1197,7 @@ function readPrompt(
 ): PromptReading | undefined {
 	const stored = prompt.peek("name");
 	const name = typeof stored === "string" ? stored : "";
+	const exclude = prompt.peek("exclude") === true;
 	const named = { name: name };
 	// Each refusal is the one finding for its cause, at the key that holds it, and the reading
 	// goes on: every other key of the prompt is read as it would be, or, where the refusal leaves
@@ -1319,8 +1317,8 @@ function readPrompt(
 	// owner, project space or reverse-index filter, CSQL) never searches the property it names.
 	if (
 		projectService
-			? !isProjectSearchParameter(name)
-			: isReservedSearchInputName(name)
+			? !exclude && !isProjectSearchParameter(name)
+			: name === DEFAULT_FILTER_REQUEST_KEY || (!exclude && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
@@ -1339,7 +1337,6 @@ function readPrompt(
 	}
 	const address = canReadAddressPrompt(
 		prompt,
-		projectService,
 		storedAddressDefault !== undefined,
 	);
 	const inputType = editorAppearance(prompt);
@@ -1432,8 +1429,7 @@ function readPrompt(
 		}
 	}
 	const hidden = prompt.peek("hidden") === true;
-	const exclude = prompt.peek("exclude") === true;
-	const checked = requires || prompt.used("validations");
+		const checked = requires || prompt.used("validations");
 	const appearance = prompt.peek("appearance");
 	const input = prompt.peek("input_");
 	// HQ's build writes a stored `input_` over the `input="address"` an address appearance gives

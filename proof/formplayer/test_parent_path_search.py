@@ -38,6 +38,8 @@ def _districts():
                  "east west", "east we!st", id="nested-parent-multiple-values"),
     pytest.param("field-named-by-three-parent-links", "parent/parent/parent/village", "lower-house",
                  "three-links", VALUE, ENTERED, id="three-parent-links"),
+    pytest.param(None, "host/caregiver/village", "named-middle", "named-child",
+                 VALUE, ENTERED, id="named-links-with-default-and-blank"),
     pytest.param(None, "parent/" * 9 + "village", "ancestor-8", "nine-links", VALUE, ENTERED, id="nine-parent-links"),
 ])
 def test_hq_editor_and_worker_keep_the_parent_path_search_key(
@@ -58,15 +60,18 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
         fields[1]["name"] = row.change["value"]
     if variant is None:
         fields[1]["name"] = key
+    named_links = key.startswith("host/")
+    if named_links:
+        fields[1].update(default_value="'Starting village'", allow_blank_value=True)
     assert fields[1]["name"] == key
     source["cloudcare_enabled"] = True
     stamp = "2025-12-01T08:00:00.000Z"
 
-    def case(case_id, kind, village, parent=None, owner=casedata.USER_ID):
+    def case(case_id, kind, village, parent=None, owner=casedata.USER_ID, identifier="parent"):
         return casedata.CaseRecord(
             case_id, kind, case_id, owner, stamp, stamp, None,
             (("village", village), ("last_visit", "2024-01-01")),
-            (("parent", "household", parent, "child"),) if parent else (),
+            ((identifier, "household", parent, "child"),) if parent else (),
         )
 
     # XForm case transactions join multiple choices in their saved order.
@@ -75,6 +80,9 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
         case("target-house", "household", value, owner="other-worker"),
         *(case(f"ancestor-{level}", "household", "South", f"ancestor-{level - 1}" if level > 1 else "target-house")
           for level in range(1, 9)),
+        case("named-child", "client", "South", "named-middle", identifier="host"),
+        case("wrong-named-child", "client", "South", "middle-house", identifier="host"),
+        case("named-middle", "household", "South", "target-house", identifier="caregiver"),
         case("nine-links", "client", "South", "ancestor-8"),
         case("eight-links", "client", value, "ancestor-7"),
         case("other-house", "household", "west east" if value == "east west" else "North"),
@@ -115,8 +123,11 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
         after = operations.held_app(unit, app_id).modules[0]
         field = after.search_config.properties[1]
         assert (field.name, field.label["en"], field.exclude) == (key, "Village", False)
+        if named_links:
+            assert field.default_value == "'Starting village'" and field.allow_blank_value
 
         with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served, served.run("parent-path"):
+            served.hq.capture_search_fixtures = True
             web = apps.web(formplayer_runner, served)
             menu = web.navigate(["0"])
             assert screen_kind(menu) == "commands" and len(menu["commands"]) == 2, menu
@@ -142,13 +153,23 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
             entities = {item["id"] for item in results.get("entities", [])}
             compiled = operations.compile_case_search(unit, f'{key} = "{value}"', ("client",))
             serialized = json.dumps(compiled)
-            assert '"parent"' in serialized and json.dumps(reverse_link_id) in serialized
+            assert json.dumps(key.split("/")[0]) in serialized and json.dumps(reverse_link_id) in serialized
             assert '"middle-dangling"' not in serialized and '"other-house"' not in serialized
             assert '"lower-other"' not in serialized and '"lower-dangling"' not in serialized
+            from lxml import etree
+            from corehq.apps.case_search.utils import CaseSearchQueryBuilder, _get_helper
+            pairs = [(k, v) for k, values in sent[0].params for v in values]
+            config = operations.search_request_config(unit, app_id, pairs)
+            helper = _get_helper(None, unit.domain, config.case_types, None)
+            builder = CaseSearchQueryBuilder(helper, config.case_types)
+            built = builder.build_query(config.criteria, config.commcare_sort)
+            fixture_ids = etree.fromstring(sent[0].fixture).xpath("case/@case_id")
             evidence("parent-path-search", {
                 "editorStatus": saved.save.status, "field": field.to_json(),
                 "workerPromptIds": [display["id"] for display in search["displays"]],
                 "request": sent[0].params, "compiled": compiled, "entities": sorted(entities),
+                "requestQuery": built.es_query, "hits": list(built.get_ids()), "hqFixtureIds": fixture_ids,
+                "resultScreen": results,
                 "responses": [(item.url_name, item.status) for item in served.hq.exchanges],
             })
             assert screen_kind(results) == "entities" and entities == {expected}, results

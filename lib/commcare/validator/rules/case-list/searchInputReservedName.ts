@@ -70,6 +70,8 @@ export function searchInputReservedName(
 		}
 		const names = new Set(byName.keys());
 		for (const field of inputs) {
+			// The address picker fills other controls. Their sent keys bind the service parameters.
+			if (field.kind === "address") continue;
 			if (field.kind !== "parameter" && field.kind !== "hidden") {
 				issue(
 					"unbound-field",

@@ -5,7 +5,6 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
-import { searchChoiceLengthColumn } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -301,7 +300,7 @@ export function queryPrinter(context: QueryPrintContext) {
 								: predicate(arg),
 						),
 					);
-				if (value.fn === "position")
+				if (value.fn === "position" || value.fn === "string-length")
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));
@@ -451,16 +450,7 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
-				const length = searchChoiceLengthColumn(
-					value.kind,
-					value.left,
-					value.right,
-				);
-				const right =
-					length === undefined
-						? comparand(value.right, value.left)
-						: call("string-length", term(length));
-				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${right})`;
+				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${comparand(value.right, value.left)})`;
 			}
 			case "match-all":
 				return "true()";
