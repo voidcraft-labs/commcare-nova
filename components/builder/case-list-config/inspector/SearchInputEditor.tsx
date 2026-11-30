@@ -145,7 +145,6 @@ import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import {
 	hiddenSearchFieldRefusal,
 	parentPathSearchRequestKey,
-	parentPathSearchSettingsFit,
 	projectSpaceMatchingFits,
 	searchForBlankRefusal,
 	takesMultipleSearchChoices,
@@ -1201,8 +1200,7 @@ function VisibleSearchInputEditor({
 					</FieldRow>
 				)}
 
-				{parentKey === undefined &&
-					(value.type === "text" ||
+				{(value.type === "text" ||
 						value.type === "select" ||
 						value.type === "multi-select") && (
 						<AddressFillSetting
@@ -1366,17 +1364,9 @@ function VisibleSearchInputEditor({
 							description={
 								parentCandidate === undefined
 									? "Send the answer to the project space using this field’s name."
-									: parentCandidate.startsWith("parent/parent/")
-										? "Match the answer against the information on the grandparent case."
-										: "Match the answer against the information on the parent case."
+									: `Match the answer using the linked case property ${parentCandidate}.`
 							}
 							checked={value.matching === "project-space"}
-							disabledReason={
-								parentCandidate !== undefined &&
-								!parentPathSearchSettingsFit(value)
-									? "Use a label with no starting value, checks or address filling."
-									: undefined
-							}
 							onChange={(enabled) =>
 								onChange(
 									rebuildRow(value, {
@@ -1399,9 +1389,7 @@ function VisibleSearchInputEditor({
 						)
 					}
 					disabledReason={
-						parentKey !== undefined
-							? "A parent Search field stays visible."
-							: value.hidden === true
+						value.hidden === true
 								? undefined
 								: hiddenSearchFieldRefusal(value)
 					}
@@ -1454,8 +1442,7 @@ function VisibleSearchInputEditor({
 
 				<InlineError errors={resolved.typeCouplingErrors} />
 
-				{parentKey === undefined && (
-					<DefaultValueSlot
+				<DefaultValueSlot
 						slot={inputSlot("search_input_default")}
 						candidate={value}
 						value={searchInputDefault(value)}
@@ -1466,10 +1453,8 @@ function VisibleSearchInputEditor({
 						rowIndex={index}
 						onChange={setDefault}
 					/>
-				)}
 
-				{parentKey === undefined &&
-					(value.hidden !== true || value.required !== undefined) && (
+				{(value.hidden !== true || value.required !== undefined) && (
 						<RequiredSlot
 							expressionContext={requiredContext}
 							value={value.required}
@@ -1485,8 +1470,7 @@ function VisibleSearchInputEditor({
 						/>
 					)}
 
-				{parentKey === undefined &&
-					(value.hidden !== true || value.validation !== undefined) && (
+				{(value.hidden !== true || value.validation !== undefined) && (
 						<CheckSlot
 							expressionContext={validationContext}
 							value={value.validation}
@@ -2131,7 +2115,7 @@ function BindingPicker({
 					projectProse,
 				);
 	const parentDepth =
-		row.via?.kind === "ancestor" &&
+		row.via?.kind === "ancestor" && row.via.via.every(step => step.identifier === "parent") &&
 		parentPathSearchRequestKey(row) !== undefined
 			? row.via.via.length
 			: 0;

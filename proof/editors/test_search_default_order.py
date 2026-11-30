@@ -151,3 +151,48 @@ def test_a_worker_sort_prompt_can_reset_the_competing_default(hq, core_runner, f
         "sent": request.params,
         "caseIds": returned,
     })
+
+@pytest.mark.parametrize("key", ["commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry"])
+def test_an_excluded_search_answer_leaves_the_calculated_sort_on_the_builtin_receiver(
+    hq, core_runner, formplayer_runner, editor_driver, key,
+):
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+
+    document = corpus_document("targeted-searched-shared-visit")
+    order = "concat('-case', '_name')"
+    with apps.published(document, core_runner) as published:
+        app = operations.held_app(published.unit, published.app_id)
+        menu = app.modules[0]
+        prompt, = menu.search_config.properties
+        prompt.name = key
+        prompt.exclude = True
+        prompt.label = {"en": "Local answer", "fra": "Réponse locale"}
+        menu.search_config.default_properties = [
+            DefaultCaseSearchProperty(property="commcare_sort", defaultValue=order),
+        ]
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, published.unit, pages.CASE_SEARCH, published.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        after = operations.held_app(published.unit, published.app_id).modules[0].search_config
+        held, = after.properties
+        held_order, = after.default_properties
+        assert (held.name, held.exclude, held_order.property, held_order.defaultValue) == (key, True, "commcare_sort", order)
+        with apps.served(published, formplayer_runner) as served, served.run("local-prompt-with-order"):
+            web = apps.web(formplayer_runner, served)
+            query = web.navigate(["0"])
+            assert screen_kind(query) == "query" and [p["id"] for p in query["displays"]] == [key], query
+            results = web.navigate(["0"], query_data={query["queryKey"]: {
+                "inputs": {key: "other-receiver-or-order"}, "execute": True,
+            }})
+            request, = served.hq.searches
+            ids = [row["id"] for row in results.get("entities", [])]
+            assert request.values("commcare_sort") == ("-case_name",), request.params
+            assert not request.values("x_commcare_endpoint_id") and not request.values("x_commcare_data_registry"), request.params
+            assert screen_kind(results) == "entities" and len(ids) > 1, results
+            from proof.observe import casedata
+            names = {row.case_id: row.name for row in casedata.document_case_database(document).cases}
+            assert [names[i] for i in ids] == sorted((names[i] for i in ids), reverse=True), results
+            write_evidence("excluded-prompt-calculated-order-" + key, {
+                "editorStatus": saved.save.status, "workerPrompt": key, "order": order,
+                "request": request.params, "resultIds": ids,
+            })

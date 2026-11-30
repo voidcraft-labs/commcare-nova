@@ -4,6 +4,7 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
 import type { SearchFilter, SearchFilterTarget } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -95,7 +96,7 @@ export function readSearchFilterTarget(
 	if (isReservedSearchInputName(key)) return undefined;
 	const parts = key.split("/");
 	const property = parts.pop();
-	if (!property || !parts.every((step) => XML_ELEMENT_NAME_PATTERN.test(step)))
+	if (!property || !parts.every(isAdvancedCaseIndexIdentifier))
 		return undefined;
 	const [first, ...rest] = parts;
 	const path =

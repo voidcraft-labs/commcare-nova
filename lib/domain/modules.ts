@@ -3044,39 +3044,20 @@ function parentPathSearchKey(
 	return path?.kind === "ancestor" &&
 		(input.type === "text" || input.type === "date") &&
 		(input.mode === undefined || input.mode.kind === "exact") &&
-		path.via.every(
-			(step) =>
-				step.identifier === "parent" && step.throughCaseType === undefined,
-		) &&
+		path.via.every((step) => isAdvancedCaseIndexIdentifier(step.identifier)) &&
 		isParentPathSearchProperty(input.property)
-		? `${"parent/".repeat(path.via.length)}${input.property}`
+		? [...path.via.map((step) => step.identifier), input.property].join("/")
 		: undefined;
 }
 
 /** The worker sends the typed parent path. Nova authors address the field by
- * its UUID and see its own name. Each hop repeats the same typed edge. */
+ * its UUID and see its own name. Each hop carries its own saved link identifier. */
 export function parentPathSearchRequestKey(
 	input: SearchInputDef,
 ): string | undefined {
 	return input.kind === "simple" && input.matching === "project-space"
 		? parentPathSearchKey(input)
 		: undefined;
-}
-
-/** Settings that would give a parent Search field another runtime use. */
-export function parentPathSearchSettingsFit(
-	input: SimpleSearchInputDef,
-): boolean {
-	return (
-		input.group === undefined &&
-		input.default === undefined &&
-		!input.hidden &&
-		input.required === undefined &&
-		input.validation === undefined &&
-		!input.allowBlank &&
-		input.addressReceiver === undefined &&
-		input.label.trim() !== ""
-	);
 }
 
 export function searchInputRequestKey(input: SearchInputDef): string {
@@ -3147,6 +3128,7 @@ export function searchForBlankRefusal(
 	// A hidden checkbox cannot add a term unless an address picker toggles it.
 	if (input.hidden && input.addressReceiver?.kind !== "address")
 		return undefined;
+	if (input.matching === "project-space" && parentPathSearchKey(input)) return undefined;
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
 	if (input.matching === "project-space")

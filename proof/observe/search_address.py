@@ -1,5 +1,6 @@
 """Stock HQ setup and wire checks shared by the address-default witnesses."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from io import BytesIO
 from zipfile import ZipFile
@@ -51,16 +52,16 @@ def built_address_default(archive, expected_default):
     return {"storage": storage, "default": default, "exclude": exclude}
 
 
-def rebuild_reviewed_receivers(project, expected, *, evidence=None):
-    """Read the HQ save through Nova's normal review and send the generated app back."""
+@contextmanager
+def saved_receiver_source(project):
+    """Read the saved Search app, its lookup rows and the API worker's own restore."""
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
-    from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix.author import Authoring, READER
     from proof.matrix.registry import BASES
-    from proof.matrix.retain import app_reads, project_data_reads, reading_input, run_bundle
+    from proof.matrix.retain import app_reads, project_data_reads, reading_input
 
     unit, app_id = project.unit, project.app_id
     document = project.document
@@ -70,10 +71,20 @@ def rebuild_reviewed_receivers(project, expected, *, evidence=None):
         with author.step("search-receiver:api-user"):
             credential = operations.seed_api_user(unit, READER)
 
-        original = document.document
         answers = app_reads(author, app_id, credential)
         project_data, media = project_data_reads(author, app_id, credential)
         source_input = reading_input(answers, project_data, media, base, claims="full")
+        yield author, credential, source_input
+
+
+def rebuild_reviewed_receivers(project, expected, *, evidence=None):
+    """Read the HQ save through Nova's normal review and send the generated app back."""
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix.retain import app_reads, run_bundle
+
+    unit, app_id = project.unit, project.app_id
+    original = project.document.document
+    with saved_receiver_source(project) as (author, credential, source_input):
         if evidence:
             evidence("search-hq-source", source_input)
         (incoming,) = run_bundle([{
