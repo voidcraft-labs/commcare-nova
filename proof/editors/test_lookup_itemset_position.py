@@ -728,7 +728,8 @@ def test_android_lookup_iteration_at_the_dense_storage_boundary(hq, editor_drive
             assert code == expected[1]
 
 
-def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("source", ["named-question", "first-child"])
+def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, formplayer_runner, source):
     """Vellum's advanced source and the worker both read a value in the open form."""
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
@@ -738,7 +739,7 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             ops.post(authoring, "edit_add_ons", [app_id], body, content_type, "the advanced itemset add-on")
         path = "/data/village"
         # Use the question node as the context for both label and submitted value.
-        nodeset = "/data/farmer_name[. != '']"
+        nodeset = "/data/farmer_name[. != '']" if source == "named-question" else "/data/*[1][. != '']"
         saved = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-query", "path": path, "value": nodeset,
         })
@@ -752,6 +753,13 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         assert not reopened.question_errors(), reopened.question_errors()
         held = _state(reopened.stored_source)
         assert held["nodeset"] == nodeset and held["label"] == ["."] and held["value"] == ["."], held
+        if source == "named-question":
+            from proof.webapps.hq import ReleaseRefused
+            with pytest.raises(ReleaseRefused, match="not its closest containing") as refusal:
+                with formplayer.serve(unit, document, app_id, runner=formplayer_runner):
+                    pytest.fail("HQ built a form control inside an undeclared repeat")
+            write_evidence("main-instance-bound-question", {"editor": held, "build": str(refusal.value)})
+            return
         result = _village_choices(unit, app_id, formplayer_runner, document, "prior-answer",
                                   earlier="visit_23", submit=True)
         assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
