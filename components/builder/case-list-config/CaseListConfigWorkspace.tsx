@@ -1651,7 +1651,6 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const addAddressInput = () => {
 		const names = new Set(
 			config.searchInputs.flatMap((input) =>
-				input.kind === "hidden" ||
 				input.kind === "address" ||
 				input.addressReceiver?.kind !== "unsubscribed"
 					? [input.name]

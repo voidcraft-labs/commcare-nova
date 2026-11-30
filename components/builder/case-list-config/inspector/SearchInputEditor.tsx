@@ -326,6 +326,7 @@ function classifyVia(via: RelationPath | undefined): BindingScope {
  */
 export function SearchInputEditor(props: SearchInputEditorProps) {
 	if (props.value.kind === "hidden") {
+		const value = props.value;
 		return (
 			<div className="space-y-5">
 				<HiddenSearchValueEditor
@@ -337,6 +338,19 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 					currentCaseType={props.currentCaseType}
 					userProperties={props.userProperties}
 					onChange={props.onChange}
+				/>
+				<AddressFillSetting
+					hidden
+					inputs={props.siblings}
+					receiver={value.addressReceiver}
+					review={props.addressRemovalReview}
+					onChange={(addressReceiver) => {
+						const { addressReceiver: _previous, ...input } = value;
+						props.onChange({
+							...input,
+							...(addressReceiver && { addressReceiver }),
+						});
+					}}
 				/>
 				<SearchInputPlatformNotes
 					moduleUuid={props.moduleUuid}
@@ -382,6 +396,7 @@ interface VisibleSearchInputEditorProps
 }
 
 function AddressFillSetting({
+	hidden,
 	inputs,
 	receiver,
 	onChange,
@@ -391,6 +406,7 @@ function AddressFillSetting({
 	readonly receiver: SearchAddressReceiver | undefined;
 	readonly onChange: (receiver: SearchAddressReceiver | undefined) => void;
 	readonly review?: SearchInputEditorProps["addressRemovalReview"];
+	readonly hidden?: boolean;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const reviewToken = review?.token;
@@ -419,7 +435,9 @@ function AddressFillSetting({
 				clearing
 					? "Picking or clearing this address clears the answer in Web Apps."
 					: savedTopic === undefined
-						? "Workers can still edit the answer in Web Apps."
+						? hidden
+							? "Picking an address fills this hidden answer in Web Apps."
+							: "Workers can still edit the answer in Web Apps."
 						: "This saved topic has no address field to fill the answer. You can choose a field below."
 			}
 		>
@@ -1184,9 +1202,9 @@ function VisibleSearchInputEditor({
 				)}
 
 				{parentKey === undefined &&
-					value.hidden !== true &&
 					(value.type === "text" || value.type === "multi-select") && (
 						<AddressFillSetting
+							hidden={value.hidden}
 							inputs={siblings}
 							receiver={value.addressReceiver}
 							review={addressRemovalReview}
@@ -2383,8 +2401,7 @@ function rebuildRow(
 		"allowBlank" in patch ? patch.allowBlank : value.allowBlank;
 	const hidden = "hidden" in patch ? patch.hidden : value.hidden;
 	const addressReceiver =
-		hidden !== true &&
-		(type === "text" || type === "select" || type === "multi-select")
+		type === "text" || type === "select" || type === "multi-select"
 			? value.addressReceiver
 			: undefined;
 	const visible = {

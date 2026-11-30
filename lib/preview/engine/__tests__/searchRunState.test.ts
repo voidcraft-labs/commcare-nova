@@ -122,6 +122,61 @@ it.each([
 	},
 );
 
+it("carries the hidden address receiver through a pick, an address clear and submission", () => {
+	const source = testUuid("home-address");
+	const supplier = {
+		...hiddenSearchInputDef(
+			HIDDEN,
+			"region",
+			"Region",
+			term(literal("Opening value")),
+		),
+		addressReceiver: {
+			kind: "address" as const,
+			source,
+			parts: ["region" as const],
+		},
+	};
+	const fields = [input("Ada"), supplier];
+	const run = webSearchOpeningState(
+		fields,
+		openSearchRunState("search", fields, SESSION, runEnvironment(fields)),
+	);
+	const before = run.widgetAnswers(run.draft);
+	const picked = applySearchAddressMessage(
+		before,
+		fields,
+		source,
+		{ region: "Upper valley" },
+		undefined,
+		{ searchAddressPicker: true },
+	);
+	expect(
+		changeSearchRunDraft(run, run, picked, true).submittedHidden.get("region"),
+	).toBe("Upper valley");
+	const cleared = applySearchAddressMessage(
+		picked,
+		fields,
+		source,
+		null,
+		undefined,
+		{ searchAddressPicker: true },
+	);
+	expect(
+		changeSearchRunDraft(run, run, cleared, true).submittedHidden.has("region"),
+	).toBe(false);
+	expect(
+		applySearchAddressMessage(
+			before,
+			fields,
+			source,
+			{ region: "Upper valley" },
+			undefined,
+			{ searchAddressPicker: false },
+		),
+	).toBe(before);
+});
+
 it("applies a Web Apps address to the options the worker sees and submits them in display order", () => {
 	const picker = testUuid("home-address");
 	const table =
@@ -661,6 +716,62 @@ describe("the Search screen as it opens", () => {
 			expect(fails(inputs, "west")).toBeUndefined();
 		});
 
+		it("rebuilds the dependent choices with the hidden widget value Web Apps actually posts", () => {
+			const region = inputs.find((field) => "options" in field);
+			if (!region || !("options" in region) || region.options.kind !== "lookup")
+				throw new Error("Expected a table-backed region");
+			const supplier = hiddenSearchInputDef(
+				HIDDEN,
+				"supplier",
+				"Supplier",
+				term(literal("#,#east")),
+			);
+			const options = region.options;
+			const picker = {
+				...region,
+				options: {
+					...options,
+					filter: eq(
+						term({
+							kind: "table-column",
+							tableId: options.tableId,
+							columnId: options.valueColumnId,
+						}),
+						term({ kind: "input", searchInputUuid: supplier.uuid }),
+					),
+				},
+			};
+			const fields = [supplier, input("Ada"), picker];
+			const env = { ...runEnvironment(fields), lookup: environment.lookup };
+			const run = webSearchOpeningState(
+				fields,
+				openSearchRunState("hidden-supplier", fields, PLACED, env),
+			);
+			const labels = (values: ReadonlyMap<string, string>) =>
+				refreshSearchChoices(fields, values, PLACED, env)
+					.choices.get(picker.uuid)
+					?.map(({ label }) => label);
+			expect(labels(run.draft)).toEqual([]);
+			const typed = run.widgetAnswers(
+				new Map(run.draft).set("name", "Worker entry"),
+			);
+			expect(labels(typed)).toEqual(["East"]);
+			expect(
+				changeSearchRunDraft(run, run, typed, true).submittedHidden.get(
+					"supplier",
+				),
+			).toBe("east");
+			const cleared = clearSearchRun(run, run);
+			expect(labels(cleared.draft)).toEqual([]);
+			expect(
+				changeSearchRunDraft(
+					cleared,
+					run,
+					cleared.draft,
+					true,
+				).submittedHidden.has("supplier"),
+			).toBe(false);
+		});
 		it("refreshes a chain in reverse prompt order when an earlier selection loses its source", () => {
 			const region = inputs.find((field) => "options" in field);
 			if (!region || !("options" in region) || region.options.kind !== "lookup")

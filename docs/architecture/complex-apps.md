@@ -893,7 +893,7 @@ and 255 characters, and no standard property every case carries: a case type
 holds it where the app saves or declares it. HQ's case search indexes no
 location (`corehq/pillows/case_search.py::_get_case_properties`), so a
 search expression's read of it is refused (`typeChecker.ts`,
-`location-not-in-search`). Both the dedicated request order and a saved
+`location-not-in-search`). The built-in search receiver reads default order rows in sequence, followed by the dedicated order. It splits comma-separated terms, takes the direction from the first sign, and reads the first two colon-separated fields. Omitting the comparison selects text. An explicitly empty comparison replaces the entire accumulated order with numeric, date and exact comparisons with missing values last. Subsequent terms append. The editor can save multiple resets in one filter or across filters. The document keeps row identities and source spellings, including unused suffixes, subject to its registered first-publish disclosures. Both the dedicated request order and a saved
 `commcare_sort` default filter also refuse it. Both ways of
 asking Search to follow a record ID also refuse it because HQ follows
 the ID from the match’s dynamic properties. An order or a related record

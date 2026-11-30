@@ -673,8 +673,7 @@ function addressReceiverDuplicates(
 		{ prompts: JsonCursor[]; hasChoice: boolean }
 	>();
 	for (const prompt of prompts) {
-		if (prompt.peek("is_group") === true || prompt.peek("hidden") === true)
-			continue;
+		if (prompt.peek("is_group") === true) continue;
 		const wire = receiverSelector(prompt.peek("receiver_expression"));
 		if (
 			!wire ||
@@ -984,7 +983,6 @@ export function readSearchPrompts(
 		const input = prompt.input;
 		if (
 			input.kind === "address" ||
-			input.kind === "hidden" ||
 			input.addressReceiver?.kind !== "unsubscribed"
 		)
 			return prompt;
@@ -1368,10 +1366,7 @@ function readPrompt(
 			!prompt.peek("input_") &&
 			typeof sourceReceiver === "string" &&
 			addressSources.has(sourceReceiver);
-		if (
-			RECEIVER_REFUSED_APPEARANCES.has(inputType) ||
-			prompt.peek("hidden") === true
-		)
+		if (RECEIVER_REFUSED_APPEARANCES.has(inputType))
 			refuseWith("receiver_expression", P.receiverOther);
 		else if (
 			clearingSelector !== null &&
@@ -2246,6 +2241,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			kind: "hidden",
+			...(addressReceiver !== undefined && { addressReceiver }),
 			...(allowBlank && { allowBlank: true as const }),
 			...(projectService && !exclude && { sendAnswer: true as const }),
 			...(defaultIndex !== undefined && {

@@ -97,10 +97,7 @@ export function SearchFilters({
 	const resetIndex = searchOrderResetPosition(filters);
 	const canUseFallback =
 		module !== undefined && moduleAllowsSearchIndexFallback(module);
-	const fallbackProperties = relatedProperties.filter(
-		(property) =>
-			!Object.hasOwn(CANONICAL_STANDARD_CASE_PROPERTY_LABELS, property),
-	);
+	const fallbackProperties = orderProperties.map(({ value }) => value);
 	const [adding, setAdding] = useState(false);
 	const [text, setText] = useState("");
 	const [chosen, setChosen] = useState<SearchFilterTarget>({
@@ -306,11 +303,7 @@ export function SearchFilters({
 						<SearchResultOrder
 							order={row.order}
 							properties={orderProperties}
-							fallbackProperties={
-								canUseFallback && (resetIndex === -1 || resetIndex === index)
-									? fallbackProperties
-									: []
-							}
+							fallbackProperties={canUseFallback ? fallbackProperties : []}
 							onChange={(order) =>
 								onEdit(
 									order.length

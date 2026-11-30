@@ -526,6 +526,32 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
 
 
 
+@pytest.mark.parametrize(("source", "steps", "label", "value", "sort", "supplied", "expected"), [
+    ("jr://instance/casedb", "casedb/case[@case_id='clinic']/index/*[@relationship='extension'][1]",
+     "@case_type", ".", "@relationship", False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[position()=2]", "@relationship", ".", None, False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[last()-1]", "@relationship", ".", None, False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name[1]", "service_code[position()=1]", "../case/name", False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name", "@status", None, False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data[@key='day']", ".", "@key", "@key", False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data", ".", "@case_id", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, True, True),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", "@key", ".", None, True, False),
+    ("jr://instance/session", "results/value", ".", ".", None, True, False),
+])
+def test_worker_choice_projection_belongs_to_its_supplied_row(manifest, source, steps, label, value, sort, supplied, expected):
+    binding = f"instance('picked')/{steps}"
+    children = f'<label ref="{label}"/><value ref="{value}"/>' + (f'<sort ref="{sort}"/>' if sort else "")
+    xml = _form(data="<q/>", model=f'<instance id="picked" src="{source}"/>',
+                body=f'<select1 ref="/data/q"><itemset nodeset="{binding}">{children}</itemset></select1>')
+    use, = _uses(xml, manifest, "xform:select1/itemset")
+    form = use.at.document
+    datum = '<instance-datum id="picked"/>' if supplied else '<instance-datum id="other"/>'
+    form.entry_suites = (etree.fromstring(f"<suite><entry><form>{form.xmlns}</form><session>{datum}</session></entry></suite>"),)
+    assert classes.queried_worker_choice_value(use) is expected
+
+
 def test_keyed_repeat_requires_an_earlier_root_close(manifest):
     case = "http://commcarehq.org/case/transaction/v2"
     close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
@@ -8439,7 +8465,7 @@ def _held_new():
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
             refused("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="parent/" * 8 + "village",
+            accepted("app", search(name="parent/" * 8 + "village",
                                   label={"en": "Village"}, input_="date"),
                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/" * 7 + "village",
@@ -9506,10 +9532,10 @@ def _search_wire_shapes():
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;++priority:unknown&apos;"/>'
             ), "csql-key:commcare_sort", "data[2]/@key", **outside),
-            accepted("suite", suite(
+            refused("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
-            ), "csql-key:commcare_sort", "data[1]/@key", **outside),
+            ), "csql-key:commcare_sort", "data[1]/@key"),
             accepted("suite", suite(
                 '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
@@ -9526,14 +9552,14 @@ def _search_wire_shapes():
 
 @pytest.mark.parametrize(("config", "expected"), [
     ({}, True),
-    ({"default_search": False}, False),
-    ({"properties": [_prompt("priority")]}, False),
-    ({"additional_case_types": ["other"]}, False),
-    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, False),
-    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, False),
+    ({"default_search": False}, True),
+    ({"properties": [_prompt("priority")]}, True),
+    ({"additional_case_types": ["other"]}, True),
+    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, True),
+    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, True),
     ({"default_properties": [_default("commcare_sort", 8)]}, False),
     ({"default_properties": [_default("commcare_sort", "'-priority::ignored'")]}, True),
-    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, False),
+    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, True),
 ])
 def test_case_search_index_fallback_has_an_exact_source_owner(manifest, config, expected):
     source = _app([_search_module(**({

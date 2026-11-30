@@ -5576,64 +5576,29 @@ def named_search_order(use, manifest):
 def _ordinary_sort_text(text):
     if text is None:
         return False
-    repeated_signs = discarded_suffix = False
-    for term in text.split(","):
-        repeated_signs |= bool(re.match(r"[+-]{2}", term))
-        parts = term.lstrip("+-").split(":")
-        if len(parts) > 3 or (len(parts) == 3 and not parts[-1]):
-            return False
-        key = parts[0]
-        if not searchable_order_key(key):
-            return False
-        if len(parts) > 1 and parts[1] not in {"exact", "date", "numeric"}:
-            return False
-        discarded_suffix |= len(parts) == 3
-    return not (repeated_signs and discarded_suffix)
-
-
-def _index_fallback_text(text):
-    terms = (text or "").split(",")
-    if len(terms) not in (1, 2, 3):
-        return False
-    if len(terms) > 1:
-        if not re.fullmatch(r"-[A-Za-z][A-Za-z0-9_-]*:date", terms[0]) or not _ordinary_sort_text(terms[0]):
-            return False
-        terms = terms[1:]
-        first_suffix = "obsolete"
-    else:
-        first_suffix = "ignored"
-    for index, term in enumerate(terms):
-        suffix = first_suffix if index == 0 else "ignored"
-        sign = "[+-]" if len(terms) == 1 and first_suffix == "ignored" else r"\+"
-        match = re.fullmatch(rf"{sign}([A-Za-z][A-Za-z0-9_-]*)::{suffix}", term)
-        if match is None or match.group(1) in SERVER_ORDER_RECORD_KEYS or not searchable_order_key(match.group(1)):
-            return False
-    return True
-
-
-def _discarded_order_comparison(text):
-    parsed = re.fullmatch(r"[+-]{0,2}([A-Za-z][A-Za-z0-9_-]*):([A-Za-z][A-Za-z0-9_-]{0,63})", text or "")
-    if parsed is None:
-        return False
-    property_name, comparison = parsed.groups()
-    return (
-        property_name not in SERVER_ORDER_RECORD_KEYS and searchable_order_key(property_name)
-        and comparison not in ("exact", "numeric", "date", "phonetic")
-    )
+    return all(searchable_order_key(parts[0]) and (len(parts) == 1 or parts[1] in ("exact", "date", "numeric"))
+               for term in text.split(",") for parts in [term.lstrip("+-").split(":")])
 
 
 def _orders_held_by_index_fallback(values):
-    reset_positions = [i for i, value in enumerate(values) if _index_fallback_text(value)]
-    if len(reset_positions) != 1:
-        return set()
-    reset, = reset_positions
-    held = {reset}
-    for i, value in enumerate(values):
-        if i == reset or _ordinary_sort_text(value):
-            continue
-        if i >= reset or not _discarded_order_comparison(value):
+    """Classify flattened terms in the order the native Search receiver reads them."""
+    terms = []
+    for row, value in enumerate(values):
+        if value is None:
             return set()
-        held.add(i)
+        for part in value.split(","):
+            fields = part.lstrip("+-").split(":")
+            if not searchable_order_key(fields[0]):
+                return set()
+            terms.append((row, fields[1] if len(fields) > 1 else "exact"))
+    last_reset = max((index for index, (_, kind) in enumerate(terms) if not kind), default=-1)
+    held = set()
+    for index, (row, kind) in enumerate(terms):
+        if kind in ("exact", "date", "numeric"):
+            continue
+        if index > last_reset:
+            return set()
+        held.add(row)
     return held
 
 
@@ -5643,19 +5608,16 @@ def default_filter_index_fallback(use, manifest):
     if config is not None:
         row = at.nearest("DefaultCaseSearchProperty")
         if (
-            row is None or row.get("property") != "commcare_sort" or at.nearest("Module") is None
+            row is None or row.get("property") != "commcare_sort"
             or config.get("case_search_endpoint_id") or config.get("data_registry")
-            or any(config.get(key, []) != [] for key in (
-                "properties", "custom_sort_properties", "additional_case_types", "additional_registry_cases",
-            ))
-            or config.get("inline_search") is True or config.get("include_all_related_cases") is True
-            or config.get("custom_related_case_property")
-            or config.get("auto_launch") is not True or config.get("default_search") is not True
+            or any(isinstance(prompt, dict) and prompt.get("is_group") is not True and prompt.get("name") in
+                   ("commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry")
+                   for prompt in config.get("properties") or [])
         ):
             return False
         defaults = config.get("default_properties")
         if not isinstance(defaults, list) or any(
-            not isinstance(item, dict) or item.get("property") not in ("commcare_sort", "_xpath_query")
+            not isinstance(item, dict) or item.get("property") in ("x_commcare_endpoint_id", "x_commcare_data_registry")
             for item in defaults
         ):
             return False
@@ -5670,10 +5632,8 @@ def default_filter_index_fallback(use, manifest):
     if element is None or element.get("key") != "commcare_sort":
         return False
     query = element.getparent()
-    if query.xpath("./*[local-name()='prompt']") or any(
-        child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry", "x_commcare_custom_related_case_property")
-        for child in query
-    ):
+    if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry")
+           or (_local(child) == "prompt" and child.get("key") == "commcare_sort") for child in query):
         return False
     sorts = [child for child in query if child.get("key") == "commcare_sort"]
     held = _orders_held_by_index_fallback([_literal_text(child.get("ref")) for child in sorts])
@@ -6352,7 +6312,7 @@ ADDRESS_MESSAGE_PARTS = frozenset({
 
 
 def _address_receiver_widget(prompt):
-    if prompt.get("is_group") or prompt.get("hidden"):
+    if prompt.get("is_group"):
         return None
     appearance = editor_appearance(prompt)
     if appearance == "" and not prompt.get("input_"):
@@ -6385,7 +6345,7 @@ def _has_address_publisher(config, topic):
 
 
 def _active_address_receive(config, prompt):
-    if prompt is None or prompt.get("is_group") or prompt.get("hidden"):
+    if prompt is None or prompt.get("is_group"):
         return None
     if editor_appearance(prompt) in RECEIVER_REFUSED_APPEARANCES:
         return None
@@ -12636,8 +12596,13 @@ def itemset_literal_row_index(use):
     return "ordinal" if numeric[2] is not None else "other-number"
 
 
-def queried_case_choice_value(use):
-    """A restored case supplies a separate stored value or a lifecycle test outside the compact picker."""
+def queried_worker_choice_value(use):
+    """Classify projections by the node the worker actually selected.
+
+    Core contextualizes each binding at that node (XFormParser.getAbsRef).
+    A parent step cannot be bound this way, including in a sort reference.
+    An instance-datum is supplied by the entry opening the form.
+    """
     from proof.checks.xpath_tree import tree
 
     form, node = _form_element(use)
@@ -12647,24 +12612,66 @@ def queried_case_choice_value(use):
     if itemset is None or _local(itemset) != "itemset":
         return False
     rows = tree(itemset.get("nodeset") or "")
-    if not rows or rows[0] != "path":
+    if not rows or rows[:2] != ("path", "SLASH"):
         return False
     _, _, instance, steps = rows
     if not instance or instance[:2] != ("call", "instance") or len(instance[2]) != 1:
         return False
     argument, = instance[2]
-    if argument[0] != "str" or dict(form.declared_instances).get(argument[1]) != "jr://instance/casedb":
+    if argument[0] != "str" or any(step[1] != "child" for step in steps):
         return False
-    if [step[1:3] for step in steps] != [("child", "casedb"), ("child", "case")]:
+    src = dict(form.declared_instances).get(argument[1])
+    children = _children(itemset)
+    fields = {_local(child): tree(child.get("ref") or "") for child in children}
+    if (len(fields) != len(children) or set(fields) not in ({"label", "value"}, {"label", "value", "sort"})
+            or not all(path and path[:3] == ("path", None, None)
+                       and all(step[1] in ("attribute", "child", "self") for step in path[3])
+                       for path in fields.values())):
         return False
-    fields = {_local(child): tree(child.get("ref") or "") for child in _children(itemset)}
+    def local_test(expr):
+        if expr[0] in ("num", "str"):
+            return True
+        if expr[0] == "path":
+            return (expr[:3] == ("path", None, None) and len(expr[3]) == 1
+                    and expr[3][0][1] in ("attribute", "self", "child") and not expr[3][0][3])
+        if expr[0] == "call":
+            return ((expr[1] in ("position", "true", "false") and not expr[2]) or
+                    (expr[1] in ("upper-case", "lower-case", "string-length") and len(expr[2]) == 1
+                     and local_test(expr[2][0])))
+        return expr[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(local_test(e) for e in expr[1:])
+
+    if not all(local_test(expr) for path_steps in (steps, *(path[3] for path in fields.values()))
+               for step in path_steps for expr in step[3]):
+        return False
+    names = tuple(step[2] for step in steps)
+
+    def projected_details(attributes):
+        # A link, group-data leaf or chosen ID supplies its own value. Only
+        # the first two have attributes that can identify the entry.
+        return all(len(path[3]) == 1 and (
+            path[3][0][1:3] == ("self", "node()")
+            or (path[3][0][1] == "attribute" and path[3][0][2] in attributes)
+        ) for path in fields.values())
+
+    if src == "jr://fixture/user-groups" and names == ("groups", "group", "group_data", "data"):
+        return projected_details({"key"})
+    if src and src == f"jr://instance/selected-entities/{argument[1]}" and names == ("results", "value"):
+        entries = _form_entries(form)
+        return bool(entries and all(entry.xpath(
+            "./session/instance-datum[@id=$datum]", datum=argument[1]
+        ) for entry in entries)) and projected_details(set())
+    if src != "jr://instance/casedb" or names[:2] != ("casedb", "case"):
+        return False
+    if len(names) == 4 and names[2] == "index":
+        return projected_details({"case_type", "relationship"})
+    if len(names) != 2:
+        return False
     unmatched_status = any(
         predicate[0] == "EQ" and predicate[1] == tree("@status")
         and predicate[2][0] == "str" and predicate[2][1] not in ("open", "closed")
         for predicate in steps[-1][3]
     )
-    return (set(fields) in ({"label", "value"}, {"label", "value", "sort"})
-            and all(path and path[0] == "path" for path in fields.values())
+    return (all(len(path[3]) == 1 for path in fields.values())
             and (fields["value"] != tree("@case_id") or unmatched_status))
 
 

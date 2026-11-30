@@ -225,6 +225,10 @@ interface SearchInputFormProps {
 	 *  for range bounds; bare `<name>` otherwise. Mirrors the
 	 *  runtime-bindings layer's input-value contract verbatim. */
 	readonly value: SearchInputValues;
+	readonly widgetAnswers?: (
+		draft: SearchInputValues,
+		cleared?: boolean,
+	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
@@ -288,6 +292,7 @@ export function SearchInputForm({
 	submitLabel = "Search",
 	localizeValidationMessage = (source) => source,
 	platformRules = DEFAULT_SEARCH_RULES,
+	widgetAnswers = (draft) => draft,
 	renderRefusal,
 }: SearchInputFormProps) {
 	const { language } = useBuilderLanguage();
@@ -640,7 +645,7 @@ export function SearchInputForm({
 			} else {
 				updated.set(key, next);
 			}
-			return updated;
+			return widgetAnswers(updated);
 		});
 	};
 	const setAddress = (
@@ -659,7 +664,7 @@ export function SearchInputForm({
 		if (message === undefined) return;
 		setDraft((previous) =>
 			applySearchAddressMessage(
-				previous,
+				widgetAnswers(previous),
 				searchInputs,
 				source.uuid,
 				message,
@@ -672,12 +677,13 @@ export function SearchInputForm({
 		if (onSubmit === undefined || awaitingWorker) return;
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const judged = judgeSubmission(candidate, quiet);
+		const posted = widgetAnswers(candidate);
+		const judged = judgeSubmission(posted, quiet);
 		const request = validationRequestRef.current;
 		try {
 			const errors = await judged;
 			if (request === validationRequestRef.current && errors?.size === 0)
-				onSubmit(candidate);
+				onSubmit(posted);
 		} finally {
 			if (request === validationRequestRef.current) setValidating(false);
 		}
@@ -685,7 +691,7 @@ export function SearchInputForm({
 	useImperativeHandle(clearRef, () => ({
 		clear(alsoSearch) {
 			validationRequestRef.current += 1;
-			const cleared: SearchInputValues = new Map();
+			const cleared = widgetAnswers(new Map(), true);
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
 			setAddressScope({ key: scopeKey, values: new Map() });

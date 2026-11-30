@@ -1,6 +1,5 @@
 import {
 	effectiveCaseSearchConfig,
-	isVisibleSearchInput,
 	type Module,
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
@@ -28,7 +27,7 @@ export function searchAddressReceiverCompatibility(
 				input.group !== undefined ||
 				inputs.some(
 					(receiver) =>
-						isVisibleSearchInput(receiver) &&
+						receiver.kind !== "address" &&
 						(receiver.addressReceiver?.kind === "address" ||
 							receiver.addressReceiver?.kind === "address-clear") &&
 						receiver.addressReceiver.source === input.uuid,
@@ -38,7 +37,7 @@ export function searchAddressReceiverCompatibility(
 				? "project-search"
 				: savedDefaultOutsideSearch
 					? "saved-default"
-					: isVisibleSearchInput(input)
+					: input.kind !== "address"
 						? searchAddressReceiverProblem(input, inputs)
 						: undefined;
 		return reason === undefined

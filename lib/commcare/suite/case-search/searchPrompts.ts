@@ -272,7 +272,7 @@ export function searchPromptWire(
 		rewrites: (slot) => rewrites?.(slot),
 	};
 	const mapping = promptAttributeMapping(input);
-	const receiver = input.kind === "hidden" ? undefined : input.addressReceiver;
+	const receiver = input.addressReceiver;
 	let receive: string | undefined;
 	if (receiver?.kind === "address")
 		receive = addressReceiveExpression(

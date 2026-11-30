@@ -10,7 +10,6 @@ import type {
 } from "@/lib/domain";
 import {
 	isOwnerOnlyCaseSearchConfig,
-	isVisibleSearchInput,
 	searchInputDefault,
 	searchInputScreenExpressions,
 } from "@/lib/domain";
@@ -177,7 +176,7 @@ export function searchInputRemovalDependencies(
 			input.label.trim() || input.name.trim() || "Another search field";
 		if (
 			target.kind === "address" &&
-			isVisibleSearchInput(input) &&
+			input.kind !== "address" &&
 			(input.addressReceiver?.kind === "address" ||
 				input.addressReceiver?.kind === "address-clear") &&
 			input.addressReceiver.source === target.uuid

@@ -2178,6 +2178,7 @@ export type ProjectParameterSearchInput =
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
 		kind: z.literal("hidden"),
+		addressReceiver: searchAddressReceiverSchema.optional(),
 		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
 		allowBlank: z.literal(true).optional(),
 		/** Send the computed value to the search supplied by the project space. */
@@ -3635,57 +3636,61 @@ export type SearchRequestOrder = z.infer<typeof searchRequestOrderSchema>;
  * missing values last. Choosing it discards all earlier request order terms. */
 const searchFilterResetTermSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
+	recordName: z.literal(true).optional(),
 	comparison: z.literal("indexed-fallback"),
 	direction: searchRequestOrderTermSchema.shape.direction,
 });
 export const searchFilterOrderSchema = z
 	.array(z.union([searchRequestOrderTermSchema, searchFilterResetTermSchema]))
-	.min(1)
-	.refine(
-		(order) =>
-			order.length === 1 ||
-			order.every((term) => term.comparison !== "indexed-fallback"),
-		{ error: "Give the automatic comparison its own order filter." },
-	);
-const discardedSearchOrderTermSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
-	comparison: z.literal("discarded"),
-	savedComparison: z
-		.string()
-		.regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
-		.max(64),
-	savedDirectionSigns: z.enum(["", "+", "-", "++", "+-", "-+", "--"]),
-});
+	.min(1);
+const savedDirectionSigns = z.string().regex(/^[+-]*$/);
+const savedSortSuffix = z.string().regex(/^[^,]*$/);
 const storedSearchFilterOrderSchema = z
 	.array(
 		z.union([
-			searchRequestOrderTermSchema,
+			searchRequestOrderTermSchema
+				.safeExtend({
+					savedDirectionSigns: savedDirectionSigns.optional(),
+					savedSuffix: savedSortSuffix.optional(),
+				})
+				.refine(
+					(term) =>
+						!(term.implicitComparison && term.savedSuffix !== undefined) &&
+						!(term.implicitDirection && term.savedDirectionSigns !== undefined),
+					{ error: "Choose how the order is written." },
+				),
 			searchFilterResetTermSchema.extend({
-				savedSuffix: z.literal("obsolete").optional(),
+				savedDirectionSigns: savedDirectionSigns.optional(),
+				// Older documents print the default suffix. Null retains a source
+				// that ended immediately after the empty comparison.
+				savedSuffix: savedSortSuffix.nullable().optional(),
 			}),
-			discardedSearchOrderTermSchema,
+			z.strictObject({
+				property: authoredCasePropertyNameSchema,
+				recordName: z.literal(true).optional(),
+				comparison: z.literal("discarded"),
+				savedComparison: z.string().regex(/^[^:,]+$/),
+				savedDirectionSigns,
+				savedSuffix: savedSortSuffix.optional(),
+			}),
 		]),
 	)
 	.min(1)
 	.refine(
+		(terms) =>
+			terms.every((term) => !term.recordName || term.property === "case_name"),
+		{ error: "Choose the record name." },
+	)
+	.refine(
 		(order) =>
-			order.length === 1 ||
 			order.every(
 				(term) =>
-					term.comparison !== "indexed-fallback" &&
-					term.comparison !== "discarded",
-			) ||
-			((order.length === 2 || order.length === 3) &&
-				order[0].comparison === "date" &&
-				order[0].direction === "descending" &&
-				order[1].comparison === "indexed-fallback" &&
-				order[1].direction === "ascending" &&
-				order[1].savedSuffix === "obsolete" &&
-				(order[2] === undefined ||
-					(order[2].comparison === "indexed-fallback" &&
-						order[2].direction === "ascending" &&
-						order[2].savedSuffix === undefined))),
-		{ error: "Give the automatic comparison or saved order its own filter." },
+					term.comparison === "discarded" ||
+					term.savedDirectionSigns === undefined ||
+					term.savedDirectionSigns.startsWith("-") ===
+						(term.direction === "descending"),
+			),
+		{ error: "Choose the direction of this order." },
 	);
 export type SearchFilterOrder = z.infer<typeof storedSearchFilterOrderSchema>;
 
@@ -3904,10 +3909,9 @@ export const caseListDeviceLookupSchema = z
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
-	"receiver-type":
-		"An address can fill a visible text or multiple-choice field.",
+	"receiver-type": "An address can fill a text or multiple-choice field.",
 	"unmatched-topic-type":
-		"A saved address topic without a picker can stay on a visible text field. Clear the topic to change the field’s type.",
+		"A saved address topic without a picker can stay on a text field. Clear the topic to change the field’s type.",
 	"single-choice":
 		"Web Apps can select a different lookup value when an address fills a single-choice Search field. Link a text or multiple-choice field instead.",
 	"source-link":
@@ -3917,13 +3921,14 @@ export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
 };
 
 export function searchAddressReceiverProblem(
-	input: VisibleSearchInputDef,
+	input: VisibleSearchInputDef | HiddenSearchInputDef,
 	inputs: readonly SearchInputDef[],
 ): keyof typeof SEARCH_ADDRESS_RECEIVER_MESSAGES | undefined {
 	const receiver = input.addressReceiver;
+	const type = input.kind === "hidden" ? "text" : input.type;
 	if (receiver === undefined) return undefined;
 	if (receiver.kind === "address-clear") {
-		if (input.hidden === true || input.type !== "text") return "receiver-type";
+		if (type !== "text") return "receiver-type";
 		return inputs.some(
 			(source) => source.kind === "address" && source.uuid === receiver.source,
 		)
@@ -3931,18 +3936,13 @@ export function searchAddressReceiverProblem(
 			: "source-link";
 	}
 	if (receiver.kind === "unsubscribed-topic")
-		return input.hidden !== true && input.type === "text"
-			? undefined
-			: "unmatched-topic-type";
+		return type === "text" ? undefined : "unmatched-topic-type";
 	if (
-		input.hidden === true ||
-		(input.type !== "text" &&
-			input.type !== "select" &&
-			input.type !== "multi-select")
+		(input.kind !== "hidden" && input.hidden === true) ||
+		(type !== "text" && type !== "select" && type !== "multi-select")
 	)
 		return "receiver-type";
-	if (input.type === "select" && receiver.kind === "address")
-		return "single-choice";
+	if (type === "select" && receiver.kind === "address") return "single-choice";
 	const active = inputs.some(
 		(source) =>
 			source.kind === "address" &&
@@ -3957,15 +3957,17 @@ export function searchAddressReceiverProblem(
 			inputs.some(
 				(other) =>
 					other.uuid !== input.uuid &&
-					isVisibleSearchInput(other) &&
-					other.hidden !== true &&
-					(other.type === "text" ||
-						other.type === "select" ||
-						other.type === "multi-select") &&
+					(other.kind === "hidden" ||
+						(isVisibleSearchInput(other) &&
+							other.hidden !== true &&
+							(other.type === "text" ||
+								other.type === "select" ||
+								other.type === "multi-select"))) &&
 					other.addressReceiver?.kind === "address" &&
 					other.addressReceiver.source === receiver.source &&
 					other.addressReceiver.parts.join("||") === parts &&
-					(input.type !== "text" || other.type !== "text"),
+					(type !== "text" ||
+						(other.kind !== "hidden" && other.type !== "text")),
 			)
 		)
 			return "duplicate-receiver";
@@ -4039,7 +4041,7 @@ export const caseListConfigSchema = z
 	})
 	.superRefine((config, ctx) => {
 		for (const [index, input] of config.searchInputs.entries()) {
-			if (!isVisibleSearchInput(input)) continue;
+			if (input.kind === "address") continue;
 			const problem = searchAddressReceiverProblem(input, config.searchInputs);
 			if (problem !== undefined)
 				ctx.addIssue({

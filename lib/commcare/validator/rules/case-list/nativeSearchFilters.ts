@@ -15,25 +15,17 @@ import {
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
-import {
-	moduleAllowsSearchIndexFallback,
-	searchOrderResetPosition,
-} from "@/lib/domain/searchOrder";
+import { moduleAllowsSearchIndexFallback } from "@/lib/domain/searchOrder";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 } from "@/lib/domain/standardCaseProperties";
-import { emittedModuleKind } from "../../../moduleKind";
 import {
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "../../../suite/case-search/nativeFilters";
-import {
-	indexedResetProperty,
-	requestOrderText,
-	unmappedSingleOrderComparison,
-} from "../../../suite/case-search/requestOrder";
+import { indexedResetProperty } from "../../../suite/case-search/requestOrder";
 import { type ValidationError, validationError } from "../../errors";
 import {
 	checkErrorDetails,
@@ -61,18 +53,13 @@ export function nativeSearchFilters(
 		...filters.flatMap((row) => ("order" in row ? row.order : [])),
 	];
 	const resets = order.filter((term) => term.comparison === "indexed-fallback");
-	const resetPosition = searchOrderResetPosition(filters);
-	const resetRows = filters.filter(
-		(row) =>
-			"order" in row &&
-			row.order.some((term) => term.comparison === "indexed-fallback"),
+	const resetPosition = order.findLastIndex(
+		(term) => term.comparison === "indexed-fallback",
 	);
-	const invalidDiscarded = filters.some(
-		(filter, index) =>
-			"order" in filter &&
-			filter.order[0]?.comparison === "discarded" &&
-			(index >= resetPosition ||
-				!unmappedSingleOrderComparison(requestOrderText(filter.order))),
+	const invalidDiscarded = order.some(
+		(term, index) =>
+			term.comparison === "discarded" &&
+			(index >= resetPosition || !indexedResetProperty(term)),
 	);
 	if (invalidDiscarded)
 		errors.push(
@@ -87,16 +74,14 @@ export function nativeSearchFilters(
 
 	if (
 		resets.length > 0 &&
-		(resetRows.length !== 1 ||
-			resets.some((term) => !indexedResetProperty(term.property)) ||
-			!moduleAllowsSearchIndexFallback(mod) ||
-			emittedModuleKind(doc, moduleUuid) !== "basic")
+		(resets.some((term) => !indexedResetProperty(term)) ||
+			!moduleAllowsSearchIndexFallback(mod))
 	) {
 		errors.push(
 			validationError(
 				"CASE_SEARCH_FILTER_INVALID",
 				"module",
-				"Keep index fallbacks together in one order for a Search that opens on results for one record type. Choose a different comparison if the search also uses prompts, related records or a dedicated order.",
+				"Choose an indexed property on a search that uses the built-in matching service.",
 				{ moduleUuid, moduleName: mod.name },
 				{ reason: "index-fallback-order" },
 			),

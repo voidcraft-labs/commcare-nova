@@ -78,7 +78,7 @@ from proof.checks.manifest_value_classes import (
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
-    queried_case_choice_value,
+    queried_worker_choice_value,
     case_search_closed_case_names,
     case_search_later_restored_position,
     default_filter_index_fallback,
@@ -1064,7 +1064,7 @@ def _forms_variant_uses(found, held, entries):
             elif shape == "other-number" and QUERIED_CHOICES in wanted:
                 yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
         if (QUERIED_CHOICES in wanted and use.key.startswith(("xform:select/itemset", "xform:select1/itemset"))
-                and queried_case_choice_value(use)):
+                and queried_worker_choice_value(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):

@@ -36,9 +36,8 @@ import {
 import { searchButtonUndeclaredInstances } from "../../suite/case-search/buttonCondition";
 import { readSearchFilterTarget } from "../../suite/case-search/nativeFilters";
 import {
+	readBuiltInOrderRows,
 	readDedicatedOrder,
-	readDiscardedOrderText,
-	readIndexResetOrderText,
 	readRequestOrderText,
 	requestOrderText,
 	requestOrderTextRefusal,
@@ -401,8 +400,7 @@ function readDefaultFilters(
 	const entries = objectMembers(stored) ?? [];
 	const dedicatedOrder = cursor.peek("custom_sort_properties");
 	const prompts = cursor.peek("properties");
-	const builtInOrderOnly =
-		module.json.peek("doc_type") === "Module" &&
+	const builtInReceiver =
 		!cursor.peek("case_search_endpoint_id") &&
 		!cursor.peek("data_registry") &&
 		// Answers can replace the sort or send it to a different HQ receiver.
@@ -414,6 +412,14 @@ function readDefaultFilters(
 						typeof prompt.name === "string" &&
 						BUILT_IN_ORDER_REQUEST_OVERRIDES.has(prompt.name),
 				))) &&
+		entries.every(
+			(entry) =>
+				entry.property !== "x_commcare_endpoint_id" &&
+				entry.property !== "x_commcare_data_registry",
+		);
+	const builtInOrderOnly =
+		builtInReceiver &&
+		module.json.peek("doc_type") === "Module" &&
 		(dedicatedOrder === undefined ||
 			(Array.isArray(dedicatedOrder) && dedicatedOrder.length === 0)) &&
 		entries.every(
@@ -431,35 +437,19 @@ function readDefaultFilters(
 			? syntax.node.value
 			: undefined;
 	};
-	const blankList = (value: unknown) =>
-		value === undefined || (Array.isArray(value) && value.length === 0);
-	const literalOrders = orderEntries.map((entry) =>
+	const orderRows = entries.flatMap((entry, index) =>
+		entry.property === "commcare_sort" ? [index] : [],
+	);
+	const texts = orderEntries.map((entry) =>
 		literalSortText(entry.defaultValue),
 	);
-	const resetPositions = literalOrders.flatMap((text, index) =>
-		text !== undefined && readIndexResetOrderText(text) ? [index] : [],
+	const parsedRows =
+		builtInReceiver && texts.every((v): v is string => v !== undefined)
+			? readBuiltInOrderRows(texts)
+			: undefined;
+	const ordersByRow = new Map(
+		orderRows.map((index, position) => [index, parsedRows?.[position]]),
 	);
-	const resetPosition = resetPositions[0] ?? -1;
-	const carriesIndexReset =
-		builtInOrderOnly &&
-		Array.isArray(stored) &&
-		stored.length === entries.length &&
-		blankList(prompts) &&
-		blankList(cursor.peek("additional_case_types")) &&
-		blankList(cursor.peek("additional_registry_cases")) &&
-		!holdsText(cursor, "custom_related_case_property") &&
-		cursor.peek("include_all_related_cases") !== true &&
-		cursor.peek("auto_launch") === true &&
-		cursor.peek("default_search") === true &&
-		cursor.peek("inline_search") !== true &&
-		resetPositions.length === 1 &&
-		literalOrders.every(
-			(text, index) =>
-				text !== undefined &&
-				(readRequestOrderText(text) ||
-					readIndexResetOrderText(text) ||
-					(index < resetPosition && readDiscardedOrderText(text))),
-		);
 	const markersOnly =
 		!hasPrompts &&
 		entries.length > 0 &&
@@ -537,10 +527,6 @@ function readDefaultFilters(
 			let unmappedComparison = false;
 			if (property === "commcare_sort") {
 				const text = literalSortText(value);
-				const reset =
-					text !== undefined && carriesIndexReset
-						? readIndexResetOrderText(text)
-						: undefined;
 				const parsedOrder =
 					text === undefined ? undefined : readRequestOrderText(text);
 				sortRefusal =
@@ -549,14 +535,12 @@ function readDefaultFilters(
 					text !== undefined &&
 					singleBuiltInOrder &&
 					unmappedSingleOrderComparison(text);
-				const discarded =
-					text !== undefined &&
-					carriesIndexReset &&
-					reset === undefined &&
-					parsedOrder === undefined
-						? readDiscardedOrderText(text)
-						: undefined;
-				const order = reset ?? parsedOrder?.order ?? discarded;
+				const order = parsedOrder?.order ?? ordersByRow.get(index);
+				const usesFallback = order?.some(
+					(term) =>
+						term.comparison === "indexed-fallback" ||
+						term.comparison === "discarded",
+				);
 				if (order !== undefined) {
 					const removedSuffix = parsedOrder?.removedSuffix;
 					const occurrence = names.get(property)?.length ?? 0;
@@ -573,14 +557,12 @@ function readDefaultFilters(
 						ok = false;
 						return;
 					}
-					const keyClaim =
-						reset === undefined && discarded === undefined
-							? C.defaultOrder
-							: C.defaultOrderFallback;
-					const valueClaim =
-						reset === undefined && discarded === undefined
-							? C.defaultOrderValue
-							: C.defaultOrderFallbackValue;
+					const keyClaim = !usesFallback
+						? C.defaultOrder
+						: C.defaultOrderFallback;
+					const valueClaim = !usesFallback
+						? C.defaultOrderValue
+						: C.defaultOrderFallbackValue;
 					row.take("property", keyClaim, String).value;
 					row.take("defaultValue", valueClaim, String).value;
 					accounting.claimEntry(

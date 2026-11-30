@@ -2813,3 +2813,6 @@ the writes. The controller checks entry and row identity when a return
 arrives. Chosen files use the normal staged capture owner and cleanup.
 
 Signed openings for a case write with `fromLinkedRecord` include the selected case, the direct index and its destination. Submission follows the signed index by identifier. It locks both signed cases and checks their actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
+
+
+Web Apps opens a Search picker from Core’s original prompt instance. After a field changes, the browser posts the values of all its widgets, including hidden text fields. Thus a hidden starting value of `#,#d2` can offer no district on opening and offer district `d2` after a worker types. `webSearchOpeningState` prepares these widget values for both the running screen and App Test. A cleared hidden widget stays unanswered through validation and submission. An address subscription fills a hidden text field just as it fills a drawn one. Android opens the hidden field as editable text and receives no address broadcast.

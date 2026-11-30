@@ -44306,13 +44306,7 @@
 	{
 		"id": "hq-search/default-order-with-an-empty-sort-type",
 		"base": "hq-search",
-		"entry": "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
+		"entry": "case-search/default-filter-resets-order-with-index-fallback",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -44321,7 +44315,21 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "'+priority:'"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchFilters/0/order",
+				"value": [
+					{
+						"comparison": "indexed-fallback",
+						"direction": "ascending",
+						"property": "priority",
+						"savedSuffix": null
+					}
+				]
+			}
+		]
 	},
 	{
 		"id": "hq-search/default-filter-sorting-by-an-unknown-comparison",

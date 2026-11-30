@@ -228,7 +228,12 @@ async function searchSnapshot(
 		run = changeSearchRunDraft(
 			run,
 			run,
-			new Map(input.entry.draft.map(({ name, value }) => [name, value])),
+			input.entry.cleared
+				? run.widgetAnswers(
+						new Map(input.entry.draft.map(({ name, value }) => [name, value])),
+						true,
+					)
+				: new Map(input.entry.draft.map(({ name, value }) => [name, value])),
 			false,
 		);
 	const errors = new Map<string, string>(
@@ -249,7 +254,7 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		let values = projected.draft;
+		let values = run.widgetAnswers(projected.draft);
 		const answerKeys = searchInputAnswerKeys(inputs, rules);
 		const seen = new Set<string>();
 		for (const { name, value } of answers) {
@@ -338,7 +343,7 @@ async function searchSnapshot(
 		answers === undefined &&
 		initialStep === "results";
 	if (launchesDefaultSearch)
-		run = changeSearchRunDraft(run, run, run.defaults, true);
+		run = changeSearchRunDraft(run, run, run.defaults, true, true);
 	/* The default search stands until the worker searches: a later step
 	 * reads the same Results, which no prompt answer narrows. */
 	const defaultSearch =

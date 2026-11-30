@@ -188,6 +188,41 @@ it("keeps a raw publisher collision outside unmatched-topic admission", async ()
 	]);
 });
 
+it.each(["home-region", "other-region"])(
+	"preserves the hidden excluded text receiver %s through the HQ writer",
+	async (selector) => {
+		const { doc } = await documentOf((body) => {
+			sharedAddress(body);
+			const prompt = promptsOf(body)[1];
+			delete prompt.required;
+			delete prompt.validations;
+			Object.assign(prompt, {
+				receiver_expression: selector,
+				hidden: true,
+				exclude: true,
+				allow_blank_value: true,
+				default_value: "'Opening value'",
+			});
+		});
+		const [picker, receiver] =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+		expect(receiver).toMatchObject({
+			kind: "hidden",
+			allowBlank: true,
+			addressReceiver: selector.startsWith("home")
+				? { kind: "address", source: picker.uuid, parts: ["region"] }
+				: { kind: "unsubscribed", topic: "other", fields: "region" },
+		});
+		expect(promptsOf(exportedBody(doc))[1]).toMatchObject({
+			receiver_expression: selector,
+			hidden: true,
+			exclude: true,
+			allow_blank_value: true,
+			default_value: "'Opening value'",
+		});
+	},
+);
+
 it("keeps an unmatched topic byte for byte beside a live address subscription", async () => {
 	const { doc } = await documentOf((body) => {
 		sharedAddress(body);

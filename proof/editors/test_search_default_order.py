@@ -86,6 +86,10 @@ def test_the_case_list_save_keeps_literal_sort_terms_the_receiver_interprets(hq,
             assert query.es_query["sort"] == reset.es_query["sort"], actual_saved
             assert [hit["_id"] for hit in query.run().raw_hits] == reset_ids, actual_saved
 
+        for key in ("@case_id", "name", "case_name"):
+            meta_saved, meta_query = saved_query([f"+priority:unknown,---{key}:"])
+            assert [hit["_id"] for hit in meta_query.run().raw_hits] == ["c", "b"], meta_saved
+
         single_saved, single = saved_query(["++priority:exact"])
         single_ids = [hit["_id"] for hit in single.run().raw_hits]
         assert len(single_ids) == 2 and single_ids[0] == "c" and single_ids[1] in {"a", "b"}

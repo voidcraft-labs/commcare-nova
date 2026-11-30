@@ -1524,6 +1524,43 @@ it("preserves the retained default Search reset at the real server cap", async (
 		await ids(request.order?.map(({ missing: _missing, ...term }) => term)),
 	).toEqual(["letter", "two-later"]);
 
+	// HQ evaluates the last empty comparison across the literal rows, then
+	// appends dedicated terms, even when the search opens on its prompts.
+	config.searchFilters = [
+		{
+			uuid: testUuid("historical-order"),
+			kind: "order",
+			order: [
+				{
+					property: "visit",
+					comparison: "discarded",
+					savedComparison: "unknown",
+					savedDirectionSigns: "---",
+				},
+				{
+					...reset,
+					property: "visit",
+					direction: "descending",
+					savedSuffix: "",
+				},
+			],
+		},
+		{
+			uuid: testUuid("worker-order"),
+			kind: "order",
+			order: [
+				ordinary,
+				{ ...reset, savedSuffix: "one:two", savedDirectionSigns: "+-" },
+			],
+		},
+	];
+	const combined = completedSearchRequest({
+		caseListConfig: config,
+		caseSearchConfig: { requestOrder: [ordinary] },
+	});
+	expect(combined.order).toEqual(request.order);
+	expect(await ids(combined.order)).toEqual(["two-earlier", "two-later"]);
+
 	config.searchFilters = [
 		{
 			uuid: testUuid("search-order-descending-reset"),

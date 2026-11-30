@@ -55,7 +55,7 @@ def test_search_address_fills_two_text_fields_with_the_same_subscription(
     assert sent[0]["village"] == sent[0]["client_name"] == "Upper valley"
 
 
-def _rebuild_reviewed_receivers(project):
+def _rebuild_reviewed_receivers(project, expected):
     """Read the HQ save through Nova's normal review and send the generated app back."""
     from corehq import privileges
 
@@ -90,7 +90,7 @@ def _rebuild_reviewed_receivers(project):
         application = review["application"]
         fields = application["modules"][0]["search_config"]["properties"]
         aliases = {field["name"]: field["receiver_expression"] for field in fields if field.get("receiver_expression")}
-        assert aliases == {"client_name": "home-region", "village": "home||city"}
+        assert aliases == expected
         with author.step("search-receiver:publish"):
             result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200, result.response
@@ -163,7 +163,7 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         assert retained == {"client_name": "home-region", "village": expression}
 
         if expression == "home||city":
-            emitted = _rebuild_reviewed_receivers(project)
+            emitted = _rebuild_reviewed_receivers(project, {"client_name": "home-region", "village": "home||city"})
             evidence("search-address-reviewed-aliases", emitted)
             # The emitted result also has to survive the native editor again.
             resaved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu_id)
@@ -212,6 +212,12 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
             actual = next(p for p in held.search_config.properties if p.name == "village")
             assert actual.hidden and actual.exclude and actual.allow_blank_value and actual.receiver_expression == receiver
+        assert _rebuild_reviewed_receivers(project, {"village": receiver}) == {"village": receiver}
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        final = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+        field = next(p for p in final.search_config.properties if p.name == "village")
+        assert field.hidden and field.exclude and field.allow_blank_value and field.receiver_expression == receiver
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
             run = Session(release, editor_driver).run([
                 {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},

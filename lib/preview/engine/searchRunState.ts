@@ -39,7 +39,16 @@ export interface SearchRunState {
 	readonly hiddenRevision: string;
 	/** Resolve the hidden inputs against the current session and lookup
 	 *  data; what a fresh search would carry. */
-	readonly resolveHidden: (automatic?: boolean) => SearchInputValues;
+	readonly resolveHidden: (
+		automatic?: boolean,
+		draft?: SearchInputValues,
+	) => SearchInputValues;
+	/** A Web Apps field change posts all widget values, including hidden ones. */
+	readonly widgetAnswers: (
+		draft: SearchInputValues,
+		cleared?: boolean,
+	) => SearchInputValues;
+	readonly hiddenWidgetKeys?: ReadonlySet<string>;
 	readonly allowedKeys: ReadonlySet<string>;
 	readonly keyShapes: ReadonlyMap<string, string>;
 	readonly defaults: SearchInputValues;
@@ -91,12 +100,38 @@ export function webSearchOpeningState(
 	inputs: readonly SearchInputDef[],
 	opened: SearchRunState,
 ): SearchRunState {
+	const hiddenWidgets = inputs.filter((input) => input.kind === "hidden");
+	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
+	const keyShapes = new Map(opened.keyShapes);
+	for (const input of hiddenWidgets)
+		keyShapes.set(input.name, input.uuid + ":hidden");
+	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
+		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
+		const seeded = cleared
+			? new Map<string, string>()
+			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
+		const answers = new Map(draft);
+		// An explicit blank prevents a later query refresh from reseeding the
+		// manager's raw default. The input instance omits unanswered fields.
+		for (const input of hiddenWidgets)
+			if (!answers.has(input.name))
+				answers.set(input.name, seeded.get(input.name) ?? "");
+		return answers;
+	};
 	return {
 		...opened,
+		keyShapes,
+		allowedKeys: new Set(keyShapes.keys()),
+		hiddenWidgetKeys,
+		widgetAnswers,
 		draft: webSearchOpeningValues(inputs, opened.draft),
-		resolveHidden: (automatic) => {
-			const raw = opened.resolveHidden();
-			return automatic ? raw : webSearchOpeningValues(inputs, raw);
+		resolveHidden: (automatic, draft = new Map()) => {
+			if (automatic) return opened.resolveHidden();
+			return new Map(
+				[...widgetAnswers(draft)].filter(
+					([key, value]) => hiddenWidgetKeys.has(key) && value !== "",
+				),
+			);
 		},
 	};
 }
@@ -129,16 +164,20 @@ export function applySearchAddressMessage(
 	if (!rules.searchAddressPicker) return previous;
 	const next = new Map(previous);
 	for (const input of inputs) {
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
 		const receiver = input.addressReceiver;
 		if (receiver?.kind === "address-clear" && receiver.source === source) {
-			next.delete(input.name);
+			if (input.kind === "hidden") next.set(input.name, "");
+			else next.delete(input.name);
 			continue;
 		}
 		if (receiver?.kind !== "address" || receiver.source !== source) continue;
 		const part = receiver.parts.find((key) => message?.[key] !== undefined);
 		const received = part === undefined ? undefined : message?.[part];
-		if (input.type === "select" || input.type === "multi-select") {
+		if (
+			input.kind !== "hidden" &&
+			(input.type === "select" || input.type === "multi-select")
+		) {
 			const options = webSearchChoices(choices?.get(input.uuid) ?? []);
 			const matches = options.filter(
 				(choice) => choice.label.trim() === received,
@@ -173,8 +212,9 @@ export function applySearchAddressMessage(
 			}
 			continue;
 		}
-		if (input.type !== "text") continue;
-		if (received) next.set(input.name, received);
+		if (input.kind !== "hidden" && input.type !== "text") continue;
+		if (received || input.kind === "hidden")
+			next.set(input.name, received ?? "");
 		else next.delete(input.name);
 	}
 	return next;
@@ -197,13 +237,22 @@ export function changeSearchRunDraft(
 	return {
 		...base,
 		draft,
-		submitted: submit ? draft : base.submitted,
+		submitted: submit ? visibleSubmittedAnswers(base, draft) : base.submitted,
 		submittedHidden: submit
-			? desired.resolveHidden(automatic)
+			? desired.resolveHidden(automatic, draft)
 			: base.submittedHidden,
 		hasSubmitted: submit ? true : base.hasSubmitted,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
+}
+
+function visibleSubmittedAnswers(
+	state: SearchRunState,
+	draft: SearchInputValues,
+): SearchInputValues {
+	return state.hiddenWidgetKeys?.size
+		? new Map([...draft].filter(([key]) => !state.hiddenWidgetKeys?.has(key)))
+		: draft;
 }
 
 export function restoreSearchRun(
@@ -212,13 +261,20 @@ export function restoreSearchRun(
 	values: SearchInputValues,
 ): SearchRunState {
 	const base = reconcileSearchRunState(previous, desired);
-	const draft = retainAllowed(values, base.allowedKeys);
+	const draft = base.widgetAnswers(
+		retainAllowed(values, base.allowedKeys),
+		true,
+	);
 	return {
 		...base,
 		draft,
-		submitted: draft,
+		submitted: visibleSubmittedAnswers(base, draft),
 		submittedHidden: new Map(
-			[...values].filter(([key]) => !base.allowedKeys.has(key)),
+			[...values].filter(
+				([key]) =>
+					!base.allowedKeys.has(key) ||
+					(base.hiddenWidgetKeys?.has(key) && values.get(key) !== ""),
+			),
 		),
 		hasSubmitted: true,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
@@ -232,7 +288,7 @@ export function clearSearchRun(
 	const base = reconcileSearchRunState(previous, desired);
 	return {
 		...base,
-		draft: new Map(),
+		draft: base.widgetAnswers(new Map(), true),
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
@@ -290,6 +346,7 @@ export function buildSearchRunState(
 		scopeKey,
 		revision,
 		hiddenRevision,
+		widgetAnswers: (draft) => draft,
 		resolveHidden: () =>
 			session.hiddenSearchField === "editable"
 				? new Map()
@@ -386,6 +443,7 @@ export function undrawnSearchAnswerKeys(
 	const drawn = new Set(drawnSearchInputs(searchInputs, rules));
 	return searchInputAnswerKeys(
 		searchInputs.filter((input) => !drawn.has(input)),
+		{ hiddenSearchField: "editable" },
 	);
 }
 
@@ -509,7 +567,7 @@ export function refreshSearchChoices(
 			if (!("options" in input)) continue;
 			const instance = searchInputInstanceValues(
 				searchInputs,
-				withHiddenValues(answers ?? draft, hidden),
+				withHiddenValues(hidden, answers ?? draft),
 			);
 			const rows = resolveSearchInputChoices(
 				input,

@@ -19,6 +19,7 @@ import {
 	openSearchRunState,
 	reconcileSearchRunState,
 	restoreSearchRun,
+	type SearchRunState,
 	searchScreenOpeningCovered,
 	webSearchOpeningState,
 	withHiddenValues,
@@ -49,7 +50,12 @@ export interface SearchInputRunState {
 	 *  non-empty criteria. */
 	readonly hasSubmitted: boolean;
 	/** The hidden inputs' values a search pressed now would carry. */
-	readonly resolveHidden: (automatic?: boolean) => SearchInputValues;
+	readonly resolveHidden: SearchRunState["resolveHidden"];
+	readonly widgetAnswers: SearchRunState["widgetAnswers"];
+	readonly requestAnswers: (
+		draft: SearchInputValues,
+		automatic?: boolean,
+	) => Record<string, string>;
 	readonly changeDraft: (next: SearchInputValues) => void;
 	readonly submit: (next: SearchInputValues, automatic?: boolean) => void;
 	/** Re-enter the submitted phase with the values of a search this screen
@@ -214,6 +220,12 @@ export function useSearchInputRunState(args: {
 		queryActive: hasNonEmptyValue(current.submitted),
 		hasSubmitted: current.hasSubmitted,
 		resolveHidden: desired.resolveHidden,
+		widgetAnswers: desired.widgetAnswers,
+		requestAnswers: (draft, automatic) =>
+			Object.fromEntries([
+				...[...draft].filter(([key]) => !desired.hiddenWidgetKeys?.has(key)),
+				...desired.resolveHidden(automatic, draft),
+			]),
 		changeDraft: (next) =>
 			setStored((previous) =>
 				changeSearchRunDraft(previous, desired, next, false),
