@@ -355,7 +355,7 @@ export function lookupChoicesFromNodeset(
 		checkedChoiceColumns(
 			source,
 			data,
-			nodeset.nodes.map((node) => node.multiplicity),
+			nodeset.nodes.map((node) => node.fixtureSourceIndex ?? node.multiplicity),
 			sortColumnId,
 		);
 	/* A table with no rows has no row step on a device (a plain
@@ -372,10 +372,11 @@ export function lookupChoicesFromNodeset(
 		readonly sortText: string;
 	}[] = [];
 	for (const node of nodeset.nodes) {
-		const row = rows[node.multiplicity];
+		const sourceIndex = node.fixtureSourceIndex ?? node.multiplicity;
+		const row = rows[sourceIndex];
 		if (row === undefined)
 			throw new Error(
-				`A lookup choice list selected row ${node.multiplicity + 1} of table \`${table.name}\`, which holds ${rows.length} rows in the loaded snapshot.`,
+				`A lookup choice list selected row ${sourceIndex + 1} of table \`${table.name}\`, which holds ${rows.length} rows in the loaded snapshot.`,
 			);
 		choices.push({
 			choice: {

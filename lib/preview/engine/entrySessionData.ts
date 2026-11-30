@@ -627,6 +627,7 @@ function evaluateSessionExpression(
 		],
 		["casedb", world.casedb],
 		...lookupXPathInstances(world.lookupData ?? null, {
+			fixtureIteration: world.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
 	]);

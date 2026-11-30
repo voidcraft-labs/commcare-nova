@@ -62,7 +62,9 @@ export function* projectChoices(
 				: yield { source: projection.sort, context: row };
 		choices.push({
 			choice: {
-				key: projection.lookupRows ? String(node.multiplicity) : node.path,
+				key: projection.lookupRows
+					? String(node.fixtureSourceIndex ?? node.multiplicity)
+					: node.path,
 				label,
 				value,
 			},

@@ -264,7 +264,7 @@ function navigationValue(
 			"commcaresession",
 			commcareSessionXPathInstance(args.session, sessionData),
 		],
-		...lookupInstances(data),
+		...lookupInstances(data, args.session.fixtureIteration),
 	]);
 	if (snapshot !== null && args.deviceCases !== undefined)
 		instances.set(
@@ -301,19 +301,30 @@ function caseDatabaseInstance(
 	return instance;
 }
 
-const fixtureInstances = new WeakMap<
-	PreviewLookupData,
-	ReadonlyMap<string, XPathInstance>
->();
+const fixtureInstances = {
+	"dense-id-spans": new WeakMap<
+		PreviewLookupData,
+		ReadonlyMap<string, XPathInstance>
+	>(),
+	"covering-index": new WeakMap<
+		PreviewLookupData,
+		ReadonlyMap<string, XPathInstance>
+	>(),
+};
 
 function lookupInstances(
 	data: PreviewLookupData | undefined,
+	fixtureIteration: PreviewSearchSessionValues["fixtureIteration"],
 ): ReadonlyMap<string, XPathInstance> {
 	if (data === undefined) return new Map();
-	let instances = fixtureInstances.get(data);
-	if (instances === undefined) {
-		instances = lookupXPathInstances(data, { includeFixtureAliases: true });
-		fixtureInstances.set(data, instances);
+	const cache = fixtureInstances[fixtureIteration ?? "covering-index"];
+	let instances = cache.get(data);
+	if (!instances) {
+		instances = lookupXPathInstances(data, {
+			includeFixtureAliases: true,
+			fixtureIteration,
+		});
+		cache.set(data, instances);
 	}
 	return instances;
 }

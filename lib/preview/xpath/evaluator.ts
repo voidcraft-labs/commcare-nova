@@ -1,4 +1,5 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
+import { orderedFixtureRows } from "@/lib/commcare/lookup/fixtureIteration";
 import {
 	JAVAROSA_PATH_INITIALIZERS,
 	pathInitializerStringArgument,
@@ -783,19 +784,43 @@ export function planFixtureComparison(
 		new XPathNodeSet(rows, base.validity, base.schemaNodes, true);
 	if (left?.type === T.NameTest) {
 		const field = source.slice(left.from, left.to);
-		if (!base.candidates[0]?.parent()?.indexedFixtureFields?.includes(field))
-			return;
+		const fixture = base.candidates[0]?.parent();
+		if (!fixture?.indexedFixtureFields?.includes(field)) return;
+		const inequalityField =
+			!equal &&
+			(base.fixtureInequalityField === undefined ||
+				base.fixtureInequalityField === field)
+				? field
+				: null;
+		const key = (row: XPathNode) =>
+			xpathToString(row.children(field)[0]?.value() ?? "");
 		return {
 			right,
 			fallbackOnInvalidPath: false,
 			select(value: XPathRuntimeValue) {
 				const other = unpackXPathRuntimeValue(value);
 				if (typeof other !== "string") throw new XPathFixtureIndexTypeError();
-				return result(
-					base.candidates.filter(
-						(row) =>
-							((row.children(field)[0]?.value() ?? "") === other) === equal,
-					),
+				const matches = base.candidates.filter(
+					(row) => (key(row) === other) === equal,
+				);
+				// JDBC selects all columns, and Android selects IDs. SQLite
+				// can satisfy Android’s single-field inequality from that
+				// index alone. Equal-key ties follow insertion order.
+				matches.sort(
+					(a, b) =>
+						(a.fixtureSourceIndex ?? a.multiplicity) -
+						(b.fixtureSourceIndex ?? b.multiplicity),
+				);
+				const ordered =
+					fixture.fixtureIndexOnlyQuery && inequalityField
+						? orderedFixtureRows(matches, key)
+						: matches;
+				return new XPathNodeSet(
+					ordered,
+					base.validity,
+					base.schemaNodes,
+					true,
+					inequalityField,
 				);
 			},
 		};

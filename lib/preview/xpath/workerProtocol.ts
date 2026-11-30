@@ -43,6 +43,8 @@ export type SerializedXPathValue =
 	| SerializedXPathDate;
 
 export interface XPathWorkerNodeSnapshot {
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;

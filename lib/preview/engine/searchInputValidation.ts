@@ -307,6 +307,7 @@ function runtimeRejectionApplies(
 		...(environment.lookup === undefined
 			? []
 			: lookupXPathInstances(environment.lookup, {
+					fixtureIteration: session.fixtureIteration,
 					includeFixtureAliases: true,
 				})),
 	]);

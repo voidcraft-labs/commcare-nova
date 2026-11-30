@@ -4,6 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	coveringFixtureColumn,
+	fixtureUsesIdSpans,
+} from "@/lib/commcare/lookup/fixtureIteration";
 import { lookupTypeIndexFromNaming } from "@/lib/commcare/lookup/naming";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -528,3 +532,91 @@ it.each(["plain", "code", "region"])(
 		}
 	},
 );
+
+it.each([
+	["dense-id-spans", [1, 2, 0]],
+	["covering-index", [1, 2, 0]],
+] as const)(
+	"resolves ordered indexed choices back to their signed rows under %s",
+	async (fixtureIteration, order) => {
+		const fixture = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...DEFINITION,
+					columns: DEFINITION.columns.map((c) =>
+						c.id === COL_REGION
+							? { ...c, repeated: true, index: "indexed" }
+							: c,
+					),
+				},
+			],
+			rowsByTable: new Map([
+				[
+					TABLE,
+					ROWS.map((row, i) => ({
+						...row,
+						occurrences: {
+							[COL_REGION]: [["west"], [], ["south", "east"]][i].map(
+								(text) => ({ text, properties: {} }),
+							),
+						},
+					})),
+				],
+			]),
+		});
+		const instances = lookupXPathInstances(fixture, { fixtureIteration });
+		const context = {
+			contextPath: "",
+			position: undefined,
+			getValue: () => undefined,
+			resolveXPathInstance: (id: string) => instances.get(id),
+		};
+		for (const [suffix, indices] of [
+			["[true()]", order],
+			["[2]", [order[1]]],
+		] as const) {
+			const path = `instance('clinics')/clinics_list/clinics${suffix}`;
+			for (const rows of [
+				evaluateRuntime(path, context),
+				await evaluateRuntimeAsync(path, context, {}),
+			]) {
+				expect(lookupChoicesFromNodeset(source(), fixture, rows)).toEqual(
+					indices.map((i) => ({
+						key: ROWS[i].id,
+						value: ROWS[i].values[COL_CODE],
+						label: ROWS[i].values[COL_NAME],
+					})),
+				);
+			}
+		}
+	},
+);
+
+it.each([
+	[1000, false],
+	[1001, true],
+	[99999, true],
+	[100000, false],
+] as const)(
+	"uses Android's dense record spans at %i rows: %s",
+	(count, expected) => {
+		expect(fixtureUsesIdSpans("dense-id-spans", count)).toBe(expected);
+		expect(fixtureUsesIdSpans("covering-index", count)).toBe(false);
+	},
+);
+
+it("keeps the pinned JVM's covering index with colliding fixture names and resized buckets", () => {
+	const colliding = Array.from({ length: 128 }, (_, i) =>
+		i
+			.toString(2)
+			.padStart(7, "0")
+			.split("")
+			.map((bit) => (bit === "0" ? "Aa" : "BB"))
+			.join(""),
+	);
+	expect(coveringFixtureColumn(["alias", "id"])).toBe("alias");
+	expect(coveringFixtureColumn(colliding.slice(0, 12))).toBe("AaAaAaBBAaBBBB");
+	expect(coveringFixtureColumn(colliding.slice(0, 31))).toBe("AaAaBBBBBBBBAa");
+	expect(coveringFixtureColumn(colliding.slice(0, 90))).toBe("AaAaAaBBBBBBAa");
+});

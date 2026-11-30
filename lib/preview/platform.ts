@@ -283,6 +283,11 @@ export interface PreviewPlatformRules {
 	 *  the JVM's zone, `Etc/UTC` for Formplayer (manifest
 	 *  `expressions-and-data/int`), and in the device's zone on Android. */
 	readonly dayNumberEpoch: "utc" | "device-zone";
+	/** Core loads indexed fixture multiplicities with storage.iterate(false).
+	 * Formplayer selects IDs through SQLite’s covering index. Android’s
+	 * SqlStorage.iterate(boolean) uses contiguous record IDs for dense
+	 * tables of 1,001 through 99,999 rows. */
+	readonly fixtureIteration: "covering-index" | "dense-id-spans";
 	/** Web Apps `form_entry/question.html` (`help-text-trigger`, a modal);
 	 *  Android `views/widgets/QuestionWidget.java::addHelpPlaceholder`,
 	 *  `::showHelpWithDialog`. */
@@ -671,6 +676,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "one-screen",
 		recalculation: "every-request",
 		dayNumberEpoch: "utc",
+		fixtureIteration: "covering-index",
 		help: "label-icon",
 		helpMediaWithoutText: "hidden",
 		hint: "markdown",
@@ -791,6 +797,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		formScreens: "field-list-or-question",
 		recalculation: "on-change",
 		dayNumberEpoch: "device-zone",
+		fixtureIteration: "dense-id-spans",
 		help: "info-button",
 		helpMediaWithoutText: "shown",
 		hint: "plain",

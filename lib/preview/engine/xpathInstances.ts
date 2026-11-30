@@ -1,5 +1,10 @@
 import type { CaseIndexRow } from "@/lib/case-store";
 import {
+	coveringFixtureColumn,
+	fixtureUsesIdSpans,
+	orderedFixtureRows,
+} from "@/lib/commcare/lookup/fixtureIteration";
+import {
 	LookupFixtureShape,
 	workerFixtureRow,
 } from "@/lib/commcare/lookup/row";
@@ -128,6 +133,8 @@ export type LoadCaseDatabaseSnapshotResult =
 	| { readonly kind: "error"; readonly message: string };
 
 interface ElementSpec {
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
@@ -165,6 +172,8 @@ class StaticXPathInstance implements XPathInstance {
 }
 
 class StaticXPathNode implements XPathNode {
+	readonly fixtureSourceIndex?: number;
+	readonly fixtureIndexOnlyQuery?: boolean;
 	readonly indexedFixtureFields?: readonly string[];
 	readonly plainFixtureElement?: true;
 	readonly fixedFixtureTemplate?: true;
@@ -184,6 +193,8 @@ class StaticXPathNode implements XPathNode {
 
 	constructor(args: {
 		readonly instance: StaticXPathInstance;
+		readonly fixtureSourceIndex?: number;
+		readonly fixtureIndexOnlyQuery?: boolean;
 		readonly indexedFixtureFields?: readonly string[];
 		readonly plainFixtureElement?: true;
 		readonly fixedFixtureTemplate?: true;
@@ -201,6 +212,8 @@ class StaticXPathNode implements XPathNode {
 	}) {
 		this.instance = args.instance;
 		this.fixedFixtureTemplate = args.fixedFixtureTemplate;
+		this.fixtureSourceIndex = args.fixtureSourceIndex;
+		this.fixtureIndexOnlyQuery = args.fixtureIndexOnlyQuery;
 		this.indexedFixtureFields = args.indexedFixtureFields;
 		this.plainFixtureElement =
 			args.plainFixtureElement ?? args.parent?.plainFixtureElement;
@@ -239,6 +252,8 @@ class StaticXPathNode implements XPathNode {
 				new StaticXPathNode({
 					instance: this.instance,
 					name: child.name,
+					fixtureSourceIndex: child.fixtureSourceIndex,
+					fixtureIndexOnlyQuery: child.fixtureIndexOnlyQuery,
 					indexedFixtureFields: child.indexedFixtureFields,
 					plainFixtureElement: child.plainFixtureElement,
 					fixedFixtureTemplate: child.fixedFixtureTemplate,
@@ -680,7 +695,10 @@ export function deviceLookupRowNode(
  * its rows is 0. The instance therefore declares its rows and nothing more. */
 export function lookupXPathInstances(
 	data: PreviewLookupData | null,
-	options: { readonly includeFixtureAliases?: boolean } = {},
+	options: {
+		readonly includeFixtureAliases?: boolean;
+		readonly fixtureIteration?: PreviewSearchSessionValues["fixtureIteration"];
+	} = {},
 ): ReadonlyMap<string, XPathInstance> {
 	if (data === null) return new Map();
 	return new Map(
@@ -692,19 +710,30 @@ export function lookupXPathInstances(
 			);
 			for (const row of rows) shape.observe(table, row);
 			const template = shape.template();
-			const children = rows.map((row) =>
-				deviceFixtureRow(workerFixtureRow(table, row), template),
-			);
+			const children = rows.map((row, fixtureSourceIndex) => ({
+				...deviceFixtureRow(workerFixtureRow(table, row), template),
+				fixtureSourceIndex,
+			}));
+			const indexedFields = table.columns
+				.filter((c) => c.index === "indexed")
+				.map((c) => c.wireName);
+			const column =
+				!fixtureUsesIdSpans(options.fixtureIteration, rows.length) &&
+				coveringFixtureColumn(indexedFields);
+			const deviceOrder = column
+				? orderedFixtureRows(children, (row) =>
+						String(row.children?.find((c) => c.name === column)?.value ?? ""),
+					)
+				: children;
 			const create = (instanceId: string) =>
 				new StaticXPathInstance(instanceId, {
 					name: table.listElementName,
-					indexedFixtureFields: table.columns
-						.filter((c) => c.index === "indexed")
-						.map((c) => c.wireName),
+					indexedFixtureFields: indexedFields,
+					fixtureIndexOnlyQuery: options.fixtureIteration === "dense-id-spans",
 					plainFixtureElement: table.columns.every((c) => c.index === undefined)
 						? true
 						: undefined,
-					children,
+					children: deviceOrder,
 				});
 			return [
 				[table.xformInstanceId, create(table.xformInstanceId)] as const,
@@ -1117,6 +1146,7 @@ export function secondaryXPathInstances(args: {
 			? [[GROUPS_INSTANCE.id, workerGroupsXPathInstance(groups)] as const]
 			: []),
 		...lookupXPathInstances(args.lookupData, {
+			fixtureIteration: args.session.fixtureIteration,
 			includeFixtureAliases: args.includeFixtureAliases,
 		}),
 		...(args.searchAnswers === undefined
@@ -1255,6 +1285,7 @@ export function searchScreenXPathInstances(args: {
 					] as const,
 				]),
 		...lookupXPathInstances(args.lookupData ?? null, {
+			fixtureIteration: args.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
 	]);
