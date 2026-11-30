@@ -823,6 +823,29 @@ describe("a select's choices", () => {
 			},
 		);
 
+		it("keeps a lookup comparison using a form function outside the compact filter language", async () => {
+			const outcome = await read(
+				rowPredicate("[upper-case(district_name) = &apos;NORTH&apos;]"),
+			);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected a lookup comparison");
+			expect(Object.values(outcome.draft.doc.fields)).toContainEqual(
+				expect.objectContaining({
+					optionsSource: expect.objectContaining({
+						kind: "query",
+						rows: expect.objectContaining({ kind: "table-rows" }),
+					}),
+				}),
+			);
+			expect(
+				JSON.stringify(
+					exportedBody(outcome.draft.doc, { expand: { lookupNaming: naming } }),
+				),
+			).toContain("upper-case(district_name)");
+		});
+
 		it("reads the ordinal on an implicitly supplied fixture", async () => {
 			const outcome = await read((xml) =>
 				rowPredicate("[2]")(xml)
@@ -1229,6 +1252,32 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		});
 	});
 
+	it("reads the complete case query when the typed filter needs a form function", async () => {
+		const { outcome } = await questionFindings(undefined, {
+			allCases: true,
+			xml: (xml) =>
+				xml.replace(
+					'/casedb/case"',
+					'/casedb/case[@case_type = &apos;clinic&apos;][upper-case(region) = &apos;NORTH&apos;]"',
+				),
+		});
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("Expected a projected case query");
+		expect(Object.values(outcome.draft.doc.fields)).toContainEqual(
+			expect.objectContaining({
+				optionsSource: expect.objectContaining({
+					kind: "query",
+					rows: expect.objectContaining({ kind: "cases" }),
+				}),
+			}),
+		);
+		expect(JSON.stringify(exportedBody(outcome.draft.doc))).toContain(
+			"upper-case(region)",
+		);
+	});
+
 	it.each(["select1", "select"])(
 		"reads a %s query filtered by a form answer with independently stored, displayed and sorted values",
 		async (control) => {
@@ -1340,6 +1389,52 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 					rowValue: { kind: "term", term: { kind: "choice-row-node" } },
 				},
 			});
+		},
+	);
+
+	it.each(["parent", "*"])(
+		"resolves the label, saved ID and sorting at each selected case link (%s)",
+		async (link) => {
+			const { outcome } = await questionFindings(undefined, {
+				allCases: true,
+				xml: (xml) =>
+					xml
+						.replace('/casedb/case"', `/casedb/case/index/${link}"`)
+						.replace('<label ref="case_name"/>', '<label ref="@case_type"/>')
+						.replace(
+							'<value ref="@case_id"/>',
+							'<value ref="."/><sort ref="@relationship"/>',
+						),
+			});
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected choices from case links");
+			const field = Object.values(outcome.draft.doc.fields).find(
+				(f) => f.kind === "single_select",
+			);
+			expect(field).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rows: {
+						kind: "project",
+						value:
+							link === "*"
+								? { kind: "restored-links" }
+								: { kind: "case-index", identifier: link },
+					},
+					rowLabel: {
+						term: { kind: "choice-row-node", linkDetail: "record-type" },
+					},
+					rowValue: { term: { kind: "choice-row-node" } },
+					rowSort: {
+						term: { kind: "choice-row-node", linkDetail: "relationship" },
+					},
+				},
+			});
+			const wire = JSON.stringify(exportedBody(outcome.draft.doc));
+			expect(wire).toContain(`/casedb/case/index/${link}`);
+			expect(wire).toContain("@relationship");
 		},
 	);
 

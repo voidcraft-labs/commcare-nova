@@ -66,7 +66,12 @@ import { searchRowUserFields } from "./search";
 import { refusedInstanceNameOf } from "./search/settings";
 import { sourceFormExpression } from "./syntaxCompare";
 import { worldEntitiesFromReads } from "./worldEntities";
-import { type DraftField, expressionEnvOf, type ReadXForm } from "./xform";
+import {
+	type DraftField,
+	expressionEnvOf,
+	inDocumentOrder,
+	type ReadXForm,
+} from "./xform";
 import { registerAttributeUses } from "./xform/attributeUses";
 
 // ── The provisional document ─────────────────────────────────────────────
@@ -1116,6 +1121,69 @@ export function applyExpressionReading(
 		});
 }
 
+/** Try the compact condition against the actual form, table and case catalog.
+ * A form query can still bind even when the condition editor cannot express it.
+ * Resolve all candidates together, before registering uses or committing claims. */
+function* resolveFilteredChoices(
+	ctx: ReadContext,
+): Generator<void, void, void> {
+	const proposals = ctx.draft.modules.flatMap((module) =>
+		module.forms.flatMap((form) =>
+			form.xform
+				? inDocumentOrder(form.xform).flatMap((field) => {
+						const proposal = field.filteredChoices;
+						const uuid = field.uuid;
+						if (!uuid || !proposal) return [];
+						const at = ctx.pending
+							.of("field", uuid)
+							.find(
+								(i) =>
+									ctx.pending.list()[i].ref.slot === "lookup_options_source",
+							);
+						if (at === undefined)
+							throw new Error(
+								"The filtered question has no registered condition.",
+							);
+						return [{ field, proposal, uuid, at }];
+					})
+				: [],
+		),
+	);
+	if (!proposals.length) return;
+	const trial = yield* readExpressionsSteps(
+		provisionalDocument(ctx),
+		proposals.map(({ at }) => ctx.pending.list()[at]),
+		expressionEnvOf(ctx),
+	);
+	for (const [index, { field, proposal, uuid, at }] of proposals.entries()) {
+		if (trial.bound[index] !== undefined) {
+			proposal.claimCompact?.();
+			continue;
+		}
+		const before = field.expressions.length;
+		ctx.writeDraft(proposal.useQuery);
+		for (const entry of field.expressions.slice(before)) {
+			if (entry.slot === "choice_rows")
+				ctx.pending.registerFullChoiceRows(at, entry.text);
+			else if (
+				entry.slot === "choice_row_value" ||
+				entry.slot === "choice_row_label" ||
+				entry.slot === "choice_row_sort"
+			)
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: entry.slot },
+						text: entry.text,
+						mode: entry.mode,
+						place: field.place,
+						key: entry.key,
+					},
+					entry.at,
+				);
+		}
+	}
+}
+
 /**
  * Stage 7: every pending expression bound against the provisional document, each attribute a
  * form reader claimed that Core parses as XPath and no slot holds whole registered first for its
@@ -1137,6 +1205,7 @@ export function bindExpressions(ctx: ReadContext): void {
 export function* bindExpressionsSteps(
 	ctx: ReadContext,
 ): Generator<void, void, void> {
+	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
 	const env = expressionEnvOf(ctx);
 	const pending = ctx.pending.list();

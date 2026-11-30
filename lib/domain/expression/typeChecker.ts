@@ -40,6 +40,7 @@ import { selectAnswerTokens } from "./choiceValue";
 import { readChosenCaseProperty } from "./chosenCase";
 import {
 	activeRowScope,
+	choiceRowsAreLinks,
 	type ExpressionContext,
 	type FormExpressionFacts,
 	pushRowScope,
@@ -3910,8 +3911,19 @@ function inferTerm(
 				: undefined;
 			return nodes(declared?.data_type ?? "text", "string");
 		}
+		case "restored-links": {
+			const row = activeRowScope(ctx);
+			return "slot" in ctx &&
+				isQueriedChoiceSlot(ctx.slot.slot) &&
+				row?.kind === "case" &&
+				"root" in row &&
+				row.root === "casedb"
+				? nodes("text", "string", term.identifier ? "one" : "many")
+				: fail("row-scope", "These links belong to a restored record.");
+		}
 		case "choice-row-node":
 			return "slot" in ctx &&
+				(!term.linkDetail || choiceRowsAreLinks(ctx)) &&
 				ctx.slot.slot !== "choice_rows" &&
 				isQueriedChoiceSlot(ctx.slot.slot)
 				? nodes("text", "string")

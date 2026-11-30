@@ -378,6 +378,7 @@ export function compileTerm(
 	switch (term.kind) {
 		case "case-type":
 			return eb.val(term.caseType);
+		case "restored-links":
 		case "choice-row-node":
 		case "restored-property":
 			throw new Error(

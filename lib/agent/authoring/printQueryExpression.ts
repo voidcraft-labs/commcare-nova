@@ -195,8 +195,14 @@ export function queryPrinter(context: QueryPrintContext) {
 			}
 			case "case-type":
 				return quote(value.caseType);
+			case "restored-links":
+				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
 			case "choice-row-node":
-				return ".";
+				return value.linkDetail === "record-type"
+					? "@case_type"
+					: value.linkDetail
+						? "@relationship"
+						: ".";
 			case "restored-property":
 				return (value.attribute ? "@" : "") + value.name;
 			case "search-result-field":

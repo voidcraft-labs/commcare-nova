@@ -414,8 +414,17 @@ const restoredPropertySchema = z
 			message: "Choose an attribute carried on a restored record.",
 		},
 	);
+const linkDetailSchema = z.enum(["record-type", "relationship"]);
+/** The links on one restored case. An unnamed read selects every link carried
+ * on the device, including links to record types the app does not manage. */
+const restoredLinksSchema = z.strictObject({
+	kind: z.literal("restored-links"),
+	identifier: caseIndexNameSchema.optional(),
+	detail: linkDetailSchema.optional(),
+});
 const choiceRowNodeSchema = z.strictObject({
 	kind: z.literal("choice-row-node"),
+	linkDetail: linkDetailSchema.optional(),
 });
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),
@@ -485,6 +494,7 @@ export type Term =
 	| Choice
 	| CaseTypeTerm
 	| z.infer<typeof choiceRowNodeSchema>
+	| z.infer<typeof restoredLinksSchema>
 	| z.infer<typeof restoredPropertySchema>
 	| SearchResultField
 	| CaseRowTypeTerm
@@ -511,6 +521,7 @@ export const termSchema: z.ZodType<Term> = z.union([
 	choiceSchema,
 	caseTypeTermSchema,
 	choiceRowNodeSchema,
+	restoredLinksSchema,
 	restoredPropertySchema,
 	searchResultFieldSchema,
 	caseRowTypeTermSchema,
@@ -837,6 +848,7 @@ const TERM_KINDS = new Set<string>([
 	"choice",
 	"case-type",
 	"choice-row-node",
+	"restored-links",
 	"restored-property",
 	"search-result-field",
 	"case-row-type",
@@ -1167,6 +1179,7 @@ const instanceSchemas = [
 				[
 					"prop",
 					"restored-property",
+					"restored-links",
 					"search-result-field",
 					"case-row-type",
 					"case-index",

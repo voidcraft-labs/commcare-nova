@@ -129,6 +129,23 @@ export interface SearchInputDecl {
 	readonly name: string;
 	readonly data_type?: CasePropertyDataType;
 }
+/** The selected node retains link metadata only when it comes from a case index. */
+export function choiceRowsAreLinks(ctx: ExpressionContext): boolean {
+	if (ctx.slot.entity !== "field" || !isQueriedChoiceSlot(ctx.slot.slot))
+		return false;
+	const source = ctx.form?.expressionAt({
+		entity: "field",
+		uuid: ctx.slot.uuid,
+		slot: "choice_rows",
+	});
+	return (
+		source?.kind === "project" &&
+		(source.value.kind === "case-index" ||
+			(source.value.kind === "restored-links" &&
+				source.value.detail === undefined))
+	);
+}
+
 export interface CaseRowScope {
 	readonly kind: "case";
 	readonly root: "casedb" | "results" | "results:inline";

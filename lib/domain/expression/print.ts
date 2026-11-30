@@ -481,8 +481,19 @@ function printWith(
 			case "case-type":
 				literal(term.caseType, path);
 				break;
+			case "restored-links":
+				emit(
+					`index/${term.identifier ?? "*"}${term.detail === "record-type" ? "/@case_type" : term.detail ? "/@relationship" : ""}`,
+				);
+				break;
 			case "choice-row-node":
-				emit(".");
+				emit(
+					term.linkDetail === "record-type"
+						? "@case_type"
+						: term.linkDetail
+							? "@relationship"
+							: ".",
+				);
 				break;
 			case "restored-property":
 				emit((term.attribute ? "@" : "") + term.name);

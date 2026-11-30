@@ -603,21 +603,8 @@ function readItemset(
 		const sites = X.lookupItemset;
 		const refs = X.lookupRefs;
 		const one = select === "select1";
-		cursor.take({ element: itemset }, one ? sites.select1 : sites.select).value;
-		// The table the itemset reads, at the read, through Nova's typed carrier.
-		input.accounting.claimEntry(
-			{ element: itemset, attribute: "nodeset" },
-			TYPED_CARRIER,
-			"instance-scheme:item-list",
-			place,
-		);
 		input.carrierRead(id);
-		if (filter === undefined)
-			cursor.take(
-				{ element: itemset, attribute: "nodeset" },
-				one ? sites.select1Nodeset : sites.selectNodeset,
-			).value;
-		else
+		if (filter !== undefined)
 			field.expressions.push({
 				slot: "lookup_options_source",
 				text: filter,
@@ -627,31 +614,50 @@ function readItemset(
 					: "xform:select/itemset@nodeset",
 				mode: { target: "xform", constraint: false },
 			});
-		for (const [element, siteElement, siteRef] of [
-			[
-				label,
-				one ? refs.select1Label : refs.selectLabel,
-				one ? labelSites.select1LabelRef : labelSites.selectLabelRef,
-			],
-			[
-				value,
-				one ? refs.select1Value : refs.selectValue,
-				one ? valueSites.select1ValueRef : valueSites.selectValueRef,
-			],
-		] as const) {
-			cursor.take({ element }, siteElement).value;
-			cursor.take({ element, attribute: "ref" }, siteRef).value;
-		}
-		if (sort !== undefined) {
-			cursor.take(
-				{ element: sort },
-				one ? X.itemsetSort.select1 : X.itemsetSort.select,
-			).value;
-			cursor.take(
-				{ element: sort, attribute: "ref" },
-				one ? X.itemsetSort.select1Ref : X.itemsetSort.selectRef,
-			).value;
-		}
+		const claimCompact = () => {
+			cursor.take({ element: itemset }, one ? sites.select1 : sites.select)
+				.value;
+			// The table the itemset reads, at the read, through Nova's typed carrier.
+			input.accounting.claimEntry(
+				{ element: itemset, attribute: "nodeset" },
+				TYPED_CARRIER,
+				"instance-scheme:item-list",
+				place,
+			);
+			if (filter === undefined)
+				cursor.take(
+					{ element: itemset, attribute: "nodeset" },
+					one ? sites.select1Nodeset : sites.selectNodeset,
+				).value;
+
+			for (const [element, siteElement, siteRef] of [
+				[
+					label,
+					one ? refs.select1Label : refs.selectLabel,
+					one ? labelSites.select1LabelRef : labelSites.selectLabelRef,
+				],
+				[
+					value,
+					one ? refs.select1Value : refs.selectValue,
+					one ? valueSites.select1ValueRef : valueSites.selectValueRef,
+				],
+			] as const) {
+				cursor.take({ element }, siteElement).value;
+				cursor.take({ element, attribute: "ref" }, siteRef).value;
+			}
+			if (sort !== undefined) {
+				cursor.take(
+					{ element: sort },
+					one ? X.itemsetSort.select1 : X.itemsetSort.select,
+				).value;
+				cursor.take(
+					{ element: sort, attribute: "ref" },
+					one ? X.itemsetSort.select1Ref : X.itemsetSort.selectRef,
+				).value;
+			}
+		};
+		if (filter === undefined) claimCompact();
+		else field.filteredChoices = { claimCompact, useQuery: readQuery };
 		field.field.optionsSource = {
 			kind: "lookup",
 			tableId: table.tableId,
@@ -739,6 +745,7 @@ function readItemset(
 						: "xform:select/itemset@nodeset",
 				mode: { target: "xform", constraint: false },
 			});
+		if (filter !== undefined) field.filteredChoices = { useQuery: readQuery };
 		field.field.optionsSource = compact.data;
 		return {
 			itemset,

@@ -1159,6 +1159,7 @@ function termRefsCaseType(term: Term, caseType: string): boolean {
 		case "fixed-location":
 		case "choice":
 		case "form-node":
+		case "restored-links":
 		case "choice-row-node":
 		case "restored-property":
 		case "search-result-field":

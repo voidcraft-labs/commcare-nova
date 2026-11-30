@@ -1,6 +1,7 @@
 import {
 	activeRowScope,
 	type CaseRowScope,
+	choiceRowsAreLinks,
 	type ExpressionContext,
 	pushRowScope,
 	type RowScope,
@@ -316,6 +317,32 @@ function rowValue(
 			);
 		if (named.attribute && named.name === "case_type" && tail.length === 0)
 			return { kind: "case-row-type" };
+		if (
+			!named.attribute &&
+			named.name === "index" &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(tail.length === 1 || tail.length === 2)
+		) {
+			const child = tail[0].node;
+			const all = child.kind === "name" && child.wildcard;
+			const identifier = all ? undefined : name(child);
+			const member = tail[1] && name(tail[1].node);
+			if (
+				(all || (identifier && !identifier.attribute)) &&
+				((all && !member) ||
+					(member?.attribute &&
+						(member.name === "relationship" || member.name === "case_type")))
+			)
+				return {
+					kind: "restored-links",
+					...(identifier && { identifier: identifier.name }),
+					...(member && {
+						detail:
+							member.name === "relationship" ? "relationship" : "record-type",
+					}),
+				};
+		}
 		if (!named.attribute && named.name === "index" && tail.length === 1) {
 			const identifier = name(tail[0].node);
 			if (identifier !== undefined && !identifier.attribute)
@@ -1160,6 +1187,27 @@ function bindFormNodePath(
 			first.where.length === 0
 		)
 			return binder.term({ kind: "choice-row-node" }, whole);
+		if (
+			!row &&
+			path.steps.length === 1 &&
+			first &&
+			!first.where.length &&
+			choiceRowsAreLinks(context)
+		) {
+			const detail = name(first.node);
+			if (
+				detail?.attribute &&
+				(detail.name === "case_type" || detail.name === "relationship")
+			)
+				return binder.term(
+					{
+						kind: "choice-row-node",
+						linkDetail:
+							detail.name === "case_type" ? "record-type" : "relationship",
+					},
+					whole,
+				);
+		}
 		if (
 			!row &&
 			context.contextNode === undefined &&

@@ -471,7 +471,25 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 				);
 			return [casePropertyStep(input.property)];
 		case "choice-row-node":
-			return [w.self()];
+			return [
+				input.linkDetail
+					? w.attr(
+							input.linkDetail === "record-type" ? "case_type" : "relationship",
+						)
+					: w.self(),
+			];
+		case "restored-links":
+			return [
+				w.step("index"),
+				input.identifier ? w.step(input.identifier) : w.wildcard(),
+				...(input.detail
+					? [
+							w.attr(
+								input.detail === "record-type" ? "case_type" : "relationship",
+							),
+						]
+					: []),
+			];
 		case "restored-property":
 			return [input.attribute ? w.attr(input.name) : w.step(input.name)];
 		case "search-result-field":
@@ -561,7 +579,8 @@ function term(input: Term, ctx: Context): WireExpr {
 		case "case-type":
 			return w.str(input.caseType);
 		case "choice-row-node":
-			return w.context([w.self()]);
+		case "restored-links":
+			return w.context(rowLeafSteps(input, ctx));
 		case "restored-property":
 			return w.context([
 				input.attribute ? w.attr(input.name) : w.step(input.name),

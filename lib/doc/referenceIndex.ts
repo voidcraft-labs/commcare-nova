@@ -1279,6 +1279,7 @@ function termEdges(
 		case "session-context":
 		case "table-column":
 		case "literal":
+		case "restored-links":
 		case "choice-row-node":
 		case "restored-property":
 		case "search-result-field":

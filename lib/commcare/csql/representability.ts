@@ -637,6 +637,7 @@ function checkRuntimeNode(
 		case "form-node":
 		case "repeat-row":
 		case "form-case":
+		case "restored-links":
 		case "choice-row-node":
 		case "restored-property":
 			issues.push({
