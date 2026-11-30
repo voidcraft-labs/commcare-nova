@@ -371,7 +371,9 @@ def test_followup_choices_take_the_requested_position_from_the_workers_selected_
     from proof.matrix.registry import named_change
 
     document = corpus_document("hq-case-lists")
-    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+    configuration = document.exports["minimum"].configuration.hq()
+    # The added select reads an instance. Vellum checks the Lookup Tables privilege on this control.
+    with hq_check(replace(configuration, privileges=configuration.privileges | {"LOOKUP_TABLES"})) as (unit, _):
         with unit.operation("selected-ids:source", b"hq-case-lists"):
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
