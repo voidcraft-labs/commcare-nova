@@ -232,7 +232,7 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
             menu_id = save_search_prompts(project, change)
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
-            rebuild_reviewed_receivers(project, {"district": "home-region"})
+            rebuild_reviewed_receivers(project, {"district": "home-region"}, evidence=evidence)
             reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
             assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
             change = None

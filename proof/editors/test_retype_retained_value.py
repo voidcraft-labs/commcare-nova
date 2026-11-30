@@ -284,6 +284,20 @@ def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_
         writer.set("calculate", "if(/data/age > 20, /data/age, instance('casedb')/casedb/case[@case_id = /data/full_name]/kept)")
     with hq_check(configuration) as (unit, _):
         app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=copy)
+        from corehq import privileges
+        from proof.hq import redis as hq_redis
+        from proof.hq.seams import also_granted, api_rate_limits
+        from proof.matrix.author import READER
+        from proof.matrix.registry import BASES
+        from proof.matrix.retain import app_reads, project_data_reads, reading_input
+
+        author = Authoring(unit, {document.id: document}, base=document.id, operation=unit.operation)
+        base = next(base for base in BASES if base.id == document.id)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, READER)
+            answers = app_reads(author, app_id, credential)
+            project_data, media = project_data_reads(author, app_id, credential)
+            write_evidence("copy-case-source", reading_input(answers, project_data, media, base, claims="full"))
         for origin, age, expected in (("held-number", 19, "007"), ("held-blue", 19, "blue"), ("held-blue", 21, "21")):
             observed = _submitted(unit, document, app_id, formplayer_runner, full_name=origin,
                                   visit_date=None, age=age, database=database)

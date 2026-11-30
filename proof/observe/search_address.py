@@ -51,7 +51,7 @@ def built_address_default(archive, expected_default):
     return {"storage": storage, "default": default, "exclude": exclude}
 
 
-def rebuild_reviewed_receivers(project, expected):
+def rebuild_reviewed_receivers(project, expected, *, evidence=None):
     """Read the HQ save through Nova's normal review and send the generated app back."""
     from corehq import privileges
 
@@ -73,10 +73,13 @@ def rebuild_reviewed_receivers(project, expected):
         original = document.document
         answers = app_reads(author, app_id, credential)
         project_data, media = project_data_reads(author, app_id, credential)
+        source_input = reading_input(answers, project_data, media, base, claims="full")
+        if evidence:
+            evidence("search-hq-source", source_input)
         (incoming,) = run_bundle([{
             "id": "address-receiver-source",
             "mode": "first-read",
-            "input": reading_input(answers, project_data, media, base, claims="full"),
+            "input": source_input,
             "expected": original["doc"],
             "reviewChanges": True,
         }])
