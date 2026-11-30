@@ -287,3 +287,48 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
 
         write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
     write_evidence("filtered-lookup-duplicate-code", observed)
+
+
+def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, formplayer_runner):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("lookup-filter-comparison:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+        with authoring.step("table:filter-members"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            table.item_attributes = ["area"]
+            table.fields.append(TypeField("alias", properties=["lang"]))
+            assert not table.is_indexed
+            table.save()
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                key = row.fields["id"][0].value
+                row.item_attributes = {"area": {"v1": "01", "v2": "1", "v3": "3"}[key]}
+                aliases = {"v1": [], "v2": ["north"], "v3": ["south", "east"]}[key]
+                row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
+                row.save()
+        controls = (
+            ("direct-attr", "[@area = '1']", ["Kalama", "Mbeya"]),
+            ("compound-attr", "[@area = '1' and true()]", ["Mbeya"]),
+            ("empty-element", "[id != 'v3'][alias = '']", ["Kalama"]),
+            ("scalar-prefix", "[id != 'v3'][starts-with(alias, 'nor')]", ["Mbeya"]),
+            ("several-elements", "[alias = 'east']", None),
+        )
+        observed = {}
+        for label, predicate, expected in controls:
+            _replace_village_filter(authoring, app_id, predicate, label)
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+            screen = _worker(unit, app_id, formplayer_runner, document, label)
+            if expected is None:
+                assert screen_kind(screen) != "form" and "multiple" in str(screen).lower(), screen
+                observed[label] = screen
+            else:
+                assert screen_kind(screen) == "form", screen
+                q, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village")
+                assert (q.get("choices") or []) == expected, (label, q)
+                observed[label] = expected
+        write_evidence("fixture-filter-comparisons", observed)
