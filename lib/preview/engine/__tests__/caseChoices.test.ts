@@ -66,6 +66,9 @@ describe("case choices in the captured device world", () => {
 	it.each([
 		{ stagedAsync: false, status: undefined },
 		{ stagedAsync: true, status: undefined, projected: true },
+		{ stagedAsync: false, status: undefined, ownerLabels: true },
+		{ stagedAsync: true, status: undefined, ownerLabels: true },
+		{ stagedAsync: true, status: undefined, storedRanks: true },
 		{ stagedAsync: true, status: undefined },
 		{ stagedAsync: false, status: "open" },
 		{ stagedAsync: true, status: "open" },
@@ -128,6 +131,14 @@ describe("case choices in the captured device world", () => {
 											label: "Case",
 											optionsSource: {
 												kind: "available-cases",
+												...("storedRanks" in arm && {
+													labelProperty: "rank",
+													sortProperty: "rank",
+												}),
+												...("ownerLabels" in arm && {
+													labelProperty: "userid",
+													sortProperty: "userid",
+												}),
 												...("projected" in arm && {
 													labelProperty: "case_id",
 													sortProperty: "case_name",
@@ -149,25 +160,32 @@ describe("case choices in the captured device world", () => {
 					],
 				}),
 			);
-			const rows = [
+			const rows: ReturnType<typeof choiceRow>[] = [
 				{
 					...choiceRow("old service key", "former", "Former service"),
+					owner_id: "team-b",
 					properties: { survey_ready: "yes", survey_phase: "pending" },
 				},
 				{
 					...choiceRow("closed host key", "former", "Closed host"),
 					status: "closed" as const,
 				},
-				choiceRow("worker-profile-key", "commcare-user", "Worker profile"),
+				choiceRow("worker-profile-key", "commcare-user", "apple"),
 				{
 					...choiceRow("pending-service", "outpost", "Pending service"),
 					properties: { survey_ready: "pending", survey_phase: "pending" },
 				},
 				{
-					...choiceRow("current outpost", "outpost", "Outpost"),
+					...choiceRow("current outpost", "outpost", "Zebra"),
 					properties: { survey_ready: "yes", survey_phase: "complete" },
 				},
-			];
+			].map((row, index) => ({
+				...row,
+				properties: {
+					...row.properties,
+					rank: [" Zebra ", "apple", "Apple", " Zebra", "\u00a0Zebra"][index],
+				},
+			}));
 			const available = rows.filter(
 				(row) =>
 					(status === undefined || row.status === status) &&
@@ -204,16 +222,24 @@ describe("case choices in the captured device world", () => {
 			const { runtime, evaluateAsync } = workerFor(engine);
 			try {
 				if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+				const displayed =
+					"projected" in arm
+						? [rows[1], rows[0], rows[3], rows[4], rows[2]]
+						: "storedRanks" in arm
+							? [rows[2], rows[0], rows[3], rows[1], rows[4]]
+							: available;
 				expect(engine.getState("/data/case_choice").choices).toEqual(
-					("projected" in arm
-						? available.toSorted((a, b) =>
-								a.case_name.localeCompare(b.case_name),
-							)
-						: available
-					).map((row) => ({
+					displayed.map((row, index) => ({
 						key: row.case_id,
 						value: row.case_id,
-						label: "projected" in arm ? row.case_id : row.case_name,
+						label:
+							"ownerLabels" in arm
+								? (row.owner_id ?? "")
+								: "storedRanks" in arm
+									? ["Apple", "Zebra", "Zebra", "apple", "\u00a0Zebra"][index]
+									: "projected" in arm
+										? row.case_id
+										: row.case_name,
 					})),
 				);
 				if (stagedAsync)

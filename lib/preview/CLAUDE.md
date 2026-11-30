@@ -443,7 +443,7 @@ when the snapshot holds no `commcare-user` row for the worker
 The casedb projection separates schema from cardinality. Dynamic property and
 index names remain valid through template metadata, but an absent property or
 index identifier is an empty nodeset and `count(...)` is zero; Preview never
-materializes a blank synthetic element. A numeric Decimal value reads as the text the untyped case update
+materializes a blank synthetic element. Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
@@ -452,7 +452,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window.
+text during either window. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device
