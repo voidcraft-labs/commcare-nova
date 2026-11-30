@@ -115,6 +115,12 @@ export interface CasesTable {
 	 * scalar column (`RESERVED_SCALAR_COLUMN_BY_PROPERTY`).
 	 */
 	owner_id: string | null;
+	/** Last worker to submit a change. Historical rows may have no recorded modifier. */
+	modified_by: ColumnType<
+		string | null,
+		string | null | undefined,
+		string | null
+	>;
 
 	/**
 	 * CommCare's built-in open/closed lifecycle status (`@status` on the

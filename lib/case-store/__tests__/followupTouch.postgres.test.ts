@@ -66,11 +66,12 @@ const dbHandle = setupPerTestDatabase({
 
 function makeStore(
 	db: Kysely<Database> = dbHandle.db as Kysely<Database>,
+	worker = ACTOR,
 ): PostgresCaseStore {
 	return new PostgresCaseStore({
 		projectId: PROJECT_ID,
 		actorUserId: ACTOR,
-		ownerId: ACTOR,
+		ownerId: worker,
 		db,
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
@@ -162,9 +163,9 @@ async function modifiedOn(
 }
 
 describe("a follow-up that writes nothing", () => {
-	it("moves its one selected case's modified_on and changes nothing else of it", async () => {
+	it("records the modifying worker and time on its one selected case", async () => {
 		const store = makeStore();
-		await seedPatient(store, ALICE, "Alice");
+		await seedPatient(makeStore(undefined, "original-worker"), ALICE, "Alice");
 		const [before] = await store.query({
 			reading: SEARCH_READING,
 			appId: APP_ID,
@@ -186,8 +187,10 @@ describe("a follow-up that writes nothing", () => {
 			caseIds: [ALICE],
 		});
 		expect(after?.modified_on?.getTime()).toBeGreaterThan(BEFORE.getTime());
+		expect(before?.modified_by).toBe("original-worker");
 		expect({ ...after, modified_on: null }).toEqual({
 			...before,
+			modified_by: ACTOR,
 			modified_on: null,
 		});
 	});

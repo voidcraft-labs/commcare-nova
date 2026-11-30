@@ -452,7 +452,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry.
+text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child is absent.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device

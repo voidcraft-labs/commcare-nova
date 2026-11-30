@@ -85,7 +85,7 @@ export function searchResultsSnapshotFromInstance(
 		rows: rows.map((row) => ({
 			case_id: row.case_id,
 			case_type: row.case_type,
-			owner_id: row.owner_id,
+			owner_id: row.owner_id || row.modified_by || null,
 			case_name: row.case_name,
 			opened_on: instantText(row.opened_on),
 			modified_on: instantText(row.modified_on),

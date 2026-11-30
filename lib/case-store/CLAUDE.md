@@ -394,6 +394,15 @@ restore described below. It is never a tenant filter and
 never to be repurposed/dropped. The two axes are orthogonal:
 `project_id` (tenant / sharing) × `owner_id` (case ownership).
 
+Case submissions record the modifying worker in `cases.modified_by`. A dependency
+can reach a worker without having an assigned owner. HQ’s restore uses that case’s
+last modifier as the effective owner. Preview uses it for the restored owner and
+inline result owner. The SQL restore population still follows assignments and
+links. The nullable column is added to the live ledger and existing app-test
+namespaces before application rollout. Older receipts and historical rows can
+lack a modifier. Recovery preserves the recorded identities and leaves unknown
+history empty. Rolling the application back leaves the additive column in place.
+
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 
 `QueryArgs.restoreScope` narrows a read to what one worker's device would

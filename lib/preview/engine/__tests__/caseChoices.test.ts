@@ -69,6 +69,7 @@ describe("case choices in the captured device world", () => {
 		{ stagedAsync: false, status: undefined, ownerLabels: true },
 		{ stagedAsync: true, status: undefined, ownerLabels: true },
 		{ stagedAsync: true, status: undefined, storedRanks: true },
+		{ stagedAsync: true, status: undefined, storedCaseId: true },
 		{ stagedAsync: true, status: undefined },
 		{ stagedAsync: false, status: "open" },
 		{ stagedAsync: true, status: "open" },
@@ -131,6 +132,9 @@ describe("case choices in the captured device world", () => {
 											label: "Case",
 											optionsSource: {
 												kind: "available-cases",
+												...("storedCaseId" in arm && {
+													labelProperty: "case-id",
+												}),
 												...("storedRanks" in arm && {
 													labelProperty: "rank",
 													sortProperty: "rank",
@@ -181,8 +185,10 @@ describe("case choices in the captured device world", () => {
 				},
 			].map((row, index) => ({
 				...row,
+				...(index === 0 && { owner_id: null, modified_by: "team-b" }),
 				properties: {
 					...row.properties,
+					...(index !== 0 && { "case-id": "different from the real ID" }),
 					rank: [" Zebra ", "apple", "Apple", " Zebra", "\u00a0Zebra"][index],
 				},
 			}));
@@ -233,13 +239,17 @@ describe("case choices in the captured device world", () => {
 						key: row.case_id,
 						value: row.case_id,
 						label:
-							"ownerLabels" in arm
-								? (row.owner_id ?? "")
-								: "storedRanks" in arm
-									? ["Apple", "Zebra", "Zebra", "apple", "\u00a0Zebra"][index]
-									: "projected" in arm
-										? row.case_id
-										: row.case_name,
+							"storedCaseId" in arm
+								? row === rows[0]
+									? ""
+									: row.case_id
+								: "ownerLabels" in arm
+									? (row.owner_id ?? row.modified_by ?? "")
+									: "storedRanks" in arm
+										? ["Apple", "Zebra", "Zebra", "apple", "\u00a0Zebra"][index]
+										: "projected" in arm
+											? row.case_id
+											: row.case_name,
 					})),
 				);
 				if (stagedAsync)

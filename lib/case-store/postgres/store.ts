@@ -1833,6 +1833,8 @@ export class PostgresCaseStore implements CaseStore {
 				status: "closed",
 				closed_on: row.closed_on ?? stamp,
 				modified_on: row.closed_on === null ? stamp : row.modified_on,
+				modified_by:
+					row.closed_on === null ? this.requireOwnerId() : row.modified_by,
 			})),
 		});
 		return patch;
@@ -2772,6 +2774,7 @@ export class PostgresCaseStore implements CaseStore {
 			app_id: args.appId,
 			project_id: this.requireProjectId(),
 			owner_id: args.ownerId ?? this.requireOwnerId(),
+			modified_by: this.requireOwnerId(),
 			...creationStamps(args.row),
 			parent_case_id: parentColumn(
 				args.row.parent_case_id,
@@ -3249,6 +3252,7 @@ export class PostgresCaseStore implements CaseStore {
 					// signed-in member while everything else that persona wrote
 					// belonged to the persona.
 					owner_id: this.requireOwnerId(),
+					modified_by: this.requireOwnerId(),
 					case_name: normalizedCaseScalar("case_name", row.case_name, "reject"),
 					...(row.external_id === null || row.external_id === undefined
 						? { external_id: null }
@@ -3474,6 +3478,7 @@ export class PostgresCaseStore implements CaseStore {
 			.updateTable("cases as c")
 			.set({
 				...normalizedPatch,
+				modified_by: this.requireOwnerId(),
 				modified_on: sql<Date>`now()`,
 				...(mergedProperties !== undefined
 					? { properties: JSON.stringify(mergedProperties) }
@@ -3558,6 +3563,9 @@ export class PostgresCaseStore implements CaseStore {
 			.set({
 				closed_on: sql<Date>`coalesce(c.closed_on, now())`,
 				modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
+				modified_by: sql<
+					string | null
+				>`case when c.closed_on is null then ${this.requireOwnerId()} else c.modified_by end`,
 				status: "closed",
 			})
 			.where("c.app_id", "=", args.appId)
@@ -3737,6 +3745,9 @@ export class PostgresCaseStore implements CaseStore {
 				.set({
 					closed_on: sql<Date>`coalesce(c.closed_on, now())`,
 					modified_on: sql<Date>`case when c.closed_on is null then now() else c.modified_on end`,
+					modified_by: sql<
+						string | null
+					>`case when c.closed_on is null then ${this.requireOwnerId()} else c.modified_by end`,
 					status: "closed",
 				})
 				.where("c.app_id", "=", args.appId)
@@ -3818,6 +3829,7 @@ export class PostgresCaseStore implements CaseStore {
 				`${leafAlias}.app_id as app_id`,
 				`${leafAlias}.case_type as case_type`,
 				`${leafAlias}.owner_id as owner_id`,
+				`${leafAlias}.modified_by as modified_by`,
 				`${leafAlias}.status as status`,
 				`${leafAlias}.opened_on as opened_on`,
 				`${leafAlias}.modified_on as modified_on`,

@@ -3877,6 +3877,7 @@ async function applyRetypeEffect(
 				? {}
 				: { case_name: entry.preparedRename }),
 			...scalars,
+			modified_by: host.actingUserId,
 			modified_on: sql<Date>`now()`,
 		})
 		.where("c.app_id", "=", appId)
@@ -3893,7 +3894,7 @@ async function stampModified(
 ): Promise<void> {
 	await trx
 		.updateTable("cases as c")
-		.set({ modified_on: sql<Date>`now()` })
+		.set({ modified_by: host.actingUserId, modified_on: sql<Date>`now()` })
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
@@ -3909,7 +3910,11 @@ async function setOwner(
 ): Promise<void> {
 	await trx
 		.updateTable("cases as c")
-		.set({ owner_id: ownerId, modified_on: sql<Date>`now()` })
+		.set({
+			owner_id: ownerId,
+			modified_by: host.actingUserId,
+			modified_on: sql<Date>`now()`,
+		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
