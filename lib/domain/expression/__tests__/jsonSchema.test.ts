@@ -156,6 +156,7 @@ describe("case property JSON schema admission", () => {
 		// First examples appear in couchforms/tests/test_geopoint.py. This corpus
 		// does not assert full Decimal syntax or geographical range validation.
 		for (const location of [
+			"",
 			"42.3739063 -71.1109113 0.0 886.0",
 			"-7.130 -41.563 7.53E-4 8.0",
 			"-7.130 -41.563 -2.2709742188453674E-4 8.0",
@@ -170,7 +171,6 @@ describe("case property JSON schema admission", () => {
 			"14 -17 0 0 0",
 			"14,-17,0,0",
 			"14\t-17 0 0",
-			"",
 			"+1 -17 0 0",
 			".5 -17 0 0",
 			"5. -17 0 0",

@@ -38,6 +38,30 @@ ADDRESS_LOOKUP_CASES = {
 }
 
 
+SERVICE_CASES = ("service-projectdb", "service-elasticsearch")
+
+
+def _address_service(project, mode):
+    from proof.hq.project_search import install_project_searches
+    from proof.hq import operations
+
+    service = {"id": 63, "version": 1, "name": "Address directory",
+               "parameters": [{"name": "district", "type": "text"}]}
+    if mode == "service-projectdb":
+        service["sql"] = "SELECT case_id, case_name FROM visit WHERE prop__district = :district"
+    else:
+        service.update(case_type="visit", properties=[{"name": "district", "data_type": "plain"}],
+                       query={"type": "all", "children": [{"type": "component", "field": "district",
+                              "operator": "equals", "inputs": {"value": {"type": "parameter", "value": "district"}}}]})
+    with project.unit.operation("address-directory", mode.encode()), project.unit.app_save():
+        install_project_searches(project.unit, [service])
+        app = operations.held_app(project.unit, project.app_id)
+        app.modules[0].search_config.case_search_endpoint_id = service["id"]
+        app.modules[0].search_config.default_properties = []
+        app.save()
+    return str(service["id"])
+
+
 def _geocoder_fields(app, mode):
     app["cloudcare_enabled"] = True
     fields = app["modules"][0]["search_config"]["properties"]
@@ -49,7 +73,7 @@ def _geocoder_fields(app, mode):
         village["receiver_expression"] = "home-city-extra"
     if mode == "canonical-city":
         village["receiver_expression"] = "home-city"
-    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES:
+    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES or mode in SERVICE_CASES:
         district["receiver_expression"] = "home-region"
         district["input_"] = "select1" if mode.startswith("single") else "select"
     fields.insert(0, {
@@ -203,8 +227,8 @@ CLEAR_ADDRESS = {
 @pytest.mark.parametrize(
     ("viewport", "mode"),
     [(None, "text"), (SMALL_SCREEN, "text"), (None, "lookup"), (None, "combined"), (None, "single"),
-     (None, "receiver-suffix"), (None, "canonical-city"), *((None, mode) for mode in ADDRESS_LOOKUP_CASES)],
-    ids=["desktop-text", "phone-text", "lookup", "combined", "single", "receiver-suffix", "canonical-city", *ADDRESS_LOOKUP_CASES],
+     (None, "receiver-suffix"), (None, "canonical-city"), *((None, mode) for mode in (*ADDRESS_LOOKUP_CASES, *SERVICE_CASES))],
+    ids=["desktop-text", "phone-text", "lookup", "combined", "single", "receiver-suffix", "canonical-city", *ADDRESS_LOOKUP_CASES, *SERVICE_CASES],
 )
 def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_address(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, viewport, mode
@@ -222,9 +246,25 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
 
     database = casedata.document_case_database(document)
     clear_and_choose = [CLEAR_ADDRESS, steps.SETTLE, RECEIVERS, *select] if viewport is None else []
-    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+    def configure(config):
+        from dataclasses import replace
+        enabled = enable_address_search(config)
+        if mode not in SERVICE_CASES:
+            return enabled
+        return replace(enabled, flags=enabled.flags | {"CASE_SEARCH_ENDPOINTS", "PROJECT_DB"})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        from dataclasses import replace
         from proof.observe.search_address import rebuild_reviewed_receivers, save_search_prompts, set_district_choices
 
+        endpoint_id = None
+        if mode in SERVICE_CASES:
+            endpoint_id = _address_service(project, mode)
+            template = next(case for case in database.cases if case.case_type == "client")
+            visits = tuple(replace(template, case_type="visit", case_id=case_id, name=case_id,
+                                   properties=(("district", code),))
+                           for case_id, code in (("matching-visit", "d1"), ("other-visit", "d2")))
+            database = replace(database, cases=(*database.cases, *visits))
         if mode in ADDRESS_LOOKUP_CASES:
             set_district_choices(project, ADDRESS_LOOKUP_CASES[mode][0])
         change = lambda app: _geocoder_fields(app, mode)
@@ -236,13 +276,28 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
             reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
             assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
             change = None
+        if mode in SERVICE_CASES:
+            menu_id = save_search_prompts(project, change)
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            change = None
         with project.released(
             formplayer_runner, change=change, database=database
         ) as release:
+            if endpoint_id:
+                release.hq.capture_search_fixtures = True
             run = Session(release, editor_driver).run([
                 {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
                 *opening, RECEIVERS, *select, *clear_and_choose, *steps.run_search(), steps.SCREEN,
             ], viewport=viewport)
+            if endpoint_id:
+                from lxml import etree
+                sent, = release.hq.searches
+                assert sent.values("x_commcare_endpoint_id") == (endpoint_id,) and sent.values("home") == (), sent
+                assert sent.values("district") == ("d1",) and sent.fixture, sent
+                results = etree.fromstring(sent.fixture).xpath("case/@case_id")
+                evidence("address-directory-result", {"provider": mode, "parameters": sent.params, "cases": results})
+                assert results == ["matching-visit"], results
     before = 1 + len(opening)
     initial, picked, filled = run.value(before), run.value(before + 3), run.value(before + 5)
     cleared = run.value(before + 8) if viewport is None else None
@@ -259,7 +314,7 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
     if mode in ("text", "combined", "receiver-suffix", "canonical-city"):
         assert filled["city"] == "Example Town", filled
         expected["village"] = "Example Town"
-    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES:
+    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES or mode in SERVICE_CASES:
         assert any(label == "Upper valley" for _, label in initial["districtChoices"]), initial
         if mode in ADDRESS_LOOKUP_CASES:
             wanted_label, wanted_value = ADDRESS_LOOKUP_CASES[mode][1]

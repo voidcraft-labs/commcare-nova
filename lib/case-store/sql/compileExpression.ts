@@ -44,7 +44,6 @@ import {
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
 import {
-	copiesCaseProperty,
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "@/lib/domain/expression/chosenCase";
@@ -67,9 +66,9 @@ import {
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
 import {
+	hasCaseCopyOutput,
 	scalarDataType,
 	typeOf,
-	visitAssignmentOutputs,
 } from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
@@ -288,7 +287,7 @@ export function compileExpression(
 			const read = restoredPropertyById(expr);
 			if (read)
 				return compileRestoredCaseLeaf(
-					read.property,
+					read.leaf,
 					compileExpression(read.value, ctx),
 					ctx,
 				);
@@ -299,7 +298,7 @@ export function compileExpression(
 					where: "compileExpression",
 					invariant: "a `project` read reached a server record query",
 					detail:
-						"The one `project` a Postgres slot admits is a property of the case chosen in an earlier menu; any other appears only inside a CSQL runtime segment, which the fold evaluates in the browser first.",
+						"A compiled record projection needs either a chosen case or a unique restored case ID.",
 				}),
 			);
 		}
@@ -590,11 +589,36 @@ function compileNumericWrite(
 		);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileNumericWrite);
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		!expr.term.filters &&
+		!expr.term.role
+	) {
+		const id = expr.term.uuid;
+		const supplied = ctx.bindings.formFields?.get(id);
+		const definitions = ctx.formFieldCalculations;
+		const calculation = definitions?.get(id);
+		if (
+			calculation &&
+			definitions &&
+			hasCaseCopyOutput(calculation, (uuid) => definitions.get(uuid))
+		) {
+			if (supplied === "" || supplied == null) return sql`null::jsonb`;
+			// An irrelevant or subsequently changed answer may differ from a
+			// calculation. Only the exact leaf selected in this signed entry
+			// authorizes a verbatim copy. A fresh value still gets validated.
+			const selection = compileNumericWrite(calculation, ctx);
+			return sql`(select case when v->>'caseLeaf' = ${String(supplied)}::text then v
+                            else to_jsonb(${String(supplied)}::text) end
+                        from (select ${selection} as v offset 0) as calculated_answer)`;
+		}
+	}
 	const restored = restoredPropertyById(expr);
 	const chosen = readChosenCaseProperty(expr);
 	const leaf = restored
 		? compileRestoredCaseLeaf(
-				restored.property,
+				restored.leaf,
 				compileExpression(restored.value, ctx),
 				ctx,
 			)
@@ -632,12 +656,23 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	savedAsNumber = false,
 ): AliasableExpression<unknown> {
-	if (savedAsNumber) {
-		let copiesLeaf = false;
-		visitAssignmentOutputs(expr, [], (output) => {
-			if (copiesCaseProperty(output)) copiesLeaf = true;
-		});
-		if (copiesLeaf) return compileNumericWrite(expr, ctx);
+	if (
+		savedAsNumber &&
+		hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
+	)
+		return compileNumericWrite(expr, ctx);
+	// A calculated answer already carries the lexical form written by Core's
+	// Recalculate.wrapData for its actual branch, including dates and strings
+	// on nodes whose other branch produces a number.
+	if (
+		savedAsText &&
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldCalculations?.has(expr.term.uuid)
+	) {
+		const submitted = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof submitted === "string")
+			return eb.cast(eb.val(submitted), "text");
 	}
 	if (canReturnNumericCaseText(expr, ctx))
 		return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end

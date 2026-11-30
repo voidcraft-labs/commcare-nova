@@ -2604,6 +2604,18 @@ function programSlot(slot: string): boolean {
 	);
 }
 
+function bindProgramChoices(
+	value: Expression,
+	options: ReturnType<typeof expressionFacts>["options"],
+) {
+	return mapExpressionAst(value, {
+		mapTerm: (term) =>
+			term.kind === "choice"
+				? { kind: "literal", value: choiceValue(term, options) }
+				: term,
+	});
+}
+
 /**
  * SQL executes a committed program without the form's option catalog. Resolve
  * static choice identities once, in that same committed snapshot, to the saved
@@ -2635,12 +2647,7 @@ function committedProgramForm(
 		{ entity: "form", uuid: formUuid },
 		(value, ref) => {
 			if (!programSlot(ref.slot) || !isExpression(value)) return value;
-			return mapExpressionAst(value, {
-				mapTerm: (term) =>
-					term.kind === "choice"
-						? { kind: "literal", value: choiceValue(term, options) }
-						: term,
-			});
+			return bindProgramChoices(value, options);
 		},
 	);
 	const operations = orderedCaseOperations(form).map((operation) => {
@@ -3064,6 +3071,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const formFacts = formExpressionFacts(doc, formUuid);
+	const calculations = new Map<Uuid, Expression>();
+	for (const [id, field] of formFacts?.fields ?? []) {
+		if (field.hiddenValueSource !== "calculate") continue;
+		const calc = doc.fields[id];
+		if (calc?.kind === "hidden" && calc.calculate)
+			calculations.set(
+				id,
+				bindProgramChoices(calc.calculate, expressionFacts(doc).options),
+			);
+	}
 	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
@@ -3102,18 +3120,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(args.workerPlaceIds === undefined
 				? {}
 				: { workerPlaceIds: args.workerPlaceIds }),
+			formFieldCalculations: calculations,
 			formFieldTypes: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].map(
-					([uuid, field]) => [uuid, field.type],
-				),
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.type,
+				]),
 			),
 			dayNumberEpoch: previewPlatformRules(args.device.platform).dayNumberEpoch,
 			formFieldHeld: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].flatMap(
-					([uuid, field]) =>
-						typeof field.held === "string" && field.held !== "sequence"
-							? [[uuid, field.held] as const]
-							: [],
+				[...(formFacts?.fields ?? [])].flatMap(([uuid, field]) =>
+					typeof field.held === "string" && field.held !== "sequence"
+						? [[uuid, field.held] as const]
+						: [],
 				),
 			),
 			...(openingDatums && {
