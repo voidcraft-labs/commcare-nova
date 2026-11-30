@@ -109,7 +109,8 @@ function envOp(operation: EnvelopeCaseOperation["operation"]) {
 
 /** The follow-up's program: its own case, which writes nothing, then
  * `rest`. */
-function followupProgram(
+function ownCaseProgram(
+	formType: "followup" | "close",
 	caseIds: readonly string[],
 	rest: EnvelopeCaseOperation[] = [],
 ): CaseOperationProgram {
@@ -119,7 +120,7 @@ function followupProgram(
 			envOp({ uuid: OWN_UUID, id: "patient", action: "own" }),
 			...rest,
 		],
-		ownCase: { caseType: "patient", formType: "followup" },
+		ownCase: { caseType: "patient", formType },
 		scopes: [{ iterations: [{ formFields: new Map() }] }],
 		sessionCaseIds: caseIds,
 		caseTypeSchemas: SCHEMAS,
@@ -138,7 +139,7 @@ function submit(
 	return store.applySubmission({
 		appId: APP_ID,
 		ordinary,
-		operations: followupProgram(ordinary.caseIds, rest),
+		operations: ownCaseProgram(ordinary.kind, ordinary.caseIds, rest),
 		submissionReceipt: {
 			entryKey: `followup-touch-${receipt}`,
 			formUuid: FORM_UUID,

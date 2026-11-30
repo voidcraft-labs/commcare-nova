@@ -110,11 +110,11 @@ import {
 	CasePropertiesValidationError,
 	SubmissionRejectedError,
 } from "../errors";
-import { restoredCaseValue } from "../restoredCaseValue";
 import {
 	FLAT_CLOSE_CASE_EFFECTS,
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
+import { restoredCaseValue } from "../restoredCaseValue";
 import {
 	compileExpression,
 	compilePredicate,

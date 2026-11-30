@@ -5196,6 +5196,10 @@ describe("the form's own case", () => {
 					...ownProgram("followup", [
 						{ ...own, viaCaseTypes: new Map([[0, "patient"]]) },
 					]),
+					caseTypeSchemas: new Map([
+						...SCHEMAS,
+						["patient", { ...PATIENT, parent_type: "patient" }],
+					]),
 					openingReads: view,
 				},
 			});

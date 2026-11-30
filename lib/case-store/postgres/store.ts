@@ -164,8 +164,8 @@ import {
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
 	prepareSubmissionEnvelope,
-	submittedCaseStamp,
 	type SubmissionEnvelopeHost,
+	submittedCaseStamp,
 } from "./submissionEnvelope";
 import {
 	completeSubmissionReceipt,

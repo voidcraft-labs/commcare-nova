@@ -1237,7 +1237,7 @@ function casePropertyText(
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${storedJsonbText(alias + ".properties", "userid", true)}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
 	}
-	return eb.fn("btrim", [value, eb.lit(JAVA_TRIMMED_CHARACTERS)]);
+	return eb.fn("btrim", [value, eb.val(JAVA_TRIMMED_CHARACTERS)]);
 }
 
 /** A reserved column as the read asks for it. Only a text column has stored
