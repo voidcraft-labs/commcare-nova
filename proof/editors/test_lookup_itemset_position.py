@@ -699,16 +699,17 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
         path = "/data/village"
         # Use the question node as the context for both label and submitted value.
         nodeset = "/data/farmer_name[. != '']"
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-query", "path": path, "value": nodeset,
+        })
+        assert saved.saved, saved.save_refusal
         for prop in ("labelRef", "valueRef"):
             saved = ops.builder_save(authoring, app_id, 0, 0, edit={
                 "way": "itemset-property", "path": path, "property": prop, "value": ".",
             })
-            assert not saved.question_errors(), saved.question_errors()
-        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
-            "way": "itemset-query", "path": path, "value": nodeset,
-        })
-        assert not saved.question_errors(), saved.question_errors()
+            assert saved.saved, saved.save_refusal
         reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
         held = _state(reopened.stored_source)
         assert held["nodeset"] == nodeset and held["label"] == ["."] and held["value"] == ["."], held
         result = _village_choices(unit, app_id, formplayer_runner, document, "prior-answer",
