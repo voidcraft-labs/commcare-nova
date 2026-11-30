@@ -46,6 +46,7 @@ def _read_back(unit, app_id, document):
             ("application", operations.application_read), ("source", operations.source_read),
             ("currentVersion", operations.current_version_read),
         )}
+    write_evidence("service-visit-hq-later-reads", reads)
     stored = document.edit_document
     expected = copy.deepcopy(stored["doc"])
     name, = (field for field in expected["fields"].values() if field["id"] == "visit_name")
