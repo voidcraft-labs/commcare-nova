@@ -56,7 +56,7 @@ def _changes(instance):
     return changes
 
 
-def _submitted(unit, document, app_id, runner, *, full_name, visit_date, must_answer_date=False):
+def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, must_answer_date=False):
     from corehq.form_processor.models import CommCareCase
 
     with formplayer.serve(
@@ -67,6 +67,8 @@ def _submitted(unit, document, app_id, runner, *, full_name, visit_date, must_an
         assert screen_kind(screen) == "form", screen
         question_map = {question.get("binding"): question for question in _questions(screen["tree"])}
         answers = {question_map["/data/full_name"]["ix"]: full_name}
+        if age is not None:
+            answers[question_map["/data/age"]["ix"]] = str(age)
         date_question = question_map["/data/visit_date"]
         if visit_date is not None:
             answers[date_question["ix"]] = visit_date
@@ -106,7 +108,10 @@ def _prepare(unit, document, direction, editor_driver):
         app_id, refusal, _ = publish.create_authored(unit, document)
         assert refusal is None
     authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
-    change = "save_to_case_date_as_text" if direction == "date-to-text" else "save_to_case_retype_converts"
+    change = {
+        "date-to-text": "save_to_case_date_as_text",
+        "text-to-number": "save_to_case_retype_keeps_numeric_text",
+    }.get(direction, "save_to_case_retype_converts")
     registry.named_change(change)(authoring, app_id)
     form = operations.held_app(unit, app_id).modules[0].forms[0]
     before = _operations(form.source)
@@ -169,6 +174,34 @@ def test_vellum_and_signed_worker_retype_a_fresh_case_with_an_explicit_overwrite
         assert result["neighbors"] == {
             row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
         }
+
+
+def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_it(
+    hq, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver)
+        form = operations.held_app(unit, app_id).modules[0].forms[0]
+        reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors
+        root = etree.fromstring(reopened.stored_source.encode())
+        writer, = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
+        assert writer.get("calculate") == "/data/age"
+        assert writer.get("relevant") == "/data/age > 18"
+        for original, age in [("007", 18), ("blue", 7), ("blue", 19)]:
+            observed = _submitted(unit, document, app_id, formplayer_runner,
+                                  full_name=original, visit_date=None, age=age)
+            receipt[f"{original}-{age}"] = observed
+            assert observed["changes"]["mk"]["kept"] == [original]
+            assert observed["changes"]["again"]["kept"] == ([str(age)] if age > 18 else [])
+            assert observed["final"] == {"type": "visit", "properties": {"kept": str(age) if age > 18 else original}}
+            assert observed["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
+            }
+        write_evidence("retype-numeric-property-conditional-write", receipt)
 
 
 @pytest.mark.reader("android")

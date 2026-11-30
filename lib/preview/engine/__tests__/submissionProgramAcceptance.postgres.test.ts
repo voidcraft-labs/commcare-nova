@@ -1063,7 +1063,7 @@ describe("engine → builder → executor acceptance", () => {
 					omit?: boolean;
 					types?: string[];
 					declaredType?: string;
-					propertyType?: "time" | "text";
+					propertyType?: "time" | "text" | "int";
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1448,6 +1448,44 @@ describe("engine → builder → executor acceptance", () => {
 						)?.properties[property],
 					).toBe(edited ? "07" : "7");
 				}
+				const numericType = {
+					...type,
+					name: "district-number",
+					properties: [{ ...type.properties[0], data_type: "int" as const }],
+				};
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: numericType.name,
+					caseTypeSchemas: new Map([[numericType.name, numericType]]),
+				});
+				// Stored as text on an earlier type, then kept when HQ retyped the case.
+				await sql`update cases set case_type=${numericType.name},properties=${JSON.stringify({ [property]: "007" })}::jsonb
+					where app_id=${APP_ID} and case_id='text-row'`.execute(db);
+				await connect("text-row", numericType.name);
+				for (const edited of [true, false]) {
+					const applied = await submit(`numeric-retype-${edited}`, undefined, {
+						declaredType: numericType.name,
+						propertyType: "int",
+						edited,
+					});
+					expect(
+						applied.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === "text-row",
+						)?.properties[property],
+					).toBe(edited ? "007" : answer);
+				}
+				await sql`update cases set properties=${JSON.stringify({ [property]: "blue" })}::jsonb
+					where app_id=${APP_ID} and case_id='text-row'`.execute(db);
+				const replaced = await submit("numeric-retype-replacement", undefined, {
+					declaredType: numericType.name,
+					propertyType: "int",
+					edited: true,
+				});
+				expect(
+					replaced.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === "text-row",
+					)?.properties[property],
+				).toBe(answer);
 			}
 		},
 	);

@@ -4522,6 +4522,16 @@ def save_to_case_worker_overlapping_computed_text(authoring, app_id):
     save_to_case_worker_twice(authoring, app_id, "last_visit_note", value="concat('Earlier: ', /data/visit_note)")
 
 
+def save_to_case_retype_keeps_numeric_text(authoring, app_id):
+    """The numeric writer can leave either numeric-looking or unparsed text on the retyped case."""
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-retype-keeps-numeric-text",
+        ('again/case/update/kept" calculate="/data/visit_date"',
+         'again/case/update/kept" calculate="/data/age" relevant="/data/age &gt; 18"', 1),
+    )
+
+
 def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
     _save_to_case_retype_converts(authoring, app_id, required=False)
     _change(

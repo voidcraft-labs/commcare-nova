@@ -559,11 +559,12 @@ ITEMSET_NODESETS = frozenset({"xform:select1/itemset@nodeset", "xform:select/ite
 BASIC_WORKER_TEXT_OVERLAP = "questions/a-basic-worker-text-write-after-an-authored-update"
 BASIC_OWN_TEXT_OVERLAP = "questions/a-basic-own-text-write-after-an-authored-update"
 DATE_TO_TEXT = "questions/a-savetocase-retype-that-keeps-a-date-as-text"
+RETYPE_NUMERIC_TEXT = "questions/retype-keeps-text-on-numeric-properties"
 RETYPE_CONVERTS = "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type"
 REQUIRED_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-a-required-date"
 OPTIONAL_DATE_RETYPE = "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date"
 RETYPE_OLD_EDITOR_LABEL = "questions/a-root-update-with-a-case-type-label-from-before-retype"
-RETYPE_ENTRIES = {DATE_TO_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
+RETYPE_ENTRIES = {DATE_TO_TEXT, RETYPE_NUMERIC_TEXT, RETYPE_CONVERTS, REQUIRED_DATE_RETYPE, OPTIONAL_DATE_RETYPE}
 REGISTRATION_ENTRIES = {PARENT_FOLLOW_UP, CHILD_REGISTRATION, ADVANCED_REGISTRATION}
 REGISTRATION_KEYS = {"schema:Module.case_list_form", "schema:AdvancedModule.case_list_form"}
 ADVANCED_TAG_KEYS = frozenset({"schema:AdvancedOpenCaseAction.case_tag", "schema:LoadUpdateAction.case_tag"})
@@ -1005,6 +1006,9 @@ def _forms_variant_uses(found, held, entries):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)
             if types == ("date", "string") and DATE_TO_TEXT in wanted:
                 yield Decided(block, manifest_usage.HELD, (by_id[DATE_TO_TEXT],))
+            elif (types and types[0] in {"string", "select1"} and types[1] in {"int", "long", "double", "decimal"}
+                  and RETYPE_NUMERIC_TEXT in wanted):
+                yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_NUMERIC_TEXT],))
             elif types == ("string", "date"):
                 required = save_to_case_retype_property_types(use, required_date=True) is not None
                 if required and REQUIRED_DATE_RETYPE in wanted:

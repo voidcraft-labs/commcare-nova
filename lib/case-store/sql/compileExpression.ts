@@ -89,6 +89,7 @@ import {
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
+import { coreNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
@@ -239,6 +240,13 @@ export function compileExpression(
 		case "concat":
 			return compileConcat(expr.parts, ctx);
 		case "coalesce":
+			if (canReturnNumericCaseText(expr, ctx)) {
+				const number = coreNumber(
+					caseScalarText(expr, ctx),
+					ctx.bindings.viewerTimeZone,
+				);
+				return sql`nullif(${number}, 'NaN'::float8)`;
+			}
 			return compileCoalesce(expr.values, ctx);
 		case "if":
 			return compileIf(expr.cond, expr.then, expr.else, ctx);
@@ -348,6 +356,74 @@ export function compileExpression(
 	}
 }
 
+/** Core holds a case leaf as text even when authors use the property
+ * numerically. A selection can return that leaf or a calculated number.
+ * Carry both native scalar kinds through the selection until a consumer
+ * asks for text, arithmetic, or equality. */
+export function canReturnNumericCaseText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	switch (expr.kind) {
+		case "term": {
+			if (expr.term.kind !== "prop") return false;
+			const type = storedTextDataType(expr.term, ctx);
+			return type === "decimal" || type === "int";
+		}
+		case "project":
+			return (
+				readChosenCaseProperty(expr) !== undefined &&
+				isNumericOperand(expr, ctx)
+			);
+		case "if":
+			return (
+				canReturnNumericCaseText(expr.then, ctx) ||
+				canReturnNumericCaseText(expr.else, ctx)
+			);
+		case "switch":
+			return (
+				expr.cases.some((c) => canReturnNumericCaseText(c.then, ctx)) ||
+				canReturnNumericCaseText(expr.fallback, ctx)
+			);
+		case "coalesce":
+			return expr.values.some((v) => canReturnNumericCaseText(v, ctx));
+		default:
+			return false;
+	}
+}
+
+export function compileCaseScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseScalar,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+	if (expr.kind === "term" && expr.term.kind === "prop")
+		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
+	if (expr.kind === "project") {
+		const chosen = readChosenCaseProperty(expr);
+		if (chosen)
+			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
+	}
+	if (isNumericOperand(expr, ctx))
+		return sql`to_jsonb(${compileCast(expr, "numeric", ctx)})`;
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+}
+
+function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return sql<string>`((${compileCaseScalar(expr, ctx)}) #>> '{}')`;
+}
+
 /** HQ's `json_format_datetime` as a Postgres pattern: UTC, six fraction
  *  digits, `Z` (`lib/domain/temporalValues.ts::hqInstantText`). */
 const HQ_DATETIME_PATTERN = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
@@ -363,11 +439,7 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	if (expr.kind === "term" && expr.term.kind === "prop") {
-		const type = storedTextDataType(expr.term, ctx);
-		if (type === "int" || type === "decimal")
-			return compileStoredText(expr.term, ctx);
-	}
+	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -442,11 +514,7 @@ export function compileSubmissionValue(
 	ctx: ExpressionCompileContext,
 	savedAsText: boolean,
 ): AliasableExpression<unknown> {
-	if (expr.kind === "term" && expr.term.kind === "prop") {
-		const type = storedTextDataType(expr.term, ctx);
-		if (type === "int" || type === "decimal")
-			return compileStoredText(expr.term, ctx);
-	}
+	if (canReturnNumericCaseText(expr, ctx)) return compileCaseScalar(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (!savedAsText) return compiled;
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
@@ -890,14 +958,21 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+type BranchCompiler = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+) => AliasableExpression<unknown>;
+
 function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 	contexts?: readonly ExpressionCompileContext[],
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
+		branch(value, contexts?.[index] ?? ctx, promotions[index]),
 	);
 }
 
@@ -922,6 +997,7 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
 	const promotions = temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
@@ -933,7 +1009,7 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = branch(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -954,17 +1030,14 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
+		const text =
+			branch === compileCaseScalar
+				? sql<string>`(${value} #>> '{}')`
+				: eb.cast(value, "text");
+		valueExprs.push(eb.case().when(text, "=", "").then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
+			eb.or([eb(value, "is", null), eb(text, "=", "")]),
 		);
 	}
 	return query
@@ -982,6 +1055,7 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -1011,6 +1085,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		branch,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1033,6 +1108,7 @@ function compileSwitch(
 	cases: ReadonlyArray<SwitchCase>,
 	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
 	const nullSelector =
 		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
@@ -1082,6 +1158,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		branch,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't

@@ -187,11 +187,19 @@ it.each([
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
-		expect(compiled.sql).toContain(
-			`"c"."properties"->>'${property}' in (${texts.map((_, index) => `$${index + 1}`).join(", ")})`,
-		);
+		const raw = [...new Set(items.map(String))];
+		const differs = JSON.stringify(raw) !== JSON.stringify(texts);
+		const membership = (count: number, offset: number) =>
+			`"c"."properties"->>'${property}' in (${Array.from({ length: count }, (_, i) => `$${i + offset}`).join(", ")})`;
+		if (differs) {
+			expect(compiled.sql).toContain(
+				`case when jsonb_typeof("c"."properties"->'${property}') = $1 then ${membership(raw.length, 2)} else ${membership(texts.length, raw.length + 2)} end`,
+			);
+		} else expect(compiled.sql).toContain(membership(texts.length, 1));
 		expect(compiled.sql).not.toContain("cast(");
-		expect(compiled.parameters).toEqual(texts);
+		expect(compiled.parameters).toEqual(
+			differs ? ["string", ...raw, ...texts] : texts,
+		);
 	},
 );
 

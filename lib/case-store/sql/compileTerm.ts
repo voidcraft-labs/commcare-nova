@@ -711,6 +711,7 @@ export function compileChosenCaseProperty(
 		readonly property: string;
 	},
 	ctx: TermCompileContext,
+	reading: PropertyRead = "typed",
 ): AliasableExpression<unknown> {
 	const { caseType, property } = read;
 	const caseId = eb.cast<string>(eb.val(chosenCaseId(read.datum, ctx)), "text");
@@ -720,6 +721,7 @@ export function compileChosenCaseProperty(
 			? scalarColumnRef(CHOSEN_CASE_ALIAS, reserved.column)
 			: jsonbColumnRead({
 					sourceAlias: CHOSEN_CASE_ALIAS,
+					read: reading,
 					viewerTimeZone: ctx.bindings.viewerTimeZone,
 					property,
 					dataType: lookupDataType(caseType, property, ctx.caseTypeSchemas),
@@ -1104,6 +1106,10 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
+	if (read === "storage-kind")
+		return eb.fn("jsonb_typeof", [
+			(eb as DynamicExprBuilder).ref(propertiesRef, "->").key(property),
+		]);
 	if (read === "stored-text")
 		return storedJsonbText(
 			propertiesRef,
@@ -1178,7 +1184,7 @@ function compileStoredInstant(
  * the case holds, exactly as stored, for the reads HQ answers with exact text
  * terms (`compileStoredText`).
  */
-type PropertyRead = "typed" | "stored-text";
+type PropertyRead = "typed" | "stored-text" | "storage-kind";
 
 /**
  * A JSONB property's stored text: `->>`, uncast, so `'5'` stays `'5'` and
@@ -1242,6 +1248,7 @@ function reservedColumnRead(
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
 	ctx: TermCompileContext,
+	read: "stored-text" | "storage-kind" = "stored-text",
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
 		return scalarColumnRef(ctx.anchorAlias, "case_type");
@@ -1260,7 +1267,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read,
 			})
 		: compileNonSelfViaPropertyRef({
 				via,
@@ -1269,7 +1276,7 @@ export function compileStoredText(
 				caseType,
 				property,
 				ctx,
-				read: "stored-text",
+				read,
 			});
 }
 

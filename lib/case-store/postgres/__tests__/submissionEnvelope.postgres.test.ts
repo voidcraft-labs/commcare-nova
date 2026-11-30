@@ -33,14 +33,17 @@ import {
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	actingUser,
+	coalesce,
 	concat,
 	double,
 	eq,
 	fixedLocation,
 	formField,
 	idOf,
+	ifExpr,
 	literal,
 	lt,
+	matchAll,
 	ownerLocationAtLevel,
 	prop,
 	term,
@@ -3952,8 +3955,15 @@ describe("retype", () => {
 			};
 			for (const key of ["notes", "copy"]) {
 				const field = term(prop("scored", key));
+				const selected = ifExpr(matchAll(), field, term(literal(9)));
+				const fallback = coalesce(field, term(literal(9)));
 				for (const [predicate, matches] of [
 					[eq(concat(field), literal(value)), true],
+					[eq(concat(selected), literal(value)), true],
+					[eq(concat(fallback), literal(value)), true],
+					[eq(double(fallback), literal(9)), false],
+					[eq(field, term(prop("scored", "copy"))), true],
+					[eq(selected, term(prop("scored", "copy"))), true],
 					[eq(double(field), literal(7)), value === "007"],
 					[lt(double(field), literal(8)), value !== "blue"],
 				] as const) {
@@ -3963,6 +3973,20 @@ describe("retype", () => {
 					);
 				}
 			}
+			const searchList = (text: string) =>
+				store.query({
+					...query,
+					reading: SEARCH_READING,
+					predicate: eq(prop("scored", "notes"), {
+						kind: "value-list",
+						items: [term(literal(text))],
+					}),
+				});
+			expect((await searchList(value)).map((row) => row.case_id)).toEqual([
+				SESSION_CASE_ID,
+			]);
+			if (value === "007") expect(await searchList("7")).toEqual([]);
+
 			await submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },

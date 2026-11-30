@@ -114,6 +114,8 @@ import { CaseSearchUnavailableError } from "../searchRequest";
 import { certifiedFuzzyMatch } from "./certifiedFuzzyMatch";
 import {
 	type CompilePredicateThunk,
+	canReturnNumericCaseText,
+	compileCaseScalar,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileTemporalValues,
@@ -133,6 +135,7 @@ import {
 } from "./compileTerm";
 import { compileCoreDayNumber } from "./coreDayNumber";
 import {
+	coreNumber,
 	JAVA_TRIMMED_CHARACTERS,
 	PLAIN_DECIMAL_PATTERN,
 } from "./coreSortNumber";
@@ -622,6 +625,34 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	if (ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnNumericCaseText(left, context) ||
+			canReturnNumericCaseText(right, context)
+		) {
+			const operand = (value: DomainExpression) =>
+				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+			const supported = (type: ReturnType<typeof operand>) =>
+				type === "int" ||
+				type === "decimal" ||
+				type === "text" ||
+				type === "single_select";
+			if (supported(operand(left)) && supported(operand(right))) {
+				const a = compileCaseScalar(left, context);
+				const b = compileCaseScalar(right, context);
+				// XPathEqExpr compares two case leaves as text. It converts both
+				// scalars to numbers if either evaluates to an actual number.
+				const aText = sql<string>`coalesce(lhs #>> '{}', '')`;
+				const bText = sql<string>`coalesce(rhs #>> '{}', '')`;
+				const aNumber = coreNumber(aText, ctx.bindings.viewerTimeZone);
+				const bNumber = coreNumber(bText, ctx.bindings.viewerTimeZone);
+				return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'number' or jsonb_typeof(rhs) = 'number'
+					then abs(${aNumber} - ${bNumber}) < 1e-12 else ${aText} = ${bText} end
+					from (select (${a}) as lhs, (${b}) as rhs offset 0) as compared_case_values)`;
+			}
+		}
+	}
 	const coerced = coercedEqualityOf(left, right, ctx);
 	if (coerced?.kind === "integer-text")
 		return compileEquality(coerced.number, coerced.literal, ctx);
@@ -911,7 +942,25 @@ function compileValueListEquality(
 				filled.map((text) => (numeric ? storedNumberText(text) : text)),
 			),
 		];
-		if (spelled.length > 0) matches.push(eb(stored, "in", spelled));
+		if (spelled.length > 0) {
+			const canonical = eb(stored, "in", spelled);
+			if (numeric && filled.some((text) => storedNumberText(text) !== text)) {
+				// The device spelling survives in retyped text. HQ's keyword
+				// query compares each requested string exactly to that value.
+				matches.push(
+					eb
+						.case()
+						.when(
+							compileStoredText(anchor.term, ctx, "storage-kind"),
+							"=",
+							"string",
+						)
+						.then(eb(stored, "in", filled))
+						.else(canonical)
+						.end(),
+				);
+			} else matches.push(canonical);
+		}
 	}
 	if (texts.has("")) {
 		matches.push(

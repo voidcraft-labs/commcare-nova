@@ -2918,10 +2918,15 @@ async function resolveOperationProgram(
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
 			const evaluated = bag?.writes.get(writeIndex);
+			const answerField = caseWriteValueField(write.value);
+			const numericQuestion =
+				answerField?.link === false &&
+				program.formFieldHeld?.get(answerField.field) === "number";
 			const numericAnswer =
-				linkedType === "text" &&
-				(linkedWrite?.answerType === "int" ||
-					linkedWrite?.answerType === "decimal") &&
+				(numericQuestion ||
+					(linkedType === "text" &&
+						(linkedWrite?.answerType === "int" ||
+							linkedWrite?.answerType === "decimal"))) &&
 				typeof evaluated === "string" &&
 				evaluated.trim() !== ""
 					? Number(evaluated)
@@ -3007,17 +3012,12 @@ async function resolveOperationProgram(
 							: write.property === "location_id"
 								? (stored?.locationId ?? "")
 								: storedText(stored?.properties[write.property]);
-				const source = caseWriteValueField(write.value);
-
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
 				const numericTextWrite =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
-					(linkedType ??
-						writeDataType(program, instance.envelope, writeIndex)) === "text" &&
-					source?.link === false &&
-					program.formFieldHeld?.get(source.field) === "number" &&
+					numericQuestion &&
 					typeof numericAnswer === "number";
 				if (numericTextWrite) {
 					numericComparisonZone ??= resolveViewerTimeZone(

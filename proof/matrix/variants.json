@@ -40129,6 +40129,27 @@
 		]
 	},
 	{
+		"id": "hq-questions/save-to-case-retype-keeps-numeric-text",
+		"base": "hq-questions",
+		"entry": "questions/retype-keeps-text-on-numeric-properties",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_retype_keeps_numeric_text"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
+	},
+	{
 		"id": "hq-questions/save-to-case-retype-converts",
 		"base": "hq-questions",
 		"entry": "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date",

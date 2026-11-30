@@ -3022,7 +3022,15 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", caseType)
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
-				if (prior && !castConformance(existing)(prior.value))
+				const retainedNumericText =
+					declared &&
+					NUMERIC_DATA_TYPES.has(existing) &&
+					typeof prior?.value === "string";
+				if (
+					prior &&
+					!retainedNumericText &&
+					!castConformance(existing)(prior.value)
+				)
 					throw new CaptureSubmissionRejectedError(
 						"The linked property already holds a value of a different kind.",
 					);
