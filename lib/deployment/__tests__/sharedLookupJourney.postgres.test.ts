@@ -933,6 +933,32 @@ it("imports a village code reused across districts, previews each district and p
 			identities(body(retained.application)),
 		);
 		expect(JSON.stringify(received.source)).toContain(label);
+		const request = peer.requests.find(
+			(request) =>
+				request.method === "POST" &&
+				request.contentType?.includes("multipart/form-data") &&
+				request.body.includes(Buffer.from('name="app_file"')),
+		);
+		if (!request?.contentType)
+			throw new Error(
+				"The village app update did not reach the HQ import endpoint.",
+			);
+		const parts = await new Response(new Uint8Array(request.body), {
+			headers: { "Content-Type": request.contentType },
+		}).formData();
+		expect(parts.get("app_id")).toBe(remoteAppId);
+		const file = parts.get("app_file");
+		if (!file || typeof file === "string")
+			throw new Error("The update has no app file.");
+		const published = JSON.parse(await file.text());
+		expect(published).toEqual(
+			JSON.parse(
+				readFileSync(
+					join(process.cwd(), "proof/hq-reads/filtered-villages-update.json"),
+					"utf8",
+				),
+			),
+		);
 		expect(received.tables).toEqual(tables);
 		expect(peer.unexpected).toEqual([]);
 	});

@@ -1,5 +1,6 @@
 """Fixture row ordinals and invalid scalar position arguments in Vellum and Formplayer."""
 
+import pytest
 from lxml import etree
 
 from proof.editors import vellum
@@ -258,6 +259,7 @@ def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_d
     write_evidence("calculated-fixture-predicates", observed)
 
 
+@pytest.mark.reader("android")
 def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_district(
     hq, editor_driver, formplayer_runner,
 ):
@@ -283,7 +285,43 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
             result = _village_choices(unit, app_id, formplayer_runner, document, district, earlier=district, submit=True)
             assert result == {"choices": [name], "submitted": "shared"}, result
             observed[district] = result
-        from proof.editors.test_service_visit_journey import _reads
+        import json
+        from pathlib import Path
+        from proof.editors.test_service_visit_journey import _identity, _reads
+        from proof.hq.conftest import nova_shaped_upload
+        from proof.android import observe
+        from proof.android.test_form_reads import FORM, _app, _completed_walk
+
+        source = _reads(unit, app_id)
+        write_evidence("filtered-villages-hq-source", source)
+        directory = Path(__file__).resolve().parents[1] / "hq-reads"
+        captured = json.loads((directory / "filtered-villages.json").read_text())
+        original = _identity(unit, app_id)
+        assert original[0] == json.loads(captured["application"]["body"])["id"]
+        edited = json.loads((directory / "filtered-villages-update.json").read_text())
+        with unit.operation("filtered-villages:update", app_id.encode()):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(edited, edited["name"], app_id))
+            assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+        for _ in range(2):
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert not saved.question_errors() and "Which village did you visit?" in saved.stored_source
+        assert _identity(unit, app_id) == original
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="edited-villages") as served:
+            archive = observe.release_archive(served)
+            for district, name in (("d1", "Mbeya"), ("d2", "Rusumo")):
+                answer, submissions = _app(
+                    served, archive, "village-" + district, commands=[FORM], controls=True, delivered=True,
+                    questions={"/data/farmer_name": [district], "/data/village": ["1"]},
+                )
+                form = _completed_walk(answer, FORM)
+                village, = (q for screen in form["screens"] for q in screen["questions"]
+                            if q["reference"] == "/data/village[1]")
+                assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [(name, "shared")]
+                instance, = submissions
+                xml = etree.fromstring(instance)
+                assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, "shared")
+        write_evidence("filtered-villages-published", {"identities": original, "districts": observed})
+    write_evidence("filtered-lookup-duplicate-code", observed)
 
         write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
     write_evidence("filtered-lookup-duplicate-code", observed)
