@@ -257,3 +257,64 @@ def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq
                     assert saved == " ".join("shared" for _ in last.split())
                     observations[last] = {"afterRefresh": refreshed, "submitted": saved}
     write_evidence("same-code-checkboxes", observations)
+
+
+@pytest.mark.parametrize(("variant", "steps", "label", "value", "sort", "expected"), [
+    ("named-link", "[@case_id = 'waiting-clinic']/index/parent",
+     "@case_type", ".", "@relationship", [("clinic", "ready-clinic")]),
+    ("all-links", "[@case_id = 'waiting-clinic']/index/*",
+     "@case_type", ".", "@relationship", [("clinic", "ready-clinic"), ("outpost", "ready-outpost")]),
+    ("filtered-leaf", "[@case_id = 'ready-clinic']",
+     "case_name[1]", "service_code[position() = 1]", "../case[1]/case_name", [("North clinic", "code-ready-clinic")]),
+    ("typed-calculation", "[@case_type = 'clinic'][upper-case(survey_ready) = 'YES']",
+     "case_name", "@case_id", "case_name", [("North clinic", "ready-clinic")]),
+    ("empty-projection", "[false()]", "@survey_phase", "@case_id", "case_name", []),
+])
+def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
+    hq, editor_driver, formplayer_runner, variant, steps, label, value, sort, expected,
+):
+    from dataclasses import replace
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    data = _database()
+    database = replace(data, cases=tuple(replace(row, indices=(
+        ("parent", "clinic", "ready-clinic", "child"),
+        ("host", "outpost", "ready-outpost", "extension"),
+    )) if row.case_id == "waiting-clinic" else row for row in data.cases))
+    nodeset = "instance('casedb')/casedb/case" + steps
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("selected-choice-node:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("itemset_filters_available_cases_by_survey_readiness")(authoring, app_id)
+        path = "/data/district"
+        edits = [{"way": "itemset-query", "path": path, "value": nodeset}]
+        edits.extend({"way": "itemset-property", "path": path, "property": prop, "value": text}
+                     for prop, text in (("labelRef", label), ("valueRef", value), ("sortRef", sort)))
+        for edit in edits:
+            changed = ops.builder_save(authoring, app_id, 0, 0, edit=edit)
+            assert not changed.question_errors(), (edit, changed.question_errors())
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
+            "//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']")
+        assert itemset.get("nodeset") == nodeset
+        assert [child.get("ref") for child in itemset] == [label, value, sort]
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=database) as served:
+            observed = []
+            for index in range(max(1, len(expected))):
+                with served.run(f"{variant}-{index}"):
+                    web = apps.web(formplayer_runner, served)
+                    opened = _opened(web)
+                    assert screen_kind(opened) == "form", opened
+                    field, = (q for q in _questions(opened["tree"]) if q.get("binding") == path)
+                    assert (field.get("choices") or []) == [name for name, _ in expected], field
+                    if expected:
+                        start = len(served.hq.submissions)
+                        result = web.submit(opened["session_id"], {field["ix"]: index + 1})
+                        assert result.get("status") == "success", result
+                        submitted, = served.hq.submissions[start:]
+                        observed.append((field["choices"][index], etree.fromstring(submitted.instance).findtext("{*}district")))
+            assert observed == expected
+            write_evidence("selected-choice-node-" + variant, {"nodeset": nodeset, "refs": [label, value, sort], "submitted": observed})
