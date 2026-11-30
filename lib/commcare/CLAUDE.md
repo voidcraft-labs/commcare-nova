@@ -2908,7 +2908,7 @@ reads local case storage. A single-select `available-cases` source uses the
 worker casedb with an optional `@status` predicate and an exact comparison on
 one stored property. A second comparison can offer either value or require both
 values on distinct properties of the same candidate. The itemset keeps exact
-case IDs and names. The native case-choice family checks CCZ and HQ-regenerated
+case IDs. Its label and optional sort read separate properties relative to each candidate. The native case-choice family checks CCZ and HQ-regenerated
 forms with duplicate names, changed earlier answers and final-only attendance effects.
 
 Vellum's `src/itemset.js::Itemset.itemsetData.validationFunc` requires the

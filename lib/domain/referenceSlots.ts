@@ -2285,8 +2285,11 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	help_media: "media",
 	"optionsSource.kind": "discriminator",
 	"optionsSource.status": "config",
-	// A filter across the worker's whole restore names a wire property key
-	// shared by any number of case types. It has no single catalog identity.
+	// Across a worker's whole restore these names may belong to several
+	// types. The cases arm binds label and sort to its one declared type
+	// through the options-source reference slot.
+	"optionsSource.labelProperty": "config",
+	"optionsSource.sortProperty": "config",
 	"optionsSource.propertyMatch.property": "config",
 	"optionsSource.propertyMatch.alternateProperty": "config",
 	"optionsSource.propertyMatch.text": "data-literal",

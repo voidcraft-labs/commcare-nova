@@ -847,12 +847,15 @@ def test_android_sorts_filtered_case_choices_by_text_and_keeps_ties(android_docu
             (("region", region), ("rank", rank)),
         )
         for case_id, name, region, rank in rows
-    ))
+    ) + (casedata.CaseRecord(
+        "mobile-service", "outpost", "First outpost", casedata.USER_ID,
+        "2025-12-01T08:00:00.000Z", "2025-12-01T08:00:00.000Z", None, (("region", "east"),),
+    ),))
     with _served(android_documents["targeted-sorted-case-choices"], database=database) as (served, archive):
         for region, expected in (("north", {"north-late", "north-tie-first", "north-tie-second"}), ("south", {"south"})):
             answer, sent = _app(
                 served, archive, f"case-choices-{region}", commands=[FORM], controls=True,
-                questions={"/data/region": [region], "/data/sorted": ["1"]},
+                questions={"/data/region": [region], "/data/sorted": ["1"], "/data/all_types": ["3"]},
             )
             form = _completed_walk(answer, FORM)
             by_question = {
@@ -870,6 +873,10 @@ def test_android_sorts_filtered_case_choices_by_text_and_keeps_ties(android_docu
                 {"value": case_id, "label": names[case_id], "index": i}
                 for i, case_id in enumerate(limited_ids)
             ]
+            assert [(choice["value"], choice["label"]) for choice in by_question["/data/all_types[1]"]] == [
+                ("north-late", "north"), ("north-tie-second", "north"), ("mobile-service", "east"),
+                ("south", "south"), ("north-tie-first", "north"),
+            ]
             ordered_ids = sorted(natural, key=ranks.__getitem__)
             assert ordered == [
                 {"value": case_id, "label": names[case_id], "index": i}
@@ -878,6 +885,7 @@ def test_android_sorts_filtered_case_choices_by_text_and_keeps_ties(android_docu
             (instance,) = sent
             root = etree.fromstring(instance)
             assert _child(root, "sorted").text == ordered_ids[0]
+            assert _child(root, "all_types").text == "mobile-service"
 
 
 

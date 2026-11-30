@@ -64,6 +64,7 @@ function workerFor(engine: FormEngine) {
 describe("case choices in the captured device world", () => {
 	it.each([
 		{ stagedAsync: false, status: undefined },
+		{ stagedAsync: true, status: undefined, projected: true },
 		{ stagedAsync: true, status: undefined },
 		{ stagedAsync: false, status: "open" },
 		{ stagedAsync: true, status: "open" },
@@ -126,6 +127,10 @@ describe("case choices in the captured device world", () => {
 											label: "Case",
 											optionsSource: {
 												kind: "available-cases",
+												...("projected" in arm && {
+													labelProperty: "case_id",
+													sortProperty: "case_name",
+												}),
 												...(status !== undefined && { status }),
 												...(propertyMatch !== undefined && { propertyMatch }),
 											},
@@ -199,10 +204,15 @@ describe("case choices in the captured device world", () => {
 			try {
 				if (stagedAsync) await engine.initializeAsync(evaluateAsync);
 				expect(engine.getState("/data/case_choice").choices).toEqual(
-					available.map((row) => ({
+					("projected" in arm
+						? available.toSorted((a, b) =>
+								a.case_name.localeCompare(b.case_name),
+							)
+						: available
+					).map((row) => ({
 						key: row.case_id,
 						value: row.case_id,
-						label: row.case_name,
+						label: "projected" in arm ? row.case_id : row.case_name,
 					})),
 				);
 				if (stagedAsync)

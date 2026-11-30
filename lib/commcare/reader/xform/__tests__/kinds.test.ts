@@ -1236,15 +1236,30 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		]);
 	});
 
-	it("refuses a custom label over untyped cases", async () => {
-		const { atQuestion } = await questionFindings(undefined, {
+	it("preserves independent label and sort properties across restored case types", async () => {
+		const { outcome, atQuestion } = await questionFindings(undefined, {
 			allCases: true,
 			xml: (xml) =>
-				xml.replace('<label ref="case_name"/>', '<label ref="region"/>'),
+				xml
+					.replace('<label ref="case_name"/>', '<label ref="region"/>')
+					.replace(
+						'<value ref="@case_id"/>',
+						'<value ref="@case_id"/><sort ref="case_name"/>',
+					),
 		});
-		expect(atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
-		]);
+		expect(atQuestion).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("Expected a read form.");
+		expect(
+			Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "clinic",
+			),
+		).toMatchObject({
+			optionsSource: {
+				kind: "available-cases",
+				labelProperty: "region",
+				sortProperty: "case_name",
+			},
+		});
 	});
 
 	it("refuses the raw unfiltered source when the control saves several values", async () => {

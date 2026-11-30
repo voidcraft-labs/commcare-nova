@@ -388,6 +388,7 @@
 	],
 	"hq-lookup-types": [],
 	"hq-lookups": [
+		"hq-lookups/cross-type-case-choice-columns",
 		"hq-lookups/declared-report-fixture",
 		"hq-lookups/itemset-copy",
 		"hq-lookups/itemset-filter-fractional-row-index",

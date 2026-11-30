@@ -361,6 +361,29 @@ export function placementsAsRead(doc: BlueprintDoc): BlueprintDoc {
 
 export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 	{
+		id: "default-restored-case-label-is-absent",
+		kind: "one-wire",
+		apply: (doc) => {
+			const explicit = Object.values(doc.fields).filter(
+				(field) =>
+					field.kind === "single_select" &&
+					field.optionsSource.kind === "available-cases" &&
+					field.optionsSource.labelProperty === "case_name",
+			);
+			if (explicit.length === 0) return doc;
+			return withCandidate(doc, (draft) => {
+				for (const field of explicit) {
+					const select = draft.fields[field.uuid];
+					if (
+						select?.kind === "single_select" &&
+						select.optionsSource.kind === "available-cases"
+					)
+						delete select.optionsSource.labelProperty;
+				}
+			});
+		},
+	},
+	{
 		/** A form whose answers are submitted apart from their screens: the
 		 *  screen order the form designer's question tree holds, which places a
 		 *  value with no question and a question whose answer stands elsewhere

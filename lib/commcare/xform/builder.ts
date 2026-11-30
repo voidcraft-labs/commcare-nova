@@ -1810,18 +1810,14 @@ function buildFieldParts(
 				{
 					xpath: {
 						ref: w.context([
-							casePropertyStep(
-								caseSource.kind === "cases"
-									? caseSource.labelProperty
-									: "case_name",
-							),
+							casePropertyStep(caseSource.labelProperty ?? "case_name"),
 						]),
 					},
 				},
 				context,
 			),
 			xel("value", { xpath: { ref: w.context([w.attr("case_id")]) } }, context),
-			...(caseSource.kind !== "cases" || caseSource.sortProperty === undefined
+			...(caseSource.sortProperty === undefined
 				? []
 				: [
 						xel(
