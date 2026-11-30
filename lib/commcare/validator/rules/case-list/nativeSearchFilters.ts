@@ -24,7 +24,10 @@ import {
 	readSearchFilterTarget,
 	searchFilterKey,
 } from "../../../suite/case-search/nativeFilters";
-import { indexedResetProperty } from "../../../suite/case-search/requestOrder";
+import {
+	indexedResetProperty,
+	isIndependentSearchIndexKey,
+} from "../../../suite/case-search/requestOrder";
 import { type ValidationError, validationError } from "../../errors";
 import {
 	checkErrorDetails,
@@ -90,6 +93,19 @@ export function nativeSearchFilters(
 			.flatMap((type) => type.properties);
 		for (const term of order) {
 			if (term.comparison === "discarded") continue;
+			if (term.literalKey) {
+				if (!isIndependentSearchIndexKey(term.property))
+					errors.push(
+						validationError(
+							"CASE_SEARCH_FILTER_INVALID",
+							"module",
+							"Choose this record property from the order property list.",
+							{ moduleUuid, moduleName: mod.name },
+							{ reason: "order-catalog-property", property: term.property },
+						),
+					);
+				continue;
+			}
 			if (isDeviceOnlyCaseProperty(term.property)) {
 				errors.push(
 					validationError(

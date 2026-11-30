@@ -1046,6 +1046,8 @@ This order uses advanced case search in your CommCare HQ project space. If your 
 
 A Search filter can calculate the result order, an additional record type to request, or the name of a property that holds a related record ID. The calculation runs when the worker searches, so the result can depend on their answers. An extra record type can supply data to the form even when the menu does not offer that type for selection. The order of the records returned by HQ can differ from the order displayed by the results list.
 
+Choose **Saved index key** to order by the name HQ stores in its Search index. For example, a saved property called `status` can have different values from **Case status (open or closed)**. When every match lacks a key, the next term decides the order. HQ keeps the case location on the device and leaves it out of this index.
+
 In a built-in Search, choose **Numbers, dates, then text** to compare one property in that sequence, with missing values last. Each time this comparison appears it replaces every earlier ordering term, including earlier terms in the same filter. Later terms and the separate results order break ties.
 
 To keep particular owners' records out of the online results, add a search filter and choose **Owners to leave out of Search**. Its value names the owner IDs, separated by spaces, and can come from the worker's Search answers. It applies to the online search only: **Assigned cases** still decides which records the device list shows. A search takes one such rule, so name every owner in its value.

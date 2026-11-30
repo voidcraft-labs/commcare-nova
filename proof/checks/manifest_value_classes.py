@@ -5413,40 +5413,36 @@ def _server_order_keys(use):
 
 
 def default_order_unmapped_comparison(use, manifest):
-    """A lone literal sort on a custom case property at the built-in Search receiver."""
+    """Only a surviving unsortable comparison at the built-in receiver prevents results."""
     at, config = _search(use)
     if config is None:
         return None
-    if at.nearest("Module") is None or config.get("case_search_endpoint_id") or config.get("data_registry"):
+    if config.get("case_search_endpoint_id") or config.get("data_registry"):
         return False
-    if config.get("custom_sort_properties", []) != []:
+    routes = {"commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry"}
+    if any(row.get("name") in routes and not row.get("exclude") and not row.get("is_group")
+           for row in config.get("properties") or [] if isinstance(row, dict)):
         return False
-    prompts = config.get("properties", [])
-    if not isinstance(prompts, list) or any(
-        isinstance(prompt, dict) and prompt.get("is_group") is not True
-        and prompt.get("name") in ("commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry")
-        for prompt in prompts
-    ):
-        return False
-    defaults = config.get("default_properties")
-    if not isinstance(defaults, list) or any(
-        not isinstance(row, dict) or row.get("property") not in ("commcare_sort", "_xpath_query") for row in defaults
-    ):
-        return False
-
-    sorts = [row for row in defaults if row.get("property") == "commcare_sort"]
     entry = at.nearest("DefaultCaseSearchProperty")
-    if len(sorts) != 1 or entry is not sorts[0]:
+    if entry is None or entry.get("property") != "commcare_sort":
         return False
-    text = _literal_text(entry.get("defaultValue"))
-    if text is None:
-        return False
-    key, separator, comparison = text.lstrip("+-").partition(":")
-    return (
-        bool(separator) and key not in SERVER_ORDER_RECORD_KEYS and searchable_order_key(key)
-        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", comparison) is not None
-        and comparison not in ("exact", "numeric", "date", "phonetic")
-    )
+    invalid = set()
+    for row in config.get("default_properties") or []:
+        if row.get("property") in routes - {"commcare_sort"}:
+            return False
+        if row.get("property") != "commcare_sort":
+            continue
+        text = _literal_text(row.get("defaultValue"))
+        if text is None:
+            return False
+        for term in text.split(","):
+            fields = term.split(":")
+            comparison = fields[1] if len(fields) > 1 else "exact"
+            if not comparison:
+                invalid.clear()
+            elif comparison not in ("exact", "numeric", "date"):
+                invalid.add(id(row))
+    return id(entry) in invalid
 
 
 def server_order_reserved_property(use, manifest):
@@ -5583,7 +5579,7 @@ def named_search_order(use, manifest):
 def _ordinary_sort_text(text):
     if text is None:
         return False
-    return all(searchable_order_key(parts[0]) and (len(parts) == 1 or parts[1] in ("exact", "date", "numeric"))
+    return all((len(parts) == 1 or parts[1] in ("exact", "date", "numeric"))
                for term in text.split(",") for parts in [term.lstrip("+-").split(":")])
 
 
@@ -5595,8 +5591,6 @@ def _orders_held_by_index_fallback(values):
             return set()
         for part in value.split(","):
             fields = part.lstrip("+-").split(":")
-            if not searchable_order_key(fields[0]):
-                return set()
             terms.append((row, fields[1] if len(fields) > 1 else "exact"))
     last_reset = max((index for index, (_, kind) in enumerate(terms) if not kind), default=-1)
     held = set()
@@ -16127,8 +16121,6 @@ VALUE_CLASSES = {
     "forms-and-case-writes/any-other-undeclared-key": undeclared_key_no_row_names,
     # Case search
     "case-search/default-order-with-an-unmapped-comparison": default_order_unmapped_comparison,
-    "case-search/a-server-order-naming-a-property-nova-reserves": server_order_reserved_property,
-    "case-search/a-server-order-naming-a-property-only-devices-hold": server_order_device_only_property,
     "case-search/a-related-record-property-only-devices-hold": related_case_device_only_property,
     "case-search/an-x-commcare-custom-related-case-property-entry-together-with": related_case_property_twice,
     "case-search/default-properties-entry-keyed-x-commcare-data-registry": data_registry_key,
@@ -16386,6 +16378,8 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/detail-max-select-value-for-flat-followup": bounded_flat_followup_maximum,
     "case-search/address-picker-on-a-search-screen": ordinary_address_search_marker,
     "case-search/case-search-endpoint-id": configured_search_endpoint,
+    "case-search/a-server-order-naming-a-property-nova-reserves": server_order_reserved_property,
+    "case-search/a-server-order-naming-a-property-only-devices-hold": server_order_device_only_property,
     "case-search/default-filter-orders-the-records-the-search-sends": named_search_order,
     "case-search/default-filter-resets-order-with-index-fallback": default_filter_index_fallback,
     "expressions-and-data/companion-lookup-count": guarded_lookup_count_in_one_frame,
