@@ -132,6 +132,8 @@ def republish_linked_form(authoring, base, app_id, menu, form, variant):
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user"),
         pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
                      "members", "/data/members", "7", id="basic-parent"),
+        pytest.param(BASIC, "whole-number-through-the-user-link", 0, 1, "household", "user",
+                     "members", "/data/members", "7", id="basic-user-number"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "user",
                      "status_note", "/data/status_note", "One visit", id="basic-user"),
     ],

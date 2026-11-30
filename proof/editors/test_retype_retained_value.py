@@ -220,7 +220,11 @@ def test_choice_code_retained_by_decimal_retype_and_replaced_by_decimal_question
     configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(configuration) as (unit, _):
         app_id, receipt = _prepare(unit, document, "choice-to-decimal", editor_driver)
-        for age, weight, expected in [(18, 7, "blue"), (19, 7, "7.0"), (19, 2.5, "2.5")]:
+        for age, weight, expected in [
+            (18, 7, "blue"), (19, 7, "7"), (19, 0, "0"), (19, 2.5, "2.5"),
+            (19, "1.0000000005", "1"), (19, "2147483648", "2147483648"),
+            (19, "10000000.5", "1.00000005E7"),
+        ]:
             observed = _submitted(unit, document, app_id, formplayer_runner, full_name="Patient",
                                   visit_date=None, age=age, colour="blue", weight=weight)
             receipt[f"{age}-{weight}"] = observed

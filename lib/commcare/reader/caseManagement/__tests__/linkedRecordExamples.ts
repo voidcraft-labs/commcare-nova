@@ -16,6 +16,15 @@ export const linkedExamples = [
 		7,
 	],
 	[
+		"hq-case-management/whole-number-through-the-user-link",
+		0,
+		1,
+		"user",
+		"members",
+		"/data/members",
+		7,
+	],
+	[
 		"hq-case-management/write-through-a-user-index",
 		1,
 		0,

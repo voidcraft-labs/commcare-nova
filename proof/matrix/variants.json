@@ -22128,6 +22128,32 @@
 		}
 	},
 	{
+		"id": "hq-case-management/whole-number-through-the-user-link",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-the-selected-records-user-link",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/1/actions/update_case/update/user~1members",
+			"value": {
+				"question_path": "/data/members",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/write-through-an-unfixed-parent",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
