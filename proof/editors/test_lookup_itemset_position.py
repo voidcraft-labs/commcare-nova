@@ -453,6 +453,40 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
             })
 
 
+            from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+            with authoring.step("add-season-label"):
+                table = LookupTable.objects.get(domain=unit.domain, tag="seasons")
+                table.fields.append(TypeField("local_name"))
+                table.save()
+                for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                    row.fields["local_name"] = [Field(value="Season " + row.fields["id"][0].value)]
+                    row.save()
+            reopened = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "itemset-property", "path": "/data/crop", "property": "label", "value": "local_name",
+            })
+            assert not reopened.question_errors() and 'ref="local_name"' in reopened.stored_source
+            assert _identity(unit, app_id) == original
+            changed = _reads(unit, app_id, zero_occurrence_tables=("villages",))
+            write_evidence("indexed-villages-season-label", changed)
+            with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="later-season") as served:
+                archive = observe.release_archive(served)
+                answer, submissions = _app(
+                    served, archive, "selected-season", commands=[FORM], controls=True, delivered=True,
+                    questions={"/data/farmer_name": ["d2"], "/data/crop": ["2"], "/data/village": ["1"]},
+                )
+                form = _completed_walk(answer, FORM)
+                crop, = (q for screen in form["screens"] for q in screen["questions"]
+                         if q["reference"] == "/data/crop[1]")
+                assert [(c["label"], c["value"]) for c in crop["control"]["choices"]] == [
+                    ("Season long", "long"), ("Season short", "short")]
+                instance, = submissions
+                xml = etree.fromstring(instance)
+                assert xml.findtext("{*}crop") == "short" and xml.findtext("{*}village") == "v3"
+                write_evidence("indexed-villages-season-submission", {
+                    "app": original, "crop": xml.findtext("{*}crop"), "village": xml.findtext("{*}village"),
+                })
+
+
 
 
 @pytest.mark.parametrize("indexed", [False, True], ids=["plain", "indexed"])
