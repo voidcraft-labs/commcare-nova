@@ -373,8 +373,8 @@ def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, 
         controls = (
             ("direct-attr", "[@area = '1']", ["Mbeya"] if indexed else ["Kalama", "Mbeya"]),
             ("compound-attr", "[@area = '1' and true()]", ["Mbeya"]),
-            ("empty-element", "[id != 'v3'][alias = '']", ["Kalama"]),
-            ("scalar-prefix", "[id != 'v3'][starts-with(alias, 'nor')]", ["Mbeya"]),
+            ("empty-element", "[id != 'v3'][alias = '']", None if indexed else ["Kalama"]),
+            ("scalar-prefix", "[id != 'v3'][starts-with(alias, 'nor')]", None if indexed else ["Mbeya"]),
             ("several-elements", "[alias = 'east']", None),
         )
         observed = {}
@@ -391,7 +391,11 @@ def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, 
                     differences.append((label, expected, observed[label]))
             else:
                 observed[label] = screen
-                if expected is not None or "multiple" not in str(screen).lower():
+                refusal = screen.get("exception", "").lower()
+                if indexed and label in {"empty-element", "scalar-prefix", "several-elements"}:
+                    if "alias which is not a valid question or value" not in refusal:
+                        differences.append((label, "missing template path", screen))
+                elif expected is not None or "multiple" not in refusal:
                     differences.append((label, expected, screen))
         write_evidence("fixture-filter-comparisons-" + ("indexed" if indexed else "plain"), observed)
         assert not differences, differences

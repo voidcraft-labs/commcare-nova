@@ -781,185 +781,220 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
-it("imports a village code reused across districts, previews each district and publishes to its original HQ app", async () => {
-	await seedSignedPreview();
-	const original = loadRetainedHqApp("hq-lookups");
-	const capture = JSON.parse(
-		readFileSync(
-			join(process.cwd(), "proof/hq-reads/filtered-villages.json"),
-			"utf8",
-		),
-	) as Pick<
-		typeof original,
-		"source" | "application" | "currentVersion" | "lookupTables" | "fixtureRows"
-	>;
-	const retained = { ...original, ...capture };
-	const remoteAppId = String(body(retained.application).id),
-		key = { ...origin, projectId, remoteAppId };
-	const actor = await authorizeBringIn(actorId, projectId);
-	if (!actor)
-		throw new Error("The Project owner could not bring in the survey.");
-	const { appId, source } = await withHttpPeer(async (peer) => {
-		const source = serveReading(
-			peer,
-			key,
-			{
-				...retained,
-				fixtureRows: Object.fromEntries(
-					Object.entries(retained.fixtureRows ?? {}).filter(
-						([tag]) => original.fixtureRows?.[tag],
-					),
-				),
-			},
-			false,
-		);
-		const review = reviewOf(await readHqAppForReview(actor, key, options));
-		const created = await createFromReview(
-			actor,
-			createInputFor(key, review),
-			options,
-		);
-		if (created.kind !== "created") throw new Error(JSON.stringify(created));
-		return { appId: created.receipt.appId, source };
-	});
-	const head = reloadHeadFor(appId, actorId);
-	const selected = Object.values((await head()).doc.fields).find(
-		(f) => f.id === "village",
-	);
-	if (selected?.kind !== "single_select")
-		throw new Error("The village question did not survive import.");
-	const label = "Which village did you visit?";
-	await applyBlueprintChangeProposal({
-		appId,
-		userId: actorId,
-		expectedProjectId: projectId,
-		batchId: crypto.randomUUID(),
-		kind: "autosave",
-		guard: {
-			mutations: [
-				{
-					kind: "updateField",
-					uuid: selected.uuid,
-					targetKind: "single_select",
-					patch: { label: { parts: [{ kind: "text", text: label }] } },
-				},
-			],
-		},
-	});
-	const { doc, seq } = await head();
-	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
-	const module = doc.moduleOrder[0],
-		form = doc.formOrder[module][0],
-		device = androidDevice();
-	const request = {
-		app: appId,
-		module,
-		form,
-		run: crypto.randomUUID(),
-		entry: testUuid("village-visit-entry"),
-		blueprintDigest: await blueprintRevisionDigest(doc),
-	};
-	const opened = await readFormOpeningAction(request, device);
-	if (opened.kind !== "opening" || !opened.projection.complete)
-		throw new Error(JSON.stringify(opened));
-	const store = createBlueprintDocStore();
-	store.getState().load(doc);
-	const controller = new EngineController();
-	try {
-		controller.setDocStore(store);
-		controller.setPreviewDevice(device);
-		controller.setPreviewIdentity(previewAsMe(user, doc));
-		await controller.activateFormAsync(
-			form,
-			undefined,
-			restoreOpeningCases(opened.projection.cases),
-			undefined,
-			{
-				appId,
-				boundCases: [],
-				menuSelections: {},
-				openedEntryKey: request.entry,
-				heldEntryValues: opened.projection.resolvedEntries,
-				openingLookup: restoreOpeningLookup(opened.projection.lookup),
-			},
-		);
-		for (const [district, village] of [
-			["d1", "Mbeya"],
-			["d2", "Rusumo"],
-		]) {
-			expect(
-				await controller.setValueAtAsync("/data/farmer_name", district),
-			).toBe(true);
-			expect(
-				controller.store
-					.getState()
-					[selected.uuid].choices?.map((c) => [c.label, c.value]),
-			).toEqual([[village, "shared"]]);
-			await controller.setValueAtAsync("/data/village", "shared");
-		}
-		const ready = await controller.computeSubmissionMutationAsync(
-			{},
-			request.entry,
-		);
-		if (!ready) throw new Error("Preview could not submit the village survey.");
-		const submitted = await submitFormAction(
-			{
-				...ready.mutation,
-				formOpening: { run: request.run, module, evidence: opened.evidence },
-			},
-			appId,
-			request.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
-			device,
-		);
-		expect(submitted).toMatchObject({ kind: "survey" });
-	} finally {
-		controller.dispose();
-		await controller.awaitSettled();
-	}
-	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
-		const tables = fixtureTables(retained);
-		peer.holdTables(tables);
-		peer.holdSource(source);
-		const outcome = await publish(appId, origin);
-		if (!outcome.landed) throw new Error(JSON.stringify(outcome.refusal));
-		expect(outcome.hqAppAction).toBe("updated");
-		const received = peer.snapshot();
-		if (!received.source)
-			throw new Error("The source app did not receive the village survey.");
-		expect(identities(received.source)).toEqual(
-			identities(body(retained.application)),
-		);
-		expect(JSON.stringify(received.source)).toContain(label);
-		const request = peer.requests.find(
-			(request) =>
-				request.method === "POST" &&
-				request.contentType?.includes("multipart/form-data") &&
-				request.body.includes(Buffer.from('name="app_file"')),
-		);
-		if (!request?.contentType)
-			throw new Error(
-				"The village app update did not reach the HQ import endpoint.",
-			);
-		const parts = await new Response(new Uint8Array(request.body), {
-			headers: { "Content-Type": request.contentType },
-		}).formData();
-		expect(parts.get("app_id")).toBe(remoteAppId);
-		const file = parts.get("app_file");
-		if (!file || typeof file === "string")
-			throw new Error("The update has no app file.");
-		const published = JSON.parse(await file.text());
-		expect(published).toEqual(
-			JSON.parse(
-				readFileSync(
-					join(process.cwd(), "proof/hq-reads/filtered-villages-update.json"),
-					"utf8",
-				),
+it.each(["android", "web-apps"] as const)(
+	"imports a village code reused across districts, previews each district on %s and publishes to its original HQ app",
+	async (platform) => {
+		await seedSignedPreview();
+		const original = loadRetainedHqApp("hq-lookups");
+		const capture = JSON.parse(
+			readFileSync(
+				join(process.cwd(), "proof/hq-reads/filtered-villages.json"),
+				"utf8",
 			),
+		) as Pick<
+			typeof original,
+			| "source"
+			| "application"
+			| "currentVersion"
+			| "lookupTables"
+			| "fixtureRows"
+		>;
+		const web = platform === "web-apps";
+		const retained = {
+			...original,
+			...capture,
+			...(web
+				? (JSON.parse(
+						readFileSync(
+							join(process.cwd(), "proof/hq-reads/filtered-villages-web.json"),
+							"utf8",
+						),
+					) as Partial<typeof capture>)
+				: {}),
+		};
+		const remoteAppId = String(body(retained.application).id),
+			key = { ...origin, projectId, remoteAppId };
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor)
+			throw new Error("The Project owner could not bring in the survey.");
+		const { appId, source } = await withHttpPeer(async (peer) => {
+			const source = serveReading(
+				peer,
+				key,
+				{
+					...retained,
+					fixtureRows: Object.fromEntries(
+						Object.entries(retained.fixtureRows ?? {}).filter(
+							([tag]) => original.fixtureRows?.[tag],
+						),
+					),
+				},
+				false,
+			);
+			const review = reviewOf(await readHqAppForReview(actor, key, options));
+			if (web)
+				expect(
+					review.review.runsOn.find((choice) => choice.preselected)
+						?.firstPublish.ids,
+				).toContain("list-settings-respelled");
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
+			);
+			if (created.kind !== "created") throw new Error(JSON.stringify(created));
+			return { appId: created.receipt.appId, source };
+		});
+		const head = reloadHeadFor(appId, actorId);
+		const selected = Object.values((await head()).doc.fields).find(
+			(f) => f.id === "village",
 		);
-		expect(received.tables).toEqual(tables);
-		expect(peer.unexpected).toEqual([]);
-	});
-});
+		if (selected?.kind !== "single_select")
+			throw new Error("The village question did not survive import.");
+		const label = "Which village did you visit?";
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: actorId,
+			expectedProjectId: projectId,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: [
+					{
+						kind: "updateField",
+						uuid: selected.uuid,
+						targetKind: "single_select",
+						patch: { label: { parts: [{ kind: "text", text: label }] } },
+					},
+				],
+			},
+		});
+		const { doc, seq } = await head();
+		await materializeCaseStoreSchemas({
+			appId,
+			blueprint: doc,
+			syncedSeq: seq,
+		});
+		const module = doc.moduleOrder[0],
+			form = doc.formOrder[module][0],
+			device = web ? webAppsDevice() : androidDevice();
+		const request = {
+			app: appId,
+			module,
+			form,
+			run: crypto.randomUUID(),
+			entry: testUuid("village-visit-entry"),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(previewAsMe(user, doc));
+			await controller.activateFormAsync(
+				form,
+				undefined,
+				restoreOpeningCases(opened.projection.cases),
+				undefined,
+				{
+					appId,
+					boundCases: [],
+					menuSelections: {},
+					openedEntryKey: request.entry,
+					heldEntryValues: opened.projection.resolvedEntries,
+					openingLookup: restoreOpeningLookup(opened.projection.lookup),
+				},
+			);
+			for (const [district, village] of [
+				["d1", "Mbeya"],
+				["d2", "Rusumo"],
+			]) {
+				expect(
+					await controller.setValueAtAsync("/data/farmer_name", district),
+				).toBe(true);
+				expect(
+					controller.store
+						.getState()
+						[selected.uuid].choices?.map((c) => [c.label, c.value]),
+				).toEqual([[village, "shared"]]);
+				await controller.setValueAtAsync("/data/village", "shared");
+			}
+			const ready = await controller.computeSubmissionMutationAsync(
+				{},
+				request.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not submit the village survey.");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				appId,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+			);
+			expect(submitted).toMatchObject({ kind: "survey" });
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+		await withTargetPeer(
+			targetPeer(origin.domain, remoteAppId),
+			async (peer) => {
+				const tables = fixtureTables(retained);
+				peer.holdTables(tables);
+				peer.holdSource(source);
+				const outcome = await publish(appId, origin);
+				if (!outcome.landed) throw new Error(JSON.stringify(outcome.refusal));
+				expect(outcome.hqAppAction).toBe("updated");
+				const received = peer.snapshot();
+				if (!received.source)
+					throw new Error("The source app did not receive the village survey.");
+				expect(identities(received.source)).toEqual(
+					identities(body(retained.application)),
+				);
+				expect(JSON.stringify(received.source)).toContain(label);
+				const request = peer.requests.find(
+					(request) =>
+						request.method === "POST" &&
+						request.contentType?.includes("multipart/form-data") &&
+						request.body.includes(Buffer.from('name="app_file"')),
+				);
+				if (!request?.contentType)
+					throw new Error(
+						"The village app update did not reach the HQ import endpoint.",
+					);
+				const parts = await new Response(new Uint8Array(request.body), {
+					headers: { "Content-Type": request.contentType },
+				}).formData();
+				expect(parts.get("app_id")).toBe(remoteAppId);
+				const file = parts.get("app_file");
+				if (!file || typeof file === "string")
+					throw new Error("The update has no app file.");
+				const published = JSON.parse(await file.text());
+				const updateFile = web
+					? "filtered-villages-web-update.json"
+					: "filtered-villages-update.json";
+				expect(published).toEqual(
+					JSON.parse(
+						readFileSync(
+							join(process.cwd(), "proof/hq-reads", updateFile),
+							"utf8",
+						),
+					),
+				);
+				expect(received.tables).toEqual(tables);
+				expect(peer.unexpected).toEqual([]);
+			},
+		);
+	},
+);

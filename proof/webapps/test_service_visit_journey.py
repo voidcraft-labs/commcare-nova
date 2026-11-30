@@ -84,3 +84,53 @@ def test_published_service_visit_saves_the_clinic_and_service_on_each_client(
                 "visit", "Visit from Nova", "south", "reach",
             )
             evidence("service-visit-" + reader, {"identity": original, "case": case_id, "site": "south", "service": "reach"})
+
+
+def test_hq_serves_the_edited_district_survey_and_receives_its_local_village_code(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    import json
+    from pathlib import Path
+
+    from proof.editors.test_lookup_itemset_position import _district_source
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.matrix.bases import _pages
+    from proof.webapps.test_assigned_lookup import VILLAGE_CHOICES, with_web_apps
+
+    document = webapps_documents["hq-lookups"]
+    export = document.exports["minimum"]
+    directory = Path(__file__).resolve().parents[1] / "hq-reads"
+    with hq_check(with_web_apps(export.configuration.hq())) as (unit, _):
+        app_id, author = _district_source(unit, document, editor_driver)
+        _pages.turn_web_apps_on(author, app_id)
+        original = _identity(unit, app_id)
+        reading = json.loads((directory / "filtered-villages-web.json").read_text())
+        assert json.loads(reading["application"]["body"])["id"] == app_id
+        update = json.loads((directory / "filtered-villages-web-update.json").read_text())
+        with unit.operation("web-villages:update", app_id.encode()):
+            response = operations.apply_upload(unit, nova_shaped_upload(update, update["name"], app_id))
+            assert response.status == 200 and response.response["app_id"] == app_id, response
+        for _ in range(2):
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert not saved.question_errors() and "Which village did you visit?" in saved.stored_source
+        assert _identity(unit, app_id) == original
+        project = webapps_hq.Project(document, export, unit, app_id)
+        with project.released(formplayer_runner) as release:
+            for district, village in (("d1", "Mbeya"), ("d2", "Rusumo")):
+                start = len(release.hq.submissions)
+                with release.run("village-" + district):
+                    browser = Session(release, editor_driver)._run([
+                        *steps.open_app("Farm visits"), *steps.choose("Farm survey"),
+                        *steps.click(steps.MENU_ROW, "Survey", visible=True, within=steps.WITHIN_MS),
+                        *steps.arrive(form=True), *steps.answer("0", district),
+                        {"eval": VILLAGE_CHOICES["eval"].replace('"Village"', '"Which village did you visit?"')},
+                        *steps.answer("2", "1"), *steps.submit_form(),
+                    ], release.acting, deadline=180)
+                    assert not browser.page_errors and not browser.dialogs, (browser.page_errors, browser.dialogs)
+                    assert [village] in [o.get("value") for o in browser.outcomes], browser.outcomes
+                    sent, = release.hq.submissions[start:]
+                    root = etree.fromstring(sent.instance)
+                    assert (root.findtext("{*}farmer_name"), root.findtext("{*}village")) == (district, "shared")
+                    evidence("filtered-village-" + district, {"identity": original, "label": village, "code": "shared"})
