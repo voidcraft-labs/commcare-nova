@@ -286,7 +286,8 @@
 		"item": "an effective literal order on the built-in Search whose comparison names an unsortable or missing index subfield after the final reset",
 		"surfaceKeys": [
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "single-default-order-with-unmapped-comparison",
 		"disposition": "REFUSED",

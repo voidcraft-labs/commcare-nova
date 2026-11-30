@@ -5395,7 +5395,11 @@ def _server_order_keys(use):
     """The keys of a literal or dedicated server order at the source site of a use."""
     at, config = _search(use)
     if config is None:
-        return None
+        element = _suite_search_child(use, "data", "key")
+        if element is None or element.get("key") != "commcare_sort":
+            return None
+        text = _literal_text(element.get("ref"))
+        return [] if text is None else [part.lstrip("+-").split(":")[0] for part in text.split(",")]
     if not use.key.startswith(("schema:CaseSearch.custom_sort_properties", "schema:CaseSearchCustomSortProperty")):
         keys = []
         for entry in _default_entries(at, config):
@@ -5416,7 +5420,16 @@ def default_order_unmapped_comparison(use, manifest):
     """Only a surviving unsortable comparison at the built-in receiver prevents results."""
     at, config = _search(use)
     if config is None:
-        return None
+        element = _suite_search_child(use, "data", "key")
+        if element is None or element.get("key") != "commcare_sort":
+            return False
+        query = element.getparent()
+        if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry")
+               or (_local(child) == "prompt" and child.get("key") == "commcare_sort" and child.get("exclude") != "true()")
+               for child in query):
+            return False
+        sorts = [child for child in query if _local(child) == "data" and child.get("key") == "commcare_sort"]
+        return sorts.index(element) in _unmapped_order_rows([_literal_text(child.get("ref")) for child in sorts])
     if config.get("case_search_endpoint_id") or config.get("data_registry"):
         return False
     routes = {"commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry"}
@@ -5426,23 +5439,27 @@ def default_order_unmapped_comparison(use, manifest):
     entry = at.nearest("DefaultCaseSearchProperty")
     if entry is None or entry.get("property") != "commcare_sort":
         return False
+    defaults = config.get("default_properties") or []
+    if any(row.get("property") in routes - {"commcare_sort"} for row in defaults):
+        return False
+    sorts = [row for row in defaults if row.get("property") == "commcare_sort"]
+    invalid = _unmapped_order_rows([_literal_text(row.get("defaultValue")) for row in sorts])
+    return any(i in invalid and row is entry for i, row in enumerate(sorts))
+
+
+def _unmapped_order_rows(values):
     invalid = set()
-    for row in config.get("default_properties") or []:
-        if row.get("property") in routes - {"commcare_sort"}:
-            return False
-        if row.get("property") != "commcare_sort":
-            continue
-        text = _literal_text(row.get("defaultValue"))
+    for index, text in enumerate(values):
         if text is None:
-            return False
+            return set()
         for term in text.split(","):
             fields = term.split(":")
             comparison = fields[1] if len(fields) > 1 else "exact"
             if not comparison:
                 invalid.clear()
             elif comparison not in ("exact", "numeric", "date"):
-                invalid.add(id(row))
-    return id(entry) in invalid
+                invalid.add(index)
+    return invalid
 
 
 def server_order_reserved_property(use, manifest):
@@ -15668,20 +15685,15 @@ def _first_menu_case(app):
     return types.pop()
 
 
-def _reads_case_id_otherwise(app, case_type):
-    """Whether a command of the app reads ``case_id`` as another case type or as several records: a basic or
-    shadow menu's form that requires a case, or its case list shown as a menu item."""
-    for module in app.modules:
-        kind = module.get("doc_type")
-        if kind == "AdvancedModule":
-            continue
-        source = app.modules_by_id.get(module.get("source_module_id")) if kind == "ShadowModule" else module
-        if source is None:
-            continue
-        reads = (module.get("case_list") or {}).get("show") or any(_requires(form) == "case" for form in _forms(source))
-        if reads and (source.get("case_type") != case_type or _multi_select(module)):
-            return True
-    return False
+def _destination_reads_another_case(app, module, form, shared, *, case_list=False):
+    """The destination's own case_id. Android can reuse this ID on a later command after Back.
+    Formplayer reconstructs that later command with a fresh selection."""
+    source = app.modules_by_id.get(module.get("source_module_id")) if module.get("doc_type") == "ShadowModule" else module
+    if source is None or source.get("doc_type") == "AdvancedModule" or (source.get("parent_select") or {}).get("active"):
+        return None
+    forms = [form] if form is not None else _forms(source)
+    reads = case_list or (bool(forms) and all(_requires(each) == "case" for each in forms))
+    return reads and (source.get("case_type") != shared or _multi_select(module))
 
 
 def _under_the_first_menu(app, module):
@@ -15696,8 +15708,8 @@ def _under_the_first_menu(app, module):
 def first_menu_case_read_otherwise(use, manifest):
     """``forms-and-case-writes/first-menu-selection-used-for-different-records``: a deep link or a form link whose
     frame opens through the first menu while every form there opens one chosen case
-    (``workflow.py::WorkflowHelper.get_frame_children``, ``_root_module_datums``), where another command reads that
-    datum, ``case_id``, as another case type or as several records: Android keeps the first menu's case for it
+    (``workflow.py::WorkflowHelper.get_frame_children``, ``_root_module_datums``), where the destination itself reads that
+    datum, ``case_id``, as another case type or as several records. Only Android retains it for later commands
     (``CommCareSession.syncState``). An app whose first-menu datums HQ names otherwise is undecided (None)."""
     at = _json(use)
     if at is None:
@@ -15709,25 +15721,21 @@ def first_menu_case_read_otherwise(use, manifest):
     if shared is ...:
         return None
     owner = at.owner
+    targets = []
     if at.key in ("form_links", "form_id") or at.nearest("FormLink") is not None:
         link = at.nearest("FormLink")
         links = [link] if link is not None else [
             each for each in (at.nearest(*FORMS) or {}).get("form_links") or [] if isinstance(each, dict)
         ]
-        targets = []
         for each in links:
-            if each.get("form_id"):
-                form = app.forms_by_id.get(each["form_id"])
-                targets.append(None if form is None else app.module_of(form))
-            else:
-                targets.append(app.modules_by_id.get(each.get("module_unique_id")))
-    else:
-        if not (owner.get(at.key) if at.key is not None else None):
-            return False
-        targets = [at.nearest(*MODULES)]
-    if not any(target is not None and _under_the_first_menu(app, target) for target in targets):
-        return False
-    return _reads_case_id_otherwise(app, shared)
+            form = app.forms_by_id.get(each.get("form_id"))
+            module = app.module_of(form) if form is not None else app.modules_by_id.get(each.get("module_unique_id"))
+            targets.append((module, form))
+    elif owner.get(at.key):
+        targets.append((at.nearest(*MODULES), at.nearest(*FORMS)))
+    readings = [_destination_reads_another_case(app, module, form, shared, case_list=at.key == "case_list_session_endpoint_id")
+                for module, form in targets if module is not None and _under_the_first_menu(app, module)]
+    return True if any(readings) else None if None in readings else False
 
 
 def first_menu_registration_return_otherwise(use, manifest):
@@ -15735,8 +15743,8 @@ def first_menu_registration_return_otherwise(use, manifest):
     registration form on a menu under a first-menu menu whose forms open one chosen case, which returns to the
     list or its new case (``post_form_workflow`` other than ``default``), where that return frame carries the
     first menu's ``case_id`` ahead of the host's command (``workflow.py::CaseListFormWorkflow``): the new case is
-    of another type than the first menu's, so the form does not supply it, or another command reads ``case_id``
-    otherwise (``first_menu_case_read_otherwise``). Undecided where the first menu's datums are (None)."""
+    of another type than the first menu's, so the form does not supply it, or that destination needs several chosen cases
+    (``first_menu_case_read_otherwise``). Undecided where the first menu's datums are (None)."""
     at, module = _module_of_detail(use)
     if module is None:
         return None
@@ -15751,7 +15759,7 @@ def first_menu_registration_return_otherwise(use, manifest):
         return False
     if shared is ...:
         return None
-    return module.get("case_type") != shared or _reads_case_id_otherwise(at.app, shared)
+    return module.get("case_type") != shared or _multi_select(module)
 
 
 

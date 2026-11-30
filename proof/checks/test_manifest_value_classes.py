@@ -4062,6 +4062,7 @@ def _search_and_menus():
                 search(_search_module(default_properties=[_default("commcare_sort", "'-@status:exact,+priority,+hq_user_id:exact'")])),
                 "schema:DefaultCaseSearchProperty.property",
                 f"{config}/default_properties/0/property",
+                standing=manifest_usage.HELD,
             ),
             refused(
                 "app",
@@ -4089,6 +4090,7 @@ def _search_and_menus():
                 ),
                 "schema:CaseSearchCustomSortProperty.property_name",
                 f"{config}/custom_sort_properties/1/property_name",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/a-related-record-property-only-devices-hold": (
@@ -4133,6 +4135,7 @@ def _search_and_menus():
                 search(_search_module(default_properties=[_default("commcare_sort", "'+hq_user_id:exact'")])),
                 "schema:DefaultCaseSearchProperty.property",
                 f"{config}/default_properties/0/property",
+                standing=manifest_usage.HELD,
             ),
             refused(
                 "app",
@@ -4155,6 +4158,7 @@ def _search_and_menus():
                 )),
                 "schema:CaseSearchCustomSortProperty.property_name",
                 f"{config}/custom_sort_properties/0/property_name",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/instance-name-containing-casedb-ledgerdb-fixture-or-session": (
@@ -4711,7 +4715,7 @@ def _search_and_menus():
                 _prompt("village", receiver_expression="home-city-extra"),
                 _prompt("district", receiver_expression=other),
                 _prompt("home", appearance="address", exclude=True),
-            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression")
+            ])), "schema:CaseSearchProperty.receiver_expression", f"{prompts}/receiver_expression", standing=manifest_usage.HELD)
             for make, other in ((refused, "home-city"), (accepted, "home-region"))
         ),
         "case-search/address-receiver-uses-a-reserved-component-name": tuple(
@@ -8915,9 +8919,15 @@ def _listed_forms_and_first_menu():
             ),
         ),
         "forms-and-case-writes/first-menu-selection-used-for-different-records": (
-            # The review's deep link opens through the first menu, which keeps the patient for the household
-            # menu's form that reads ``case_id`` as a household.
+            # A household destination immediately reuses the patient datum. A separate household menu
+            # reached later receives a fresh selection in Web Apps.
             refused(
+                "app",
+                first_menu({**review, "case_type": "household"}, household),
+                "schema:Form.session_endpoint_id",
+                "/modules/1/forms/0/session_endpoint_id",
+            ),
+            accepted(
                 "app",
                 first_menu(review, household),
                 "schema:Form.session_endpoint_id",
@@ -8932,6 +8942,12 @@ def _listed_forms_and_first_menu():
         ),
         "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case": (
             refused(
+                "app",
+                first_menu({**review, "case_type": "household", "case_list_form": register}, registration, household),
+                "schema:CaseListForm.form_id",
+                "/modules/1/case_list_form/form_id",
+            ),
+            accepted(
                 "app",
                 first_menu({**review, "case_list_form": register}, registration, household),
                 "schema:CaseListForm.form_id",
@@ -9556,7 +9572,7 @@ def _search_wire_shapes():
             accepted("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;++priority:unknown&apos;"/>'
-            ), "csql-key:commcare_sort", "data[2]/@key", **outside),
+            ), "csql-key:commcare_sort", "data[2]/@key", standing=manifest_usage.REFUSED),
             refused("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
@@ -9569,8 +9585,10 @@ def _search_wire_shapes():
         "case-search/default-filter-orders-the-records-the-search-sends": (
             refused("suite", suite('<data key="commcare_sort" ref="&apos;+-name:exact,-@owner_id:date&apos;"/>'),
                     "csql-key:commcare_sort", "data[1]/@key"),
-            accepted("suite", suite('<data key="commcare_sort" ref="&apos;+location_id:exact&apos;"/>'),
-                     "csql-key:commcare_sort", "data[1]/@key", **outside),
+            refused("suite", suite('<data key="commcare_sort" ref="&apos;+location_id:exact&apos;"/>'),
+                    "csql-key:commcare_sort", "data[1]/@key"),
+            accepted("suite", suite('<data key="commcare_sort" ref="&apos;+village:unknown&apos;"/>'),
+                     "csql-key:commcare_sort", "data[1]/@key", standing=manifest_usage.REFUSED),
         ),
     }
 
