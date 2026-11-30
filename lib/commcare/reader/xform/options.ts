@@ -17,6 +17,7 @@ import { isTag } from "domhandler";
 import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
+	availableCasesOptionsSourceSchema,
 } from "@/lib/domain/fields";
 import { instanceScanRead } from "@/lib/domain/hqInstanceRead";
 import { questionChoiceReadIssue } from "@/lib/domain/lookupRead";
@@ -568,41 +569,46 @@ function readItemset(
 		chain.predicates.length <= 2 &&
 		singleAttribute(valueRef) === "case_id"
 	) {
-		const available = availableCaseFilters(chain.predicates);
-		if (
-			available !== undefined &&
-			sameTree(nodeset, availableCasesNodeset(available))
-		) {
-			if (
-				select !== "select1" ||
-				sort !== undefined ||
-				singleName(labelRef) !== "case_name"
-			)
-				return other();
-			field.field.optionsSource = available;
-			return {
-				itemset,
-				label,
-				value,
-				select,
-				labelProperty: "case_name",
-				available,
-				filtered: false,
-			};
-		}
-		const caseType = caseTypeTest(chain.predicates[0] as FormSyntax);
 		const labelProperty = singleName(labelRef) ?? singleAttribute(labelRef);
-		if (caseType === undefined || labelProperty === undefined) return other();
 		const sortProperty =
 			sortRef === undefined
 				? undefined
 				: (singleName(sortRef) ?? singleAttribute(sortRef));
 		if (
-			sortRef !== undefined &&
-			(sortProperty === undefined ||
-				!sameTree(sortRef, w.context([casePropertyStep(sortProperty)])))
+			labelProperty === undefined ||
+			(sortRef !== undefined &&
+				(sortProperty === undefined ||
+					!sameTree(sortRef, w.context([casePropertyStep(sortProperty)]))))
 		)
 			return other();
+		const available = availableCaseFilters(chain.predicates);
+		if (
+			available !== undefined &&
+			sameTree(nodeset, availableCasesNodeset(available))
+		) {
+			if (select !== "select1") return other();
+			const source = availableCasesOptionsSourceSchema.safeParse({
+				...available,
+				...(labelProperty !== "case_name" && { labelProperty }),
+				...(sortProperty !== undefined && { sortProperty }),
+			});
+			if (!source.success) return other();
+			field.field.optionsSource = source.data;
+			return {
+				itemset,
+				label,
+				value,
+				select,
+				labelProperty,
+				...(sort !== undefined && { sort }),
+				...(sortProperty !== undefined && { sortProperty }),
+				available: source.data,
+				filtered: false,
+			};
+		}
+		const first = chain.predicates[0];
+		const caseType = first && caseTypeTest(first);
+		if (caseType === undefined) return other();
 		const filter = chain.predicates[1];
 		if (filter !== undefined)
 			field.expressions.push({

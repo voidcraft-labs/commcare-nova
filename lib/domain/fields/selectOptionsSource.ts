@@ -88,6 +88,8 @@ export const availableCasePropertyMatchSchema = z
 /** Names and opaque IDs from the worker's whole restored case database. */
 export const availableCasesOptionsSourceSchema = z.strictObject({
 	kind: z.literal("available-cases"),
+	labelProperty: authoredCasePropertyNameSchema.optional(),
+	sortProperty: authoredCasePropertyNameSchema.optional(),
 	propertyMatch: availableCasePropertyMatchSchema.optional(),
 	status: z
 		.enum(["open", "closed"])

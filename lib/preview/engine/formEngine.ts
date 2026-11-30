@@ -7190,10 +7190,10 @@ export class FormEngine {
 		ids: readonly string[],
 	): readonly LookupChoice[] {
 		const labelPath = emitCasePropertyWirePath(
-			source.kind === "cases" ? source.labelProperty : "case_name",
+			source.labelProperty ?? "case_name",
 		);
 		const sortPath =
-			source.kind !== "cases" || source.sortProperty === undefined
+			source.sortProperty === undefined
 				? undefined
 				: emitCasePropertyWirePath(source.sortProperty);
 		const choices = ids.map((value) => {

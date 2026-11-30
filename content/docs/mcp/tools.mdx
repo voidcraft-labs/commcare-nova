@@ -1337,7 +1337,7 @@ candidate records and eligible earlier form answers.
 
 Use `{ kind: "available-cases" }` on a single-select question to offer all case
 types restored for the worker. This source displays the case name, saves the
-exact ID, and keeps device order. Set `status: "open"` or `status: "closed"`
+exact ID, and keeps device order by default. Set `labelProperty` to display a different property and `sortProperty` to order choices by a property’s text. Set `status: "open"` or `status: "closed"`
 to offer restored cases with that status. Set `propertyMatch.alternateText`
 to match a second stored value. Set `propertyMatch.alternateProperty` to use
 a different property for that value. To require both matches, set

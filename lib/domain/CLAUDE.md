@@ -741,7 +741,7 @@ keeps only cases with that status in the same authorized snapshot. An optional
 `propertyMatch` offers a row when its stored text equals the configured value.
 A second value can match either the same property or a different property in
 that row. Requiring both values uses two distinct properties of the same row.
-The source displays `case_name` and saves the opaque `case_id`. Operations using that ID check the target against their own type.
+The source saves the opaque `case_id`. Its optional label and sort properties read each matching case independently of its type. Absent those settings, labels use `case_name` and order follows the device. Operations using that ID check the target against their own type.
 
 
 ## Forms listed in another menu

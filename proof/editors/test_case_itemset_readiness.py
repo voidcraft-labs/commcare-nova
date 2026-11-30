@@ -8,6 +8,7 @@ from proof.formplayer import apps, hq as formplayer
 from proof.formplayer.test_lookup_tags import _opened, _questions
 from proof.formplayer.walk import screen_kind
 from proof.hq.check import hq_check
+from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.observe import casedata, publish
 
@@ -92,3 +93,32 @@ def test_vellum_filters_available_cases_by_survey_readiness(
     assert sorted(unfiltered["choices"]) == ["Hill outpost", "North clinic", "Review clinic", "Riverside clinic"]
     assert sorted(filtered["choices"]) == choices
     assert filtered["submitted"] == saved_id
+
+
+def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner):
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-itemset:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("itemset_filters_available_cases_by_survey_readiness")(authoring, app_id)
+        for property_name, value in (("labelRef", "survey_phase"), ("sortRef", "case_name")):
+            saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "itemset-property", "path": "/data/district", "property": property_name, "value": value,
+            })
+            assert not saved.question_errors(), saved.question_errors()
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+        itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
+            "//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']"
+        )
+        assert itemset.get("nodeset") == QUERY
+        assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
+            ("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name"),
+        ]
+        observed = _worker(unit, app_id, document, formplayer_runner, "cross-type-label-sort", select="pending")
+        assert observed == {"choices": ["done", "pending"], "submitted": "ready-clinic"}
+        write_evidence("cross-type-case-choice-order", observed)
