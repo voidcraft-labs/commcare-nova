@@ -256,3 +256,31 @@ def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_d
         assert screen_kind(result) != "form", result
         observed["unavailable-last"] = result
     write_evidence("calculated-fixture-predicates", observed)
+
+
+def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_district(
+    hq, editor_driver, formplayer_runner,
+):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("filtered-lookup-codes:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+        with authoring.step("table:common-local-code"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                if row.fields["id"][0].value in ("v2", "v3"):
+                    row.fields["id"][0].value = "shared"
+                    row.save()
+        _replace_village_filter(authoring, app_id, "[district = /data/farmer_name][id = 'shared']", "filter-by-district")
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+        observed = {}
+        for district, name in (("d1", "Mbeya"), ("d2", "Rusumo")):
+            result = _village_choices(unit, app_id, formplayer_runner, document, district, earlier=district, submit=True)
+            assert result == {"choices": [name], "submitted": "shared"}, result
+            observed[district] = result
+    write_evidence("filtered-lookup-duplicate-code", observed)

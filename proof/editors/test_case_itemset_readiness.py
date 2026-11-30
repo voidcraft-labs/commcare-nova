@@ -215,3 +215,45 @@ def test_unmatched_case_lifecycle_keeps_an_empty_choice_list(hq, editor_driver, 
         observed = _worker(unit, app_id, document, formplayer_runner, "unmatched-status")
         assert observed == {"choices": []}
         write_evidence("unmatched-status-choices", observed)
+
+
+def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq, editor_driver, formplayer_runner):
+    from dataclasses import replace
+
+    document = corpus_document("hq-lookups")
+    source = _database()
+    cases = tuple(replace(row, properties=tuple(
+        (key, "shared" if key == "service_code" else val) for key, val in row.properties
+    )) for row in source.cases)
+    observations = {}
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("identical-services:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        _reopen_queried_choice(unit, app_id, document, editor_driver, True)
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=replace(source, cases=cases)) as served:
+            for last in ("1", "2", "1 2"):
+                with served.run("equal-codes-" + last):
+                    web = apps.web(formplayer_runner, served)
+                    opened = _opened(web)
+                    session = opened["session_id"]
+                    questions = {q.get("binding"): q for q in _questions(opened["tree"])}
+                    name, district = (questions["/data/" + key]["ix"] for key in ("farmer_name", "district"))
+                    reply = web.answer(session, name, "yes")
+                    selected, = (q for q in _questions(reply["tree"]) if q.get("binding") == "/data/district")
+                    assert selected["choices"] == ["Hill outpost", "North clinic"]
+                    refreshed = []
+                    for chosen in ("2", "1 2", last):
+                        result = web.answer(session, district, chosen)
+                        assert result["status"] == "accepted", result
+                        shown, = (q for q in _questions(result["tree"]) if q.get("binding") == "/data/district")
+                        refreshed.append(shown.get("answer"))
+                        assert shown.get("answer") == [1] * len(chosen.split()), shown
+                    start = len(served.hq.submissions)
+                    reply = web.submit(session, {name: "yes", district: last})
+                    assert reply.get("status") == "success", reply
+                    submission, = served.hq.submissions[start:]
+                    saved = etree.fromstring(submission.instance).findtext("{*}district")
+                    assert saved == " ".join("shared" for _ in last.split())
+                    observations[last] = {"afterRefresh": refreshed, "submitted": saved}
+    write_evidence("same-code-checkboxes", observations)
