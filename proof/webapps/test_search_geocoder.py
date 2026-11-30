@@ -25,6 +25,19 @@ PLACE = {
 }
 
 
+# Each pair is the value and label on a real HQ fixture row, before Web Apps
+# constructs its display dictionary. The final two columns are the selection
+# after an address match and after clearing the picker.
+ADDRESS_LOOKUP_CASES = {
+    "single-positional": ((("0", "Plain"), ("1", "Upper valley")), ("Upper valley", "1"), ""),
+    "single-sparse": ((("0", "Plain"), ("2", "Upper valley")), ("", None), ""),
+    "single-wrong-key": ((("1", "Plain"), ("2", "Upper valley")), ("Plain", "1"), ""),
+    "single-clear-key": ((("-1", "Plain"), ("1", "Upper valley")), ("", None), "Plain"),
+    "single-ambiguous": ((("4", "Upper valley"), ("5", "Upper valley")), ("", None), ""),
+    "duplicate-key": ((("shared", "Plain"), ("shared", "Upper valley")), ("Upper valley", "shared"), "Upper valley"),
+}
+
+
 def _geocoder_fields(app, mode):
     app["cloudcare_enabled"] = True
     fields = app["modules"][0]["search_config"]["properties"]
@@ -36,9 +49,9 @@ def _geocoder_fields(app, mode):
         village["receiver_expression"] = "home-city-extra"
     if mode == "canonical-city":
         village["receiver_expression"] = "home-city"
-    if mode in ("lookup", "combined", "single", "single-positional", "duplicate-key"):
+    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES:
         district["receiver_expression"] = "home-region"
-        district["input_"] = "select1" if mode in ("single", "single-positional") else "select"
+        district["input_"] = "select1" if mode.startswith("single") else "select"
     fields.insert(0, {
         "doc_type": "CaseSearchProperty", "name": "home",
         "label": {"en": "Find an address"}, "appearance": "address",
@@ -190,8 +203,8 @@ CLEAR_ADDRESS = {
 @pytest.mark.parametrize(
     ("viewport", "mode"),
     [(None, "text"), (SMALL_SCREEN, "text"), (None, "lookup"), (None, "combined"), (None, "single"),
-     (None, "receiver-suffix"), (None, "canonical-city"), (None, "single-positional"), (None, "duplicate-key")],
-    ids=["desktop-text", "phone-text", "lookup", "combined", "single", "receiver-suffix", "canonical-city", "single-positional", "duplicate-key"],
+     (None, "receiver-suffix"), (None, "canonical-city"), *((None, mode) for mode in ADDRESS_LOOKUP_CASES)],
+    ids=["desktop-text", "phone-text", "lookup", "combined", "single", "receiver-suffix", "canonical-city", *ADDRESS_LOOKUP_CASES],
 )
 def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_address(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, viewport, mode
@@ -210,15 +223,15 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
     database = casedata.document_case_database(document)
     clear_and_choose = [CLEAR_ADDRESS, steps.SETTLE, RECEIVERS, *select] if viewport is None else []
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        if mode in ("single-positional", "duplicate-key"):
+        if mode in ADDRESS_LOOKUP_CASES:
             from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
             table = LookupTable.objects.get(domain=project.unit.domain, tag="districts")
             with project.unit.operation("address-choice-keys", mode.encode()):
                 rows = list(LookupTableRow.objects.filter(domain=project.unit.domain, table=table).order_by("sort_key", "id"))
                 assert len(rows) == 2
-                for i, row in enumerate(rows):
-                    row.fields["id"] = [Field(value=str(i) if mode == "single-positional" else "shared", properties={})]
-                    row.fields["name"] = [Field(value="Upper valley" if mode == "duplicate-key" or i == 1 else "Plain", properties={})]
+                for row, (code, label) in zip(rows, ADDRESS_LOOKUP_CASES[mode][0], strict=True):
+                    row.fields["id"] = [Field(value=code, properties={})]
+                    row.fields["name"] = [Field(value=label, properties={})]
                     row.save()
         with project.released(
             formplayer_runner, change=lambda app: _geocoder_fields(app, mode), database=database
@@ -243,14 +256,19 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
     if mode in ("text", "combined", "receiver-suffix", "canonical-city"):
         assert filled["city"] == "Example Town", filled
         expected["village"] = "Example Town"
-    if mode in ("lookup", "combined", "single", "single-positional", "duplicate-key"):
+    if mode in ("lookup", "combined", "single") or mode in ADDRESS_LOOKUP_CASES:
         assert any(label == "Upper valley" for _, label in initial["districtChoices"]), initial
-        if mode == "single":
+        if mode in ADDRESS_LOOKUP_CASES:
+            wanted_label, wanted_value = ADDRESS_LOOKUP_CASES[mode][1]
+            assert filled["district"] == wanted_label, filled
+            if wanted_value is not None:
+                expected["district"] = wanted_value
+        elif mode == "single":
             assert filled["district"] == "", filled
         else:
             assert filled["district"] == "Upper valley", filled
-            expected["district"] = {"single-positional": "1", "duplicate-key": "shared"}.get(mode, "d1")
+            expected["district"] = "d1"
     if cleared:
         assert cleared["city"] == ""
-        assert cleared["district"] == ("" if mode == "single-positional" else filled["district"])
+        assert cleared["district"] == (ADDRESS_LOOKUP_CASES[mode][2] if mode in ADDRESS_LOOKUP_CASES else filled["district"])
     assert actual == [expected], actual
