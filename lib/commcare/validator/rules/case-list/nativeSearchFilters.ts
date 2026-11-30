@@ -11,7 +11,6 @@ import { LOCATION_NOT_IN_SEARCH_MESSAGE } from "@/lib/domain/expression/typeChec
 import {
 	isOrdinaryCaseSearchConfig,
 	parentPathSearchRequestKey,
-	parentPathSearchSettingsFit,
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
@@ -265,24 +264,6 @@ export function nativeSearchFilters(
 	}
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
 		if (input.kind !== "simple" || input.matching !== "project-space") continue;
-		const parent = parentPathSearchRequestKey(input);
-		if (parent !== undefined) {
-			if (!parentPathSearchSettingsFit(input))
-				errors.push(
-					validationError(
-						"CASE_SEARCH_FILTER_INVALID",
-						"module",
-						`Search field "${input.name}" needs a label and no starting value, checks or address filling to match a parent property.`,
-						{ moduleUuid, moduleName: mod.name },
-						{
-							inputUuid: input.uuid,
-							reason: "parent-prompt-settings",
-							key: parent,
-						},
-					),
-				);
-			continue;
-		}
 		if (projectSpaceMatchingFits(input)) continue;
 		errors.push(
 			validationError(

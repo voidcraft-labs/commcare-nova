@@ -2,6 +2,7 @@ import type { ModuleExpressionContexts } from "@/lib/commcare/expressionContext"
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
@@ -95,7 +96,7 @@ export function readSearchFilterTarget(
 	if (isReservedSearchInputName(key)) return undefined;
 	const parts = key.split("/");
 	const property = parts.pop();
-	if (!property || !parts.every((step) => XML_ELEMENT_NAME_PATTERN.test(step)))
+	if (!property || !parts.every(isAdvancedCaseIndexIdentifier))
 		return undefined;
 	const [first, ...rest] = parts;
 	const path =

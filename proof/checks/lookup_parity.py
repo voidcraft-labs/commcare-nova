@@ -67,21 +67,32 @@ def resource_entries(manifest, table):
             yield key, f"/{pointer_token(tag)}/{member}", DOTTED_ENTRY
 
 
-def _objects(document, answer, resource):
-    """None for an observed refusal; an absent, malformed or partial success cannot settle this use."""
-    if not isinstance(answer, dict):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource}.")
-    if not isinstance(answer.get("status"), int):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks a status for {resource}.")
-    if answer["status"] != 200:
-        return None
-    body = observations.answer_json(answer)
-    if not isinstance(body, dict) or not isinstance(body.get("objects"), list):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} objects.")
-    meta = body.get("meta", {})
-    if meta.get("next") or len(body["objects"]) != meta.get("total_count", len(body["objects"])):
-        raise observations.RecordIncomplete(f"{document}'s authored read lacks all pages of {resource}.")
-    return body["objects"]
+def _objects(document, first, resource, pages=None, prefix="lookup-page"):
+    """Follow each separately observed response. Missing pages cannot settle a claim."""
+    found, seen, answer, total = [], set(), first, None
+    while True:
+        if not isinstance(answer, dict) or not isinstance(answer.get("status"), int):
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} at offset {len(found)}.")
+        if answer["status"] != 200:
+            return None
+        body = observations.answer_json(answer)
+        if not isinstance(body, dict) or not isinstance(body.get("objects"), list):
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks {resource} objects.")
+        meta, rows = body.get("meta", {}), body["objects"]
+        offset = len(found)
+        if not offset:
+            total = meta.get("total_count", len(rows))
+        ids = [row["id"] for row in rows if "id" in row]
+        if (meta.get("offset", offset) != offset or meta.get("total_count", total) != total
+                or len(set(ids)) != len(ids) or seen.intersection(ids)):
+            raise observations.RecordIncomplete(f"{document}'s authored read of {resource} moved at offset {offset}.")
+        found.extend(rows)
+        seen.update(ids)
+        if not meta.get("next") and len(found) == total:
+            return found
+        if not meta.get("next") or not rows or len(found) >= total:
+            raise observations.RecordIncomplete(f"{document}'s authored read lacks all pages of {resource}.")
+        answer = (pages or {}).get(f"{prefix}-{len(found)}")
 
 
 def _hq_name(name, limit):
@@ -129,13 +140,13 @@ def _needs_details(table, rows):
     )
 
 
-def _held_rows(document, table, observations_by_tag, details):
+def _held_rows(document, table, observations_by_tag, details, pages):
     """The table's rows where every value of them is one Nova holds, each row's detail where the reader reads one,
     and every row holds every row attribute the table names (HQ's restore raises on one that does not,
     ``to_xml``'s ``FixtureTypeCheckError``); None where they are not."""
     tag = table["tag"]
-    rows = _objects(document, observations_by_tag.get(tag), f"{tag} rows")
-    if rows is None or len(rows) > 5000:
+    rows = _objects(document, observations_by_tag.get(tag), f"{tag} rows", pages, f"fixture-page-{table.get('id')}")
+    if rows is None:
         return None
     for row in rows:
         for field in row["fields"].values():
@@ -179,7 +190,8 @@ def content_entries(table, rows):
 def differences(document, manifest, tags, reads, claims):
     """A referenced and admissible resource receives exactly its observed name-class claims."""
     data = reads.get("projectData", {})
-    definitions = _objects(document, data.get("lookupTables"), "the lookup definition list") if tags else []
+    pages = data.get("lookupPages", {})
+    definitions = _objects(document, data.get("lookupTables"), "the lookup definition list", pages) if tags else []
     references = [table for table in definitions or [] if table["tag"] in tags]
     row_reads = data.get("fixtureRows", {})
     # A permission or availability failure while fetching any referenced table stops the whole request.
@@ -197,7 +209,7 @@ def differences(document, manifest, tags, reads, claims):
     for table in references:
         if not (accessible and _held_definition(table)):
             continue
-        rows = _held_rows(document, table, row_reads, details)
+        rows = _held_rows(document, table, row_reads, details, pages)
         if rows is None:
             continue
         for key, where, entry in (*resource_entries(manifest, table), *content_entries(table, rows)):
@@ -341,7 +353,7 @@ def address_receiver_options(source, data):
             if item.get("nodeset") != f"instance('{instance}')/{tag}_list/{tag}":
                 continue
             if tables is None:
-                tables = _objects("Search address receiver", data.get("lookupTables"), "lookup tables") or []
+                tables = _objects("Search address receiver", data.get("lookupTables"), "lookup tables", data.get("lookupPages")) or []
             table = next((row for row in tables if row["tag"] == tag and row.get("is_global")), None)
             if table is None:
                 continue
@@ -350,7 +362,8 @@ def address_receiver_options(source, data):
             sort = item.get("sort") or label
             if not {value, label, sort} <= columns:
                 continue
-            rows = _objects("Search address receiver", data["fixtureRows"].get(tag), f"{tag} rows")
+            rows = _objects("Search address receiver", data["fixtureRows"].get(tag), f"{tag} rows",
+                            data.get("lookupPages"), f"fixture-page-{table.get('id')}")
             if rows is None:
                 continue
             options = []

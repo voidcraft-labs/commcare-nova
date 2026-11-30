@@ -1110,14 +1110,25 @@ function hostWrite(alsoRead?: {
 }
 
 describe("an index Nova types in a step that no export carries", () => {
-	it("is the finding on a first reading of a save through host, and reads back when told the document's steps", async () => {
+	it("keeps an untyped host on first import and the known destination when reading it back", async () => {
 		const doc = hostWrite();
 		const first = readHqApp(await inputFor(exportedBody(doc)));
-		expect(
-			(first.kind === "account" ? first.findings : []).map(
-				(finding) => finding.code,
-			),
-		).toContain(ANCESTOR_UNKNOWN);
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		const check = Object.values(first.draft.doc.forms).find(
+			(form) => form.name === "Check",
+		);
+		const writes = check?.caseOperations?.flatMap((op) => op.writes ?? []);
+		expect(writes).toContainEqual(
+			expect.objectContaining({
+				property: "district",
+				fromLinkedRecord: true,
+				via: [{ identifier: "host" }],
+				value: expect.objectContaining({
+					kind: "term",
+					term: expect.objectContaining({ kind: "field" }),
+				}),
+			}),
+		);
 		expect(knownCaseTypesOf(doc).targetOf("patient", "host")).toEqual({
 			caseType: "household",
 		});
@@ -1139,7 +1150,7 @@ describe("an index Nova types in a step that no export carries", () => {
 		expect(known.targetOf("household", "host")).toBeUndefined();
 	});
 
-	it("answers nothing where two steps through one index disagree, and the reading keeps its finding", async () => {
+	it("keeps a write through the actual host when steps reach different types", async () => {
 		const known = knownCaseTypesOf(
 			hostWrite({ identifier: "host", reaches: "clinic" }),
 		);
@@ -1147,7 +1158,8 @@ describe("an index Nova types in a step that no export carries", () => {
 		const reading = await readCases(hostWrite(), {
 			input: (read) => ({ ...read, knownCaseTypes: known }),
 		});
-		expect(findingCodes(reading)).toContain(ANCESTOR_UNKNOWN);
+		expect(findingCodes(reading)).not.toContain(ANCESTOR_UNKNOWN);
+		expect(districtVia(reading)).toEqual([{ identifier: "host" }]);
 	});
 });
 

@@ -448,6 +448,9 @@ export const PLATFORM_CELLS: Readonly<
 	"case-search/hidden-on-a-prompt-that-carries-an-itemset-input-type-or@android":
 		model("hidden-search-field-android"),
 	"case-search/allow-blank-value@android": model("search-for-blank-android"),
+	"case-search/allow-blank-value-on-a-hidden-prompt@android": model(
+		"search-for-blank-android",
+	),
 	"case-search/the-generated-search-round-trip-remote-request-query-results@android":
 		model("search-android"),
 	"case-search/workflow-skip-to-default-results-auto-launch-true-default-search@android":

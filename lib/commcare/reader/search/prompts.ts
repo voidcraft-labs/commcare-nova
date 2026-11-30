@@ -15,6 +15,7 @@ import type {
 	SearchInputGroup,
 	Uuid,
 } from "@/lib/domain";
+import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { RelationPath } from "@/lib/domain/expression/types";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
@@ -1141,36 +1142,32 @@ function parentPathPromptBinding(prompt: JsonCursor):
 						Math.min(parts.length, PARENT_PROMPT_CLAIMS.length) - 1
 					]
 				: undefined;
-	if (!property || !nameClaim || parts.some((part) => part !== "parent"))
+	const [first, ...rest] = parts;
+	if (
+		!property ||
+		!nameClaim ||
+		!first ||
+		!parts.every(isAdvancedCaseIndexIdentifier) ||
+		!isParentPathSearchProperty(property) ||
+		prompt.peek("exclude") === true
+	)
 		return undefined;
-	const via: Extract<RelationPath, { kind: "ancestor" }> = {
-		kind: "ancestor",
-		via: [
-			{ identifier: "parent" },
-			...parts.slice(1).map(() => ({ identifier: "parent" })),
-		],
+	return {
+		key,
+		property,
+		nameClaim,
+		via: {
+			kind: "ancestor",
+			via: [
+				{ identifier: first },
+				...rest.map((identifier) => ({ identifier })),
+			],
+		},
 	};
-	const required = prompt.peek("required");
-	const validations = prompt.peek("validations");
-	const itemset = prompt.peek("itemset");
-	return isParentPathSearchProperty(property) &&
-		prompt.peek("hidden") !== true &&
-		prompt.peek("exclude") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
-		!prompt.peek("group_key") &&
-		!prompt.peek("appearance") &&
-		!prompt.peek("receiver_expression") &&
-		!prompt.peek("default_value") &&
-		(!isJsonObject(required) || !required.test) &&
-		(!Array.isArray(validations) || validations.length === 0) &&
-		(!isJsonObject(itemset) ||
-			Object.keys(itemset).every((key) => key === "doc_type"))
-		? { key, property, via, nameClaim }
-		: undefined;
 }
 
 function reserveParentPromptAlias(key: string, occupied: Set<string>): string {
-	const base = key.replaceAll("/", "_");
+	const base = key.replace(/[^A-Za-z0-9_-]/gu, "_");
 	let name = base;
 	for (let suffix = 2; occupied.has(name); suffix++) name = `${base}_${suffix}`;
 	occupied.add(name);
@@ -1307,10 +1304,9 @@ function readPrompt(
 				texts: NO_ENTRIES,
 			};
 	const label = labelRead.texts;
-	const parentBinding =
-		!projectService && !grouped && sourceText(ctx, label).trim()
-			? parentPathPromptBinding(prompt)
-			: undefined;
+	const parentBinding = !projectService
+		? parentPathPromptBinding(prompt)
+		: undefined;
 	const hintMap = hintRead.texts;
 	const requiredMap = requiredRead.texts;
 	// A key CommCare HQ reads as part of the request (a setting, a tag, an unsearched key, an
