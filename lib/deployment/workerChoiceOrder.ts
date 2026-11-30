@@ -1,7 +1,7 @@
 import "server-only";
 import type { DatabaseSync } from "node:sqlite";
 import { lookupReadNodes, resolveLookupRead } from "@/lib/commcare/lookup/read";
-import { LookupRuntimeSlot } from "@/lib/commcare/lookup/runtimeStrings";
+import { readFixtureSlotText } from "@/lib/commcare/lookup/streamFixture";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import type { WorkerChoiceRow } from "./workerChoiceProof";
 
@@ -38,23 +38,7 @@ export async function* orderedWorkerRows(
 	async function key({ row, read: load }: WorkerChoiceRow): Promise<Buffer> {
 		const atom = lookupReadNodes(row, id, sortRead).next().value;
 		if (!atom) return Buffer.alloc(0);
-		const external = load?.(atom);
-		const parts: string[] = [];
-		const slot = new LookupRuntimeSlot(false, (text) => parts.push(text));
-		if (!external) slot.append(atom.text);
-		else {
-			const decoder = new TextDecoder("utf-8", {
-				fatal: true,
-				ignoreBOM: true,
-			});
-			for await (const chunk of external)
-				for (let i = 0; i < chunk.length; i += 16384)
-					slot.append(
-						decoder.decode(chunk.subarray(i, i + 16384), { stream: true }),
-					);
-			slot.append(decoder.decode());
-		}
-		return Buffer.from(parts.join(""));
+		return Buffer.from(await readFixtureSlotText(atom, load));
 	}
 	type Item = { position: number; key: Buffer };
 	const compare = (a: Item, b: Item) =>

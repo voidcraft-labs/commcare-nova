@@ -11,6 +11,31 @@ export type FixtureAtomBytes = (
 	atom: FixtureAtom,
 ) => AsyncIterable<Uint8Array> | undefined;
 
+/** Materialize one device-readable slot after Core's element trimming.
+ * Raw padding can be much larger than the modified-UTF storage limit. */
+export async function readFixtureSlotText(
+	atom: FixtureAtom,
+	read?: FixtureAtomBytes,
+) {
+	const parts: string[] = [];
+	const slot = new LookupRuntimeSlot(
+		atom.slot.kind === "attribute" || atom.slot.kind === "property",
+		(text) => parts.push(text),
+	);
+	const bytes = read?.(atom);
+	if (!bytes) slot.append(atom.text);
+	else {
+		const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+		for await (const chunk of bytes)
+			for (let i = 0; i < chunk.length; i += 16384)
+				slot.append(
+					decoder.decode(chunk.subarray(i, i + 16384), { stream: true }),
+				);
+		slot.append(decoder.decode());
+	}
+	return parts.join("");
+}
+
 function* escaped(text: string, attribute: boolean): Generator<Uint8Array> {
 	for (let start = 0; start < text.length; ) {
 		let end = Math.min(text.length, start + 4096);

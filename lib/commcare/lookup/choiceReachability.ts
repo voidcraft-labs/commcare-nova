@@ -45,6 +45,7 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 			answer: string;
 			allowed?: readonly string[];
 	  }
+	| { kind: "prefix"; read: LookupRead; answer: string }
 	| { kind: "literal"; read: LookupRead; text: string; equal: boolean }
 );
 
@@ -228,6 +229,40 @@ export function choicePopulation(
 		leadingIndex = indexedFirst;
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
+		if (
+			predicate.kind === "match" &&
+			predicate.mode === "starts-with" &&
+			predicate.property.kind === "term" &&
+			predicate.property.term.kind === "field" &&
+			predicate.value.kind === "term" &&
+			predicate.value.term.kind === "table-column"
+		) {
+			const answer = predicate.property.term;
+			const column = predicate.value.term;
+			const field = doc.fields[answer.uuid];
+			if (
+				!answer.filters &&
+				!answer.role &&
+				sharedRow(answer) &&
+				field?.kind === "text" &&
+				!field.receiveFrom &&
+				!field.androidApp &&
+				!externalResults.has(answer.uuid) &&
+				!field.validate &&
+				!field.relevant &&
+				column.tableId === source.tableId &&
+				typeof column.columnId === "string" &&
+				resolveLookupRead(table, column.columnId)
+			) {
+				conditions.push({
+					kind: "prefix",
+					read: column.columnId,
+					answer: answer.uuid,
+					indexedFirst: false,
+				});
+				return true;
+			}
+		}
 		if (predicate.kind !== "eq" && predicate.kind !== "neq") return false;
 		for (const [column, other] of [
 			[predicate.left, predicate.right],
@@ -506,7 +541,27 @@ export function choiceComparisonText(read: LookupRead, text: string): string {
 /** Different answers are independent. Multiple reads of the same answer
  * intersect. A repeated cell can make a row reachable for more than one
  * value of that answer. */
-export type ChoiceMembership = readonly string[];
+/** Within an equality partition, free-text answers must satisfy the longest
+ * prefix required by each row. Two rows can occur together exactly when
+ * each pair of prefixes is nested. The empty prefix accepts every answer. */
+export type ChoiceGroup =
+	| string
+	| { partition: string; prefixes: readonly string[] };
+export type ChoiceMembership = readonly ChoiceGroup[];
+
+export function choicePartition(group: ChoiceGroup) {
+	return typeof group === "string" ? group : group.partition;
+}
+
+export function compatibleChoicePrefixes(
+	a: readonly string[],
+	b: readonly string[],
+) {
+	return a.every(
+		(prefix, i) => prefix.startsWith(b[i]) || b[i].startsWith(prefix),
+	);
+}
+
 export function prepareChoiceMembership(
 	conditions: readonly ChoiceCondition[],
 	literal: (text: string) => string = (text) => text,
@@ -524,6 +579,7 @@ export function prepareChoiceMembership(
 		values: readonly (readonly string[] | undefined)[],
 	): ChoiceMembership | undefined => {
 		const answers = new Map<string, string>();
+		const prefixes = new Map<string, string>();
 		for (const [i, condition] of conditions.entries()) {
 			const found = values[i];
 			if (!found) throw new XPathInvalidPathError(null);
@@ -532,6 +588,10 @@ export function prepareChoiceMembership(
 			const value = found[0] ?? blank;
 			if (condition.kind === "literal") {
 				if ((value === expected[i]) !== condition.equal) return undefined;
+			} else if (condition.kind === "prefix") {
+				const prior = prefixes.get(condition.answer) ?? "";
+				if (value.startsWith(prior)) prefixes.set(condition.answer, value);
+				else if (!prior.startsWith(value)) return undefined;
 			} else {
 				if (allowed[i] && !allowed[i].has(value)) return undefined;
 				const prior = answers.get(condition.answer);
@@ -539,7 +599,16 @@ export function prepareChoiceMembership(
 				answers.set(condition.answer, value);
 			}
 		}
-		return [JSON.stringify([...answers.values()])];
+		const partition = JSON.stringify([...answers.values()]);
+		for (const [name, prefix] of prefixes) {
+			const equal = answers.get(name);
+			if (equal === undefined) continue;
+			if (!equal.startsWith(prefix)) return undefined;
+			prefixes.delete(name);
+		}
+		return prefixes.size
+			? [{ partition, prefixes: [...prefixes.values()] }]
+			: [partition];
 	};
 }
 

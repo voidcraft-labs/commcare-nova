@@ -44,8 +44,10 @@ import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
 	type ChoiceMembership,
 	choiceMemberships,
+	choicePartition,
 	choicePopulation,
 	choiceTraversalColumns,
+	compatibleChoicePrefixes,
 	fixtureMembershipTest,
 	ordinalMembership,
 	possibleChoiceFixtures,
@@ -222,11 +224,31 @@ export function lookupChoiceBaseFindings(args: {
 			continue;
 		}
 		const representatives = new Map<string, RowOffence>();
+		const prefixGroups = new Map<
+			string,
+			{ prefixes: readonly string[]; offence: RowOffence }[]
+		>();
 		const conflicts = new Set<RowOffence>();
 		for (const offence of offences) {
 			const membership = args.memberships.get(offence.position - 1);
 			if (!membership) continue;
-			for (const key of membership) {
+			for (const group of membership) {
+				const key = choicePartition(group);
+				if (typeof group !== "string") {
+					const peers = prefixGroups.get(key) ?? [];
+					let identical = false;
+					for (const peer of peers) {
+						if (!compatibleChoicePrefixes(peer.prefixes, group.prefixes))
+							continue;
+						conflicts.add(peer.offence);
+						conflicts.add(offence);
+						if (peer.prefixes.every((p, i) => p === group.prefixes[i]))
+							identical = true;
+					}
+					if (!identical) peers.push({ prefixes: group.prefixes, offence });
+					prefixGroups.set(key, peers);
+					continue;
+				}
 				const prior = representatives.get(key);
 				if (prior) {
 					conflicts.add(prior);

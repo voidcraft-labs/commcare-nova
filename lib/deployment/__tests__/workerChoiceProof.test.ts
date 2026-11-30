@@ -207,6 +207,86 @@ it("uses each predicate's current candidate positions in ordinary and streamed l
 	}
 });
 
+it.each([
+	{ prefixes: ["d1", "d2", "d3"], positions: "" },
+	{ prefixes: ["d1", "d", "d2"], positions: "1,2,3" },
+	{ prefixes: ["d1", "", "d2"], positions: "1,2,3" },
+	{ prefixes: ["d1", "d2", "d10"], positions: "1,3" },
+])(
+	"checks answer prefixes $prefixes for overlapping worker choices",
+	async ({ prefixes, positions }) => {
+		const { table, rows, context } = lookupAppFixture();
+		const [code, label, district] = table.columns;
+		const question = testUuid("district-prefix-question");
+		const prefix: Expression = {
+			kind: "match",
+			mode: "starts-with",
+			property: { kind: "term", term: formField(question) },
+			value: { kind: "term", term: tableColumn(table.id, district.id) },
+		};
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Village",
+							type: "survey",
+							fields: [
+								f({ kind: "text", id: "note", uuid: question }),
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "lookup",
+										tableId: table.id,
+										valueColumnId: code.id,
+										labelColumnId: label.id,
+										filter: prefix,
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const source = prefixes.map((prefix, i) => ({
+			row: {
+				...rows[i],
+				values: {
+					[code.id]: "common",
+					[label.id]: `Village ${i + 1}`,
+					[district.id]: prefix,
+				},
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+		});
+		expect(
+			ordinary.map((x) => [x.code, x.details?.offendingRowPositions]),
+		).toEqual(
+			positions ? [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", positions]] : [],
+		);
+		const worker = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "district survey",
+				reopenRow: async (p) => source[p - 1],
+			},
+		);
+		expect(
+			worker.issues.map((x) => [x.kind, x.firstPositions.join(",")]),
+		).toEqual(positions ? [["duplicate", positions]] : []);
+	},
+);
+
 it("groups by province and district together, and ignores districts an earlier select cannot offer", async () => {
 	const { table, rows, context } = lookupAppFixture();
 	const [code, district, province] = table.columns;

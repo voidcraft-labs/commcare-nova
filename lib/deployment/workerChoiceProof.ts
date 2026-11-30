@@ -7,9 +7,11 @@ import { compileChoiceProjection } from "@/lib/commcare/lookup/choiceProjection"
 import {
 	type ChoiceMembership,
 	type ChoicePopulation,
+	choicePartition,
 	choicePopulation,
 	choiceTraversalColumns,
 	comparisonPathPresent,
+	compatibleChoicePrefixes,
 	type FixtureTemplate,
 	fixtureMembershipTest,
 	ordinalMembership,
@@ -28,7 +30,10 @@ import {
 	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
-import type { FixtureAtomBytes } from "@/lib/commcare/lookup/streamFixture";
+import {
+	type FixtureAtomBytes,
+	readFixtureSlotText,
+} from "@/lib/commcare/lookup/streamFixture";
 import { lookupTableManagedInDomain } from "@/lib/commcare/lookup/xmlText";
 import {
 	type ValidationErrorCode,
@@ -201,8 +206,14 @@ function prepareWorkerMembership(
 			ordinalMembership(population, position);
 	if (population.kind !== "filtered")
 		return async () => (population.kind === "none" ? undefined : ["all"]);
-	const membershipFor = prepareChoiceMembership(population.conditions, (text) =>
-		createHash("sha256").update(text).digest("hex"),
+	const comparingPrefixes = population.conditions.some(
+		(c) => c.kind === "prefix",
+	);
+	const membershipFor = prepareChoiceMembership(
+		population.conditions,
+		comparingPrefixes
+			? undefined
+			: (text) => createHash("sha256").update(text).digest("hex"),
 	);
 	const selectors = population.conditions.map((condition) => ({
 		condition,
@@ -225,7 +236,11 @@ function prepareWorkerMembership(
 				read,
 				resolved,
 			})) {
-				keys.push(await comparedKey(atom, row, read));
+				keys.push(
+					comparingPrefixes
+						? await readFixtureSlotText(atom, row.read)
+						: await comparedKey(atom, row, read),
+				);
 				if (condition.indexedFirst || keys.length === 2) break;
 			}
 			values.push(keys);
@@ -282,18 +297,8 @@ function streamedFixtureNode(
 		row: WorkerChoiceRow,
 		template: ReturnType<LookupFixtureShape["template"]> | undefined,
 	) => {
-		async function text(atom: FixtureAtom) {
-			const external = row.read?.(atom);
-			if (!external) return atom.text;
-			const decoder = new TextDecoder("utf-8", {
-				fatal: true,
-				ignoreBOM: true,
-			});
-			let value = "";
-			for await (const bytes of external)
-				value += decoder.decode(bytes, { stream: true });
-			return value + decoder.decode();
-		}
+		const text = (atom: FixtureAtom) => readFixtureSlotText(atom, row.read);
+
 		async function details(items: Iterable<FixtureAtom & { name: string }>) {
 			const values: Record<string, string> = Object.create(null);
 			for (const item of items) values[item.name] = await text(item);
@@ -785,7 +790,7 @@ async function checkWorkerChoicePass(
 						if (slot < start) continue;
 						const key = createHmac("sha256", secret)
 							.update(JSON.stringify([owner, field ?? null]))
-							.update(group)
+							.update(choicePartition(group))
 							.update(value.key)
 							.digest();
 						let represented = false;
@@ -815,7 +820,26 @@ async function checkWorkerChoicePass(
 								))
 							)
 								continue;
-							represented = true;
+							if (typeof group !== "string") {
+								const earlierGroups = await selector.workerMembership(
+									earlier,
+									prior,
+									template,
+								);
+								const previous = earlierGroups?.find(
+									(g) => choicePartition(g) === group.partition,
+								);
+								if (!previous || typeof previous === "string")
+									throw new Error(
+										"The worker’s lookup choices changed during verification.",
+									);
+								if (
+									!compatibleChoicePrefixes(previous.prefixes, group.prefixes)
+								)
+									continue;
+								if (previous.prefixes.every((p, i) => p === group.prefixes[i]))
+									represented = true;
+							} else represented = true;
 							for (const at of [prior, position])
 								issue(owner, role, "duplicate", at);
 						}
