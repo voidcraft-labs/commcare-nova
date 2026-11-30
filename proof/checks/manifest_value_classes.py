@@ -12593,6 +12593,10 @@ def case_itemset_survey_readiness(use):
     if dict(form.declared_instances).get("casedb") != "jr://instance/casedb":
         return False
     children = [(_local(child), child.get("ref")) for child in _children(itemset)]
+    if children == [("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name")]:
+        return expression_tree(itemset.get("nodeset") or "") == expression_tree(
+            "instance('casedb')/casedb/case[survey_ready = 'yes']"
+        )
     return (children == [("label", "case_name"), ("value", "@case_id")]
             and expression_tree(itemset.get("nodeset") or "") in (
                 expression_tree("instance('casedb')/casedb/case[survey_ready = 'yes']"),

@@ -104,12 +104,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
-        named_change("itemset_filters_available_cases_by_survey_readiness")(authoring, app_id)
-        for property_name, value in (("labelRef", "survey_phase"), ("sortRef", "case_name")):
-            saved = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "itemset-property", "path": "/data/district", "property": property_name, "value": value,
-            })
-            assert not saved.question_errors(), saved.question_errors()
+        named_change("cross_type_case_choice_columns")(authoring, app_id)
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors(), reopened.question_errors()
         itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(

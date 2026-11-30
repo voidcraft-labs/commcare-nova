@@ -80,6 +80,17 @@ export function sortedCaseChoices() {
 									},
 								}),
 							),
+							f({
+								uuid: uuid("all_types"),
+								kind: "single_select",
+								id: "all_types",
+								label: "Choose a service",
+								optionsSource: {
+									kind: "available-cases",
+									labelProperty: "region",
+									sortProperty: "case_name",
+								},
+							}),
 						],
 					},
 				],

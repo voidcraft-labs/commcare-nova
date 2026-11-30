@@ -394,6 +394,7 @@
 		"hq-lookups/itemset-filter-function-row-index",
 		"hq-lookups/itemset-filter-grouped-arithmetic-row-index",
 		"hq-lookups/itemset-filter-grouped-row-index",
+		"hq-lookups/cross-type-case-choice-columns",
 		"hq-lookups/itemset-filter-integral-decimal-row-index",
 		"hq-lookups/itemset-filter-negative-row-index",
 		"hq-lookups/itemset-filter-numeric-row-index",
