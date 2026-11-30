@@ -2080,8 +2080,9 @@ The search of a menu whose forms read it is ONE fact per module in the session
 store, `previewSearchStates[moduleUuid]` (`lib/session/previewSearchState.ts`):
 `not-searched | running | failed | completed { matchCount, registeredCaseId? }`,
 each attempt numbered, each carrying the answers the worker searched with
-(visible values plus the hidden values `useSearchInputRunState.resolveHidden`
-evaluated at submit). `CaseListScreen` is the only writer: `submitSearch`
+(on Web Apps the prompt views supply their answers, including the decoded hidden defaults;
+on Android the worker may replace or clear any hidden text prompt). A prompt excluded
+from the request still contributes its answer to the local search-input instance. `CaseListScreen` is the only writer: `submitSearch`
 begins the attempt (the menu's default search included), and the settle
 effect completes or fails it from `engine/searchPhase.ts::searchOutcomeFromLoad`
 over the `useCases` load, but only after it has SEEN a fetch start and end for

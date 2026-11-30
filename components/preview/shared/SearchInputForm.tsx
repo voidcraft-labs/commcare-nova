@@ -117,6 +117,7 @@ import {
 } from "@/lib/preview/engine/searchRangeAnswer";
 import {
 	applySearchAddressMessage,
+	drawnSearchInputs,
 	refreshSearchChoices,
 	webSearchChoices,
 } from "@/lib/preview/engine/searchRunState";
@@ -699,18 +700,7 @@ export function SearchInputForm({
 	}));
 	const submitAvailable = onSubmit !== undefined;
 
-	// Hidden inputs are system-generated values the worker never sees;
-	// the run-state hook resolves them at submit. A field marked hidden is
-	// one Web Apps does not draw, its starting value searched as it stands,
-	// and one Android draws like any other (`hiddenSearchField`).
-	const visibleInputs = searchInputs.filter(
-		(input): input is Exclude<SearchInputDef, { kind: "hidden" }> =>
-			input.kind !== "hidden" &&
-			(input.kind === "address"
-				? platformRules.searchAddressPicker
-				: input.hidden !== true ||
-					platformRules.hiddenSearchField === "editable"),
-	);
+	const visibleInputs = drawnSearchInputs(searchInputs, platformRules);
 
 	// Zero-input modules render nothing: the caller is the
 	// case-list screen, which already guards on
@@ -741,8 +731,16 @@ export function SearchInputForm({
 		return renderRefusal(refusalReason);
 	}
 
-	const renderInput = (input: Exclude<SearchInputDef, { kind: "hidden" }>) =>
-		input.kind === "address" ? (
+	const renderInput = (input: SearchInputDef) =>
+		input.kind === "hidden" ? (
+			<TextRow
+				key={input.uuid}
+				label={input.label}
+				name={input.name}
+				value={draft.get(input.name) ?? ""}
+				onChange={(next) => setKey(input.name, next)}
+			/>
+		) : input.kind === "address" ? (
 			<AddressSearchRow
 				key={JSON.stringify([scopeKey, addressReset, input.uuid])}
 				input={input}

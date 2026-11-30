@@ -511,14 +511,12 @@ async function observeScreen(
 									questions: drawnSearchInputs(
 										mod.caseListConfig?.searchInputs ?? [],
 										context.rules,
-									)
-										.filter((input) => input.kind !== "hidden")
-										.map((input) => ({
-											name: input.name,
-											label: input.label,
-											type: input.type,
-											hint: input.hint,
-										})),
+									).map((input) => ({
+										name: input.name,
+										label: input.label,
+										type: input.kind === "hidden" ? "text" : input.type,
+										hint: input.kind === "hidden" ? undefined : input.hint,
+									})),
 									answers: search.displayedAnswers,
 									errors: search.errors,
 								},

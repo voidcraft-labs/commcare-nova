@@ -1768,98 +1768,147 @@ it("requires a saved role and parent selection, then executes additional operati
 	});
 });
 
-it("opens the results of a search with no visible field, its hidden Search values already applied", async () => {
-	const author = await makeDurableAuthoringHarness(h);
-	expect(
-		await author.call("createModule", { name: "People", case_type: "person" }),
-	).toMatchObject({ ok: true });
-	expect(
-		await author.call("createForm", {
-			moduleUuid: "People",
-			name: "Visit",
-			type: "followup",
-		}),
-	).toMatchObject({ ok: true });
-	expect(
-		await author.call("addFields", {
-			formUuid: "Visit",
-			moduleUuid: "People",
-			fields: [
-				{
-					kind: "text",
-					id: "region",
-					label: "Region",
-					caseWrite: { caseType: "person", property: "region" },
-				},
-			],
-		}),
-	).toMatchObject({ ok: true });
-	expect(
-		await author.call("addSearchInputs", {
-			moduleUuid: "People",
-			searchInputs: [
-				{ kind: "hidden", name: "region", label: "Region", value: "'north'" },
-			],
-		}),
-	).toMatchObject({ ok: true });
-	expect(
-		await author.call("setCaseListFilter", {
-			moduleUuid: "People",
-			filter: "when-provided(#search/region, #case/region = #search/region)",
-		}),
-	).toMatchObject({ ok: true });
-	const doc = await author.currentDoc();
-	const people = Object.values(doc.modules).find(
-		(module) => module.name === "People",
-	);
-	if (!people) throw new Error("Missing people menu");
-
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(doc, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	const begun = await startAppTest(scope, {
-		requestId: "start",
-		expectedBlueprintSeq: 0,
-		input: {
-			purpose: "Browse only the assigned region",
-			scenario: {
-				records: [
+it.each(["web-apps", "android"] as const)(
+	"uses a local hidden prompt in a case filter on %s",
+	async (platform) => {
+		const author = await makeDurableAuthoringHarness(h);
+		expect(
+			await author.call("createModule", {
+				name: "People",
+				case_type: "person",
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await author.call("createForm", {
+				moduleUuid: "People",
+				name: "Visit",
+				type: "followup",
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await author.call("addFields", {
+				formUuid: "Visit",
+				moduleUuid: "People",
+				fields: [
 					{
-						id: "north-person",
-						caseType: "person",
-						name: "North person",
-						properties: { region: "north" },
-					},
-					{
-						id: "south-person",
-						caseType: "person",
-						name: "South person",
-						properties: { region: "south" },
+						kind: "text",
+						id: "region",
+						label: "Region",
+						caseWrite: { caseType: "person", property: "region" },
 					},
 				],
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await author.call("addSearchInputs", {
+				moduleUuid: "People",
+				searchInputs: [
+					{
+						kind: "hidden",
+						name: "local_region",
+						label: "Region",
+						value: "'north'",
+					},
+				],
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await author.call("setCaseListFilter", {
+				moduleUuid: "People",
+				filter:
+					"when-provided(#search/local_region, #case/region = #search/local_region)",
+			}),
+		).toMatchObject({ ok: true });
+		const doc = await author.currentDoc();
+		const people = Object.values(doc.modules).find(
+			(module) => module.name === "People",
+		);
+		if (!people) throw new Error("Missing people menu");
+
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const begun = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Browse only the assigned region",
+				platform,
+				scenario: {
+					records: [
+						{
+							id: "north-person",
+							caseType: "person",
+							name: "North person",
+							properties: { region: "north" },
+						},
+						{
+							id: "south-person",
+							caseType: "person",
+							name: "South person",
+							properties: { region: "south" },
+						},
+					],
+				},
 			},
-		},
-	});
-	const result = await continueAppTest(scope, {
-		testId: begun.testId,
-		expectedStep: 0,
-		requestId: "open",
-		action: { kind: "menu", moduleUuid: people.uuid },
-	});
-	/* A search with no visible field opens on its results: the input planner
-	 * writes `workflow: "skipToResults"`, and Web Apps runs the default
-	 * search as the menu opens. */
-	expect(result.observation).toMatchObject({
-		screen: "results",
-		results: {
-			kind: "rows",
-			rows: [expect.objectContaining({ case_id: "north-person" })],
-		},
-	});
-});
+		});
+		const home =
+			platform === "android"
+				? await continueAppTest(scope, {
+						testId: begun.testId,
+						expectedStep: 0,
+						requestId: "start-on-device",
+						action: { kind: "continue" },
+					})
+				: begun;
+		const result = await continueAppTest(scope, {
+			testId: begun.testId,
+			expectedStep: home.step,
+			requestId: "open",
+			action: { kind: "menu", moduleUuid: people.uuid },
+		});
+		/* A search with no visible field opens on its results: the input planner
+		 * writes `workflow: "skipToResults"`, and Web Apps runs the default
+		 * search as the menu opens. */
+		if (platform === "web-apps") {
+			expect(result.observation).toMatchObject({
+				screen: "results",
+				results: {
+					kind: "rows",
+					rows: [expect.objectContaining({ case_id: "north-person" })],
+				},
+			});
+		} else {
+			expect(result.observation).toMatchObject({
+				screen: "browse",
+				search: {
+					questions: [{ name: "local_region", type: "text" }],
+					answers: [{ name: "local_region", value: "north" }],
+				},
+			});
+			const changed = await continueAppTest(scope, {
+				testId: begun.testId,
+				expectedStep: result.step,
+				requestId: "change-region",
+				action: {
+					kind: "search",
+					answers: [{ name: "local_region", value: "south" }],
+				},
+			});
+			expect(changed.observation).toMatchObject({
+				completed: true,
+				search: { answers: [{ name: "local_region", value: "south" }] },
+				results: {
+					kind: "rows",
+					rows: [expect.objectContaining({ case_id: "south-person" })],
+				},
+			});
+		}
+	},
+);
 
 it("runs a skip-to-results menu's default search without its fields' starting values, which a Search press sends", async () => {
 	const author = await makeDurableAuthoringHarness(h);

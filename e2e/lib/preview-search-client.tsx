@@ -11,12 +11,13 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
+	hiddenSearchInputDef,
 	plainColumn,
 	proseText,
 	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { eq, input, literal } from "@/lib/domain/expression";
+import { eq, input, literal, term } from "@/lib/domain/expression";
 import { admittedControllerDoc } from "@/lib/preview/engine/__tests__/fixtures/controllerDoc";
 import {
 	previewAsMe,
@@ -128,6 +129,12 @@ const inputs: SearchInputDef[] = [
 	),
 	...(hiddenField
 		? [
+				hiddenSearchInputDef(
+					testUuid("search-local-zone"),
+					"zone",
+					"Local zone",
+					term(literal("east")),
+				),
 				simpleSearchInputDef(
 					testUuid("search-region"),
 					"region",
@@ -224,6 +231,7 @@ function Surface({ revision }: { revision: number }) {
 	const [authoringDate, setAuthoringDate] = useState("2024-01-15");
 	const run = useSearchInputRunState({
 		scopeKey: "native-search",
+		rules: platformRules,
 		searchInputs: inputs,
 		environment,
 		session: previewSessionValues(

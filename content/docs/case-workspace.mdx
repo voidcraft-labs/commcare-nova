@@ -684,9 +684,10 @@ current-user information, and cannot read case information or another search
 field. It can also start with no value: Web Apps keeps it blank, and Android
 shows it empty for the worker to fill in.
 
-In Preview, each new search uses the current worker and data to resolve these
-values. Editing answers keeps the previous search's hidden values until you
-search again.
+In Android Preview, a worker can replace or clear the starting text. Other
+search fields and forms that read the search use the worker’s answer. A value
+kept only for those fields stays out of the request to the project space.
+The last search keeps its answers until the worker searches again.
 
 ### When this menu opens
 

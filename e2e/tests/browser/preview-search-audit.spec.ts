@@ -439,16 +439,27 @@ test("Web Apps searches with a hidden field's starting value without drawing it,
 			page.getByLabel("Patient name", { exact: true }),
 		).toBeVisible();
 		await expect(page.getByLabel("Region", { exact: true })).toHaveCount(0);
+		await expect(page.getByLabel("Local zone", { exact: true })).toHaveCount(0);
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect
 			.poll(async () =>
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
-			.toEqual({ region: "north" });
+			.toEqual({ region: "north", zone: "east" });
 		await page.goto(`${peer.origin}/?platform=android&hidden`);
 		const region = page.getByLabel("Region", { exact: true });
 		await expect(region).toHaveValue("north");
 		await region.fill("south");
+		const local = page.getByLabel("Local zone", { exact: true });
+		await expect(local).toHaveValue("east");
+		await local.fill("west");
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({ region: "south", zone: "west" });
+		await local.fill("");
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect
 			.poll(async () =>

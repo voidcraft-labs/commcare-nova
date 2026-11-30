@@ -250,7 +250,7 @@ async function searchSnapshot(
 				...projected.unavailable,
 			});
 		let values = projected.draft;
-		const answerKeys = searchInputAnswerKeys(inputs);
+		const answerKeys = searchInputAnswerKeys(inputs, rules);
 		const seen = new Set<string>();
 		for (const { name, value } of answers) {
 			const blankRefusal = searchForBlankAnswerRefusal(

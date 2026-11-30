@@ -251,10 +251,12 @@ export function buildSearchRunState(
 ): SearchRunState {
 	const keyShapes = new Map<string, string>();
 	for (const input of searchInputs) {
-		// A hidden input has no draft key: the worker never answers it. Its
-		// value is resolved at submit, and a constraint judged over the draft
-		// seeds it itself (`emitPreviewSearchPredicate`).
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
+		if (input.kind === "hidden") {
+			if (session.hiddenSearchField === "editable")
+				keyShapes.set(input.name, input.uuid + ":hidden");
+			continue;
+		}
 		const shape = `${input.uuid}:${input.type}`;
 		if (input.type === "date-range") {
 			keyShapes.set(`${input.name}:from`, shape);
@@ -289,7 +291,9 @@ export function buildSearchRunState(
 		revision,
 		hiddenRevision,
 		resolveHidden: () =>
-			resolveSearchHiddenValues(searchInputs, session, environment),
+			session.hiddenSearchField === "editable"
+				? new Map()
+				: resolveSearchHiddenValues(searchInputs, session, environment),
 		allowedKeys,
 		keyShapes,
 		defaults,
@@ -302,14 +306,19 @@ export function buildSearchRunState(
 }
 
 /** The answers a worker gives on a Search screen, by key: each field's
- *  name, a date range's two ends apart. A hidden field has none: the worker
- *  never answers it, and its value is resolved at submit. */
+ *  name, a date range's two ends apart. Android also draws each hidden
+ *  prompt as an editable text field. */
 export function searchInputAnswerKeys(
 	searchInputs: readonly SearchInputDef[],
+	rules?: Pick<PreviewPlatformRules, "hiddenSearchField">,
 ): Set<string> {
 	const keys = new Set<string>();
 	for (const input of searchInputs) {
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
+		if (input.kind === "hidden") {
+			if (rules?.hiddenSearchField === "editable") keys.add(input.name);
+			continue;
+		}
 		if (input.type === "date-range") {
 			keys.add(`${input.name}:from`);
 			keys.add(`${input.name}:to`);
@@ -488,7 +497,10 @@ export function refreshSearchChoices(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 ) {
-	const hidden = resolveSearchHiddenValues(searchInputs, session, environment);
+	const hidden =
+		session.hiddenSearchField === "editable"
+			? new Map<string, string>()
+			: resolveSearchHiddenValues(searchInputs, session, environment);
 	const choices = new Map<string, readonly LookupChoice[] | undefined>();
 	let answers: Map<string, string> | undefined;
 	for (let pass = 0; pass < searchInputs.length; pass++) {

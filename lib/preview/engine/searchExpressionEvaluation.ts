@@ -341,6 +341,7 @@ function withSeededHiddenValues(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 ): SearchInputValues {
+	if (session.hiddenSearchField === "editable") return inputValues;
 	const missing = searchInputs.filter(
 		(input) => input.kind === "hidden" && !inputValues.has(input.name),
 	);
@@ -407,6 +408,15 @@ export function resolveSearchInputDefaults(
 	let ownedRanges: Set<Uuid> | undefined;
 
 	for (const input of searchInputs) {
+		if (input.kind === "hidden" && session.hiddenSearchField === "editable") {
+			const start = resolveSearchHiddenValues(
+				[input],
+				session,
+				environment,
+			).get(input.name);
+			if (start !== undefined) values.set(input.name, start);
+			continue;
+		}
 		const opening = openedRanges?.get(input.uuid);
 		if (opening) {
 			for (const [key, value] of Object.entries(opening))
