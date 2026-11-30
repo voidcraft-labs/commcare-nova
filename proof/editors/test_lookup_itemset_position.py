@@ -343,6 +343,33 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
         write_evidence("filtered-villages-padded-code", result)
 
 
+def test_worker_text_can_select_one_prefix_or_two_overlapping_prefixes(hq, editor_driver, formplayer_runner):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _district_source(unit, document, editor_driver)
+        predicate = "[starts-with(/data/farmer_name, district)][id = 'shared']"
+        _replace_village_filter(authoring, app_id, predicate, "district-prefix")
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors() and _state(reopened.stored_source)["nodeset"].endswith(predicate)
+        observed = {}
+        for answer, choices in (("d1 north", ["Mbeya"]), ("d2 north", ["Rusumo"]), ("d", [])):
+            result = _village_choices(unit, app_id, formplayer_runner, document, answer.replace(" ", "-"),
+                                      earlier=answer, submit=bool(choices))
+            assert result == ({"choices": choices, "submitted": "shared"} if choices else {"choices": []})
+            observed[answer] = result
+        with authoring.step("table:nested-prefix"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                if row.fields["id"][0].value == "shared" and row.fields["district"][0].value == "d1":
+                    row.fields["district"][0].value = "d"
+                    row.save()
+        overlap = _village_choices(unit, app_id, formplayer_runner, document, "overlap", earlier="d2 north")
+        assert sorted(overlap["choices"]) == ["Mbeya", "Rusumo"], overlap
+        write_evidence("lookup-choice-prefix-overlap", {"disjoint": observed, "overlap": overlap})
+
+
 @pytest.mark.reader("android")
 @pytest.mark.parametrize("source", ["district", "indexed"])
 def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner, source):
