@@ -72,11 +72,11 @@ def test_hq_editor_and_worker_keep_the_parent_path_search_key(
     # XForm case transactions join multiple choices in their saved order.
     # HQ's case index receives that text, including the space between values.
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
+        case("target-house", "household", value, owner="other-worker"),
         *(case(f"ancestor-{level}", "household", "South", f"ancestor-{level - 1}" if level > 1 else "target-house")
           for level in range(1, 9)),
         case("nine-links", "client", "South", "ancestor-8"),
         case("eight-links", "client", value, "ancestor-7"),
-        case("target-house", "household", value, owner="other-worker"),
         case("other-house", "household", "west east" if value == "east west" else "North"),
         case("middle-house", "household", "South", "target-house"),
         case("middle-other", "household", "South", "other-house"),

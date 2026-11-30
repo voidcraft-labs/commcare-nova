@@ -47,11 +47,16 @@ def _worker(unit, app_id, runner, document, label):
         return _opened(apps.web(runner, served))
 
 
-def _village_choices(unit, app_id, runner, document, label, *, submit=False, earlier=None, answer_leaf="farmer_name"):
+def _village_choices(unit, app_id, runner, document, label, *, submit=False, earlier=None, answer_leaf="farmer_name", roster_size=None):
     with formplayer.serve(unit, document, app_id, runner=runner, label=label) as served, served.run(label):
         web = apps.web(runner, served)
         screen = _opened(web)
         assert screen_kind(screen) == "form", (label, screen)
+        if roster_size is not None:
+            count, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/roster_size")
+            refreshed = web.answer(screen["session_id"], count["ix"], str(roster_size))
+            assert refreshed["status"] == "accepted", refreshed
+            screen = {**screen, "tree": refreshed["tree"]}
         if earlier is not None:
             question, = [q for q in _questions(screen["tree"]) if (q.get("binding") or "").split("/")[-1] == answer_leaf]
             refreshed = web.answer(screen["session_id"], question["ix"], earlier)
@@ -805,11 +810,18 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             assert result == {"choices": []}, result
             write_evidence("main-instance-wildcard-choice", {"editor": held, "worker": result})
             return
-        result = _village_choices(unit, app_id, formplayer_runner, document, "roster-choice", submit=True)
-        assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
         from proof.editors.test_service_visit_journey import _reads
-        write_evidence(f"{source}-hq-source", _reads(unit, app_id))
+        write_evidence("roster-hq-source" if source == "repeat-rows" else "designer-roster-hq-source",
+                       _reads(unit, app_id))
+        if source == "repeat-rows":
+            result = _village_choices(unit, app_id, formplayer_runner, document, "roster-choice", submit=True)
+            assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
+        else:
+            result = _village_choices(unit, app_id, formplayer_runner, document, "designer-roster-opening")
+            assert result == {"choices": []}, result
         edited = _village_choices(unit, app_id, formplayer_runner, document, "edited-roster-choice", submit=True,
-                                  earlier="second_visit", answer_leaf="member")
+                                  earlier="second_visit", answer_leaf="member",
+                                  roster_size=1 if source == "designer-roster" else None)
         assert edited == {"choices": ["second_visit"], "submitted": "second_visit"}, edited
-        write_evidence(f"main-instance-choice-{source}", {"editor": held, "worker": result, "editedWorkerAnswer": edited})
+        write_evidence("main-instance-choice" if source == "repeat-rows" else "main-instance-choice-designer-roster",
+                       {"editor": held, "worker": result, "editedWorkerAnswer": edited})
