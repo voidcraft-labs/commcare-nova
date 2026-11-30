@@ -226,7 +226,7 @@ test("a Search screen of one field that starts on a choice its list doesn't offe
 		await expect(refusal).toContainText("This search doesn't open on a phone");
 		await expect(refusal).toContainText(sentence);
 		await expect(refusal).toContainText(
-			`You can give “${visits.prompt.label}” a starting value its list offers.`,
+			"You can check the starting answers and the filters that determine which choices appear.",
 		);
 		await expect(main.getByText(seed.patient.caseName)).toHaveCount(0);
 	});

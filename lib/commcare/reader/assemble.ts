@@ -140,7 +140,7 @@ import {
 import { readInstallationBindings } from "./installationBindings";
 import { isJsonObject, pointerToken, sameJson } from "./jsonCursor";
 import { resourcedDocument, sourceLanguageAsRead } from "./languages";
-import { settleMenuFrames } from "./menus";
+import { firstMenuFramesNeedWebApps, settleMenuFrames } from "./menus";
 import {
 	defaultPostSubmitAbsent,
 	searchLinkGuardsAreCarriedValues,
@@ -2259,7 +2259,9 @@ function judgeDeclaration(
 			}
 		}
 	}
+	const webFrames = ctx.doc !== undefined && firstMenuFramesNeedWebApps(doc);
 	const choices = planDeclarationChoices(doc, {
+		...(webFrames && { accepts: (choice) => choice.runsOnlyOn === "web-apps" }),
 		webAppsOnInHq: ctx.facts.webAppsOnInHq,
 		...(androidNames.length > 0 && {
 			unavailableDataPlatforms: new Set(["android"] as const),

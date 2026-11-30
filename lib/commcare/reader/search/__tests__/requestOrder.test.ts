@@ -15,6 +15,21 @@ import {
 	searchOf,
 } from "../../caseList/__tests__/listReading";
 
+it("carries a calculated result order through the same editor row", async () => {
+    const value = "concat('-case', '_name')";
+    const result = await readLists(patients([], {search: {}}), {edit: app => {
+        app.modules[0].search_config.default_properties = [{property: "commcare_sort", defaultValue: value}];
+    }});
+    expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+    const filters = listOf(result).searchFilters;
+    expect(filters).toMatchObject([{target: {kind: "result-order"}}]);
+    const again = await readLists(patients([], {search: {}, list: {searchFilters: filters}}));
+    expect(closedCodes(again)).toEqual([]);
+    expect(again.app.modules[0].search_config.default_properties).toMatchObject([
+        {property: "commcare_sort", defaultValue: expect.stringContaining("concat(")},
+    ]);
+});
+
 it("keeps the order, comparison and editor placement of the server's sort and exclusion", async () => {
 	const primary = [
 		{ property: "notes", comparison: "number", direction: "descending" },

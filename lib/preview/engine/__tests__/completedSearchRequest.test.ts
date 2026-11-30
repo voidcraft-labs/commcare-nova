@@ -44,6 +44,23 @@ const village: SearchInputDef = {
 };
 
 describe("completedSearchRequest", () => {
+    it("uses the evaluated sort, including a worker reset after a calculated row", () => {
+        const mod = moduleWith([{...village, name: "commcare_sort", property: "commcare_sort"}]);
+        const uuid = testUuid("calculated-order");
+        const module = {...mod, caseListConfig: {...mod.caseListConfig!, searchFilters: [{
+            uuid, target: {kind: "result-order" as const}, value: {kind: "term" as const, term: {kind: "literal" as const, value: "+first:numeric"}},
+        }]}};
+        const defaults = {[uuid]: "+first:numeric"};
+        expect(completedSearchRequest(module, new Map(), defaults).order).toEqual([
+            {key: "first", type: "number", direction: "asc"},
+        ]);
+        expect(completedSearchRequest(module, new Map([["commcare_sort", "-opened:,district:exact"]]), defaults).order).toEqual([
+            {key: "opened", type: "number", direction: "desc", missing: "last"},
+            {key: "opened", type: "date", direction: "desc", missing: "last"},
+            {key: "opened", type: "text", direction: "desc", missing: "last"},
+            {key: "district", type: "text", direction: "asc"},
+        ]);
+    });
 	it("sends a parent text answer by its typed request key and Core's delimiter semantics", () => {
 		const parent: SearchInputDef = {
 			uuid: testUuid("parent-village"),

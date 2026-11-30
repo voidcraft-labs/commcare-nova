@@ -597,7 +597,8 @@ function readDefaultFilters(
 				}
 			}
 			// The row's value is the filter the refusal names, and stands under its finding.
-			const claim =
+			const calculatedOrder = property === "commcare_sort" && literalSortText(value) === undefined;
+			const claim = calculatedOrder ? undefined :
 				sortRefusal === "reserved"
 					? C.sortReserved
 					: sortRefusal === "device-only"
@@ -698,7 +699,7 @@ function readDefaultFilters(
 					return;
 				}
 				const claim =
-					target.kind === "excluded-owners"
+					target.kind === "result-order" ? C.defaultOrder : target.kind === "excluded-owners"
 						? C.ownersKey
 						: target.kind === "include-related-records"
 							? C.requestRelatedRecords
@@ -710,7 +711,10 @@ function readDefaultFilters(
 									? C.plainKey
 									: C.projectKey;
 				row.take("property", claim, String).value;
-				if (property === "owner_id")
+                if (target.kind === "result-order") {
+                    accounting.claimEntry({json: row, key: "property"}, claim.entry, "csql-key:commcare_sort", row.place);
+                }
+                if (property === "owner_id")
 					accounting.claimEntry(
 						{ json: row, key: "property" },
 						C.ownerFilterKey.entry,

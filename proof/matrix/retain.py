@@ -300,13 +300,13 @@ def project_data_reads(authoring, app_id, credential):
     state = authoring.state
     found = {}
     with authoring.step("reads", b"lookupTables"):
-        found["lookupTables"] = operations.lookup_tables_read(state, credential)
-    tables = _body(found["lookupTables"]).get("objects", []) if found["lookupTables"].status == 200 else []
+        found["lookupTables"], pages, tables = operations.lookup_pages(state, credential)
+        found.update(pages)
     for table in tables:
         with authoring.step("reads", f"fixtureRows:{table['tag']}".encode()):
-            listed = operations.fixture_rows_read(state, table["id"], credential)
+            listed, pages, rows = operations.lookup_pages(state, credential, table["id"])
+            found.update(pages)
             found[f"fixtureRows:{table['tag']}"] = listed
-        rows = _body(listed).get("objects", []) if listed.status == 200 else []
         for name, resource, remote_id in operations.lookup_detail_targets(table, rows):
             key = f"{name}:{remote_id}"
             with authoring.step("reads", key.encode()):
@@ -372,6 +372,8 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
             **({"workerRestore": project_answers["workerRestore"]} if "workerRestore" in project_answers else {}),
             "lookupDefinitions": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("lookupDefinition:")},
             "fixtureDetails": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("fixtureDetail:")},
+            "lookupPages": {key: answer.retained() for key, answer in project_answers.items()
+                            if key.startswith(("lookup-page-", "fixture-page-"))},
             "fixtureRows": {
                 name.split(":", 1)[1]: answer.retained()
                 for name, answer in project_answers.items()
@@ -521,6 +523,8 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         for kind, prefix in (("lookupDefinition:", "lookup-definition-"), ("fixtureDetail:", "fixture-detail-")):
             if name.startswith(kind) and wanted(name):
                 retained.keep(prefix + name[len(kind):], read)
+        if name.startswith(("lookup-page-", "fixture-page-")) and wanted(name):
+            retained.keep(name, read)
         if name.startswith("fixtureRows:") and wanted(name):
             retained.keep(lane_input.fixture_rows_stem(name.split(":", 1)[1]), read)
     read_rows = [row for row, _ in media if wanted(f"media:{row['path']}")]
