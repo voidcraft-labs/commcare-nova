@@ -79,6 +79,10 @@ function platformOf(key: string): Platform {
 
 const required = requiredCells();
 
+it("uses the saved address for automatic Web Apps Search and omits it from manual Search", () => {
+	PLATFORM_MODEL_CHECKS["saved-address-default"]("web-apps");
+});
+
 describe("the cell table", () => {
 	it("has a row for every cell that reads differently, and no other", () => {
 		const problems: string[] = [];

@@ -2694,16 +2694,17 @@
 		],
 		"valueClass": "stored-text-on-a-manual-address-picker",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: keeps earlier saved text and worker values across Search layouts. Other starting calculations use the Search expression slot. Web Apps evaluates the starting value in the opening Search instance, opens the picker blank and omits it from a manual request. Android skips the field.",
+		"dispositionCell": "**HELD**: keeps earlier saved text and worker values across Search layouts. Other starting calculations use the Search expression slot. Web Apps evaluates the starting value in the opening Search instance, can use it in an automatic request, and opens the picker blank and omits it from a manual request. Android skips the field.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "IGNORED / IGNORED",
+			"cell": "RUNS / IGNORED (prompt absent)",
 			"webApps": {
-				"reading": "ignored"
+				"reading": "runs"
 			},
 			"android": {
-				"reading": "ignored"
+				"reading": "ignored",
+				"note": "prompt absent"
 			}
 		},
 		"emission": {

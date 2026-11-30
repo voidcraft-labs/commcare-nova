@@ -71,6 +71,7 @@ from proof.checks.manifest_value_classes import (
     _guarded_lookup_count,
     lookup_with_affixed_result_key,
     keyed_repeat_beside_root_close,
+    link_carries_first_menu_case,
     bounded_flat_close_maximum,
     bounded_flat_followup_maximum,
     bare_fingerprint_query_without_supplier,
@@ -1160,6 +1161,13 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
         decided.extend(_forms_variant_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
             decided.extend(_empty_search_check_messages(found, held))
+
+        shared_first_menu = "forms-and-case-writes/form-link-or-endpoint-through-a-first-menu-that-shares-one-case"
+        if shared_first_menu in entries:
+            entry = _entries_by_id(held)[shared_first_menu]
+            decided.extend(Decided(use, manifest_usage.HELD, (entry,)) for use in found.uses
+                           if use.key in ("schema:Form.form_links", "schema:AdvancedForm.form_links")
+                           and link_carries_first_menu_case(use))
 
         if ORDINARY_LIST_MAXIMUM in entries:
             entry = _entries_by_id(held)[ORDINARY_LIST_MAXIMUM]

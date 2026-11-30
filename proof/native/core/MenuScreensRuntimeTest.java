@@ -546,7 +546,7 @@ public class MenuScreensRuntimeTest {
   * form there opens one chosen case; an ordinary alpha menu's form links to the alpha form above. The link's
   * frame holds the alpha case ahead of the form's command, and once the worker steps back from that form, Core
   * keeps the case: choosing the ordinary beta menu asks for a form and never for a beta case, and the beta form
-  * opens on the alpha case. Nova's gate refuses the link (`FORM_LINK_TARGET_SHARES_FIRST_MENU_CASE`). */
+  * opens on the alpha case. The same ID is retained with either a same-type or different-type next menu. */
  @Test public void aFrameThroughAFirstMenuThatSharesOneCaseLeavesItsCaseForTheNextForm()throws Exception{
   for(boolean hq:new boolean[]{false,true}) for(String scenario:new String[]{"first-menu-link","step-back-control"}){
    String label=scenario+" hq="+hq;

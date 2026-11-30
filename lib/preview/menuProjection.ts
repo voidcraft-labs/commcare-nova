@@ -684,7 +684,8 @@ export function previewMenuCaseContext(
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (!mod) return emptyCaseContext();
 
-	const direct = matchingSelection(selections[moduleUuid], mod.caseType);
+	const held = selections[moduleUuid];
+	const direct = matchingSelection(held, mod.caseType);
 	const structuralParentUuid = moduleParent(doc, moduleUuid);
 	const structuralParentSelection =
 		structuralParentUuid === undefined || structuralParentUuid === null
@@ -823,6 +824,7 @@ function matchingSelection(
 	selection: PreviewMenuCaseSelection | undefined,
 	caseType: Module["caseType"],
 ): PreviewMenuCaseSelection | undefined {
+	if (selection?.firstMenuSupplier && caseType) return { ...selection, caseType };
 	return selection?.caseType === caseType ? selection : undefined;
 }
 

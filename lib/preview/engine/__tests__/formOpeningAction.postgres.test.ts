@@ -5,6 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
+import {
+	formFrameChildren,
+	formLinkProjectionContext,
+} from "@/lib/commcare/formLinkProjection";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
@@ -25,6 +29,8 @@ import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBa
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { previewMenuCaseContext } from "../../menuProjection";
+import { previewPlatformRules } from "../../platform";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
@@ -37,6 +43,7 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
+import { firstMenuCases, firstMenuSelections } from "../frameLanding";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import { signFormOpening } from "../signedFormOpening";
@@ -436,6 +443,18 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 					},
 				],
 			},
+			{
+				name: "Visitors",
+				caseType: "visitor",
+				caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+				forms: [
+					{
+						name: "Visit visitor",
+						type: "followup",
+						fields: [{ kind: "text", id: "name", label: "Name" }],
+					},
+				],
+			},
 		],
 	});
 	await h.seedAppWithBlueprint(doc, {
@@ -503,6 +522,151 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	} finally {
 		readRestore.mockRestore();
 	}
+});
+
+it("submits the case retained before the first command after Back on Android", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic first menu case secret");
+	const app = "signed-first-menu-case";
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: [
+			{ name: "alpha", properties: [] },
+			{ name: "beta", properties: [] },
+		],
+		modules: ["alpha", "beta", "beta"].map((caseType, index) => ({
+			name: ["Alpha checks", "Beta checks", "Beta visits"][index],
+			caseType,
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+			forms: [
+				{
+					name: "Complete",
+					type: "close",
+					postSubmit: "app_home",
+					fields: [{ kind: "text", id: "notes", label: "Notes" }],
+				},
+			],
+		})),
+	});
+	const [supplier, sibling, module] = doc.moduleOrder;
+	doc.modules[supplier].formsInMenuAbove = true;
+	doc.modules[sibling].formsInMenuAbove = true;
+	const form = doc.formOrder[module][0];
+	const ctx = formLinkProjectionContext(doc);
+	const root = firstMenuCases(
+		ctx,
+		formFrameChildren(doc, ctx, supplier, doc.formOrder[supplier][0]),
+	);
+	const choices = {
+		[supplier]: {
+			caseType: "alpha",
+			cases: [{ caseId: "first", caseName: "First case" }],
+		},
+	};
+	const android = androidDevice();
+	const carried = firstMenuSelections(
+		root,
+		choices,
+		previewPlatformRules(android.platform),
+	);
+	const fresh = firstMenuSelections(
+		root,
+		choices,
+		previewPlatformRules("web-apps"),
+	);
+	expect(fresh).toEqual({});
+	const selection = previewMenuCaseContext(
+		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		module,
+		carried ?? {},
+	).selectedCase;
+	expect(selection).toMatchObject({
+		caseType: "beta",
+		firstMenuSupplier: supplier,
+		cases: [{ caseId: "first" }],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'first','alpha','First case','open',$3,'{}'),($1,$2,'second','beta','Second case','open',$3,'{}'),
+		($1,$2,'outside','alpha','Outside','open','another-worker','{}')`,
+		[app, project, member.id],
+	);
+	const request = {
+		app,
+		module,
+		form,
+		entry: testUuid("first-menu-android-entry"),
+		run: testUuid("first-menu-android-run"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	if (!selection) throw new Error("Expected the selected Home case");
+	const bound = selection.cases.map((choice) => choice.caseId);
+	expect(
+		await readFormOpeningAction({ ...request, bound }, android),
+	).toMatchObject({ kind: "record-unavailable" });
+	expect(
+		await readFormOpeningAction(
+			{ ...request, bound, firstMenuSupplier: supplier },
+			webAppsDevice(),
+		),
+	).toMatchObject({ kind: "record-unavailable" });
+	expect(
+		await readFormOpeningAction(
+			{ ...request, bound: ["outside"], firstMenuSupplier: supplier },
+			android,
+		),
+	).toMatchObject({ kind: "record-unavailable" });
+	const opened = await readFormOpeningAction(
+		{ ...request, bound, firstMenuSupplier: supplier },
+		android,
+	);
+	if (opened.kind !== "opening")
+		throw new Error(`Expected a signed first-menu opening, got ${opened.kind}`);
+	const submit = (caseIds: string[]) =>
+		submitFormAction(
+			{
+				kind: "close",
+				caseIds,
+				formUuid: form,
+				entryKey: request.entry,
+				attachmentRefs: [],
+				formOpening: { module, run: request.run, evidence: opened.evidence },
+				operationAnswers: { root: [], repeats: [] },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			android,
+		);
+	expect(await submit(["second"])).toMatchObject({ kind: "error" });
+	expect(await submit(bound)).toMatchObject({
+		kind: "close",
+		caseIds: ["first"],
+	});
+	const cases = await pool.query(
+		"SELECT case_id,case_type,status FROM cases WHERE app_id=$1 ORDER BY case_id",
+		[app],
+	);
+	expect(cases.rows).toHaveLength(4);
+	expect(cases.rows).toEqual(expect.arrayContaining([
+		{ case_id: "first", case_type:"alpha", status: "closed" },
+		{ case_id: "outside", case_type:"alpha", status: "open" },
+		{ case_id: "second", case_type:"beta", status: "open" },
+		{ case_id: expect.any(String), case_type:"commcare-user", status: "open" },
+	]));
 });
 
 it.each([false, true])(

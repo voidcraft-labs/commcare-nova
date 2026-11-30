@@ -16,7 +16,11 @@ import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import type { SessionDatumValue } from "./formLinkEvaluation";
-import { moduleFirstMenuCases, screenOfFrame } from "./frameLanding";
+import {
+	carriedFirstMenuSelection,
+	moduleFirstMenuCases,
+	screenOfFrame,
+} from "./frameLanding";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
 export interface PreviousTask {
@@ -64,15 +68,13 @@ export function selectionsForStaticModuleTask(
 			delete next[binding.moduleUuid];
 			continue;
 		}
-		const row = cases.rows.find(
-			(item) =>
-				item.case_id === held.value && item.case_type === binding.caseType,
-		);
+		const row = cases.rows.find((item) => item.case_id === held.value);
 		next[binding.moduleUuid] = {
 			caseType: binding.caseType,
 			cases: [
 				{
 					caseId: held.value,
+					...(row && row.case_type !== binding.caseType && {caseType: row.case_type}),
 					caseName: row?.case_name || held.caseName,
 					...(row && {
 						caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
@@ -85,7 +87,10 @@ export function selectionsForStaticModuleTask(
 	for (const binding of prefix) {
 		for (const recipient of binding.destinationConsumers) {
 			if (next[binding.moduleUuid])
-				landed[recipient] = next[binding.moduleUuid];
+				landed[recipient] = carriedFirstMenuSelection(
+					next[binding.moduleUuid],
+					binding.moduleUuid,
+				);
 			else delete landed[recipient];
 		}
 	}
@@ -163,10 +168,13 @@ export function resolvePreviousTask(args: {
 			});
 			continue;
 		}
-		const current =
+		const formMenu = moduleUuidOfForm(args.doc, args.formUuid);
+		const suppliedBy = formMenu && args.selections[formMenu]?.firstMenuSupplier;
+		const current: PreviewMenuCaseSelection | undefined =
 			retained.source === "form-records"
 				? {
 						caseType: retained.caseType,
+						...(suppliedBy && {firstMenuSupplier: suppliedBy}),
 						cases: args.submittedCaseIds.map((caseId) => ({ caseId })),
 					}
 				: previewMenuCaseContext(
@@ -181,13 +189,14 @@ export function resolvePreviousTask(args: {
 		)
 			throw new Error("The preceding task's selected records are unavailable.");
 		selections[retained.moduleUuid] = {
+			...(current.firstMenuSupplier && {firstMenuSupplier: current.firstMenuSupplier}),
 			caseType: retained.caseType,
 			cases: current.cases.map((choice) => {
 				const row = rowById.get(choice.caseId);
 				if (
 					!row ||
 					!menuOffersRecordType(
-						args.doc.modules[retained.moduleUuid],
+						args.doc.modules[current.firstMenuSupplier ?? retained.moduleUuid],
 						row.case_type,
 					)
 				)
@@ -203,7 +212,10 @@ export function resolvePreviousTask(args: {
 			}),
 		};
 		for (const recipient of retained.alsoSupplies ?? [])
-			selections[recipient] = selections[retained.moduleUuid];
+			selections[recipient] = carriedFirstMenuSelection(
+				selections[retained.moduleUuid],
+				retained.moduleUuid,
+			);
 	}
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),

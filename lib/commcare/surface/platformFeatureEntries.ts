@@ -324,6 +324,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"search-address-picker": [
 		"case-search/address-picker-on-a-search-screen",
+		"case-search/address-picker-with-a-saved-text-default",
 		"case-search/address-picker-receiver-on-a-search-screen",
 		"case-search/address-receiver-single-choice-lookup-position",
 		"case-search/address-receiver-shared-with-a-choice-field",
@@ -416,8 +417,6 @@ export const AMBIENT_PLATFORM_ENTRIES = {
 		"Only an HQ import can supply the saved topic. Nova authors receivers by picker identity.",
 	"case-search/address-receiver-with-an-unused-suffix":
 		"Only an HQ import can supply the extra segment. Nova keeps the picker and the component.",
-	"case-search/address-picker-with-a-saved-text-default":
-		"Only an HQ import can supply the saved address text. The worker's picker opens blank.",
 	"expressions-and-data/guarded-fingerprint-query-without-a-supplier":
 		"Only an imported standalone Android survey can supply this guarded source. Nova keeps the resulting text.",
 	"expressions-and-data/commcaresession-jr-instance-session":
