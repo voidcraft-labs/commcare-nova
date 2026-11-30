@@ -177,7 +177,15 @@ const SCORED: CaseType = {
 		return property;
 	}),
 };
-const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW, SCORED];
+const CHOSEN: CaseType = {
+	name: "chosen",
+	properties: PATIENT.properties.map((property) =>
+		property.name === "notes"
+			? { ...property, data_type: "single_select" }
+			: property,
+	),
+};
+const ALL_TYPES = [PATIENT, PATIENT_V2, VISIT, NARROW, SCORED, CHOSEN];
 const SCHEMAS = buildCaseTypeMap(buildSimpleBlueprint(ALL_TYPES, APP_ID));
 let receiptSequence = 0;
 
@@ -3928,6 +3936,41 @@ describe("owner stamping", () => {
 // ---------------------------------------------------------------
 
 describe("retype", () => {
+	it("keeps a value outside the question choices when retyping between Text and Single Answer in either direction", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, { notes: "Other clinic" });
+		for (const [from, to] of [
+			["patient", "chosen"],
+			["chosen", "patient"],
+		] as const) {
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: from,
+							target: { kind: "session" },
+							retype: to,
+						}),
+					),
+				]),
+			});
+			const rows = await store.query({
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: to,
+				caseTypeSchemas: SCHEMAS,
+				predicate: eq(prop(to, "notes"), literal("Other clinic")),
+			});
+			expect(rows.map((row) => [row.case_id, row.properties.notes])).toEqual([
+				[SESSION_CASE_ID, "Other clinic"],
+			]);
+		}
+	});
+
 	it.each(["007", "blue", "7.5"])(
 		"retains %s on an existing case and reads it under both numeric declarations",
 		async (value) => {

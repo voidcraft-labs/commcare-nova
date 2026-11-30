@@ -299,6 +299,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
 		MUG,
 	),
+	textOrChoiceRetype: take(`${Q}/retype-between-text-and-a-choice-code`, MUG),
 	retainedNumericText: take(
 		`${Q}/retype-keeps-text-on-numeric-properties`,
 		MUG,
@@ -5286,6 +5287,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				operation.caseType,
 				operation.retype,
 			);
+			if (plan.wirePortable && plan.textChoiceInterchanges.length > 0)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.textOrChoiceRetype,
+					[MUG],
+				);
 			if (plan.wirePortable && plan.textKeptOnNumbers.length > 0)
 				xform.cursor.within(
 					{ element: block.element },

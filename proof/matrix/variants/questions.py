@@ -4542,6 +4542,18 @@ def save_to_case_choice_to_decimal(authoring, app_id):
     )
 
 
+def save_to_case_text_to_choice(authoring, app_id):
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-text-to-choice",
+            ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/colour"', 1))
+
+
+def save_to_case_choice_to_text(authoring, app_id):
+    save_to_case_choice_to_decimal(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-choice-to-text",
+            ('again/case/update/kept" calculate="/data/weight"', 'again/case/update/kept" calculate="/data/full_name"', 1))
+
+
 def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):
     _save_to_case_retype_converts(authoring, app_id, required=False)
     _change(

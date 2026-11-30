@@ -56,11 +56,11 @@ def _changes(instance):
     return changes
 
 
-def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, colour=None, weight=None, must_answer_date=False):
+def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=None, colour=None, weight=None, must_answer_date=False, database=DATABASE):
     from corehq.form_processor.models import CommCareCase
 
     with formplayer.serve(
-        unit, document, app_id, runner=runner, label="retype-fresh-case", database=DATABASE,
+        unit, document, app_id, runner=runner, label="retype-fresh-case", database=database,
     ) as served, served.run("retype-fresh-case"):
         web = apps.web(runner, served)
         screen = _opened(web)
@@ -110,7 +110,7 @@ def _submitted(unit, document, app_id, runner, *, full_name, visit_date, age=Non
         }
 
 
-def _prepare(unit, document, direction, editor_driver):
+def _prepare(unit, document, direction, editor_driver, *, change_source=None):
     with unit.operation("retype:authored-base", direction.encode()):
         app_id, refusal, _ = publish.create_authored(unit, document)
         assert refusal is None
@@ -119,8 +119,13 @@ def _prepare(unit, document, direction, editor_driver):
         "date-to-text": "save_to_case_date_as_text",
         "text-to-number": "save_to_case_retype_keeps_numeric_text",
         "choice-to-decimal": "save_to_case_choice_to_decimal",
+        "text-to-choice": "save_to_case_text_to_choice",
+        "choice-to-text": "save_to_case_choice_to_text",
     }.get(direction, "save_to_case_retype_converts")
     registry.named_change(change)(authoring, app_id)
+    if change_source:
+        from proof.matrix import ops
+        ops.set_form_source(authoring, app_id, 0, 0, change_source, what="copy-from-restored-case")
     form = operations.held_app(unit, app_id).modules[0].forms[0]
     before = _operations(form.source)
     edit = (
@@ -210,6 +215,55 @@ def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_i
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
             }
         write_evidence("retype-numeric-property-conditional-write", receipt)
+
+
+def test_case_update_copies_the_selected_numeric_case_leaf_or_saves_a_new_whole_number(
+    hq, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    # Existing visit cases carry exactly the strings observed on the HQ restore after retyping.
+    restored = tuple(replace(record, case_type="visit") for record in NEIGHBORS)
+    database = replace(DATABASE, cases=restored)
+    def copy(root, _form):
+        [writer] = root.xpath("//*[local-name()='bind' and @nodeset='/data/nova_operations/again/case/update/kept']")
+        writer.set("calculate", "if(/data/age > 20, /data/age, instance('casedb')/casedb/case[@case_id = /data/full_name]/kept)")
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-number", editor_driver, change_source=copy)
+        for origin, age, expected in (("held-number", 19, "007"), ("held-blue", 19, "blue"), ("held-blue", 21, "21")):
+            observed = _submitted(unit, document, app_id, formplayer_runner, full_name=origin,
+                                  visit_date=None, age=age, database=database)
+            receipt[f"{origin}-{age}"] = observed
+            write_evidence("copy-restored-property-or-record-number", receipt)
+            assert observed["changes"]["again"]["kept"] == [expected]
+            assert observed["final"] == {"type": "visit", "properties": {"kept": expected}}
+            assert observed["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in restored
+            }
+
+
+@pytest.mark.parametrize("direction", ["text-to-choice", "choice-to-text"])
+def test_retype_between_text_and_one_choice_keeps_the_original_until_the_next_write(
+    hq, editor_driver, formplayer_runner, direction,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, direction, editor_driver)
+        start, replacement = ("Other clinic", "blue") if direction == "text-to-choice" else ("blue", "Other clinic")
+        for age in (18, 19):
+            observed = _submitted(unit, document, app_id, formplayer_runner, full_name="Other clinic",
+                                  visit_date=None, age=age, colour="blue")
+            receipt[str(age)] = observed
+            assert observed["changes"]["mk"]["kept"] == [start]
+            assert observed["changes"]["again"]["kept"] == ([replacement] if age > 18 else [])
+            assert observed["final"] == {"type": "visit", "properties": {"kept": replacement if age > 18 else start}}
+            assert observed["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
+            }
+        write_evidence(direction, receipt)
 
 
 def test_choice_code_retained_by_decimal_retype_and_replaced_by_decimal_question(

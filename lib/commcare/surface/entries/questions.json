@@ -3969,6 +3969,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/retype-between-text-and-a-choice-code",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A case changes type between properties written by Text and Single Answer questions",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "retype-text-choice-code",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the case keeps its stored text or choice code until a later answer replaces it.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "case_type update",
+			"markers": ["printed"]
+		},
+		"slotChanges": [],
+		"gates": []
+	},
+	{
 		"id": "questions/retype-keeps-text-on-numeric-properties",
 		"area": "questions",
 		"section": "Question types",

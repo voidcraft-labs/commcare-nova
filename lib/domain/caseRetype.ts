@@ -21,6 +21,7 @@ export interface CaseRetypePlan {
 	readonly fromType: string;
 	readonly toType: string;
 	readonly retained: readonly string[];
+	readonly textChoiceInterchanges: readonly string[];
 	readonly textKeptOnNumbers: readonly string[];
 	readonly datesKeptAsText: readonly string[];
 	readonly conversions: readonly CaseRetypeConversion[];
@@ -60,6 +61,7 @@ export function planCaseRetype(
 		destinationProperties.map((property) => [property.name, property]),
 	);
 	const retained: string[] = [];
+	const textChoiceInterchanges: string[] = [];
 	const textKeptOnNumbers: string[] = [];
 	const datesKeptAsText: string[] = [];
 	const conversions: CaseRetypeConversion[] = [];
@@ -77,6 +79,12 @@ export function planCaseRetype(
 		// same value when CommCare changes only the case type.
 		if (fromDataType === toDataType) retained.push(property.name);
 		else if (
+			(fromDataType === "text" && toDataType === "single_select") ||
+			(fromDataType === "single_select" && toDataType === "text")
+		) {
+			retained.push(property.name);
+			textChoiceInterchanges.push(property.name);
+		} else if (
 			(fromDataType === "text" || fromDataType === "single_select") &&
 			NUMERIC_DATA_TYPES.has(toDataType)
 		) {
@@ -100,6 +108,7 @@ export function planCaseRetype(
 		fromType,
 		toType,
 		retained,
+		textChoiceInterchanges,
 		textKeptOnNumbers,
 		datesKeptAsText,
 		conversions,

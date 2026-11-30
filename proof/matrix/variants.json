@@ -40197,6 +40197,48 @@
 		]
 	},
 	{
+		"id": "hq-questions/save-to-case-text-to-choice",
+		"base": "hq-questions",
+		"entry": "questions/retype-between-text-and-a-choice-code",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_text_to_choice"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
+	},
+	{
+		"id": "hq-questions/save-to-case-choice-to-text",
+		"base": "hq-questions",
+		"entry": "questions/retype-between-text-and-a-choice-code",
+		"change": {
+			"op": "named",
+			"name": "save_to_case_choice_to_text"
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
+	},
+	{
 		"id": "hq-questions/save-to-case-retype-converts",
 		"base": "hq-questions",
 		"entry": "questions/a-fresh-case-retype-that-overwrites-text-with-an-optional-date",
