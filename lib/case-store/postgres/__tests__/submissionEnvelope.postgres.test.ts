@@ -4125,6 +4125,75 @@ describe("retype", () => {
 			).toEqual({ notes: value });
 		},
 	);
+	it.each(["007", "blue", "7.5"])(
+		"copies the selected case leaf %s or saves a freshly answered number",
+		async (original) => {
+			const store = makeStore();
+			await seedSessionPatient(store, { notes: original });
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([envOp(operation({ retype: "scored" }))]),
+			});
+			const input = term(formField(KEY_FIELD));
+			const leaf = term(prop("scored", "notes"));
+			for (const age of [19, 21]) {
+				const value = ifExpr(
+					lt(literal(20), input),
+					input,
+					coalesce(leaf, term(literal(42))),
+				);
+				await submit(store, {
+					appId: APP_ID,
+					ordinary: { kind: "none" },
+					operations: {
+						...rootProgram(
+							[
+								envOp(
+									operation({
+										uuid: OP_B,
+										action: "create",
+										caseType: "scored",
+										target: { kind: "new" },
+										name: term(literal(`Copy ${age}`)),
+										writes: [
+											{ property: "notes", value },
+											{ property: "copy", value },
+										],
+									}),
+								),
+							],
+							{ formFields: [[KEY_FIELD, String(age)]] },
+						),
+						formFieldTypes: new Map([[KEY_FIELD, "int"]]),
+						formFieldHeld: new Map([[KEY_FIELD, "number"]]),
+					},
+				});
+			}
+			const rows = await store.query({
+				reading: CASEDB_READING,
+				appId: APP_ID,
+				caseType: "scored",
+				caseTypeSchemas: SCHEMAS,
+			});
+			expect(
+				rows.find((row) => row.case_name === "Copy 19")?.properties,
+			).toEqual({ notes: original, copy: original });
+			expect(
+				rows.find((row) => row.case_name === "Copy 21")?.properties,
+			).toEqual({ notes: 21, copy: 21 });
+			expect(
+				rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
+			).toEqual({ notes: original });
+			await expect(
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: { notes: original } },
+				}),
+			).rejects.toBeInstanceOf(CasePropertiesValidationError);
+		},
+	);
 	it("retypes the case and keeps its original date string in the text property", async () => {
 		const store = makeStore();
 		const properties = { notes: "kept", age: 30, seen_on: "2026-04-17" };

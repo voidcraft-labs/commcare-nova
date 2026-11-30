@@ -71,6 +71,14 @@ the column required for every future writer.
 
 **Case ids are opaque CommCare wire identities, not intrinsically UUIDs.** The authored-key identity contract deliberately admits deterministic ids such as `nova-case-v1:<namespace-uuid>:external-123`; `idFrom` is an exact authored key inside that Nova-owned app/form/operation/type namespace, never a raw global CommCare id. Storage matches the contract: the whole identity family — `cases.case_id`, `parent_case_id`, `case_indices.{case_id,ancestor_id}`, `parked_case_values.case_id`, plus its PK/indexes and the one FK — is `text` (the `20260724030000_opaque_case_ids` migration, which resolves the `cases` schema explicitly because privilege convergence relocates it), Nova-generated ids default to `uuidv7()::text`, and no UUID cast or UUID-only parser survives in the read/write path. Two consequences are load-bearing: the durable default ordering is `(opened_on, case_id)` ascending — `PostgresCaseStore.query` emits it explicitly when no sort is supplied, and the preview sort-key builder leads its unsorted arms with `date_opened` — because ids carry NO time order; and the builder URL is the one boundary a case id crosses as a path segment, percent-encoded by `lib/routing/location.ts::serializePath` and decoded by `parsePathToLocation`. `scripts/scan-case-id-storage.ts` reports the family's state and the non-UUID-shaped value census (read-only; run it as the pre/post check around the widening and as the production rescan).
 
+A numeric case-operation write carries the lexical value of a case leaf
+selected by the actual expression branch. Its transaction authorizes that
+one property to hold the copied text during creation, update, linked writes
+and retype. Every newly entered number and calculated numeric result still
+passes the destination validator. The permission comes from the SQL
+evaluation over the opening records. Public case insert and update take no
+such permission.
+
 ## The atomic submission envelope — `applySubmission`
 
 A worker-record write resolves exactly one open `commcare-user` row by

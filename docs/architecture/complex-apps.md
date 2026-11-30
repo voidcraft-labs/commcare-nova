@@ -3766,6 +3766,12 @@ writes and renames, automation writes, and carried values after retype are
 checked against the reader's actual options across the whole document. An
 unbounded authored source needs an explicit choice-valued result or no starting
 value. Catalog choices provide a seed only where the app has no authored writer.
+A numeric case operation can copy the restored text of a case property. The
+expression evaluator keeps the identity of the selected source through
+conditional branches and fallbacks. The store validates fresh numeric answers
+and calculations against the destination declaration. A copied leaf keeps its
+spelling under that declaration, including leading zeroes and nonnumeric text.
+The case store uses the signed entry's case rows when the form supplies them.
 
 Historical and externally supplied data remain outside that static guarantee.
 Preview reports an author-side diagnostic without changing answers or emitted

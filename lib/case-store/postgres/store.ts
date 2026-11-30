@@ -2713,12 +2713,14 @@ export class PostgresCaseStore implements CaseStore {
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
 		await this.validateProperties({
 			appId: args.appId,
 			caseType: args.row.case_type,
 			properties: propertiesObject,
+			copiedCaseLeaves,
 			executor: trx,
 		});
 		let parentTargetType: string | undefined;
@@ -3102,41 +3104,47 @@ export class PostgresCaseStore implements CaseStore {
 			actingUserId: this.requireOwnerId(),
 			linkedPropertyType: (trx, write, effect) =>
 				this.linkedPropertyType(trx, write, effect),
-			validateProperties: (trx, a) =>
+			validateProperties: (trx, a, copiedCaseLeaves) =>
 				this.validateProperties({
 					appId: a.appId,
 					caseType: a.caseType,
 					properties: a.properties,
 					writtenProperties: a.writtenProperties,
+					copiedCaseLeaves,
 					executor: trx,
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
-			insertCase: (trx, a) =>
-				this.insertRowInTransaction(trx, {
-					appId: a.appId,
-					row: {
-						case_type: a.seed.caseType,
-						case_name: a.seed.caseName,
-						external_id: a.seed.externalId ?? null,
-						location_id: a.seed.locationId ?? null,
-						status: "open",
-						properties: a.seed.properties,
-						...(a.seed.parentCaseId === undefined
+			insertCase: (trx, a, copiedCaseLeaves) =>
+				this.insertRowInTransaction(
+					trx,
+					{
+						appId: a.appId,
+						row: {
+							case_type: a.seed.caseType,
+							case_name: a.seed.caseName,
+							external_id: a.seed.externalId ?? null,
+							location_id: a.seed.locationId ?? null,
+							status: "open",
+							properties: a.seed.properties,
+							...(a.seed.parentCaseId === undefined
+								? {}
+								: { parent_case_id: a.seed.parentCaseId }),
+						},
+						...(a.caseId === undefined ? {} : { caseId: a.caseId }),
+						...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
+						...(a.allowEmptyName && { allowEmptyName: true as const }),
+						...(a.seed.parentRelationship === undefined
 							? {}
-							: { parent_case_id: a.seed.parentCaseId }),
+							: { parentRelationship: a.seed.parentRelationship }),
+						...(a.caseIdTaken === undefined
+							? {}
+							: { caseIdTaken: a.caseIdTaken }),
 					},
-					...(a.caseId === undefined ? {} : { caseId: a.caseId }),
-					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
-					...(a.allowEmptyName && { allowEmptyName: true as const }),
-					...(a.seed.parentRelationship === undefined
-						? {}
-						: { parentRelationship: a.seed.parentRelationship }),
-					...(a.caseIdTaken === undefined
-						? {}
-						: { caseIdTaken: a.caseIdTaken }),
-				}),
-			updateCase: (trx, a) => this.updateInTransaction(trx, a),
+					copiedCaseLeaves,
+				),
+			updateCase: (trx, a, copiedCaseLeaves) =>
+				this.updateInTransaction(trx, a, copiedCaseLeaves),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
 				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType),
@@ -3358,6 +3366,7 @@ export class PostgresCaseStore implements CaseStore {
 			allowBlankName?: true;
 			preserveExistingProperties?: boolean;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
 		// lock before re-reading the case `FOR UPDATE`. This preserves the global
@@ -3412,6 +3421,7 @@ export class PostgresCaseStore implements CaseStore {
 				caseType: existing.case_type,
 				properties: mergedProperties,
 				writtenProperties,
+				copiedCaseLeaves,
 			});
 			if (validator.linkedOnly || args.preserveExistingProperties)
 				mergedProperties = { ...existing.properties, ...mergedProperties };
@@ -5721,6 +5731,7 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private async validateProperties(args: {
 		writtenProperties?: Readonly<Record<string, unknown>>;
+		copiedCaseLeaves?: ReadonlySet<string>;
 		appId: string;
 		caseType: string;
 		properties: Record<string, unknown>;
@@ -5746,6 +5757,7 @@ export class PostgresCaseStore implements CaseStore {
 		args: {
 			/** Present only when all other properties came from the locked case row. */
 			writtenProperties?: Readonly<Record<string, unknown>>;
+			copiedCaseLeaves?: ReadonlySet<string>;
 			appId: string;
 			caseType: string;
 			properties: Record<string, unknown>;
@@ -5754,11 +5766,13 @@ export class PostgresCaseStore implements CaseStore {
 		// A type change can put existing text under a numeric declaration.
 		// Validate every explicit write, even when it repeats the retained text.
 		let candidate = args.properties;
-		if (args.writtenProperties !== undefined) {
+		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
 			for (const key of validator.numericProperties) {
 				if (
 					typeof candidate[key] === "string" &&
-					!Object.hasOwn(args.writtenProperties, key)
+					((args.writtenProperties !== undefined &&
+						!Object.hasOwn(args.writtenProperties, key)) ||
+						args.copiedCaseLeaves?.has(key))
 				) {
 					if (candidate === args.properties) candidate = { ...candidate };
 					delete candidate[key];

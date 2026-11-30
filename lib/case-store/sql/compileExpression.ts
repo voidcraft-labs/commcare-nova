@@ -62,7 +62,11 @@ import {
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	scalarDataType,
+	typeOf,
+	visitAssignmentOutputs,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -547,6 +551,45 @@ export function compileDeviceTextExpression(
 	end)`;
 }
 
+/** Keep the source of a final case leaf when writing a numeric property.
+ * A selection carries the chosen branch's provenance. Arithmetic, casts and
+ * worker answers supply new values and undergo normal destination validation. */
+function compileNumericWrite(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileNumericWrite);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileNumericWrite,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileNumericWrite);
+	const chosen = readChosenCaseProperty(expr);
+	const leaf =
+		expr.kind === "term" && expr.term.kind === "prop"
+			? compileStoredText(expr.term, ctx)
+			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+	if (leaf) return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
+	// A bound field can be an untyped SQL parameter; give it its result
+	// type before wrapping it in JSON. Empty numeric questions save blank.
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		return sql`to_jsonb((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+}
+
 /**
  * A direct property read keeps its source text through a type change. A
  * computed number saved to a text property is read back as a double.
@@ -561,7 +604,19 @@ export function compileSubmissionValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 	savedAsText: boolean,
+	savedAsNumber = false,
 ): AliasableExpression<unknown> {
+	if (savedAsNumber) {
+		let copiesLeaf = false;
+		visitAssignmentOutputs(expr, [], (output) => {
+			if (
+				(output.kind === "term" && output.term.kind === "prop") ||
+				readChosenCaseProperty(output)
+			)
+				copiesLeaf = true;
+		});
+		if (copiesLeaf) return compileNumericWrite(expr, ctx);
+	}
 	if (canReturnNumericCaseText(expr, ctx))
 		return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end
 			from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as saved_case_value)`;
@@ -1086,7 +1141,9 @@ function compileCoalesce(
 			branch === compileCaseScalar
 				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
-				: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+				: branch === compileNumericWrite
+					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end)`
+					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(valueContext, blank);
 	}

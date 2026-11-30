@@ -541,7 +541,7 @@ export function choicePopulation(
 		? {
 				kind: "filtered",
 				conditions,
-				...(limitedSearchAnswer && { possibleOnly: true as const }),
+				...(limitedSearchAnswer ? { possibleOnly: true as const } : {}),
 			}
 		: { kind: "all" };
 }
