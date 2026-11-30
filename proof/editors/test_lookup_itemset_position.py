@@ -423,17 +423,26 @@ def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
                 aliases = {"v1": ["west"], "v2": [], "v3": ["south", "east"]}[row.fields["id"][0].value]
                 row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
                 row.save()
+        from proof.observe.casedata import served_fixtures
+        fixtures = [etree.fromstring(xml) for xml in served_fixtures(unit)]
+        restored = [row.findtext('id') for fixture in fixtures
+                    for row in fixture.xpath(".//*[local-name()='villages']")]
+        assert restored == ["v1", "v2", "v3"], restored
+        order = ["Mbeya", "Rusumo", "Kalama"] if index == "alias" else ["Kalama", "Mbeya", "Rusumo"]
         controls = (
+            ("natural", "[true()]", order),
+            ("first-position", "[1]", order[:1]),
+            ("second-position", "[2]", order[1:2]),
             ("first", "[alias = 'south']", ["Rusumo"] if index == "alias" else "multiple"),
             ("second", "[alias = 'east']", [] if index == "alias" else "multiple"),
             ("compound", "[alias = 'east' and true()]", "multiple"),
             ("missing", "[id != 'v3'][alias = '']", ["Mbeya"]),
             ("ordinal", "[alias[2] = 'east']", ["Rusumo"]),
             ("number", "[id = 1]", "cast" if index == "id" else []),
-            ("boolean", "[id = true()]", "cast" if index == "id" else ["Kalama", "Mbeya", "Rusumo"]),
+            ("boolean", "[id = true()]", "cast" if index == "id" else order),
             ("string-number", "[id = string(1)]", []),
             ("selected", "[selected('south east', alias)]", "multiple"),
-            ("relative-right", "[id = id]", "valid question" if index == "id" else ["Kalama", "Mbeya", "Rusumo"]),
+            ("relative-right", "[id = id]", "valid question" if index == "id" else order),
         )
         observed = {}
         for label, predicate, _ in controls:
