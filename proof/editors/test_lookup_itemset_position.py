@@ -882,4 +882,6 @@ def test_editor_choice_source_without_a_delivered_instance(hq, editor_driver, fo
         if source == "missing_name":
             assert "missing some instance declarations" in observed.get("build", ""), observed
         else:
-            assert "worker" in observed and screen_kind(observed["worker"]) != "form", observed
+            expected = ("Instance item-list:meeting.1 not found" if source == "item-list:meeting.1"
+                        else "Unable to find lookup table: jr://fixture/unserved_fixture")
+            assert observed["worker"]["exception"] == expected, observed

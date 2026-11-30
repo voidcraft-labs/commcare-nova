@@ -1636,13 +1636,14 @@ def test_hidden_search_for_blank_preserves_the_workers_actual_request(
         prompt.hidden = True
         prompt.allow_blank_value = True
         prompt.default_value = f"'{default}'"
+        app.cloudcare_enabled = True
         app.save()
         saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
         reopened = operations.held_app(project.unit, project.app_id).modules[0]
         held = next(p for p in reopened.search_config.properties if p.name == "village")
         evidence("hidden-blank-editor", {"hidden": held.hidden, "allowBlank": held.allow_blank_value, "default": held.default_value})
-        assert held.hidden and held.default_value == prompt.default_value
+        assert held.hidden and held.allow_blank_value and held.default_value == prompt.default_value
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
