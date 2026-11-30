@@ -614,10 +614,11 @@ API_USER_PASSWORD = "nova-proof-api-user"
 
 
 def seed_api_user(
-    state, username: str, *, member=True, edit_apps=True, access_api=True, edit_locations=False, edit_data=False
+    state, username: str, *, member=True, edit_apps=True, access_api=True, edit_locations=False, edit_data=False,
+    mobile_access=False,
 ) -> ApiCredential:
     """A web user with an active API key, made by HQ's own models: a member of the state's project space under a
-    role holding exactly ``edit_apps``, ``access_api``, ``edit_locations`` and ``edit_data`` as given, or, with
+    role holding exactly ``edit_apps``, ``access_api``, ``edit_locations`` and ``edit_data`` as given, with mobile endpoint access when requested, or, with
     ``member`` false, a member of none. Returns the key's credential."""
     from corehq.apps.users.models import HqPermissions, WebUser
     from corehq.apps.users.models_role import UserRole
@@ -627,7 +628,8 @@ def seed_api_user(
             state.domain,
             f"API {username}",
             permissions=HqPermissions(
-                edit_apps=edit_apps, access_api=access_api, edit_locations=edit_locations, edit_data=edit_data
+                edit_apps=edit_apps, access_api=access_api, edit_locations=edit_locations, edit_data=edit_data,
+                **({"access_mobile_endpoints": True} if mobile_access else {}),
             ),
         )
         WebUser.create(state.domain, username, API_USER_PASSWORD, None, None, role_id=role.get_id)

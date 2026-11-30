@@ -986,7 +986,7 @@ class _Unit:
             api_rate_limits(unit),
         ):
             with ops(f"reads:{label}", b"api-user"):
-                credential = operations.seed_api_user(unit, API_READER, edit_locations=True)
+                credential = operations.seed_api_user(unit, API_READER, edit_locations=True, mobile_access=True)
             for name, read in (
                 ("application", operations.application_read),
                 ("source", operations.source_read),
