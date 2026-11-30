@@ -554,6 +554,8 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             """dob = unwrap-list('["003", "3.50"]')""", """dob = unwrap-list('["3", "3.5"]')""",
             """dob = unwrap-list('[""]')""", """dob = unwrap-list('["10:00:00.000"]')""",
             """dob = unwrap-list('["10:00", "10:00:00.000Z"]')""",
+            "dob = '10:00:00.000'", "dob = '10:00'", "dob = '10:00:00.000Z'",
+
         )]
         if out := os.environ.get("PROOF_OUT"):
             directory = Path(out, "hq")
@@ -572,6 +574,7 @@ def test_numeric_search_equality_reads_the_exact_stored_custom_property(hq):
             ["large-exact"], sorted(set(cases) - {"large-exact"}), ["large-exponent"],
             ["at-fraction", "padded"], ["exact-fraction", "untyped"],
             ["present-blank"], ["clock"], ["clock-short", "clock-zone"],
+            ["clock"], ["clock-short"], ["clock-zone"],
         ]
 
 

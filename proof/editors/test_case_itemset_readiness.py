@@ -265,9 +265,9 @@ def test_identical_service_codes_keep_the_worker_selections_in_the_submission(hq
     ("all-links", "[@case_id = 'waiting-clinic']/index/*",
      "@case_type", ".", "@relationship", [("clinic", "ready-clinic"), ("outpost", "ready-outpost")]),
     ("first-link", "[@case_id = 'waiting-clinic']/index/*[1]",
-     "@case_type", ".", "@relationship", [("clinic", "ready-clinic")]),
-    ("second-link", "[@case_id = 'waiting-clinic']/index/*[position() = 2]",
      "@case_type", ".", "@relationship", [("outpost", "ready-outpost")]),
+    ("second-link", "[@case_id = 'waiting-clinic']/index/*[position() = 2]",
+     "@case_type", ".", "@relationship", [("clinic", "ready-clinic")]),
     ("filtered-link", "[@case_id = 'waiting-clinic']/index/*[@relationship = 'extension'][1]",
      "@case_type", ".", "@relationship", [("outpost", "ready-outpost")]),
     ("group-details", "", ".", "@key", "@key", [("Monday", "day"), ("East", "region")]),
@@ -361,3 +361,53 @@ def test_vellum_and_core_project_from_the_node_selected_by_the_choice_query(
                         observed.append((field["choices"][index], etree.fromstring(submitted.instance).findtext("{*}district")))
             assert observed == expected
             write_evidence("selected-choice-node-" + variant, {"nodeset": nodeset, "refs": [label, value, sort], "submitted": observed})
+
+@pytest.mark.parametrize("position", [1, 2, 3])
+def test_followup_choices_take_the_requested_position_from_the_workers_selected_cases(
+    hq, editor_driver, formplayer_runner, position,
+):
+    from dataclasses import replace
+    from proof.formplayer.test_several_case_close import _opened as open_multiple
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-case-lists")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("selected-ids:source", b"hq-case-lists"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("visit_note_reads_the_chosen_cases")(authoring, app_id)
+        query = f"instance('selected_cases')/results/value[{position}]"
+
+        def select_from_chosen(root, _):
+            [control] = root.xpath("//*[local-name()='input' and @ref='/data/visit_note']")
+            ns = etree.QName(control).namespace
+            control.tag = f"{{{ns}}}select1"
+            itemset = etree.SubElement(control, f"{{{ns}}}itemset", nodeset=query)
+            for role in ("label", "value"):
+                etree.SubElement(itemset, f"{{{ns}}}{role}", ref=".")
+
+        with authoring.step("enable-advanced-itemsets"):
+            body, content_type = ops.form_body([("advanced_itemsets", "on")])
+            ops.post(authoring, "edit_add_ons", [app_id], body, content_type, "the advanced itemset add-on")
+        ops.set_form_source(authoring, app_id, 0, 1, select_from_chosen, what="selected-id-choice")
+        reopened = ops.builder_save(authoring, app_id, 0, 1)
+        assert not reopened.question_errors(), reopened.question_errors()
+        [itemset] = etree.fromstring(reopened.stored_source.encode()).xpath("//*[local-name()='itemset']")
+        assert itemset.get("nodeset") == query
+        rows = tuple(replace(_case(f"patient-{n}", "patient", f"Patient {n}", "yes"),
+                             properties=(("dob", "2010-01-01"),)) for n in range(3))
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner, database=replace(_database(), cases=rows)) as served, served.run():
+            web = apps.web(formplayer_runner, served)
+            screen, chosen, offered = open_multiple(web, "Followup Form", menu="Patients")
+            [field] = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/visit_note"]
+            assert len(chosen) == 2 and len(offered) == 3
+            assert (field.get("choices") or []) == chosen[position-1:position]
+            start = len(served.hq.submissions)
+            result = web.submit(screen["session_id"], {field["ix"]: 1} if position <= len(chosen) else {})
+            assert result.get("status") == "success", result
+            [submitted] = served.hq.submissions[start:]
+            saved = etree.fromstring(submitted.instance).findtext("{*}visit_note")
+            assert saved == (chosen[position-1] if position <= len(chosen) else "")
+            write_evidence("selected-worker-case-position", {"position": position, "chosen": chosen, "offered": offered,
+                                                            "choices": field.get("choices"), "submitted": saved})

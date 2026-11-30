@@ -334,6 +334,17 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
                 assert result == {"choices": [village], "submitted": "shared"}, result
                 write_evidence(f"filtered-villages-{label}-{answer}", result)
 
+        predicate = "[district = /data/farmer_name][string-length(/data/farmer_name) >= 2][id = 'shared']"
+        _replace_village_filter(authoring, app_id, predicate, "district-with-answer-guard")
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+        assert _state(reopened.stored_source)["nodeset"].endswith(predicate)
+        for answer, village in (("d", None), ("d1", "Mbeya"), ("d2", "Rusumo")):
+            result = _village_choices(unit, app_id, formplayer_runner, document, "guarded-" + answer,
+                                      earlier=answer, submit=village is not None)
+            assert result == ({"choices": [village], "submitted": "shared"} if village else {"choices": []}), result
+            write_evidence("filtered-villages-length-" + answer, result)
+
         # The inventory preserves padding. Core parses element text before
         # evaluating the itemset predicate and choosing the saved code.
         from corehq.apps.fixtures.models import LookupTable, LookupTableRow
