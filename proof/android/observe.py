@@ -218,6 +218,7 @@ def app(
     reopen_restore: bytes | None = None,
     searches=None,
     search_answers=None,
+    checkbox_sequence=None,
 ) -> dict:
     """The ``app`` request on ``archive`` over the served state; with ``delivered``, the device's requests made as
     the worker HQ made and its restore and forms delivered to HQ's own addresses for the worker and the app
@@ -251,6 +252,8 @@ def app(
     from proof.observe import walks
 
     answers = _answers()
+    if checkbox_sequence is not None:
+        answers["searchPrompts"] = {**answers["searchPrompts"], "checkboxSequence": checkbox_sequence}
     if repeat_additions is not None:
         answers["repeats"] = {"add": repeat_additions}
     if questions is not None:
