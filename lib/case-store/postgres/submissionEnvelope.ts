@@ -881,6 +881,7 @@ async function evaluateBatch(
 				...(session === undefined ? {} : { currentCaseType: session.caseType }),
 				caseTypeSchemas: program.caseTypeSchemas,
 				formFieldTypes: program.formFieldTypes,
+				formFieldCalculations: program.formFieldCalculations,
 				...(program.formFieldHeld === undefined
 					? {}
 					: { formFieldHeld: program.formFieldHeld }),
@@ -2933,10 +2934,14 @@ async function resolveOperationProgram(
 				(typeof result.caseLeaf === "string" || result.caseLeaf === null);
 			const evaluated = copiedCaseLeaf ? result.caseLeaf : result;
 			const answerField = caseWriteValueField(write.value);
+			const calculatedAnswer =
+				answerField?.link === false &&
+				program.formFieldCalculations?.has(answerField.field);
 			const numericQuestion =
 				answerField?.link === false &&
 				program.formFieldHeld?.get(answerField.field) === "number";
 			const numericAnswer =
+				!calculatedAnswer &&
 				(numericQuestion ||
 					(linkedType === "text" &&
 						(linkedWrite?.answerType === "int" ||

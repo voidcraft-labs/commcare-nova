@@ -965,7 +965,7 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 			}
 		});
 
-		it("refuses a write through an index no link fixes", async () => {
+		it("reads a host write without imposing a destination type", async () => {
 			const reading = await readCases(app([visit]), {
 				edit: (json) => {
 					const update = actionsOf(json).update_case.update as Record<
@@ -975,9 +975,10 @@ describe("CommCare HQ's spellings of a basic form's case actions", () => {
 					update["host/size"] = { question_path: "/data/other" };
 				},
 			});
-			expect(codes(reading)).toContain(
-				`${F}/index-path-through-a-case-type-the-app-does-not-fix`,
-			);
+			expect(codes(reading)).toEqual([]);
+			expect(ownWrites(reading)).toContainEqual(expect.objectContaining({
+				property: "size", via: [{identifier:"host"}], fromLinkedRecord:true,
+			}));
 		});
 
 		it("reads the name and the owner of the case above as writes of its `case_name` and `owner_id` through the link", async () => {
@@ -1720,7 +1721,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it("refuses a write through an index no link fixes once", async () => {
+	it("accepts the whole form with a host write and no destination type hint", async () => {
 		const reading = await readMenusOf(app([visit]), (json) => {
 			const update = actionsOf(json as AppJson).update_case.update as Record<
 				string,
@@ -1728,9 +1729,8 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 			>;
 			update["host/size"] = { question_path: "/data/other" };
 		});
-		expect(atActions(reading)).toEqual([
-			`${F}/index-path-through-a-case-type-the-app-does-not-fix`,
-		]);
+		expect(atActions(reading)).toEqual([]);
+		expect(reading.outcome.kind).toBe("read");
 	});
 
 	it("refuses a child case's extension and its key holding `/` each once", async () => {

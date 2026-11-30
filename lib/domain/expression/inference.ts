@@ -93,6 +93,7 @@ import {
 } from "./ruleSets";
 import {
 	ANY_TYPE,
+	copiedNumericOutput,
 	type CheckPath,
 	inferRecordQuery,
 	isValueStorageAssignable,
@@ -1240,6 +1241,12 @@ class Inference {
 		);
 		if (ctx === undefined) return unknown;
 		const expression = site.expression;
+		// A Vellum Hidden Value with no explicit bind type carries whichever
+		// leaf was chosen. Its case destination can still take its numeric
+		// declaration from the freshly answered branches.
+		const numericDestination = site.write && site.source === "calculate" && !site.field.answerType
+			? numericCopyDestination(expression, ctx, this.declaredTypes.find(type => type.name === site.write?.caseType)?.properties.find(property => property.name === site.write?.property)?.data_type)
+			: undefined;
 		const whole = typeOf(expression, ctx);
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
 		visitAssignmentOutputs(expression, [], (output, path) => {
@@ -1250,7 +1257,7 @@ class Inference {
 				node,
 				blank,
 				isoDateText: isIsoDateText(output),
-				type: blank ? undefined : hiddenAssignmentType(site, node, true),
+				type: blank ? undefined : numericDestination && copiedNumericOutput(output, ctx, numericDestination) ? numericDestination : hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
 			});
 		});
@@ -1320,6 +1327,10 @@ class Inference {
 			caseTypes,
 			currentCaseType: write.currentCaseType,
 			formFieldTypes: this.formFieldTypes(write.form, hidden),
+			calculationOf: (id) => {
+				const field = this.doc.fields[id];
+				return field?.kind === "hidden" && isExpression(field.calculate) && formOfField(this.doc,id) === write.form ? field.calculate : undefined;
+			},
 			formFieldHeld: this.operationHeld,
 			operationIds: write.operationIds,
 		});
