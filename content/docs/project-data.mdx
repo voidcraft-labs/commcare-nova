@@ -235,12 +235,9 @@ If the saved table becomes unavailable, it stays selected with an explanation
 until you choose another source.
 
 A question’s row filter can use **Source row position** to read the row’s place
-in the table, starting at 1. For example, `position() < 3` keeps the first two source
-rows. The choice order applies after the filter.
+in the sequence the worker receives, starting at 1. For example, `position() < 3` keeps its first two rows. The choice order applies after the filter.
 
-A question's choices keep the table's row order unless you choose a column
-under **Order of the choices**. Choices are then sorted by that column's text,
-and rows with the same text keep their order in the table. A phone and Web Apps
+A question keeps the order in which the worker's device reads the rows. An indexed table can open in a different order on Android and Web Apps. Preview uses the platform you choose. To give the choices an explicit order, choose a column under **Order of the choices**. Rows with the same text keep their relative order. A phone and Web Apps
 compare the text character by character rather than alphabetically for a
 language, so capital letters come before lowercase ones and accented letters
 come after every unaccented one.
@@ -330,7 +327,7 @@ A row can have its own details, such as a district code. A column can hold sever
 
 In a question or Search choice list, you can choose a row detail as the saved answer and a different value as its label. For a column with several values, **Match a value detail** narrows the list. **Position** chooses one of the remaining values, starting at one. A French label and an English label can share the same saved district code. A worker can reopen that answer after you change its label.
 
-Nova checks the rows that each worker can receive. Each saved value must be distinct within those rows and contain no spaces, tabs or line breaks. Each label needs visible text. If a worker’s source has no rows or a selected detail has several matching values, Preview names the affected data. If the source has rows and your question’s filter matches none, the question shows no choices.
+Nova checks the choices a worker can see together after applying the row filter. Two villages in different districts can share a saved code when the worker first chooses a district and the question offers one of those villages at a time. If both villages appear in the same list, they need distinct codes. For example, a filter that looks for each district name anywhere in a text answer can show both villages when someone enters both names. CommCare trims spaces, tabs and line breaks from the ends of a column value before saving a worker’s choice. It keeps those characters in row and value details. The resulting code must contain text without spaces, tabs or line breaks. Each label needs visible text. If a worker’s source has no rows or a selected detail has several matching values, Preview names the affected data. If the source has rows and your question’s filter matches none, the question shows no choices.
 
 A device file can include tables shared with everyone. Assigned data needs a verified worker connection on its own project space. Project data shows where to reconnect or check the rows that the worker receives. When an upload needs a workbook, Nova checks that the target can retain its row details, value order, indexes and assignments. An additional value that CommCare HQ would lose needs a different way to deliver the table.
 
@@ -358,6 +355,10 @@ While CommCare HQ manages a table it stays read-only in Nova, for you, for Nova
 in chat and for an MCP agent alike.
 
 For a large table or one with assigned rows, a Project editor can open **View source inventory**. It shows the date and row count of the completed copy. **Read first row** opens the values and their details in order. Exceptionally long rows open in parts. **Check inventory** shows how far your refresh has read. **Cancel my refresh** drops your unfinished read and keeps the last completed copy available. If a connection breaks, **Refresh from CommCare HQ** can continue from a verified point.
+
+If HQ can send workers a global table but its table API cannot list the rows, Nova can check the choices against a current worker restore. You can edit and publish the app back to its original project space. The table stays in HQ. Copying its rows to another project space requires a verified inventory with their identities.
+
+CommCare HQ can save a field name such as `région` and deliver it to workers. If you index that field, CommCare cannot install its index. Nova names the affected field. You can turn off indexing for it in the HQ workbook and refresh the table.
 
 A worker’s Preview uses the rows available to that worker. The Project editor’s source inventory is a separate view.
 

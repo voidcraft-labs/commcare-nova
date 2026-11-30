@@ -24,6 +24,7 @@ import { serializeXml } from "@/lib/commcare/serializeXml";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { el, text } from "../elementBuilders";
+import { hqWorkerRow } from "./hqFixtureText";
 import type { LookupTableWireNaming, LookupWireNaming } from "./naming";
 import { workerFixtureRow } from "./row";
 
@@ -61,7 +62,10 @@ function buildFixtureElement(
 	rows: readonly LookupFixtureRow[],
 ): Element {
 	const rowElements = rows.map((row) => {
-		const { name, attributes, children } = workerFixtureRow(table, row);
+		const { name, attributes, children } = workerFixtureRow(
+			table,
+			table.hqManaged ? hqWorkerRow(table, row) : row,
+		);
 		return el(
 			name,
 			attributes,

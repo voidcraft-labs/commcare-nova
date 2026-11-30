@@ -252,7 +252,7 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search configuration",
-		"item": "one literal blank-comparison default order on a custom property, with the retained signed `property::ignored` spelling and supported neighboring order rules or an unknown comparison earlier than the reset, on a basic built-in Search that opens on results for one record type without prompts",
+		"item": "literal built-in search orders with an explicitly empty comparison on an indexed property, including mixed terms, repeated resets and comparisons discarded by a later reset",
 		"surfaceKeys": [
 			"csql-key:commcare_sort",
 			"schema:DefaultCaseSearchProperty.property",
@@ -260,7 +260,7 @@
 		],
 		"valueClass": "default-filter-order-index-fallback",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: one typed default filter replaces all earlier server order rules. Its indexed number, date and text keys follow the direction with missing values last. Later order rules still break ties. Nova keeps the exact spelling, including the suffix HQ ignores. An earlier unmapped comparison is preserved only while the reset discards it.",
+		"dispositionCell": "**HELD**: each empty comparison replaces all preceding terms across the ordered filters. Its indexed number, date and text keys follow the direction with missing values last. Later terms and dedicated sort settings break ties. The saved row, signs and unused suffix survive publication. An unmapped comparison survives when a later reset discards it.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -384,27 +384,28 @@
 			"schema:CaseSearch.default_properties",
 			"schema:DefaultCaseSearchProperty",
 			"schema:DefaultCaseSearchProperty.property",
-			"schema:DefaultCaseSearchProperty.defaultValue"
+			"schema:DefaultCaseSearchProperty.defaultValue",
+			"csql-key:commcare_sort"
 		],
 		"valueClass": "request-config-key-runtime-value",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: untypeable: its value names properties or case types chosen only at runtime (`case_search/models.py::_parse_commcare_sort_properties`, `utils.py::get_expanded_case_results`, `utils.py::CaseSearchQueryBuilder._get_initial_search_es`), as for CSQL whose property names are computed at runtime",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "its value names properties or case types chosen only at runtime (`case_search/models.py::_parse_commcare_sort_properties`, `utils.py::get_expanded_case_results`, `utils.py::CaseSearchQueryBuilder._get_initial_search_es`), as for CSQL whose property names are computed at runtime"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A calculated filter can choose the additional record type to request, the name of the property with a related record ID, or the result order. The receiver interprets its value when the worker runs the Search.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "the original default property and its expression",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "case-search/an-x-commcare-custom-related-case-property-entry-together-with",
@@ -2358,7 +2359,7 @@
 			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "`name` derived from the five to seven parent links and the property, with `input_: date`",
+			"cell": "`name` derived from the five or more parent links and the property, with `input_: date`",
 			"markers": []
 		},
 		"gates": [
@@ -2394,11 +2395,11 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "a labeled ordinary text prompt matched by a great-grandparent property key",
+		"item": "a labeled ordinary text prompt matched by a property three or more parent links away",
 		"surfaceKeys": ["schema:CaseSearchProperty.name"],
 		"valueClass": "three-parent-links-text-prompt-key",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three parent links",
+		"dispositionCell": "**HELD**: text matched by the project space on a property reached through three or more parent links",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -2407,7 +2408,7 @@
 			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "`name` derived from the three links and the property",
+			"cell": "`name` derived from all the links and the property",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_SEARCH_RELATED_LOOKUPS"]
@@ -3639,23 +3640,19 @@
 		"item": "`allow_blank_value` on a `hidden` prompt",
 		"surfaceKeys": ["schema:CaseSearchProperty.allow_blank_value"],
 		"valueClass": "on-a-hidden-prompt",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: what Web Apps sends turns on the computed value: it reads a starting value that begins with a blank as the hidden box ticked, and sends that blank only where the prompt allows blank",
-		"subject": "search-default-filters",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "whether Web Apps sends the hidden value's leading blank turns on what the value computes, which only the run decides (`query.js::decodeValue`, `encodeValue`)"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the hidden Search field keeps its blank-search setting through publish and another HQ editor save",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED (no blank-search checkbox)",
+			"webApps": {
+				"reading": "runs",
+				"note": "the saved checkbox is hidden with the prompt"
+			},
+			"android": { "reading": "ignored", "note": "no blank-search checkbox" }
 		},
-		"emission": {
-			"cell": "—",
-			"markers": []
-		},
+		"emission": { "cell": "`allow_blank_value: true`", "markers": [] },
 		"gates": []
 	},
 	{
@@ -4027,7 +4024,7 @@
 		],
 		"valueClass": "address-topic-and-ordered-parts",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Text or multiple-choice Search field with an address subscription",
+		"dispositionCell": "**HELD**: Text or choice Search field with an address subscription. Web Apps applies the control’s own option-selection rule.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4050,27 +4047,27 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A single-choice Search field that receives from an address picker",
+		"item": "A single-choice Search field filled by an address",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "address-single-choice-selection-by-position",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps selects by position even when the lookup uses different values.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Web Apps can clear the choice or fill a different lookup value by assigning an option's position instead of its key."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps uses the zero-based position of a unique matching label as the saved value, including when that selects another option or clears the field. A missing or ambiguous label selects the value -1 if present. Android offers the ordinary manual field.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`receiver_expression`; privilege `geocoder` + CASE_SEARCH_ADVANCED",
 			"markers": []
 		},
-		"gates": []
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
 		"id": "case-search/address-receiver-shared-with-a-choice-field",
@@ -4080,24 +4077,24 @@
 		"item": "Identical address subscriptions shared by Search fields including a lookup choice",
 		"surfaceKeys": ["schema:CaseSearchProperty.receiver_expression"],
 		"valueClass": "address-receiver-shared-with-a-choice-field",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps sets every field sharing the subscription as one control, which can lose the selected choice.",
-		"subject": "search-fields",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "Web Apps updates all fields with the same receive selector together, so a lookup choice can be cleared instead of filled."
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: In Web Apps, fields with the same address and parts receive the update together. A text field assigns the component directly to all members. For a group of choices the first widget determines the assignment and a label must be unique across the group.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / IGNORED",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "ignored"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "`receiver_expression`; privilege `geocoder` + CASE_SEARCH_ADVANCED",
 			"markers": []
 		},
-		"gates": []
+		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
 		"id": "case-search/address-receiver-matching-a-picker-without-a-component",

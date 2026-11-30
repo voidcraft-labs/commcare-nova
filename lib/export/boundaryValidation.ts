@@ -1,4 +1,11 @@
 import { ApiError } from "@/lib/apiError";
+import { needsFixtureIndexWitness } from "@/lib/commcare/lookup/fixtureIndexName";
+import { withAppTx } from "@/lib/db/pg";
+import {
+	hasUnobservedFixtureShape,
+	readGlobalSourceChoices,
+	readInlineFixtureIndex,
+} from "@/lib/deployment/lookupFixtureIndex";
 import { requiresLookupProjection } from "@/lib/lookup/source";
 /**
  * The Nova export boundary shared by every artifact and HQ-upload surface.
@@ -24,6 +31,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import type { LookupWorkbook } from "@/lib/commcare/lookup/workbook";
 import {
 	type ValidationError,
@@ -50,7 +58,9 @@ import {
 import { getLookupFixtureData } from "@/lib/lookup/service";
 import type {
 	LookupFixtureDataSnapshot,
+	LookupFixtureRow,
 	LookupScope,
+	LookupTableDefinition,
 	LookupTableId,
 } from "@/lib/lookup/types";
 import {
@@ -263,6 +273,22 @@ export interface ExportBoundaryReads {
 		tableIds: readonly LookupTableId[],
 		mode: ExportMode,
 	) => Promise<LookupFixtureDataSnapshot>;
+	/** Resolve a global table's storage schema when its choices depend on it.
+	 * A snapshot-only caller without this evidence keeps the original finding. */
+	readonly lookupFixtureIndex?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+		rows: readonly LookupFixtureRow[],
+	) => Promise<LookupTableDefinition>;
+	/** Current rows delivered by an original HQ target whose global source inventory is unavailable. */
+	readonly globalSourceChoices?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+		doc: BlueprintDoc,
+	) => Promise<{
+		definition: LookupTableDefinition;
+		findings: readonly ValidationError[];
+	}>;
 	/** The Project's rows for the requested uploaded media ids. */
 	readonly mediaRows: (
 		ids: readonly MediaAssetId[],
@@ -281,6 +307,16 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
+	globalSourceChoices: async (scope, table, doc) => {
+		const verified = await readGlobalSourceChoices(scope.actorId, table, doc);
+		await withAppTx(verified.check);
+		return { definition: verified.definition, findings: verified.findings };
+	},
+	lookupFixtureIndex: async (scope, table, rows) => {
+		const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
+		await withAppTx(verified.check);
+		return verified.definition;
+	},
 	lookupFixtureData: (scope, tableIds, mode) =>
 		getLookupFixtureData(
 			scope,
@@ -462,7 +498,57 @@ async function prepareWithRegistry(
 			genericData.definitions.some((t) => t.workerAccess === "assigned"))
 			? await readAssignmentCarriers(input.assignmentAccess, genericData)
 			: undefined;
-	const fixtureData = assignment?.snapshot ?? genericData;
+	let fixtureData = assignment?.snapshot ?? genericData;
+	const lookupTarget = input.lookupTarget;
+	const verifiedSources = new Map<LookupTableId, readonly ValidationError[]>();
+	if (input.mode === "hq-upload" && lookupTarget && reads.globalSourceChoices) {
+		const definitions = [...fixtureData.definitions];
+		const rowsByTable = fixtureData.rowsByTable;
+		for (const [i, table] of definitions.entries()) {
+			if (
+				!lookupTargets.tableIds.includes(table.id) ||
+				table.hq?.managedBy !== "commcare-hq" ||
+				table.hq.server !== lookupTarget.server ||
+				table.hq.domain !== lookupTarget.domain ||
+				table.hq.source?.distribution !== "global" ||
+				table.hq.source.inventory !== "unavailable" ||
+				rowsByTable.has(table.id)
+			)
+				continue;
+			const observed = await reads.globalSourceChoices(scope, table, input.doc);
+			definitions[i] = observed.definition;
+			verifiedSources.set(table.id, observed.findings);
+		}
+		fixtureData = { ...fixtureData, definitions, rowsByTable };
+	}
+	if (input.mode === "hq-upload" && lookupTarget && reads.lookupFixtureIndex) {
+		const candidates = fixtureData.definitions.filter(
+			(table) =>
+				hasUnobservedFixtureShape(table) &&
+				table.hq?.server === lookupTarget.server &&
+				table.hq.domain === lookupTarget.domain,
+		);
+		if (candidates.length) {
+			const dependent = new Set(
+				lookupSelectSourceRowFindings(input.doc, {
+					...fixtureData,
+					definitions: candidates,
+				})
+					.filter((error) => error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
+					.map((error) => error.details?.tableId),
+			);
+			const definitions = [...fixtureData.definitions];
+			for (const [i, table] of definitions.entries()) {
+				const rows = fixtureData.rowsByTable.get(table.id);
+				if (
+					rows &&
+					(dependent.has(table.id) || needsFixtureIndexWitness(table))
+				)
+					definitions[i] = await reads.lookupFixtureIndex(scope, table, rows);
+			}
+			fixtureData = { ...fixtureData, definitions };
+		}
+	}
 	const lookupSnapshot: LookupFixtureDataSnapshot = fixtureData;
 	if (lookupSnapshot.projectId !== input.access.projectId) {
 		throw new Error(
@@ -479,6 +565,7 @@ async function prepareWithRegistry(
 			mode: input.mode,
 			manualLookupInstaller: input.manualLookupInstaller,
 			fixtureData,
+			verifiedSources,
 			assignments: assignment?.owners,
 			restoreTableIds: new Set(restoreIds),
 			...(input.lookupTarget !== undefined && {
@@ -520,7 +607,7 @@ async function prepareWithRegistry(
 			documentRevision: input.compiledAtSeq,
 			projectRevision: lookupSnapshot.projectRevision,
 		},
-		input.mode === "hq-upload",
+		input.mode,
 	);
 	if (streamed.issues.length) return { ok: false, violations: streamed.issues };
 	const continuedJson = [...streamed.tables.values()].filter(
@@ -710,6 +797,43 @@ export function prepareExportBoundary(
 	input: PrepareExportBoundaryInput,
 ): Promise<PrepareExportBoundaryResult> {
 	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS);
+}
+
+/** Before adopting a later HQ edit, its newly referenced tables are still
+ * pending the app commit. Read every other dependency from the Project; the
+ * commit rechecks each pending table's identity and revisions under lock. */
+export function prepareHqChangeBoundary(
+	input: PrepareExportBoundaryInput,
+	pending: LookupFixtureDataSnapshot,
+): Promise<PrepareExportBoundaryResult> {
+	if (
+		pending.projectId !== input.access.projectId ||
+		input.mode !== "hq-upload"
+	)
+		throw new Error(
+			"The pending tables must belong to the Project bringing in the HQ edit.",
+		);
+	const byId = new Map(pending.definitions.map((table) => [table.id, table]));
+	return prepareWithRegistry(input, PRODUCTION_LOOKUP_REFERENCE_EXTRACTORS, {
+		...PRODUCTION_READS,
+		async lookupFixtureData(scope, ids, mode) {
+			const live = await PRODUCTION_READS.lookupFixtureData(
+				scope,
+				ids.filter((id) => !byId.has(id)),
+				mode,
+			);
+			const definitions = [...live.definitions];
+			const rowsByTable = new Map(live.rowsByTable);
+			for (const id of ids) {
+				const definition = byId.get(id);
+				if (!definition) continue;
+				definitions.push(definition);
+				const rows = pending.rowsByTable.get(id);
+				if (rows) rowsByTable.set(id, rows);
+			}
+			return { ...live, definitions, rowsByTable };
+		},
+	});
 }
 
 /**

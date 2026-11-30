@@ -142,13 +142,25 @@ export function reachedPropertyRename(
 	const bindings = scope.open
 		? columnPropertyBindings(column, origin, types)
 		: scope.types;
-	const names = new Set(
-		bindings.map((type) => resolve(type, column.field) ?? column.field),
+	return nameAfterReachedPropertyRename(
+		column.field,
+		{ types: bindings, open: scope.open },
+		resolve,
 	);
-	if (scope.open || names.size === 0) names.add(column.field);
+}
+
+export function nameAfterReachedPropertyRename(
+	field: string,
+	scope: { types: readonly string[]; open: boolean },
+	resolve: (caseType: string, property: string) => string | undefined,
+) {
+	const names = new Set(
+		scope.types.map((type) => resolve(type, field) ?? field),
+	);
+	if (scope.open || names.size === 0) names.add(field);
 	return {
 		conflict: names.size > 1,
-		name: names.size === 1 ? [...names][0] : column.field,
+		name: names.size === 1 ? [...names][0] : field,
 	};
 }
 

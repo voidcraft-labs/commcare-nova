@@ -17,6 +17,7 @@ import pytest
 DOCUMENTS = (
     "hq-question-display",
     "hq-lookups",
+    "hq-service-visits",
     "hq-media",
     "hq-advanced",
     "hq-search",

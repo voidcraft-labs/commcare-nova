@@ -95,6 +95,7 @@ export function lookupFixtureSrc(fixtureId: string): string {
 /** One table's resolved wire vocabulary. */
 export interface LookupTableWireNaming {
 	readonly tableId: LookupTableId;
+	readonly hqManaged?: true;
 	readonly tag: string;
 	/** The XForm-local id used by instance(), allocated for this fixture. */
 	readonly xformInstanceId: string;
@@ -142,6 +143,7 @@ function tableNaming(
 	);
 	return {
 		tableId: definition.id,
+		...(definition.hq?.managedBy === "commcare-hq" && { hqManaged: true }),
 		distribution:
 			definition.workerAccess ??
 			definition.hq?.source?.distribution ??

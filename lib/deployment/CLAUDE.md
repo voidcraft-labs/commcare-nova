@@ -1297,7 +1297,7 @@ move appears on another page.
 answers a review with a digest (`digest.ts::hqChangesReviewDigest`: the
 baseline's digest, the continuous claim’s mapping token, the stored and resolved target identities, CommCare HQ's source now, the head, the settled media
 standings, the target with each file CommCare HQ holds named by its content,
-and the tables the change newly reads). `bringIn.ts::bringInHqChanges`
+and the newly referenced or changed HQ-managed tables). `bringIn.ts::bringInHqChanges`
 (`POST /api/commcare/changes/bring-in`) computes all of it again and acts only
 where its digest is the one sent. Any other answer takes nothing and answers
 `changed` with the review as it now stands, and so do the kernel's
@@ -1338,9 +1338,8 @@ off the event loop.
 the deployment's state and its phase outcomes never change, since nothing was
 sent:
 
-- A change with a batch commits through `lib/db/applyBlueprintChange.ts` as
-  kind `hq-changes` at the reviewed head. The lookup tables the change newly
-  reads (a new copy, a refresh of one managed from this project space, an
+- An accepted document change commits through `lib/db/applyBlueprintChange.ts` as
+  kind `hq-changes` at the reviewed head. A lookup-only edit advances the Project data revision and records the HQ baseline at the same app revision in one transaction. The referenced lookup changes (a new copy, a refresh of one managed from this project space, an
   adoption answered `use-commcare-hq`) are written as its `projectDataWrite`
   (`reading/projectData/lookupTableStore.ts::writeBroughtInLookupTablesInTransaction`),
   in the commit's own transaction before its gate, each adoption held to the
@@ -2737,6 +2736,10 @@ Global transfer obtains a full authenticated restore and independent details for
 
 Bring-in can bind a verified HQ-managed assigned table by its definition and source link. It stores no worker projection at adoption. Preview and delivery still need and validate the projection for their worker.
 
+When HQ can restore a global table but cannot list its row IDs, bring-in, review of later HQ edits and original-target publish verify reachable choice lists against the authenticated, ordered restore. Each request keeps the selected rows in encrypted temporary storage, checks the current definition again, and can reread the rows for each candidate document. Evidence is bound to the source table, worker, index flags, ordered contents and candidate. Each declaration is checked against its platform’s fixture traversal before the review offers it. The review digest includes the observed worker fixture. Calculation-only references also require the device to be able to store the delivered cells. The request releases the storage and key when the reading ends. The deployment keeps the link to HQ. Copying or taking over the table still requires inventory identities.
+
+A restore uses the API key's mobile endpoint permission. A refused restore after a successful app and row read has its own finding. A later HQ edit can introduce a table the Project has never held. If the edit uses a changed field in an existing HQ-managed table, the review includes its pending refresh. A complete inventory compares the canonical content digest. A partial inventory compares the definition digest so a short read preserves an already verified generation. The export gate validates against the definitions and rows for the pending writes alongside existing Project data and media. Paged tables use the session or MCP grant that requested the change, rechecked when archive pages are read. The commit checks those writes and applies the app edit in the same transaction. Platform declaration candidates include the date-time split before filtering for media and lookup behavior.
+
 Promoting a verified generation reconciles the current HQ field, row-attribute and value-property definitions through the same identity and reference governance as inline refresh. An admin transferring a complete global generation rechecks its exact active generation, original source grant, ordered administrative digest and two complete native fixture observations. Transfer binds index flags from those fixtures, materializes stable editable rows and lexical value slots under the table lock, and rechecks the grant before changing custody. The previous generation retires in the same transaction.
 
 
@@ -2934,3 +2937,5 @@ Placement and managed-data refresh transactions lock the app and chosen deployme
 A successful named installation import records the exact admitted request, physical app and returned version on the write ledger. Completing its private review still requires live edit and management authority, the same claim, the same checkpoint and the same document revision. A changed credential or revision leaves that agreement pending, and the acknowledged remote operation settles independently. Resuming the previously prepared app creates no import receipt. Actor checkpoints are replaced with DELETE and INSERT under the deployment lock.
 
 An abandoned installation review remains protected until an authorized publish on that destination sees empty requested, bound and physical profile sets and verifies its own ordinary import at the returned HQ version. Under the current claim and app revision it then retires obsolete private reviews for all actors on that destination. A newer HQ save, claim or local edit keeps its review. Browser management uses the verified session ID and checks its current account and expiry in the consuming transaction, including when a restore must settle a protected physical claim.
+
+A lookup-backed single-choice Search on Android needs each reachable saved value to identify one visible row on that platform. The installed spinner selects every position matching its restored answer and raises an error when several match. Worker verification checks this for both stored tables and streamed worker restores. Web Apps fills a single-choice address receiver using the native position rule even when that rule clears the field or selects a different key.

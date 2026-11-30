@@ -19,6 +19,7 @@ import {
 import {
 	type SearchInputValues,
 	searchForBlankKey,
+	searchInputInstanceValues,
 } from "@/lib/preview/engine/runtimeBindings";
 import {
 	type PreviewSearchEnvironment,
@@ -38,7 +39,16 @@ export interface SearchRunState {
 	readonly hiddenRevision: string;
 	/** Resolve the hidden inputs against the current session and lookup
 	 *  data; what a fresh search would carry. */
-	readonly resolveHidden: () => SearchInputValues;
+	readonly resolveHidden: (
+		automatic?: boolean,
+		draft?: SearchInputValues,
+	) => SearchInputValues;
+	/** A Web Apps field change posts all widget values, including hidden ones. */
+	readonly widgetAnswers: (
+		draft: SearchInputValues,
+		cleared?: boolean,
+	) => SearchInputValues;
+	readonly hiddenWidgetKeys?: ReadonlySet<string>;
 	readonly allowedKeys: ReadonlySet<string>;
 	readonly keyShapes: ReadonlyMap<string, string>;
 	readonly defaults: SearchInputValues;
@@ -51,8 +61,163 @@ export interface SearchRunState {
 	readonly touched: ReadonlySet<string>;
 }
 
-/** A pick or clear updates only the fields linked by identity to this picker.
- * Android has no picker, and saved unmatched topics have no source identity. */
+/** Web Apps query.js decodes the manager's opening value when it creates a
+ * prompt view. It drops empty tokens, including a leading blank. Text and
+ * single-choice widgets take exactly one token. Multiple-choice widgets keep
+ * every nonempty token. A later keystroke is already a widget value. */
+function webSearchOpeningValues(
+	inputs: readonly SearchInputDef[],
+	starting: SearchInputValues,
+): SearchInputValues {
+	let edited: Map<string, string> | undefined;
+	for (const input of inputs) {
+		const value = starting.get(input.name);
+		if (
+			value === undefined ||
+			!value.includes(MULTI_SELECT_SEARCH_ANSWER_DELIMITER)
+		)
+			continue;
+		const parts = splitMultiSelectSearchAnswer(value);
+		const multiple =
+			input.kind !== "hidden" &&
+			(input.type === "multi-select" || input.type === "checkboxes");
+		const decoded = multiple
+			? joinMultiSelectSearchAnswer(parts)
+			: parts.length === 1
+				? parts[0]
+				: undefined;
+		if (decoded === value) continue;
+		edited ??= new Map(starting);
+		if (decoded) edited.set(input.name, decoded);
+		else edited.delete(input.name);
+	}
+	return edited ?? starting;
+}
+
+/** Keep Core's original defaults for a search launched directly into its
+ * results. A search from the Web Apps screen sends its prompt views' values. */
+export function webSearchOpeningState(
+	inputs: readonly SearchInputDef[],
+	opened: SearchRunState,
+): SearchRunState {
+	const hiddenWidgets = inputs.filter((input) => input.kind === "hidden");
+	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
+	const keyShapes = new Map(opened.keyShapes);
+	for (const input of hiddenWidgets)
+		keyShapes.set(input.name, input.uuid + ":hidden");
+	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
+		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
+		const seeded = cleared
+			? new Map<string, string>()
+			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
+		const answers = new Map(draft);
+		// An explicit blank prevents a later query refresh from reseeding the
+		// manager's raw default. The input instance omits unanswered fields.
+		for (const input of hiddenWidgets)
+			if (!answers.has(input.name))
+				answers.set(input.name, seeded.get(input.name) ?? "");
+		return answers;
+	};
+	return {
+		...opened,
+		keyShapes,
+		allowedKeys: new Set(keyShapes.keys()),
+		hiddenWidgetKeys,
+		widgetAnswers,
+		draft: webSearchOpeningValues(inputs, opened.draft),
+		resolveHidden: (automatic, draft = new Map()) => {
+			if (automatic) return opened.resolveHidden();
+			return new Map(
+				[...widgetAnswers(draft)].filter(
+					([key, value]) => hiddenWidgetKeys.has(key) && value !== "",
+				),
+			);
+		},
+	};
+}
+
+/** Web Apps iterates its value-to-label dictionary (query.js::_setItemset).
+ * Duplicate values keep their final label at the first position, integer
+ * keys come first and the inherited __proto__ setter stores no string. */
+export function webSearchChoices(
+	choices: readonly LookupChoice[],
+): LookupChoice[] {
+	return Object.values(
+		Object.fromEntries(
+			choices
+				.filter((choice) => choice.value !== "__proto__")
+				.map((choice) => [choice.value, choice]),
+		),
+	);
+}
+
+type AddressTarget = {
+	readonly name: string;
+	readonly kind: "text" | "hidden" | "select" | "multi-select";
+	readonly options: readonly LookupChoice[];
+};
+
+/** Web Apps collects all controls with the same receive attribute. Text
+ * controls receive the component directly. Among selects, the first widget
+ * decides how to update the group, and matching labels span every widget. */
+function fillAddressTargets(
+	next: Map<string, string>,
+	targets: AddressTarget[],
+	received: string | undefined,
+) {
+	let values: readonly string[];
+	if (targets.some((t) => t.kind === "text" || t.kind === "hidden")) {
+		values = [received ?? ""];
+	} else {
+		const matches = targets.flatMap((target) =>
+			target.options.flatMap((choice, index) =>
+				choice.label.trim() === received
+					? [
+							{
+								value: choice.value,
+								position: target.kind === "select" ? index : index - 1,
+							},
+						]
+					: [],
+			),
+		);
+		// A single-select's leading empty option is also included in the
+		// label match and has position -1.
+		if (received === "") {
+			for (const t of targets)
+				if (t.kind === "select") matches.push({ value: "", position: -1 });
+		}
+		const first = targets[0];
+		if (first.kind === "multi-select") {
+			const selected = splitMultiSelectSearchAnswer(next.get(first.name) ?? "");
+			if (matches.length !== 1 || selected.includes(matches[0].value)) return;
+			values = [...selected, matches[0].value];
+		} else {
+			values = [String(matches.length === 1 ? matches[0].position : -1)];
+		}
+	}
+	const wanted = new Set(values);
+	for (const target of targets) {
+		let answer: string;
+		if (target.kind === "text" || target.kind === "hidden")
+			answer = values[0] ?? "";
+		else {
+			const available = target.options.filter((choice) =>
+				wanted.has(choice.value),
+			);
+			answer =
+				target.kind === "select"
+					? (available[0]?.value ?? "")
+					: joinMultiSelectSearchAnswer(
+							available.map((choice) => choice.value),
+						);
+		}
+		if (answer || target.kind === "hidden") next.set(target.name, answer);
+		else next.delete(target.name);
+	}
+}
+
+/** A pick or clear updates the fields linked by identity to this picker. */
 export function applySearchAddressMessage(
 	previous: SearchInputValues,
 	inputs: readonly SearchInputDef[],
@@ -63,34 +228,45 @@ export function applySearchAddressMessage(
 ): SearchInputValues {
 	if (!rules.searchAddressPicker) return previous;
 	const next = new Map(previous);
+	const groups = new Map<
+		string,
+		{ targets: AddressTarget[]; received: string | undefined }
+	>();
 	for (const input of inputs) {
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
 		const receiver = input.addressReceiver;
 		if (receiver?.kind === "address-clear" && receiver.source === source) {
-			next.delete(input.name);
+			if (input.kind === "hidden") next.set(input.name, "");
+			else next.delete(input.name);
 			continue;
 		}
 		if (receiver?.kind !== "address" || receiver.source !== source) continue;
-		const part = receiver.parts.find((key) => message?.[key] !== undefined);
-		const received = part === undefined ? undefined : message?.[part];
-		if (input.type === "multi-select") {
-			const matches = choices
-				?.get(input.uuid)
-				?.filter((choice) => choice.label.trim() === received);
-			if (matches?.length !== 1) continue;
-			const selected = matches[0].value;
-			const answers = splitMultiSelectSearchAnswer(next.get(input.name) ?? "");
-			if (!answers.includes(selected))
-				next.set(
-					input.name,
-					joinMultiSelectSearchAnswer([...answers, selected]),
-				);
+		const kind = input.kind === "hidden" ? "hidden" : input.type;
+		if (
+			kind !== "hidden" &&
+			kind !== "text" &&
+			kind !== "select" &&
+			kind !== "multi-select"
+		)
 			continue;
+		const key = [receiver.parts.join("||"), receiver.suffix].join("-");
+		let group = groups.get(key);
+		if (!group) {
+			const part = receiver.parts.find((key) => message?.[key] !== undefined);
+			group = {
+				targets: [],
+				received: part === undefined ? undefined : message?.[part],
+			};
+			groups.set(key, group);
 		}
-		if (input.type !== "text") continue;
-		if (received) next.set(input.name, received);
-		else next.delete(input.name);
+		group.targets.push({
+			name: input.name,
+			kind,
+			options: webSearchChoices(choices?.get(input.uuid) ?? []),
+		});
 	}
+	for (const { targets, received } of groups.values())
+		fillAddressTargets(next, targets, received);
 	return next;
 }
 
@@ -100,6 +276,7 @@ export function changeSearchRunDraft(
 	desired: SearchRunState,
 	next: SearchInputValues,
 	submit: boolean,
+	automatic = false,
 ): SearchRunState {
 	const base = reconcileSearchRunState(previous, desired);
 	const admitted = retainAllowed(next, base.allowedKeys);
@@ -110,11 +287,22 @@ export function changeSearchRunDraft(
 	return {
 		...base,
 		draft,
-		submitted: submit ? draft : base.submitted,
-		submittedHidden: submit ? desired.resolveHidden() : base.submittedHidden,
+		submitted: submit ? visibleSubmittedAnswers(base, draft) : base.submitted,
+		submittedHidden: submit
+			? desired.resolveHidden(automatic, draft)
+			: base.submittedHidden,
 		hasSubmitted: submit ? true : base.hasSubmitted,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
+}
+
+function visibleSubmittedAnswers(
+	state: SearchRunState,
+	draft: SearchInputValues,
+): SearchInputValues {
+	return state.hiddenWidgetKeys?.size
+		? new Map([...draft].filter(([key]) => !state.hiddenWidgetKeys?.has(key)))
+		: draft;
 }
 
 export function restoreSearchRun(
@@ -123,13 +311,20 @@ export function restoreSearchRun(
 	values: SearchInputValues,
 ): SearchRunState {
 	const base = reconcileSearchRunState(previous, desired);
-	const draft = retainAllowed(values, base.allowedKeys);
+	const draft = base.widgetAnswers(
+		retainAllowed(values, base.allowedKeys),
+		true,
+	);
 	return {
 		...base,
 		draft,
-		submitted: draft,
+		submitted: visibleSubmittedAnswers(base, draft),
 		submittedHidden: new Map(
-			[...values].filter(([key]) => !base.allowedKeys.has(key)),
+			[...values].filter(
+				([key]) =>
+					!base.allowedKeys.has(key) ||
+					(base.hiddenWidgetKeys?.has(key) && values.get(key) !== ""),
+			),
 		),
 		hasSubmitted: true,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
@@ -143,7 +338,7 @@ export function clearSearchRun(
 	const base = reconcileSearchRunState(previous, desired);
 	return {
 		...base,
-		draft: new Map(),
+		draft: base.widgetAnswers(new Map(), true),
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
@@ -162,10 +357,12 @@ export function buildSearchRunState(
 ): SearchRunState {
 	const keyShapes = new Map<string, string>();
 	for (const input of searchInputs) {
-		// A hidden input has no draft key: the worker never answers it. Its
-		// value is resolved at submit, and a constraint judged over the draft
-		// seeds it itself (`emitPreviewSearchPredicate`).
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
+		if (input.kind === "hidden") {
+			if (session.hiddenSearchField === "editable")
+				keyShapes.set(input.name, input.uuid + ":hidden");
+			continue;
+		}
 		const shape = `${input.uuid}:${input.type}`;
 		if (input.type === "date-range") {
 			keyShapes.set(`${input.name}:from`, shape);
@@ -199,8 +396,11 @@ export function buildSearchRunState(
 		scopeKey,
 		revision,
 		hiddenRevision,
+		widgetAnswers: (draft) => draft,
 		resolveHidden: () =>
-			resolveSearchHiddenValues(searchInputs, session, environment),
+			session.hiddenSearchField === "editable"
+				? new Map()
+				: resolveSearchHiddenValues(searchInputs, session, environment),
 		allowedKeys,
 		keyShapes,
 		defaults,
@@ -213,14 +413,19 @@ export function buildSearchRunState(
 }
 
 /** The answers a worker gives on a Search screen, by key: each field's
- *  name, a date range's two ends apart. A hidden field has none: the worker
- *  never answers it, and its value is resolved at submit. */
+ *  name, a date range's two ends apart. Android also draws each hidden
+ *  prompt as an editable text field. */
 export function searchInputAnswerKeys(
 	searchInputs: readonly SearchInputDef[],
+	rules?: Pick<PreviewPlatformRules, "hiddenSearchField">,
 ): Set<string> {
 	const keys = new Set<string>();
 	for (const input of searchInputs) {
-		if (input.kind === "hidden" || input.kind === "address") continue;
+		if (input.kind === "address") continue;
+		if (input.kind === "hidden") {
+			if (rules?.hiddenSearchField === "editable") keys.add(input.name);
+			continue;
+		}
 		if (input.type === "date-range") {
 			keys.add(`${input.name}:from`);
 			keys.add(`${input.name}:to`);
@@ -288,13 +493,14 @@ export function undrawnSearchAnswerKeys(
 	const drawn = new Set(drawnSearchInputs(searchInputs, rules));
 	return searchInputAnswerKeys(
 		searchInputs.filter((input) => !drawn.has(input)),
+		{ hiddenSearchField: "editable" },
 	);
 }
 
 /** Why an answer supplied from outside a Search screen (an App Test, a form
  *  check) for a field the platform does not draw is refused, or `undefined`
  *  where it is drawn. A Web Apps worker never sees a field marked hidden,
- *  so only its starting value, or a Clear, reaches the search; Android draws
+ *  so the widget supplies its value, including after an address message or a Clear. Android draws
  *  it, and takes the answer. */
 export function undrawnSearchAnswerRefusal(
 	searchInputs: readonly SearchInputDef[],
@@ -310,7 +516,7 @@ export function undrawnSearchAnswerRefusal(
 			input.kind !== "hidden" && searchInputAnswerKeys([input]).has(key),
 	);
 	const name = field?.name ?? key;
-	return `Web Apps doesn't show ${name} on the Search screen, so a Web Apps run takes no answer for it: the search sends its starting value as it stands. Leave ${key} out, or run on Android.`;
+	return `Web Apps doesn't show ${name} on the Search screen. You can leave ${key} out to use the value the screen supplies, or run on Android to enter an answer.`;
 }
 
 /** Every key a query's prompts answer by: the answers the worker gives
@@ -342,7 +548,7 @@ export function searchPromptKeys(
  * rows, or a row filter over data the device lacks, is
  * `ItemSetUtils.populateDynamicChoices`' refusal), letting go of each chosen
  * value of a starting value the rows do not offer (`checkForValidSelectValue`,
- * `searchStartingValuesOffered`), then each required condition and the
+ * `refreshSearchChoices`), then each required condition and the
  * check of each prompt a starting value still answers
  * (`validateUserAnswers`,
  * `searchInputConstraints.ts::readSearchScreenConditionsAtOpen`). A read of
@@ -360,6 +566,7 @@ export function openSearchRunState(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>,
+	shownChoiceOrder?: PreviewPlatformRules["searchChoiceOrder"],
 ): SearchRunState {
 	const read = resolveSearchInputDefaults(
 		searchInputs,
@@ -368,26 +575,19 @@ export function openSearchRunState(
 		undefined,
 		openedRanges,
 	);
-	resolveSearchHiddenValues(searchInputs, session, environment);
-	const choices = new Map<string, readonly LookupChoice[]>();
-	for (const input of searchInputs) {
-		if (input.kind === "hidden" || !("options" in input)) continue;
-		const offered = resolveSearchInputChoices(input, session, environment);
-		if (offered !== undefined) choices.set(input.name, offered);
-	}
-	const failed = searchStartingChoicesFail(searchInputs, read, choices);
-	if (failed !== undefined)
-		throw new PreviewDataRefusal({
-			kind: "unoffered-starting-choice",
-			inputUuid: failed.uuid,
-			input: failed.label || failed.name,
-		});
+	const refreshed = refreshSearchChoices(
+		searchInputs,
+		read,
+		session,
+		environment,
+		shownChoiceOrder,
+	);
 	const opened = buildSearchRunState(
 		scopeKey,
 		searchInputs,
 		session,
 		environment,
-		searchStartingValuesOffered(read, choices),
+		refreshed.answers,
 	);
 	readSearchScreenConditionsAtOpen(
 		searchInputs,
@@ -398,79 +598,86 @@ export function openSearchRunState(
 	return opened;
 }
 
-/**
- * The starting values once each choice prompt's rows are read: a chosen
- * value the rows do not offer is let go, and a starting value left with no
- * chosen value is none, as Core's `refreshItemSetChoices` does before it
- * judges a required condition or a check
- * (`RemoteQuerySessionManager.checkForValidSelectValue`, over the answer
- * split at `ANSWER_DELIMITER` as `extractMultipleChoices` splits it with
- * Java's `String.split`, a single choice's answer included). Core repeats
- * the pass until no value changes; a choice list here reads no answer, so
- * one pass settles it. Core gives that repeat as many passes as the screen
- * has prompts, so on a screen of one prompt a value it lets go fails the
- * screen instead (`searchStartingChoicesFail`).
- */
-export function searchStartingValuesOffered(
-	startingValues: SearchInputValues,
-	choices: ReadonlyMap<string, readonly LookupChoice[]>,
-): SearchInputValues {
-	let offered: Map<string, string> | undefined;
-	for (const [name, rows] of choices) {
-		const value = startingValues.get(name);
-		if (value === undefined) continue;
-		const chosen = javaSplit(
-			value,
-			MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
-		).filter(
-			(token) => token === "" || rows.some((row) => row.value === token),
-		);
-		const kept =
-			chosen.length > 0 ? joinMultiSelectSearchAnswer(chosen) : undefined;
-		if (kept === value) continue;
-		offered ??= new Map(startingValues);
-		if (kept === undefined) offered.delete(name);
-		else offered.set(name, kept);
-	}
-	return offered ?? startingValues;
-}
-
-/**
- * The field whose starting choice fails the Search screen, if one does.
- * Core's `RemoteQuerySessionManager.refreshItemSetChoices` repeats its choice
- * pass while a pass lets a value go, and gives it one pass for each prompt
- * the query holds (every Search field, a hidden one included: each is a
- * `<prompt>`, `suite/case-search/searchPrompts.ts::buildSearchPrompts`),
- * throwing "Invalid itemset state" when it is still letting values go after
- * that many. A choice list here reads no answer, so the pass after the one
- * that lets the starting choices go lets nothing go: two passes settle any
- * screen, and only a screen of one prompt fails, as soon as its one field
- * starts on a choice its list does not offer. Formplayer then answers the
- * screen with that error, and Android's `QueryRequestActivity`, which
- * catches only an `XPathException` as it builds the manager, stops the app.
- */
-export function searchStartingChoicesFail(
+/** Core rebuilds each select in prompt order from the current answer instance.
+ * Losing an unoffered value triggers another pass, including earlier prompts
+ * whose filters may have read it. The query allows one pass per prompt. */
+export function refreshSearchChoices(
 	searchInputs: readonly SearchInputDef[],
-	startingValues: SearchInputValues,
-	choices: ReadonlyMap<string, readonly LookupChoice[]>,
-): SearchInputDef | undefined {
-	/* The pass that lets a value go is dirty, and the next one is clean. */
-	const passesGiven = searchInputs.length;
-	if (passesGiven >= 2) return undefined;
-	return searchInputs.find((input) => {
-		const rows = choices.get(input.name);
-		const value = startingValues.get(input.name);
-		if (rows === undefined || value === undefined) return false;
-		/* `checkForValidSelectValue`: a blank choice is always valid. */
-		return javaSplit(value, MULTI_SELECT_SEARCH_ANSWER_DELIMITER).some(
-			(token) => token !== "" && !rows.some((row) => row.value === token),
-		);
-	});
+	draft: SearchInputValues,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+	shownChoiceOrder?: PreviewPlatformRules["searchChoiceOrder"],
+) {
+	const hidden =
+		session.hiddenSearchField === "editable"
+			? new Map<string, string>()
+			: resolveSearchHiddenValues(searchInputs, session, environment);
+	const choices = new Map<string, readonly LookupChoice[] | undefined>();
+	let answers: Map<string, string> | undefined;
+	for (let pass = 0; pass < searchInputs.length; pass++) {
+		let discarded: SearchInputDef | undefined;
+		for (const input of searchInputs) {
+			if (!("options" in input)) continue;
+			const instance = searchInputInstanceValues(
+				searchInputs,
+				withHiddenValues(hidden, answers ?? draft),
+			);
+			const rows = resolveSearchInputChoices(
+				input,
+				session,
+				environment,
+				instance,
+			);
+			choices.set(input.uuid, rows);
+			const value = (answers ?? draft).get(input.name);
+			if (rows === undefined || value === undefined) continue;
+			const selected = javaSplit(value, MULTI_SELECT_SEARCH_ANSWER_DELIMITER);
+			const offered = new Set(rows.map((row) => row.value));
+			const valid = selected.filter(
+				(token) => token === "" || offered.has(token),
+			);
+			if (valid.length < selected.length) discarded = input;
+			const kept = valid.length
+				? joinMultiSelectSearchAnswer(valid)
+				: undefined;
+			if (kept === value) continue;
+			answers ??= new Map(draft);
+			if (kept === undefined) answers.delete(input.name);
+			else answers.set(input.name, kept);
+		}
+		if (discarded === undefined) break;
+		if (pass + 1 === searchInputs.length)
+			throw new PreviewDataRefusal({
+				kind: "unoffered-starting-choice",
+				inputUuid: discarded.uuid,
+				input: discarded.label || discarded.name,
+			});
+	}
+	if (shownChoiceOrder === "rows") {
+		for (const input of searchInputs) {
+			if (!("options" in input) || input.type !== "select") continue;
+			const saved = (answers ?? draft).get(input.name);
+			if (!saved) continue;
+			const selected = new Set(
+				javaSplit(saved, MULTI_SELECT_SEARCH_ANSWER_DELIMITER),
+			);
+			const matches = choices
+				.get(input.uuid)
+				?.filter((row) => selected.has(row.value));
+			if (matches && matches.length > 1)
+				throw new PreviewDataRefusal({
+					kind: "ambiguous-spinner-answer",
+					input: input.label || input.name,
+					inputUuid: input.uuid,
+				});
+		}
+	}
+	return { answers: answers ?? draft, choices };
 }
 
-/** Java's `String.split` over a literal separator: trailing empty parts are
- *  dropped, leading and inner ones kept. */
+/** Java's String.split retains an empty input and drops trailing empty parts after a match. */
 function javaSplit(value: string, separator: string): string[] {
+	if (value === "") return [""];
 	const parts = value.split(separator);
 	while (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 	return parts;
@@ -553,7 +760,7 @@ export function reconcileSearchRunState(
 			if (value !== undefined) draft.set(key, value);
 			continue;
 		}
-		const nextDefault = desired.defaults.get(key);
+		const nextDefault = desired.draft.get(key);
 		if (nextDefault !== undefined) draft.set(key, nextDefault);
 	}
 

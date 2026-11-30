@@ -51,10 +51,7 @@ import {
 	useState,
 } from "react";
 import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
-import {
-	choiceKeysForAnswer,
-	webSearchChoices,
-} from "@/components/preview/shared/multiSelectChoiceKeys";
+import { choiceKeysForAnswer } from "@/components/preview/shared/multiSelectChoiceKeys";
 import { WorkerDatePicker } from "@/components/preview/shared/WorkerDatePicker";
 import { Button } from "@/components/shadcn/button";
 import { Checkbox } from "@/components/shadcn/checkbox";
@@ -105,10 +102,9 @@ import {
 	heldCheckRefusal,
 	type SearchCheckWorld,
 } from "@/lib/preview/engine/searchCheckRefusal";
-import {
-	type PreviewSearchEnvironment,
-	resolveSearchInputChoices,
-	type SearchScreenXPath,
+import type {
+	PreviewSearchEnvironment,
+	SearchScreenXPath,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import {
 	searchInputRequiredMarks,
@@ -119,7 +115,12 @@ import {
 	androidStartingRangeLabel,
 	webSearchRangeDraft,
 } from "@/lib/preview/engine/searchRangeAnswer";
-import { applySearchAddressMessage } from "@/lib/preview/engine/searchRunState";
+import {
+	applySearchAddressMessage,
+	drawnSearchInputs,
+	refreshSearchChoices,
+	webSearchChoices,
+} from "@/lib/preview/engine/searchRunState";
 import {
 	effectivePreviewPlatform,
 	type PreviewPlatformRules,
@@ -224,6 +225,10 @@ interface SearchInputFormProps {
 	 *  for range bounds; bare `<name>` otherwise. Mirrors the
 	 *  runtime-bindings layer's input-value contract verbatim. */
 	readonly value: SearchInputValues;
+	readonly widgetAnswers?: (
+		draft: SearchInputValues,
+		cleared?: boolean,
+	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
@@ -287,6 +292,7 @@ export function SearchInputForm({
 	submitLabel = "Search",
 	localizeValidationMessage = (source) => source,
 	platformRules = DEFAULT_SEARCH_RULES,
+	widgetAnswers = (draft) => draft,
 	renderRefusal,
 }: SearchInputFormProps) {
 	const { language } = useBuilderLanguage();
@@ -339,6 +345,32 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	const choicesRead = useMemo(
+		() =>
+			readPreviewScreen(() =>
+				readSession === undefined
+					? {
+							answers: sourceDraft,
+							choices: new Map<string, readonly LookupChoice[] | undefined>(),
+						}
+					: refreshSearchChoices(
+							searchInputs,
+							sourceDraft,
+							readSession,
+							environment,
+							platformRules.searchChoiceOrder,
+						),
+			),
+		[
+			searchInputs,
+			sourceDraft,
+			readSession,
+			environment,
+			platformRules.searchChoiceOrder,
+		],
+	);
+	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
+		setDraft(choicesRead.value.answers);
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;
 		readonly values: ReadonlyMap<string, string>;
@@ -489,27 +521,6 @@ export function SearchInputForm({
 			),
 		[draft, environment, platformRules, searchInputs, readSession],
 	);
-	/* Each choice prompt's rows, to draw. The screen's run state already read
-	 * them as it opened (`searchRunState.ts::openSearchRunState`), so a table
-	 * with no rows, or a filter over data the device lacks, refused the
-	 * Search screen there (`RemoteQuerySessionManager.populateItemSetChoices`)
-	 * whatever step the list shows; this read holds the same refusal as its
-	 * state, never an error leaving the render. */
-	const choicesRead = useMemo(
-		() =>
-			readPreviewScreen(() => {
-				const choices = new Map<string, readonly LookupChoice[] | undefined>();
-				if (readSession === undefined) return choices;
-				for (const input of searchInputs)
-					if (input.kind !== "hidden" && "options" in input)
-						choices.set(
-							input.uuid,
-							resolveSearchInputChoices(input, readSession, environment),
-						);
-				return choices;
-			}),
-		[environment, readSession, searchInputs],
-	);
 	const requiredMarks =
 		requiredRead.kind === "read" ? requiredRead.value : undefined;
 	const [deviceMarks, setDeviceMarks] = useState<
@@ -641,7 +652,7 @@ export function SearchInputForm({
 			} else {
 				updated.set(key, next);
 			}
-			return updated;
+			return widgetAnswers(updated);
 		});
 	};
 	const setAddress = (
@@ -660,11 +671,11 @@ export function SearchInputForm({
 		if (message === undefined) return;
 		setDraft((previous) =>
 			applySearchAddressMessage(
-				previous,
+				widgetAnswers(previous),
 				searchInputs,
 				source.uuid,
 				message,
-				choicesRead.kind === "read" ? choicesRead.value : undefined,
+				choicesRead.kind === "read" ? choicesRead.value.choices : undefined,
 				platformRules,
 			),
 		);
@@ -673,12 +684,13 @@ export function SearchInputForm({
 		if (onSubmit === undefined || awaitingWorker) return;
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const judged = judgeSubmission(candidate, quiet);
+		const posted = widgetAnswers(candidate);
+		const judged = judgeSubmission(posted, quiet);
 		const request = validationRequestRef.current;
 		try {
 			const errors = await judged;
 			if (request === validationRequestRef.current && errors?.size === 0)
-				onSubmit(candidate);
+				onSubmit(posted);
 		} finally {
 			if (request === validationRequestRef.current) setValidating(false);
 		}
@@ -686,7 +698,7 @@ export function SearchInputForm({
 	useImperativeHandle(clearRef, () => ({
 		clear(alsoSearch) {
 			validationRequestRef.current += 1;
-			const cleared: SearchInputValues = new Map();
+			const cleared = widgetAnswers(new Map(), true);
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
 			setAddressScope({ key: scopeKey, values: new Map() });
@@ -701,18 +713,7 @@ export function SearchInputForm({
 	}));
 	const submitAvailable = onSubmit !== undefined;
 
-	// Hidden inputs are system-generated values the worker never sees;
-	// the run-state hook resolves them at submit. A field marked hidden is
-	// one Web Apps does not draw, its starting value searched as it stands,
-	// and one Android draws like any other (`hiddenSearchField`).
-	const visibleInputs = searchInputs.filter(
-		(input): input is Exclude<SearchInputDef, { kind: "hidden" }> =>
-			input.kind !== "hidden" &&
-			(input.kind === "address"
-				? platformRules.searchAddressPicker
-				: input.hidden !== true ||
-					platformRules.hiddenSearchField === "editable"),
-	);
+	const visibleInputs = drawnSearchInputs(searchInputs, platformRules);
 
 	// Zero-input modules render nothing: the caller is the
 	// case-list screen, which already guards on
@@ -743,8 +744,16 @@ export function SearchInputForm({
 		return renderRefusal(refusalReason);
 	}
 
-	const renderInput = (input: Exclude<SearchInputDef, { kind: "hidden" }>) =>
-		input.kind === "address" ? (
+	const renderInput = (input: SearchInputDef) =>
+		input.kind === "hidden" ? (
+			<TextRow
+				key={input.uuid}
+				label={input.label}
+				name={input.name}
+				value={draft.get(input.name) ?? ""}
+				onChange={(next) => setKey(input.name, next)}
+			/>
+		) : input.kind === "address" ? (
 			<AddressSearchRow
 				key={JSON.stringify([scopeKey, addressReset, input.uuid])}
 				input={input}
@@ -773,7 +782,7 @@ export function SearchInputForm({
 				required={requiredNow(input)}
 				choices={
 					choicesRead.kind === "read"
-						? choicesRead.value.get(input.uuid)
+						? choicesRead.value.choices.get(input.uuid)
 						: undefined
 				}
 				error={
@@ -1394,7 +1403,16 @@ function MultiSelectRow({
 		readonly choices: readonly LookupChoice[] | undefined;
 		readonly keys: ReadonlySet<string>;
 	}>(() => ({ value, choices, keys: choiceKeysForAnswer(value, choices) }));
-	if (selection.value !== value || selection.choices !== choices) {
+	const sameRows =
+		selection.choices === choices ||
+		(choices !== undefined &&
+			selection.choices?.length === choices.length &&
+			choices.every(
+				(row, index) =>
+					row.key === selection.choices?.[index].key &&
+					row.value === selection.choices?.[index]?.value,
+			));
+	if (selection.value !== value || !sameRows) {
 		setSelection({ value, choices, keys: choiceKeysForAnswer(value, choices) });
 	}
 	const chosen = selection.keys;

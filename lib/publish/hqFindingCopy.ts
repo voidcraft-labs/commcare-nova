@@ -809,6 +809,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "CommCare HQ says your account is no member of {space}, so Nova can't read its apps.",
 		next: "You can ask an admin of {space} to add you, or choose another project space.",
 	},
+	"cannot-read-worker-data": {
+		title: "CommCare HQ refused access to worker data",
+		body: "Nova needs to read the lookup data that CommCare sends to a worker in {space}. CommCare HQ refused that request.",
+		next: "An admin of {space} can check Mobile App Access for your account. Then you can try again.",
+	},
 	"cannot-edit-apps": {
 		title: "Your account can't edit apps here",
 		body: "Reading an app and the lookup tables it uses needs the Edit Apps permission on {space}, and your account doesn't have it.",
@@ -939,19 +944,39 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "The app points at {name}, and no platform that can run the rest of this app plays that file's format.",
 		next: "You can replace it in CommCare HQ with a PNG or JPEG picture, an MP3 sound or an H.264 MP4 video, then check again.",
 	},
+	"table-index-unusable": {
+		title: "CommCare cannot load this table’s index",
+		body: "CommCare HQ indexed the field {name}. CommCare cannot install a lookup index with this name on the worker’s device.",
+		next: "You can turn off indexing for this field in the lookup workbook in CommCare HQ, then check again.",
+	},
 	"table-rows-unreadable": {
 		title: "CommCare HQ couldn't send this table's rows",
 		body: "CommCare HQ listed the lookup table {name} and then couldn't send its rows. A row that holds a field with no value is one cause Nova knows of.",
 		next: "You can open the table in CommCare HQ and fill in or remove that row, then check again.",
+	},
+	"table-value-too-long": {
+		title: "CommCare cannot load a lookup value this long",
+		body: "A value in {name} exceeds CommCare’s storage limit on a worker’s device.",
+		next: "You can shorten it in CommCare HQ, then check again.",
 	},
 	"table-cell-unrepresentable": {
 		title: "A lookup table holds a character CommCare can't carry",
 		body: "The lookup table {name} in {space} holds a character CommCare can't carry in a value.",
 		next: "You can take that character out in CommCare HQ, then check again.",
 	},
+	"android-search-choice-duplicate": {
+		title: "Android cannot display the selected answer",
+		body: "The Search field {name} in {space} offers two rows with the same saved value. When a worker picks that value, Android tries to select both rows and stops.",
+		next: "You can change the saved values or filter the choices so the rows are offered separately.",
+	},
+	"table-choice-filter-unverified": {
+		title: "A choice filter needs verification",
+		body: "A question reads {name} in {space}. Nova could not verify which rows a worker can reach together.",
+		next: "You can review the filter and its source rows in CommCare HQ.",
+	},
 	"table-choices-unusable": {
 		title: "A lookup table's rows can't be a question's choices",
-		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, or has a row whose value is blank, starts or ends with a space or appears twice, or whose label is blank.",
+		body: "A question takes its choices from the lookup table {name} in {space}, and that table has no rows there, has a filter that cannot read a single value from a row, or has a reachable choice with a missing label, an empty code, whitespace in its code, several values for one column, or a code offered twice together.",
 		next: "You can change those rows in CommCare HQ, then check again.",
 	},
 	"table-has-no-fields": {

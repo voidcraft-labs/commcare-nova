@@ -74,6 +74,7 @@ export function searchIndexedComparison(
 					!Number.isInteger(value)))
 		)
 			return "exact-text";
+		if (leftType === "time" && rightType === "time") return "exact-text";
 		if (rightType !== "text") return;
 		if (leftType === "datetime") return "exact-text";
 		if (!STORED_TEXT_EQUALITY_TYPES.has(leftType)) return;

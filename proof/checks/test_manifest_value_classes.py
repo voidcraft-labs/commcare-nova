@@ -526,6 +526,32 @@ def _uses(xml, manifest, key, artifact="form:0.0", readings=None):
 
 
 
+@pytest.mark.parametrize(("source", "steps", "label", "value", "sort", "supplied", "expected"), [
+    ("jr://instance/casedb", "casedb/case[@case_id='clinic']/index/*[@relationship='extension'][1]",
+     "@case_type", ".", "@relationship", False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[position()=2]", "@relationship", ".", None, False, True),
+    ("jr://instance/casedb", "casedb/case/index/parent[last()-1]", "@relationship", ".", None, False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name[1]", "service_code[position()=1]", "../case/name", False, False),
+    ("jr://instance/casedb", "casedb/case", "case_name", "@status", None, False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data[@key='day']", ".", "@key", "@key", False, True),
+    ("jr://fixture/user-groups", "groups/group/group_data/data", ".", "@case_id", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, True, True),
+    ("jr://instance/selected-entities/picked", "results/value[2]", ".", ".", None, False, False),
+    ("jr://instance/selected-entities/picked", "results/value[2]", "@key", ".", None, True, False),
+    ("jr://instance/session", "results/value", ".", ".", None, True, False),
+])
+def test_worker_choice_projection_belongs_to_its_supplied_row(manifest, source, steps, label, value, sort, supplied, expected):
+    binding = f"instance('picked')/{steps}"
+    children = f'<label ref="{label}"/><value ref="{value}"/>' + (f'<sort ref="{sort}"/>' if sort else "")
+    xml = _form(data="<q/>", model=f'<instance id="picked" src="{source}"/>',
+                body=f'<select1 ref="/data/q"><itemset nodeset="{binding}">{children}</itemset></select1>')
+    use, = _uses(xml, manifest, "xform:select1/itemset")
+    form = use.at.document
+    datum = '<instance-datum id="picked"/>' if supplied else '<instance-datum id="other"/>'
+    form.entry_suites = (etree.fromstring(f"<suite><entry><form>{form.xmlns}</form><session>{datum}</session></entry></suite>"),)
+    assert classes.queried_worker_choice_value(use) is expected
+
+
 def test_keyed_repeat_requires_an_earlier_root_close(manifest):
     case = "http://commcarehq.org/case/transaction/v2"
     close = (f'<actions><shut vellum:role="SaveToCase" vellum:case_type="visit">'
@@ -1568,6 +1594,7 @@ class Shape:
     readings: bool = False
     media: tuple = ()
     named: bool = True  # whether the class's entry names the key (False: a use of the class the check never sees)
+    address_options: dict | None = None
     case_types: dict | None = None  # declared types, supplied beside the recorded export as a retained control's are
     # The configurations an app JSON was sent under (``App.configurations``), which a flag's class reads.
     configurations: tuple | None = None
@@ -4140,19 +4167,19 @@ def _search_and_menus():
             accepted("app", search(_search_module(instance_name="Recherche_été2")), "schema:CaseSearch.instance_name", f"{config}/instance_name"),
         ),
         "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": (
-            refused(
+            *(refused(
                 "app",
-                search(_search_module(default_properties=[_default("commcare_sort", "concat('a', 'b')")])),
+                search(_search_module(default_properties=[_default(key, "concat('a', 'b')")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
-            ),
+                standing=manifest_usage.HELD, readings=True,
+            ) for key in ("commcare_sort","case_type","x_commcare_custom_related_case_property")),
             accepted(
                 "app",
                 search(_search_module(default_properties=[_default("commcare_sort", "'name'")])),
                 "schema:CaseSearch.default_properties",
                 f"{config}/default_properties",
-                readings=True,
+                standing=manifest_usage.HELD, readings=True,
             ),
         ),
         "case-search/an-x-commcare-custom-related-case-property-entry-together-with": (
@@ -4535,6 +4562,7 @@ def _search_and_menus():
                 search(_search_module(properties=[_prompt("dob", allow_blank_value=True)])),
                 "schema:CaseSearchProperty.allow_blank_value",
                 f"{prompts}/allow_blank_value",
+                standing=manifest_usage.HELD,
             ),
         ),
         "case-search/allow-blank-value-on-a-prompt-named-owner-id": (
@@ -4719,11 +4747,17 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{prompts}/receiver_expression",
+                standing=manifest_usage.HELD,
+                address_options={f"{prompts}/receiver_expression": choices} if choices is not None else None,
             )
-            for make, input_, receiver in (
-                (refused, "select1", "home-region"),
-                (accepted, "select", "home-region"),
-                (accepted, "select1", "away-region"),
+            for make, input_, receiver, choices in (
+                (refused, "select1", "home-region", [("d1", "Upper"), ("d2", "Lower")]),
+                (refused, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
+                (refused, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
+                (refused, "select1", "home-region", [("0", "Same"), ("-1", "Same")]),
+                (refused, "select1", "home-region", None),
+                (accepted, "select", "home-region", None),
+                (accepted, "select1", "away-region", None),
             )
         ),
         "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": tuple(
@@ -4756,6 +4790,7 @@ def _search_and_menus():
                 search(_search_module(properties=fields)),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{config}/properties/1/receiver_expression",
+                standing=manifest_usage.HELD,
             )
             for make, fields in (
                 (refused, [
@@ -7043,6 +7078,21 @@ def _data_binds_and_itext():
           <select1 ref="/data/t"><itemset nodeset="instance('items')/items_list/items">
             <label ref="name"/><value ref="id"/></itemset></select1>""",
     )
+    main_itemsets = form(
+        data="<s/><hidden/><roster><member/></roster><t/>",
+        body='<input ref="/data/s"/><group><repeat nodeset="/data/roster"><input ref="/data/roster/member"/></repeat></group>'
+             + "".join(f'<{tag} ref="/data/t"><itemset nodeset="{source}"><label ref="."/><value ref="."/></itemset></{tag}>'
+                       for tag, source in [("select1", "/data/s[true()]"), ("select", "/data/roster/member"), ("select1", "/data/hidden"),
+                                           ("select1", "/data/*[1]"), ("select1", "/data/roster")]),
+    )
+    unscanned_itemsets = form(
+        data="<q/>",
+        model='<instance id="declared.one" src="jr://fixture/item-list:items"/>',
+        body="".join(f'<{tag} ref="/data/q"><itemset nodeset="instance(&apos;{name}&apos;)/zones/zone">'
+                     f'<label ref="name"/><value ref="id"/></itemset></{tag}>'
+                     for tag, name in (("select1", "item-list:meeting.1"), ("select", "meeting 1"),
+                                       ("select1", "declared.one"), ("select1", "missing_name"))),
+    )
     positioned_itemsets = form(
         data="<s/><t/>",
         model='<instance id="items" src="jr://fixture/item-list:items"/>',
@@ -7543,6 +7593,18 @@ def _data_binds_and_itext():
                 "bind[1]/@readonly",
             ),
             accepted("form", _protected_form(), "xform:model/bind@readonly", "bind[2]/@readonly", readings=True),
+        ),
+        "questions/undeclared-choice-instance-outside-hq-scan": (
+            refused("form", unscanned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", unscanned_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", unscanned_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3)),
+        ),
+        "questions/itemset-introduces-an-unbound-repeat": (
+            refused("form", main_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
+            refused("form", main_itemsets, "xform:select/itemset@nodeset", "select[1]/itemset[1]/@nodeset"),
+            *(accepted("form", main_itemsets, "xform:select1/itemset@nodeset", f"select1[{i}]/itemset[1]/@nodeset")
+              for i in (2, 3, 4)),
         ),
         "questions/itemset-position-called-on-a-number": (
             refused("form", positioned_itemsets, "xform:select1/itemset@nodeset", "select1[1]/itemset[1]/@nodeset"),
@@ -8411,7 +8473,7 @@ def _held_new():
         ),
         "case-search/prompt-key-outside-nova-s-name-grammar": (
             refused("app", search(name="parent/dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
-            refused("app", search(name="parent/" * 8 + "village",
+            accepted("app", search(name="parent/" * 8 + "village",
                                   label={"en": "Village"}, input_="date"),
                     "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="parent/" * 7 + "village",
@@ -9478,10 +9540,10 @@ def _search_wire_shapes():
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;++priority:unknown&apos;"/>'
             ), "csql-key:commcare_sort", "data[2]/@key", **outside),
-            accepted("suite", suite(
+            refused("suite", suite(
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
-            ), "csql-key:commcare_sort", "data[1]/@key", **outside),
+            ), "csql-key:commcare_sort", "data[1]/@key"),
             accepted("suite", suite(
                 '<data key="x_commcare_endpoint_id" ref="&apos;17&apos;"/>'
                 '<data key="commcare_sort" ref="&apos;+priority::ignored&apos;"/>'
@@ -9498,14 +9560,14 @@ def _search_wire_shapes():
 
 @pytest.mark.parametrize(("config", "expected"), [
     ({}, True),
-    ({"default_search": False}, False),
-    ({"properties": [_prompt("priority")]}, False),
-    ({"additional_case_types": ["other"]}, False),
-    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, False),
-    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, False),
+    ({"default_search": False}, True),
+    ({"properties": [_prompt("priority")]}, True),
+    ({"additional_case_types": ["other"]}, True),
+    ({"custom_sort_properties": [{"property_name": "priority", "sort_type": "exact"}]}, True),
+    ({"default_properties": [_default("commcare_sort", "'+priority:'")]}, True),
     ({"default_properties": [_default("commcare_sort", 8)]}, False),
     ({"default_properties": [_default("commcare_sort", "'-priority::ignored'")]}, True),
-    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, False),
+    ({"default_properties": [_default("commcare_sort", "'+name::ignored'")]}, True),
 ])
 def test_case_search_index_fallback_has_an_exact_source_owner(manifest, config, expected):
     source = _app([_search_module(**({
@@ -9798,6 +9860,8 @@ def _shape_uses(shape, manifest, readings=None):
     for document in found.documents:
         if isinstance(document, (classes.App, classes.Form, classes.Runtime)):
             document.case_types = shape.case_types
+        if isinstance(document, classes.App) and shape.address_options is not None:
+            document.address_options = shape.address_options
         if isinstance(document, classes.Form) and shape.entry_suites:
             document.entry_suites = tuple(etree.fromstring(suite) for suite in shape.entry_suites)
     if readings is not None:
@@ -9859,14 +9923,16 @@ def test_a_reader_places_each_shape_of_its_class(entry_id, manifest):
     ("parent/village", None, "case-search/prompt-key-matching-a-direct-parent-property"),
     ("parent/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/parent/parent/village", None, "case-search/prompt-key-matching-three-parent-links"),
-    ("parent/parent/parent/parent/village", None, None),
+    ("parent/parent/parent/parent/village", None, "case-search/prompt-key-matching-three-parent-links"),
+    ("parent/" * 9 + "village", None, "case-search/prompt-key-matching-three-parent-links"),
     ("parent/parent/parent/village", "date", "case-search/prompt-key-matching-three-parent-links-for-a-date"),
     ("parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-four-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/parent/parent/parent/parent/parent/village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
     ("parent/" * 7 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
-    ("parent/" * 8 + "village", "date", None),
-    ("host/parent/village", None, None),
+    ("parent/" * 8 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
+    ("parent/" * 12 + "village", "date", "case-search/prompt-key-matching-five-parent-links-for-a-date"),
+    ("host/parent/village", None, "case-search/prompt-key-matching-two-parent-links"),
     ("parent/location_id", None, None),
     ("parent/village", "date", "case-search/prompt-key-matching-a-direct-parent-date"),
     ("parent/parent/village", "date", "case-search/prompt-key-matching-two-parent-links-for-a-date"),
@@ -9950,9 +10016,10 @@ def test_literal_itemset_row_position_is_scoped_to_retained_parity(manifest):
         "[1]/itemset[1]/@nodeset", "[2]/itemset[1]/@nodeset", "[3]/itemset[1]/@nodeset",
         "[4]/itemset[1]/@nodeset", "[5]/itemset[1]/@nodeset",
     ]
-    other, = parity._forms_variant_uses(found, manifest, {deferred})
-    assert other.standing == manifest_usage.HELD_NEW
-    assert [entry.id for entry in other.entries] == [deferred]
+    assert list(parity._forms_variant_uses(found, manifest, {deferred})) == []
+    other, = parity._forms_variant_uses(found, manifest, {parity.QUERIED_CHOICES})
+    assert other.standing == manifest_usage.HELD
+    assert [entry.id for entry in other.entries] == [parity.QUERIED_CHOICES]
     assert other.use.where.endswith("select1[6]/itemset[1]/@nodeset")
 
 

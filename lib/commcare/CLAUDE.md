@@ -2024,7 +2024,7 @@ A Search requirement can count restored cases of one type where a Text
 property equals the ID stored in a named index of the same case. The worker's
 case database supplies the index node without opening the linked record.
 
-A visible scalar date prompt can use project space matching with one or two ordinary parent links. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
+A scalar date or text prompt can use project space matching through a chain of named case links. The key, starting value, grouping and blank setting have independent meanings. The typed links and property determine the native key, independently of the field's name in Nova. Web Apps sends one `YYYY-MM-DD` value and HQ compares the related case’s stored property as exact text. The existing single-date platform gate covers Android, which omits the widget. Preview applies the project's matching settings and preserves the related-record availability checks of ordinary parent Search prompts.
 
 **Saved address receivers.** An active receiver names a picker by identity and the address parts it reads. A brought-in visible text input can also retain one unmatched pipe-separated topic such as `home||city` when the stored screen has no publisher of that name. Both carriers write the entire topic as stored. Web Apps subscribes to the whole string when there is no hyphen, so a pick from `home` cannot reach it. Android ignores Search receiving. A bare topic that does match the picker still requires repair. Receivers such as `home-city-extra` can receive in Web Apps because the worker uses the first two hyphen segments to choose the topic and address part, then uses the complete spelling to find the field. They require a separate decision before Nova can preserve their active behavior.
 
@@ -2096,9 +2096,9 @@ content once its identities resolve. The export boundary owns the verdict a
 rows-free snapshot cannot prove. EVERY mode reads every referenced table's
 complete rows, because every mode carries the data: `ccz` embeds it as
 suite fixtures, and the two HQ modes build the fixapi workbook. The
-row-dependent select-source findings are common to all three — a choice list
-whose saved values are blank or duplicated is equally broken however the table
-reached the device — and are `environment`-class, since rows change outside the
+row-dependent select-source findings are common to all three. A code must
+identify one of the rows the worker can choose together. District-filtered
+villages may share a code across districts. These findings are `environment`-class, since rows change outside the
 document and must never gate a commit. Over a table CommCare HQ manages, each
 ends with the managed remedy (`selectSourceRows.ts::selectSourceManagedRemedy`:
 change its rows there and refresh Nova's copy, or choose another table or
@@ -2889,6 +2889,16 @@ predicate (`EvaluationContext.expandReferenceAccumulator`,
 `XPathPositionFunc.evalBody`). A result of zero matches no rows. Nova keeps
 the comparison in the ordinary typed choice filter and publishes it as
 `position() = n`.
+
+## Choices from the form instance
+
+A named main-instance itemset source marks its data node as a repeat in Core
+(`XFormParser.getRepeatableRefs`). HQ's build rejects a visible question or
+group inside that implicit repeat unless the body has the corresponding repeat.
+A hidden calculated node can supply a choice, and a worker-entered roster can
+supply a choice per repeat row. An external instance or a wildcard step does
+not mark a main-instance node as a repeat. The reader uses bound body paths
+and the validator uses projected form paths to check this at the question.
 
 ## Case-backed question choices
 

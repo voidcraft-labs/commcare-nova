@@ -144,6 +144,7 @@ export async function answerHqChanges<Body extends KeyedBody>(
 			projectId: access.projectId,
 			role: access.role,
 			actorUserId: userId,
+			dataGrant: { kind: "session", sessionId: session.session.id },
 			requireOperation: sessionManagementGrant(userId, session.session.id),
 			requireInstallationManagement: sessionManagementGrant(
 				session.user.id,

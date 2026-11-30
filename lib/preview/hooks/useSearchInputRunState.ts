@@ -19,7 +19,9 @@ import {
 	openSearchRunState,
 	reconcileSearchRunState,
 	restoreSearchRun,
+	type SearchRunState,
 	searchScreenOpeningCovered,
+	webSearchOpeningState,
 	withHiddenValues,
 } from "../engine/searchRunState";
 import {
@@ -48,9 +50,14 @@ export interface SearchInputRunState {
 	 *  non-empty criteria. */
 	readonly hasSubmitted: boolean;
 	/** The hidden inputs' values a search pressed now would carry. */
-	readonly resolveHidden: () => SearchInputValues;
+	readonly resolveHidden: SearchRunState["resolveHidden"];
+	readonly widgetAnswers: SearchRunState["widgetAnswers"];
+	readonly requestAnswers: (
+		draft: SearchInputValues,
+		automatic?: boolean,
+	) => Record<string, string>;
 	readonly changeDraft: (next: SearchInputValues) => void;
-	readonly submit: (next: SearchInputValues) => void;
+	readonly submit: (next: SearchInputValues, automatic?: boolean) => void;
 	/** Re-enter the submitted phase with the values of a search this screen
 	 *  did not press itself (the module's standing search context): the
 	 *  visible prompts' answers and the hidden values as that search carried
@@ -158,18 +165,27 @@ export function useSearchInputRunState(args: {
 	);
 	/* A screen that waits or refuses holds no field: the state of a screen
 	 * with no inputs, which the opened screen replaces as a new revision. */
-	const desired = useMemo(
-		() =>
-			read?.kind === "read"
-				? read.value
-				: buildSearchRunState(
-						args.scopeKey,
-						[],
-						args.session,
-						args.environment,
-					),
-		[read, args.scopeKey, args.session, args.environment],
-	);
+	const webWidgets =
+		(args.rules ?? DEFAULT_RULES).hiddenSearchField === "hidden";
+	const desired = useMemo(() => {
+		if (read?.kind === "read")
+			return webWidgets
+				? webSearchOpeningState(args.searchInputs, read.value)
+				: read.value;
+		return buildSearchRunState(
+			args.scopeKey,
+			[],
+			args.session,
+			args.environment,
+		);
+	}, [
+		read,
+		webWidgets,
+		args.searchInputs,
+		args.scopeKey,
+		args.session,
+		args.environment,
+	]);
 	const [stored, setStored] = useState(desired);
 	/* The new scope or revision is projected before the synchronization
 	 * effect can commit, once per stored and desired state: a projection
@@ -204,13 +220,19 @@ export function useSearchInputRunState(args: {
 		queryActive: hasNonEmptyValue(current.submitted),
 		hasSubmitted: current.hasSubmitted,
 		resolveHidden: desired.resolveHidden,
+		widgetAnswers: desired.widgetAnswers,
+		requestAnswers: (draft, automatic) =>
+			Object.fromEntries([
+				...[...draft].filter(([key]) => !desired.hiddenWidgetKeys?.has(key)),
+				...desired.resolveHidden(automatic, draft),
+			]),
 		changeDraft: (next) =>
 			setStored((previous) =>
 				changeSearchRunDraft(previous, desired, next, false),
 			),
-		submit: (next) =>
+		submit: (next, automatic) =>
 			setStored((previous) =>
-				changeSearchRunDraft(previous, desired, next, true),
+				changeSearchRunDraft(previous, desired, next, true, automatic),
 			),
 		restore: (values) =>
 			setStored((previous) => restoreSearchRun(previous, desired, values)),

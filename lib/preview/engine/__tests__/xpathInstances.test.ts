@@ -177,6 +177,7 @@ describe("Preview structural XPath instances", () => {
 							district: "north",
 							score: 7,
 							decimal_zero: 0,
+							decimal_retained: "0.0",
 							active: true,
 						},
 					}),
@@ -235,6 +236,12 @@ describe("Preview structural XPath instances", () => {
 		expect(
 			evaluate(
 				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_zero)",
+				ctx,
+			),
+		).toBe("0");
+		expect(
+			evaluate(
+				"string(instance('casedb')/casedb/case[@case_id='patient-1']/decimal_retained)",
 				ctx,
 			),
 		).toBe("0.0");

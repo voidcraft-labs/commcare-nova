@@ -41,6 +41,7 @@ export const HQ_REQUEST_KINDS = [
 	"app-version",
 	"lookup-tables",
 	"lookup-rows",
+	"worker-restore",
 	"location-types",
 	"locations",
 	"media-file",
@@ -53,6 +54,7 @@ export type HqPermissionNeed =
 	| "edit-apps"
 	| "access-apis"
 	| "edit-apps-and-access-apis"
+	| "mobile-access"
 	| "locations";
 
 interface HqFailureOf<K extends HqFailureKind> {
@@ -92,6 +94,8 @@ const FORBIDDEN_BY_REQUEST: Readonly<
 	"lookup-tables": "access-apis",
 	/* `FixtureResource.Meta.authentication` is `RequirePermissionAuthentication(edit_apps)`, which adds `access_api`. */
 	"lookup-rows": "edit-apps-and-access-apis",
+	/* ota/decorators.py::require_mobile_access */
+	"worker-restore": "mobile-access",
 	/* The plan's Locations or the account's Edit Locations, which HQ does not tell apart. */
 	"location-types": "locations",
 	locations: "locations",
@@ -111,9 +115,10 @@ const FORBIDDEN_BY_REQUEST: Readonly<
  */
 export function classifyHqFailure(
 	error: CommCareApiError,
-	request: HqRequestKind,
+	attempted: HqRequestKind,
 	options: { readonly member?: boolean } = {},
 ): HqFailure {
+	const request = error.workerRestore ? "worker-restore" : attempted;
 	const { status } = error;
 	const of = (kind: Exclude<HqFailureKind, "permission">): HqFailure => ({
 		kind,
@@ -184,6 +189,7 @@ const PERMISSION_CIRCUMSTANCE: Readonly<
 	Record<HqPermissionNeed, ReadCircumstance>
 > = {
 	"edit-apps": "cannot-edit-apps",
+	"mobile-access": "cannot-read-worker-data",
 	"access-apis": "cannot-access-apis",
 	/* A bring-in reaches the rows after the application resource answered
 	 * with Access APIs, so Edit Apps is the one that can have gone. */

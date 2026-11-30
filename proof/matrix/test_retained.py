@@ -272,6 +272,8 @@ def python_parity(outcomes):
             variant_source,
             outcome.answer.get("claims") or "",
             row_entries(outcome.variant),
+            address_options=outcome.address_options,
+            findings=outcome.answer.get("findings") or (),
             document=outcome.variant.id,
         )
         (checked if uses else unchecked).append(outcome.variant.id)

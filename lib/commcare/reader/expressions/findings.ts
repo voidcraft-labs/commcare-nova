@@ -1833,6 +1833,22 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	},
 	repeat_count: REPEAT_COUNT,
 	ids_query: IDS_QUERY,
+	choice_rows: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_label: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_value: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_sort: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
 	lookup_options_source: fixed(
 		C["itemset-filter-lifting-into-predicate"].entry,
 		C["itemset-filter-outside-predicate"].entry,
@@ -2650,6 +2666,7 @@ export function parseIssueEntry(
 ): {
 	readonly entryId: string | "unrecognized" | "slot-default";
 	readonly reason: string;
+	readonly name?: string;
 } {
 	const reason = `parse:${issue.code}`;
 	const ref = pending.ref;
@@ -2820,7 +2837,10 @@ export function parseIssueEntry(
 					ref.slot === "project_search_parameter");
 			return entry === LEGACY_SEARCH_INPUT && queryBuild
 				? answer("slot-default")
-				: answer(entry);
+				: {
+						...answer(entry),
+						...(ref.slot === "choice_rows" && { name: strings[0] }),
+					};
 		}
 		case "unknown-table":
 		case "lookup-unavailable":
@@ -2852,11 +2872,36 @@ export function parseIssueEntry(
 		case "unknown-column":
 		case "table-path-mismatch":
 			return answer(M2);
+		case "case-row-attribute": {
+			const field = ref.entity === "field" ? doc.fields[ref.uuid] : undefined;
+			const source =
+				field?.kind === "single_select" || field?.kind === "multi_select"
+					? field.optionsSource
+					: undefined;
+			// CaseChildElement exposes a fixed set of attributes. Core cannot
+			// dereference a custom property as an attribute of the selected case.
+			if (
+				source?.kind === "query" &&
+				source.rows.kind === "cases" &&
+				source.rows.source === "casedb" &&
+				(ref.slot === "choice_row_label" ||
+					ref.slot === "choice_row_value" ||
+					ref.slot === "choice_row_sort")
+			) {
+				const path = readFormSyntax(pending.text);
+				if (
+					path.ok &&
+					path.node?.kind === "axis" &&
+					path.node.axis === "attribute"
+				)
+					return answer(M2);
+			}
+			return answer("slot-default");
+		}
 		case "wildcard":
 		case "ambiguous-field":
 		case "case-alias-unbound":
 		case "case-query-untyped":
-		case "case-row-attribute":
 		case "row-step-after-value":
 		case "row-leaves-record":
 		case "relative-no-context":

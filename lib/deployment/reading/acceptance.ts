@@ -47,6 +47,7 @@ import type { HeldExpansions } from "@/lib/commcare/reader/heldExpansions";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import {
 	externalIdentityMap,
+	knownCalculatedSearchSettingsOf,
 	knownParentPathSearchNamesOf,
 } from "@/lib/commcare/reader/identityMap";
 import { placeOrder } from "@/lib/commcare/reader/place";
@@ -150,10 +151,8 @@ export interface AcceptReadingInput {
 		| "caseListActionsApplied"
 	>;
 	/**
-	 * The declarations to judge and to offer: the draft's, less each choice
-	 * that declares a platform a held file does not play on, the proposal moved
-	 * as `narrowDeclarationsByMedia` moves it. The caller ends the reading
-	 * itself where none is left.
+	 * Platform and date-time choices whose media and reachable lookup choices
+	 * work together. The caller presents the findings when none survives.
 	 */
 	readonly choices: Extract<DeclarationChoices, { readonly kind: "choices" }>;
 	readonly settlements: readonly HandOffSettlement[];
@@ -164,6 +163,9 @@ export interface AcceptReadingInput {
 	 * document reads no table.
 	 */
 	readonly lookup: LookupFixtureDataSnapshot;
+	readonly verifiedSources?: (
+		doc: BlueprintDoc,
+	) => import("@/lib/export/boundaryFindings").ExportCarrierFindingsInput["verifiedSources"];
 	/** Each omitted media reference and what its file verdict says a worker saw. */
 	readonly mediaClaims: readonly HqMediaClaim[];
 	/**
@@ -530,6 +532,7 @@ export function* acceptReadingSteps(
 					doc,
 					mode: "hq-upload",
 					fixtureData: input.lookup,
+					verifiedSources: input.verifiedSources?.(doc),
 					lookupTarget: input.target,
 				});
 				const rows = found.rowFindings.filter(
@@ -877,6 +880,7 @@ function* fixedPointCheck(
 					knownPositionedCaseOperationIds:
 						knownPositionedCaseOperationIdsOf(doc),
 					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
+					knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(doc),
 					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 					knownProjectSearchNames: doc.appSettings.projectSearches,
 					knownLanguageCodes: knownLanguageCodesOf(doc),

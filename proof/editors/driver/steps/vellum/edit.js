@@ -1,4 +1,4 @@
-// Between opening and saving, an "add-questions" edit creates the named root
+// Between opening and saving, an "add-questions" edit creates the named
 // questions through the designer. A "builder-model" edit changes the label of
 // the question at `path` set to `label` in the form's default language, or,
 // where the edit names a `property`, that property of the question set to
@@ -28,11 +28,15 @@
 		for (const spec of questions) {
 			// The Add Question toolbar uses this same entry point. It checks
 			// the enabled types and the permitted insertion position.
-			const created = vellum.addQuestion(spec.type, "last", null);
+			const parent = spec.parent ? core.form.getMugByPath(spec.parent) : null;
+			if (spec.parent && !parent)
+				return { edited: false, reason: `No group at ${spec.parent}` };
+			const created = vellum.addQuestion(spec.type, "last", parent);
 			if (!created)
 				return { edited: false, reason: `Vellum could not add ${spec.type}` };
 			created.p.nodeID = spec.id;
 			const held = { type: created.__className, id: created.p.nodeID };
+			if (spec.parent) held.parent = created.parentMug?.hashtagPath;
 			if (spec.label !== undefined) {
 				const item = created.p.labelItext;
 				if (!item) return { edited: false, reason: `No label for ${spec.id}` };
@@ -51,6 +55,23 @@
 			added.push(held);
 		}
 		return { edited: true, way, value: added };
+	}
+	if (way === "question-type") {
+		const mug = core.form.getMugByPath(path);
+		if (!mug) return { edited: false, reason: `no question at ${path}` };
+		vellum.setCurrentMug(mug);
+		const $change = vellum
+			.getQuestionTypeChanger(mug)
+			.find(".change-question")
+			.filter((_, option) => $(option).data("qtype") === value);
+		if ($change.length !== 1)
+			return { edited: false, reason: `Vellum does not offer ${value} here` };
+		$change.trigger("click");
+		return {
+			edited: true,
+			way,
+			value: core.form.getMugByPath(path).__className,
+		};
 	}
 	if (way === "itemset-query" || way === "itemset-property") {
 		const select = core.form.getMugByPath(path);

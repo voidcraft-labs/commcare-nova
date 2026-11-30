@@ -2,10 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { type Field, fieldSchema, type Uuid } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
-import {
-	instantDatetimeValue,
-	storageTimeValue,
-} from "@/lib/domain/temporalValues";
+import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { castAnswerText, setvalueText } from "../../engine/answerCast";
 import { DataInstance } from "../../engine/dataInstance";
 import { buildFieldTree } from "../../engine/fieldTree";
@@ -54,16 +51,18 @@ function heldText(node: CoreDateParityNode, zone: string): string {
 		case "date":
 		case "text":
 			return node.value;
+		case "time":
 		case "setvalue-datetime": {
 			// The engine's own setvalue cast (Core's DateTimeData.cast), whose
 			// held text the next read returns exactly.
-			const cast = castAnswerText("datetime", node.value, zone);
+			const cast = castAnswerText(
+				node.held === "time" ? "time" : "datetime",
+				node.value,
+				zone,
+			);
 			if (!cast.ok) throw new Error(`Core refuses ${node.value}.`);
 			return cast.text;
 		}
-		case "time":
-			// The time widget's storage, with its `Z` tag (`DateField.tsx`).
-			return storageTimeValue(node.value);
 		case "datetime-uncast": {
 			// The engine's own uncast of a date and time (DateTimeData.uncast).
 			const text = setvalueText(

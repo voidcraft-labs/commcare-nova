@@ -3187,6 +3187,35 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "An ordinary follow-up or first manually selected Advanced load saves an answer through an ordered path of named case connections whose destination the restored cases supply",
+		"surfaceKeys": [
+			"schema:UpdateCaseAction.update",
+			"schema:LoadUpdateAction.case_properties"
+		],
+		"valueClass": "answer-through-ordered-links",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the worker follows each restored connection in order. Preview verifies the signed records and checks the destination property against the reached record’s type at submission.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "ordered update key on the original load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/answer-through-the-selected-records-parent-link",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",

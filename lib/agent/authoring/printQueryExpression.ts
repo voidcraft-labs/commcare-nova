@@ -5,7 +5,6 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
-import { searchChoiceLengthColumn } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -159,6 +158,13 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
+		if (
+			value.kind === "prop" &&
+			!value.caseType &&
+			!value.via &&
+			value.property === "case_id"
+		)
+			return "record-id()";
 		const reference = context.reference(value);
 		if (reference !== undefined) return reference;
 		switch (value.kind) {
@@ -195,6 +201,21 @@ export function queryPrinter(context: QueryPrintContext) {
 			}
 			case "case-type":
 				return quote(value.caseType);
+			case "restored-links":
+				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
+			case "choice-row-node":
+				return value.detail === "record-type"
+					? "@case_type"
+					: value.detail
+						? value.detail === "group-key"
+							? "@key"
+							: "@relationship"
+						: ".";
+			case "restored-property":
+				return call(
+					value.attribute ? "record-attribute" : "stored-property",
+					quote(value.name),
+				);
 			case "search-result-field":
 				return call("result-field", quote(value.name));
 			case "case-row-type":
@@ -270,7 +291,16 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "unowned":
 				return call(value.kind);
 			case "call":
-				if (value.fn === "position")
+				if (value.fn === "cond")
+					return call(
+						value.fn,
+						...value.args.map((arg, i) =>
+							i % 2 === 1 || i === value.args.length - 1
+								? expression(arg)
+								: predicate(arg),
+						),
+					);
+				if (value.fn === "position" || value.fn === "string-length")
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));
@@ -420,16 +450,7 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "gte":
 			case "lt":
 			case "lte": {
-				const length = searchChoiceLengthColumn(
-					value.kind,
-					value.left,
-					value.right,
-				);
-				const right =
-					length === undefined
-						? comparand(value.right, value.left)
-						: call("string-length", term(length));
-				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${right})`;
+				return `(${comparand(value.left, value.right)} ${comparisonOperators[value.kind]} ${comparand(value.right, value.left)})`;
 			}
 			case "match-all":
 				return "true()";

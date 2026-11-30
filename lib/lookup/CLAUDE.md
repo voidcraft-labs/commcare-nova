@@ -393,7 +393,7 @@ columns to CommCare HQ's fields by wire name: a new field adds a text column, a
 column with no field is removed unless an app's column edge or an accepted
 design names it, and then stays, empty, after CommCare HQ's columns; a row with an authenticated identity retains its Nova UUID only for the same source
 table and remote row ID. Refresh preserves exact ordered values. An unavailable
-source marks the retained data historical and advances both revision clocks. Every column
+source marks the retained data historical and advances both revision clocks when its observed state changes. A definition-only refresh binds new fields and keeps the previous rows and column identities for recovery. Signed worker reads and original-target publishing bind only the current source fields. A later complete inventory reconnects each surviving HQ row and field to its retained Nova identity. Every column
 of a managed table is text. Taking CommCare HQ's table over a Project table
 (`adopt`) sets every column to text with no stored value coerced, since the
 rows that follow are CommCare HQ's strings, clears a takeover, and stamps
@@ -592,3 +592,9 @@ The Project owns worker groups and each table's row assignments. A worker or pla
 Assignments are replaced in the row transaction, guarded by table revision and operation identity. Removing an assignment, changing group membership and changing where a worker is assigned invalidate worker evidence. Moving an app to a different Project requires removing its Project-bound assignments first.
 
 Taking over an assigned source table takes a new selected workbook with the confirmation. Each source UID must match the entire ordered source inventory. Each principal must resolve to exactly one current source-space ledger binding in this Project. Compare the modeled projections, including empty and duplicate rows, to fresh authenticated worker restores before materializing any assignments. A historical workbook never authorizes that action. Hand-back discards the local assignment set.
+
+A scalar source declaration describes a column. Individual worker rows can omit its element altogether. A plain fixture resolves a filter path against all sibling rows. With any index, Core uses the first physical record as its template. A leading comparison on the indexed field itself can use its storage index. Preview and the ordinary and paged choice checks use the delivered occurrences in each case.
+
+A full restore may contain unrelated cases and fixtures. The selected reader streams over them, authenticates the domain and worker in the completed envelope, and charges the selected row against the consumer's budget. Preview charges its existing device limit as it binds each row. Bring-in and original-target publish can check a global source's choices page by page without establishing remote row identities.
+
+When a table has more distinct choice keys than fit in the temporary index, the server keeps a bounded group of representatives and compares them with every later choice. It replays the pinned rows for the next group and verifies the same full-content receipt on each pass. Row-position bitmaps count a conflict once across passes and overlapping choice sets. The final data row of a 499,997-row table belongs to the same check as the first.

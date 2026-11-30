@@ -78,7 +78,11 @@ export async function checkParentPathLookupLimit(
 	windows = HQ_PARENT_LOOKUP_WINDOWS,
 ): Promise<void> {
 	const { target, values, field } = criterion.parameter;
-	if (!criterion.parameter.parentPathPrompt || target.kind !== "property")
+	if (
+		!criterion.parameter.parentPathPrompt ||
+		target.kind !== "property" ||
+		!target.ancestors
+	)
 		return;
 	const terms = values.filter((value) => value !== "");
 	const groups =
@@ -97,7 +101,7 @@ export async function checkParentPathLookupLimit(
 			{ name: "terminal_matches", limit: terminalLimit, query: terminal },
 		];
 		for (
-			let remaining = (target.ancestors?.length ?? 1) - 1;
+			let remaining = target.ancestors.length - 1;
 			remaining > 0;
 			remaining--
 		) {
@@ -109,7 +113,7 @@ export async function checkParentPathLookupLimit(
 					and exists (
 						select 1 from case_indices as edge
 						join ${matches} as matched on matched.case_id = edge.ancestor_id
-						where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = 'parent'
+						where edge.case_id = child.case_id and edge.depth = 1 and edge.identifier = ${target.ancestors[remaining].identifier}
 					)`;
 			steps.push({
 				name: `parent_matches_${remaining}`,
@@ -135,29 +139,32 @@ export async function checkParentPathLookupLimit(
 	}
 }
 
-/** A nonempty retained edge may reach data outside the authorized snapshot. */
-function unresolvedParentPath(ctx: PredicateCompileContext, hops: number) {
-	function hasUnavailableParent(
-		caseId: RawBuilder<unknown>,
-		remaining: number,
-	): RawBuilder<boolean> {
-		const alias = `prompt_parent_${remaining}`;
-		const parent = sql.ref(`${alias}.case_id`);
-		const unavailableAbove =
-			remaining > 1 ? hasUnavailableParent(parent, remaining - 1) : sql`false`;
-		return sql`exists (
-			select 1 from case_indices as edge
-			left join cases as ${sql.id(alias)}
-				on ${parent} = edge.ancestor_id
-				and ${sql.ref(`${alias}.app_id`)} = ${ctx.appId}
-				and ${sql.ref(`${alias}.project_id`)} = ${ctx.projectId}
-				and ${caseHasNoUndismissedParkedValues(parent)}
-			where edge.case_id = ${caseId}
-				and edge.depth = 1 and edge.identifier = 'parent' and edge.ancestor_id <> ''
-				and (${parent} is null or ${unavailableAbove})
-		)`;
-	}
-	return hasUnavailableParent(sql.ref(`${ctx.anchorAlias}.case_id`), hops);
+/** Follow the named direct edge at each depth. An absent edge ends that
+ * branch. An edge to an unavailable record makes its outcome unknown.
+ * UNION visits a record once at each depth even when several routes meet. */
+function nativeAncestorPromptTruth(
+	ctx: PredicateCompileContext,
+	ancestors: readonly { readonly identifier: string }[],
+	match: Truth,
+): Truth {
+	const identifiers = ancestors.map((step) => step.identifier);
+	return sql`(with recursive walk(case_id, hop) as (
+		select ${sql.ref(`${ctx.anchorAlias}.case_id`)}, 0
+		union
+		select parent.case_id, walk.hop + 1 from walk
+		join case_indices as edge on edge.case_id = walk.case_id and edge.depth = 1
+			and edge.identifier = (${identifiers}::text[])[walk.hop + 1] and edge.ancestor_id <> ''
+		left join cases as parent on parent.case_id = edge.ancestor_id
+			and parent.app_id = ${ctx.appId} and parent.project_id = ${ctx.projectId}
+			and ${caseHasNoUndismissedParkedValues(sql.ref("parent.case_id"))}
+		where walk.hop < ${identifiers.length}
+	)
+	select case when bool_or(accepted) then true when bool_or(accepted is null) then null else false end
+	from (select case when walk.case_id is null then null
+		when walk.hop = ${identifiers.length} then ${match} else false end as accepted
+		from walk left join cases as terminal on terminal.case_id = walk.case_id
+			and walk.hop = ${identifiers.length} and terminal.app_id = ${ctx.appId}
+			and terminal.project_id = ${ctx.projectId}) as outcomes)`;
 }
 
 export function nativeSearchTruth(
@@ -234,6 +241,17 @@ export function nativeSearchTruth(
 			};
 			if (!target.ancestors)
 				return propertyMatches(sourceValue("c"), values, criterion.fuzzy, ctx);
+			if (criterion.parameter.parentPathPrompt && target.kind === "property")
+				return nativeAncestorPromptTruth(
+					ctx,
+					target.ancestors,
+					propertyMatches(
+						sourceValue("terminal"),
+						values,
+						criterion.fuzzy,
+						ctx,
+					),
+				);
 			const [first, ...rest] = target.ancestors;
 			// Type annotations resolve the author's property. HQ follows the
 			// named links themselves, including links retained in old data.
@@ -263,10 +281,7 @@ export function nativeSearchTruth(
 						);
 			// The native ancestor query looks up matching parents and then follows
 			// their reverse links. A record with no such ancestor never qualifies.
-			const unresolved = criterion.parameter.parentPathPrompt
-				? unresolvedParentPath(ctx, target.ancestors.length)
-				: sql`false`;
-			return sql`(select case when bool_or(accepted) then true when ${unresolved} or bool_or(accepted is null) then null else false end
+			return sql`(select case when bool_or(accepted) then true when bool_or(accepted is null) then null else false end
 				from (select ${match} as accepted from ${path.buildLeafSubquery()}
 					where ${read(path.leafAlias, "anchor_case_id")} = ${read(ctx.anchorAlias, "case_id")}) as parents)`;
 		}

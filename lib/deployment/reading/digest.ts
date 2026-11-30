@@ -28,6 +28,7 @@ export interface ReviewDigestInput {
 	readonly source?: { readonly revision: number; readonly digest: string };
 	/** Each declaration’s source inputs to the registered publish changes, when present. */
 	readonly publishInputs?: string;
+	readonly choiceFixtures?: string;
 	/** Exact source and authority for adopting the management of named installations. */
 	readonly installationSource?: ReadingKey & {
 		readonly appId: string;
@@ -59,6 +60,7 @@ export function reviewDigestOf(input: ReviewDigestInput): string {
 		v: input.v,
 		authority: input.authority,
 		...(input.source && { source: input.source }),
+		...(input.choiceFixtures && { choiceFixtures: input.choiceFixtures }),
 		...(input.publishInputs && { publishInputs: input.publishInputs }),
 		...(input.installationSource && {
 			installationSource: input.installationSource,

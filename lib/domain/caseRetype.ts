@@ -1,5 +1,9 @@
 import type { BlueprintDoc } from "./blueprint";
-import { castCanFail, effectiveDataType } from "./casePropertyTypes";
+import {
+	castCanFail,
+	effectiveDataType,
+	NUMERIC_DATA_TYPES,
+} from "./casePropertyTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import { materializableCaseTypes } from "./effectiveCaseTypes";
 import type { CaseOperation } from "./forms";
@@ -17,6 +21,8 @@ export interface CaseRetypePlan {
 	readonly fromType: string;
 	readonly toType: string;
 	readonly retained: readonly string[];
+	readonly textChoiceInterchanges: readonly string[];
+	readonly textKeptOnNumbers: readonly string[];
 	readonly datesKeptAsText: readonly string[];
 	readonly conversions: readonly CaseRetypeConversion[];
 	readonly parked: readonly string[];
@@ -55,6 +61,8 @@ export function planCaseRetype(
 		destinationProperties.map((property) => [property.name, property]),
 	);
 	const retained: string[] = [];
+	const textChoiceInterchanges: string[] = [];
+	const textKeptOnNumbers: string[] = [];
 	const datesKeptAsText: string[] = [];
 	const conversions: CaseRetypeConversion[] = [];
 	const parked: string[] = [];
@@ -70,7 +78,19 @@ export function planCaseRetype(
 		// Dates are already stored as ISO strings. A text property keeps the
 		// same value when CommCare changes only the case type.
 		if (fromDataType === toDataType) retained.push(property.name);
-		else if (fromDataType === "date" && toDataType === "text") {
+		else if (
+			(fromDataType === "text" && toDataType === "single_select") ||
+			(fromDataType === "single_select" && toDataType === "text")
+		) {
+			retained.push(property.name);
+			textChoiceInterchanges.push(property.name);
+		} else if (
+			(fromDataType === "text" || fromDataType === "single_select") &&
+			NUMERIC_DATA_TYPES.has(toDataType)
+		) {
+			retained.push(property.name);
+			textKeptOnNumbers.push(property.name);
+		} else if (fromDataType === "date" && toDataType === "text") {
 			retained.push(property.name);
 			datesKeptAsText.push(property.name);
 		} else {
@@ -88,6 +108,8 @@ export function planCaseRetype(
 		fromType,
 		toType,
 		retained,
+		textChoiceInterchanges,
+		textKeptOnNumbers,
 		datesKeptAsText,
 		conversions,
 		parked,

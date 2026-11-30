@@ -314,6 +314,7 @@ describe("the review route", () => {
 			vi.mocked(reviewHqChanges).mock.calls[0] ?? [];
 		expect(scope).toEqual({
 			...SCOPE,
+			dataGrant: { kind: "session", sessionId: "browser-session" },
 			requireOperation: expect.any(Function),
 			requireInstallationManagement: expect.any(Function),
 		});
@@ -375,6 +376,7 @@ describe("the bring-in route", () => {
 		const call = vi.mocked(bringInHqChanges).mock.calls[0];
 		expect(call?.[0]).toEqual({
 			...SCOPE,
+			dataGrant: { kind: "session", sessionId: "browser-session" },
 			requireOperation: expect.any(Function),
 			requireInstallationManagement: expect.any(Function),
 		});

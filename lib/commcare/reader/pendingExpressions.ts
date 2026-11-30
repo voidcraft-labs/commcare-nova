@@ -134,6 +134,8 @@ export interface PendingRegistry {
 
 /** The registry a reading holds, with the one write the expression stage makes. */
 export interface AnsweredPendingRegistry extends PendingRegistry {
+	/** The same itemset attribute, now interpreted as its full row selection. */
+	registerFullChoiceRows(index: number, text: string): void;
 	/**
 	 * Records the expression stage's answer: per registration, the tree it held
 	 * (`bound[i]`) and the slot's own claim, the one whose `source` is `i` and
@@ -187,6 +189,22 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 				byAttribute.set(at.element, attributes);
 			}
 			return index;
+		},
+		registerFullChoiceRows(index, text) {
+			inRange(index);
+			const original = expressions[index];
+			if (
+				original.ref.entity !== "field" ||
+				original.ref.slot !== "lookup_options_source"
+			)
+				throw new Error(
+					"A choice query must replace the same question’s candidate filter.",
+				);
+			expressions[index] = {
+				...original,
+				ref: { ...original.ref, slot: "choice_rows" },
+				text,
+			};
 		},
 		list: () => expressions,
 		of: (entity, uuid) => byEntity.get(entityKey(entity, uuid)) ?? [],

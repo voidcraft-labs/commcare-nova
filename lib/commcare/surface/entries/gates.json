@@ -2942,6 +2942,7 @@
 			"questions/itemset-filter-outside-predicate",
 			"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
 			"questions/itemset-over-casedb-in-nova-s-case-choices-shape",
+			"questions/queried-worker-choice-rows",
 			"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
 			"expressions-and-data/item-list-tag-read-in-any-other-expression",
 			"expressions-and-data/table-tag-in-nova-s-grammar",

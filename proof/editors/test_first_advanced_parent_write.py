@@ -132,6 +132,20 @@ def republish_linked_form(authoring, base, app_id, menu, form, variant):
                      "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user"),
         pytest.param(BASIC, "write-through-an-unfixed-parent", 0, 1, "household", "parent",
                      "members", "/data/members", "7", id="basic-parent"),
+        pytest.param(BASIC, "whole-number-through-the-user-link", 0, 1, "household", "user",
+                     "members", "/data/members", "7", id="basic-user-number"),
+        pytest.param(BASIC, "write-through-user-then-parent", 1, 0, "member", "user/parent",
+                     "status_note", "/data/status_note", "One visit", id="basic-user-parent"),
+        pytest.param(BASIC, "write-through-an-unfixed-host", 0, 1, "household", "host",
+                     "members", "/data/members", "7", id="basic-host"),
+        pytest.param(BASIC, "write-through-parent-user-host-user", 0, 1, "household", "parent/user/host/user",
+                     "members", "/data/members", "7", id="basic-long-path"),
+        pytest.param(BASE, "first-load-write-through-user-then-parent", 1, 0, "household", "user/parent",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-user-parent"),
+        pytest.param(BASE, "first-load-write-through-an-unfixed-host", 1, 0, "household", "host",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-host"),
+        pytest.param(BASE, "first-load-write-through-host-user-parent-host", 1, 0, "household", "host/user/parent/host",
+                     "last_member_visit", "/data/visited_on", "2026-01-30", id="advanced-long-path"),
         pytest.param(BASIC, "write-through-a-user-index", 1, 0, "member", "user",
                      "status_note", "/data/status_note", "One visit", id="basic-user"),
     ],
@@ -146,7 +160,19 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
 
     def seed(target_type, linked_id):
-        edge = "" if target_type is None else f'<{index} case_type="{target_type}">{linked_id}</{index}>'
+        # The route is an ordered walk through actual restored rows. A
+        # missing final edge leaves the intermediate case present.
+        hops = index.split("/")
+        intermediates = []
+        final_id, final_type = linked_id, target_type
+        edge = ""
+        for position in reversed(range(len(hops))):
+            name = hops[position]
+            edge = "" if final_type is None else f'<{name} case_type="{final_type}">{final_id}</{name}>'
+            if position:
+                final_id, final_type = f"linked-waypoint-{position}", "waypoint"
+                intermediates.append(_case(final_id, _create(final_type, "Waypoint")
+                                           + (f"<index>{edge}</index>" if edge else "")))
         if origin == MEMBER:
             blocks = [
                 _case(HOUSEHOLD, _create("household", "Selected household")),
@@ -160,7 +186,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                 _case(MEMBER, _create("member", "Selected member")
                       + f'<index><parent case_type="household">{HOUSEHOLD}</parent></index>'),
             ]
-        return [*blocks, _case(DISTRICT, _create(target_type or "district", "Linked case")),
+        return [*blocks, *intermediates, _case(DISTRICT, _create(target_type or "district", "Linked case")),
                 _case(OTHER, _create(target_type or "district", "Second candidate")), worker_record()]
 
     with hq_check(base.configuration) as (unit, _):
@@ -169,44 +195,59 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         for position in base.vellum:
             ops.builder_save(authoring, app_id, *position)
         ops.set_json(authoring, app_id, variant.change["pointer"], variant.change["value"])
-        republish_linked_form(authoring, base, app_id, menu, form_index, variant)
-        visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
-        built = compare.build(unit, app_id, unit.record)
-        assert not built.errors, built.errors
+        from proof.editors import pages
+        form_id = operations.held_app(unit, app_id).get_module(menu).get_form(form_index).unique_id
+        page = pages.ADVANCED_CASE_MANAGEMENT if base == BASE else pages.CASE_MANAGEMENT
+        saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
+        for phase in ("source", "published"):
+            if phase == "published":
+                republish_linked_form(authoring, base, app_id, menu, form_index, variant)
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
+            visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
+            built = compare.build(unit, app_id, unit.record)
+            assert not built.errors, built.errors
 
-        table = load_answer_table()
-        table["novaKinds"]["answer-for-index-write"] = [answer]
-        with admitted(core_runner, arrange(built.files, tmp_path / variant_name)) as application:
-            assert application["admitted"], application["problems"]
-            for target_type, linked_id in (("district", DISTRICT), ("district", OTHER), ("outreach", OTHER), (None, None)):
-                unrelated_id = OTHER if linked_id == DISTRICT else DISTRICT
-                blocks = seed(target_type, linked_id)
-                restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
-                for block in blocks:
-                    restore.append(etree.fromstring(block.encode()))
-                walk = core_runner.session(
-                    application["app"], restore=etree.tostring(restore), answer_table=table,
-                    question_kinds={question: "answer-for-index-write"},
-                )
-                runs = [run for run in walk["runs"]
-                        if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
-                assert runs, walk
-                if target_type is None:
-                    assert all(run["end"] == "submission-refused" for run in runs), runs
-                    assert all(form_step(run)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
-                               for run in runs), runs
-                    continue
-                assert all(run["end"] == "submitted" for run in runs), runs
-                submission, _ = unmarked_submission(runs[0])
-                root = etree.fromstring(submission)
-                (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
-                assert update.findtext(f"{CASE}{property_name}") == answer
-                assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
-                initial = operations.process_case_blocks(unit, _submission(*blocks))
-                assert initial.refusal is None
-                applied = operations.process_case_blocks(
-                    unit, submission, cases=[entry.case for entry in initial.touched.values()],
-                )
-                assert applied.refusal is None
-                assert applied.touched[linked_id].case.case_json[property_name] == answer
-                assert unrelated_id not in applied.touched
+            table = load_answer_table()
+            table["novaKinds"]["answer-for-index-write"] = [answer]
+            with admitted(core_runner, arrange(built.files, tmp_path / variant_name / phase)) as application:
+                assert application["admitted"], application["problems"]
+                for target_type, linked_id in (("district", DISTRICT), ("district", OTHER), ("outreach", OTHER), (None, None)):
+                    unrelated_id = OTHER if linked_id == DISTRICT else DISTRICT
+                    blocks = seed(target_type, linked_id)
+                    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+                    for block in blocks:
+                        restore.append(etree.fromstring(block.encode()))
+                    walk = core_runner.session(
+                        application["app"], restore=etree.tostring(restore), answer_table=table,
+                        question_kinds={question: "answer-for-index-write"},
+                    )
+                    runs = [run for run in walk["runs"]
+                            if (step := form_step(run)) and step.get("xmlns") == visit.xmlns]
+                    assert runs, walk
+                    if target_type is None:
+                        assert all(run["end"] == "submission-refused" for run in runs), runs
+                        assert all(form_step(run)["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
+                                   for run in runs), runs
+                        continue
+                    assert all(run["end"] == "submitted" for run in runs), runs
+                    submission, _ = unmarked_submission(runs[0])
+                    root = etree.fromstring(submission)
+                    (update,) = root.findall(f".//{CASE}case[@case_id='{linked_id}']/{CASE}update")
+                    assert update.findtext(f"{CASE}{property_name}") == answer
+                    assert not root.findall(f".//{CASE}case[@case_id='{unrelated_id}']")
+                    initial = operations.process_case_blocks(unit, _submission(*blocks))
+                    assert initial.refusal is None
+                    applied = operations.process_case_blocks(
+                        unit, submission, cases=[entry.case for entry in initial.touched.values()],
+                    )
+                    assert applied.refusal is None
+                    assert applied.touched[linked_id].case.case_json[property_name] == answer
+                    assert unrelated_id not in applied.touched
+            from proof.editors.conftest import write_evidence
+            write_evidence(f"linked-case-update-{variant_name}-{phase}", {
+                "appId": app_id, "formId": visit.unique_id, "xmlns": visit.xmlns, "index": index,
+                "answer": answer, "property": property_name, "targetTypes": ["district", "outreach"],
+                "missingLink": "submission-refused",
+            })

@@ -477,20 +477,25 @@ fixed values and current-user information. Case information belongs in the
 field's own match behavior or in **Cases available**, which run against each
 case.
 
-A visible text field's starting value can compare the worker name with fixed
-text using **is more than**. On both platforms this comparison reads the
-operands as numbers, so a name that cannot be read as a number takes the
-fallback branch of the calculation.
+When a Search calculation compares text with **is less than** or **is more than**,
+both platforms read the values as numbers. For example, `009` comes before `12`.
+The comparison can include equality. A worker name such as `sam` makes each of
+these comparisons false. The same rule applies in a starting value or a choice filter.
 
 An imported Search can read one Text property from the first restored case
 of a case type. Preview can run it when the candidates agree on the value.
 Workers in CommCare use their device’s stored case order.
 
 **Address search** lets workers choose a place in Web Apps. A text field or
-a multiple-choice field can fill from part of that address. Its
+a choice field can fill from part of that address. Its
 **Fill from an address** setting lets you pick the address field and the
 parts to try in order. A multiple-choice field adds a choice when exactly one label
-matches. Workers can also enter or change those answers themselves.
+matches. A single-choice field uses the matched option’s displayed position as its saved value. For example, keys `0` and `1` work when both options appear. If a filter leaves only the second option, its position becomes `0`. Web Apps fills the option whose saved value is that position, which can select a different label or clear the field. If there is no unique match or the worker clears the address, Web Apps selects the option coded `-1` when present. Preview shows the same result. In Web Apps, rows with the same choice value share one option and the last row supplies its label. Clearing the address keeps choices already added to a multiple-choice field. Workers can also enter or change those answers themselves.
+
+When several fields use the same address field, parts, and saved suffix, Web Apps updates them together. Fields brought in with different suffixes keep their selections separate. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
+On Android, a single-choice Search field can show only one selected row. If two rows a worker can see together have the same saved value, choosing that value stops the Search screen. The rows can share a value when a filter offers them separately. Web Apps can display shared values in its single-choice field.
+
+A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
 The project space needs advanced case search and the Geocoder plan feature.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 When you bring in an unlinked address field from CommCare HQ, Nova can keep
@@ -539,9 +544,8 @@ forms save as text: the project space finds the cases whose saved text it reads
 as a date in that range, and Preview does the same.
 
 A text field can use project space matching for information on the parent
-case. Fields brought in with two or three parent links search information on the
-grandparent or great-grandparent case. In Web Apps, a single-date Search field
-can also match a date saved on a related case up to seven parent links away. It matches
+case or follow a chain of named links. For example, a field can search for a village on the caregiver linked to a household. In Web Apps, a
+single-date Search field can match a date saved on the case at the end of that chain. It matches
 the exact saved date, so a date and time on that day won't match. Changing the field’s name in Nova keeps
 the information it searches. Preview uses the settings you confirm for the project space. It shows
 when a needed record is absent or the project space matches similar words for
@@ -555,15 +559,17 @@ information is blank. In Web Apps a box appears under the field, and workers can
 tick it with or without an answer. Android shows the field without the box. The
 option is offered on a field that searches its own information under the same
 name, with exact matching or a date range, and on a field with project space
-matching on the current case, except one that searches the case owner. A form that
+matching on the current case or a linked case. The case owner has its own matching rule. A form that
 reads the search answer sees the blank before the answer, the way CommCare sends
 it.
 
 Turn on **Hidden in Web Apps** to search with a field's starting value without
-showing the field. Web Apps leaves the field off the Search screen and searches
-with the starting value as it stands. Android still shows the field, where
-workers can change it. A hidden field has no hint, requirement, check or
-**Also find blank**, since nobody in Web Apps can see them, and a hidden text
+showing the field. Web Apps keeps the field and any **Also find blank** box out of view.
+When a worker opens Search, a text field uses the single nonempty part of its
+starting value. For example, `#,#north` starts at `north`, while
+`north#,#south` leaves the field unanswered. A search that opens directly on
+results uses its original starting values. Android shows the field, where
+workers can change it. A hidden field has no hint, requirement or check. A hidden text
 field searches the information of its own name with exact matching or project
 space matching. For a value the search never matches by its name, add a
 **Hidden value** instead.
@@ -642,13 +648,19 @@ Android or Web Apps. Multiple choice offers a selection list in Web Apps. Nova d
 the Search screen, so a fixed yes/no choice is a two-row table you own. A
 multiple-choice field finds cases whose value is any of the chosen answers.
 
-A phone reads every choice field's table as the Search screen opens, before a
-menu that opens on its results runs its search. If the table has no rows, the
-search doesn't open, and Preview shows why in its place. A starting value the
-table doesn't offer is left blank, as a phone leaves it, on a search with more
-than one field. On a search whose only field is that choice field, a phone
-can't set the choice aside, so the search doesn't open either, and Preview
-names the field so you can give it a starting value its table offers.
+On Android, two checkbox rows can have the same saved value. Workers can tick each row separately. When the search reopens with a saved answer, Android checks every row with that value. An Android single-choice field with two offered rows that share a saved value cannot open.
+
+A choice filter can use another Search field's answer. For example, a worker
+can choose a district and then choose a village in that district. Changing the
+district updates the villages and clears a village selection that no longer
+appears. On a multiple-choice field, selections that are still offered stay
+selected.
+
+CommCare reads the choice tables as the Search screen opens. If a table has
+no rows, Preview explains why the search could not open. CommCare refreshes
+the lists in field order and allows one pass per field. If it clears an
+unavailable choice on the last pass, the screen cannot open. This can happen
+on a single-field search whose starting choice is missing from the table.
 
 A search field's rule can also compare a case value with a list of values. A
 case matches when its value is any one of them, and a value in the list can be
@@ -679,9 +691,10 @@ current-user information, and cannot read case information or another search
 field. It can also start with no value: Web Apps keeps it blank, and Android
 shows it empty for the worker to fill in.
 
-In Preview, each new search uses the current worker and data to resolve these
-values. Editing answers keeps the previous search's hidden values until you
-search again.
+In Android Preview, a worker can replace or clear the starting text. Other
+search fields and forms that read the search use the worker’s answer. A value
+kept only for those fields stays out of the request to the project space.
+The last search keeps its answers until the worker searches again.
 
 ### When this menu opens
 
@@ -1031,7 +1044,9 @@ A broad search can match more records than the worker receives. Under **Search f
 
 This order uses advanced case search in your CommCare HQ project space. If your project space doesn't have it, **Add order as a search filter** sets the same kind of order among the search filters instead. When a search has both, the server applies the filters' orders first, then the one above. An app you bring in from CommCare HQ keeps each order where it was. If an older order repeats a direction sign, publishing keeps the same sort direction.
 
-For a Search that opens on results for one record type without Search fields, related records or a separate order, an order filter can compare one property as **Numbers, dates, then text**. Choose ascending or descending order. Missing values go last. This filter replaces earlier order filters. Later filters still break ties.
+A Search filter can calculate the result order, an additional record type to request, or the name of a property that holds a related record ID. The calculation runs when the worker searches, so the result can depend on their answers. An extra record type can supply data to the form even when the menu does not offer that type for selection. The order of the records returned by HQ can differ from the order displayed by the results list.
+
+In a built-in Search, choose **Numbers, dates, then text** to compare one property in that sequence, with missing values last. Each time this comparison appears it replaces every earlier ordering term, including earlier terms in the same filter. Later terms and the separate results order break ties.
 
 To keep particular owners' records out of the online results, add a search filter and choose **Owners to leave out of Search**. Its value names the owner IDs, separated by spaces, and can come from the worker's Search answers. It applies to the online search only: **Assigned cases** still decides which records the device list shows. A search takes one such rule, so name every owner in its value.
 

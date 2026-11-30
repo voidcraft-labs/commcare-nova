@@ -893,7 +893,7 @@ and 255 characters, and no standard property every case carries: a case type
 holds it where the app saves or declares it. HQ's case search indexes no
 location (`corehq/pillows/case_search.py::_get_case_properties`), so a
 search expression's read of it is refused (`typeChecker.ts`,
-`location-not-in-search`). Both the dedicated request order and a saved
+`location-not-in-search`). The built-in search receiver reads default order rows in sequence, followed by the dedicated order. It splits comma-separated terms, takes the direction from the first sign, and reads the first two colon-separated fields. Omitting the comparison selects text. An explicitly empty comparison replaces the entire accumulated order with numeric, date and exact comparisons with missing values last. Subsequent terms append. The editor can save multiple resets in one filter or across filters. The document keeps row identities and source spellings, including unused suffixes, subject to its registered first-publish disclosures. Both the dedicated request order and a saved
 `commcare_sort` default filter also refuse it. Both ways of
 asking Search to follow a record ID also refuse it because HQ follows
 the ID from the match’s dynamic properties. An order or a related record
@@ -1013,6 +1013,18 @@ all three editors may update them without hiding or partially projecting the
 operation.
 
 `content/docs/case-changes.mdx` is the user-facing guide.
+
+A numeric case property can contain text from an earlier type or a restored case.
+A direct copy keeps the selected leaf's lexical value. For a conditional calculation
+this depends on the branch that ran, including when the form saves the calculation
+through an untyped Hidden Value. A new numeric answer still passes the destination's
+numeric checks. The signed submission reads the saved case from the opening projection.
+The Postgres journey in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts`
+and the Vellum and Formplayer journey in `proof/editors/test_retype_retained_value.py`
+share HQ-authored sources, the multipart updates sent to their original app, and the
+source returned after a later HQ editor save. Each exercises the copied values
+`007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
+proof observes each submitted transaction, the retyped case and its unchanged neighbors.
 
 ### Case identity storage
 
@@ -3766,6 +3778,12 @@ writes and renames, automation writes, and carried values after retype are
 checked against the reader's actual options across the whole document. An
 unbounded authored source needs an explicit choice-valued result or no starting
 value. Catalog choices provide a seed only where the app has no authored writer.
+A numeric case operation can copy the restored text of a case property. The
+expression evaluator keeps the identity of the selected source through
+conditional branches and fallbacks. The store validates fresh numeric answers
+and calculations against the destination declaration. A copied leaf keeps its
+spelling under that declaration, including leading zeroes and nonnumeric text.
+The case store uses the signed entry's case rows when the form supplies them.
 
 Historical and externally supplied data remain outside that static guarantee.
 Preview reports an author-side diagnostic without changing answers or emitted

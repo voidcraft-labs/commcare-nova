@@ -62,6 +62,7 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -75,7 +76,7 @@ import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import type { RelationPath } from "@/lib/domain/expression/types";
 import {
 	caseDatetimeValue,
-	storageTimeValue,
+	paddedTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import {
@@ -163,6 +164,7 @@ import {
 	applyLinkEffect,
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
+	openingLinkedRoute,
 	prepareSubmissionEnvelope,
 	type SubmissionEnvelopeHost,
 } from "./submissionEnvelope";
@@ -269,6 +271,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
+	numericProperties: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -2710,12 +2713,14 @@ export class PostgresCaseStore implements CaseStore {
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
 		await this.validateProperties({
 			appId: args.appId,
 			caseType: args.row.case_type,
 			properties: propertiesObject,
+			copiedCaseLeaves,
 			executor: trx,
 		});
 		let parentTargetType: string | undefined;
@@ -2935,31 +2940,31 @@ export class PostgresCaseStore implements CaseStore {
 	) {
 		const program = args.operations;
 		const required = new Set(submissionCaseTypes(args));
-		const identifiers = new Set(
-			program?.operations.flatMap(({ operation }) =>
-				(operation.writes ?? []).flatMap((write) =>
-					write.fromLinkedRecord && write.via ? [write.via[0].identifier] : [],
-				),
+		const paths = program?.operations.flatMap(({ operation }) =>
+			(operation.writes ?? []).flatMap((write) =>
+				write.fromLinkedRecord && write.via ? [write.via] : [],
 			),
 		);
-		if (!identifiers.size) {
+		if (!paths?.length || !program?.openingReads) {
 			await this.lockValidators(trx, args.appId, required);
 			return;
 		}
 		const origins = new Set([
-			...(program?.sessionCaseIds ?? []),
-			...(program?.entryDatums?.values() ?? []),
+			...(program.sessionCaseIds ?? []),
+			...(program.entryDatums?.values() ?? []),
 		]);
-		const destinations = new Set(
-			(program?.openingReads?.cases.indices ?? [])
-				.filter(
-					(edge) =>
-						edge.depth === 1 &&
-						origins.has(edge.case_id) &&
-						identifiers.has(edge.identifier),
-				)
-				.map((edge) => edge.target_case_type),
-		);
+		const destinations = new Set<string>();
+		for (const origin of origins) {
+			for (const via of paths) {
+				const signed = openingLinkedRoute(
+					program.openingReads,
+					args.appId,
+					origin,
+					via,
+				);
+				if (signed.destination) destinations.add(signed.destination.case_type);
+			}
+		}
 		for (const type of [...destinations].sort())
 			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
 				trx,
@@ -2982,7 +2987,7 @@ export class PostgresCaseStore implements CaseStore {
 	private async linkedPropertyType(
 		trx: Transaction<Database>,
 		write: LinkedPropertyWrite,
-		effect: "lookup" | "save" | "clear",
+		effect: "lookup" | "save",
 	): Promise<CasePropertyDataType> {
 		const { appId, caseType, caseId, property, answerType, catalog } = write;
 		const row = await trx
@@ -3020,7 +3025,15 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", caseType)
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
-				if (prior && !castConformance(existing)(prior.value))
+				const retainedNumericText =
+					declared &&
+					NUMERIC_DATA_TYPES.has(existing) &&
+					typeof prior?.value === "string";
+				if (
+					prior &&
+					!retainedNumericText &&
+					!castConformance(existing)(prior.value)
+				)
 					throw new CaptureSubmissionRejectedError(
 						"The linked property already holds a value of a different kind.",
 					);
@@ -3052,8 +3065,6 @@ export class PostgresCaseStore implements CaseStore {
 				throw new CaptureSubmissionRejectedError(
 					"The linked property already holds a value of a different kind.",
 				);
-			if (effect === "clear" && after === undefined && batch.length === 0)
-				return answerType;
 			if (batch.length < 128) break;
 			after = batch[batch.length - 1].case_id;
 		}
@@ -3093,40 +3104,47 @@ export class PostgresCaseStore implements CaseStore {
 			actingUserId: this.requireOwnerId(),
 			linkedPropertyType: (trx, write, effect) =>
 				this.linkedPropertyType(trx, write, effect),
-			validateProperties: (trx, a) =>
+			validateProperties: (trx, a, copiedCaseLeaves) =>
 				this.validateProperties({
 					appId: a.appId,
 					caseType: a.caseType,
 					properties: a.properties,
+					writtenProperties: a.writtenProperties,
+					copiedCaseLeaves,
 					executor: trx,
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
-			insertCase: (trx, a) =>
-				this.insertRowInTransaction(trx, {
-					appId: a.appId,
-					row: {
-						case_type: a.seed.caseType,
-						case_name: a.seed.caseName,
-						external_id: a.seed.externalId ?? null,
-						location_id: a.seed.locationId ?? null,
-						status: "open",
-						properties: a.seed.properties,
-						...(a.seed.parentCaseId === undefined
+			insertCase: (trx, a, copiedCaseLeaves) =>
+				this.insertRowInTransaction(
+					trx,
+					{
+						appId: a.appId,
+						row: {
+							case_type: a.seed.caseType,
+							case_name: a.seed.caseName,
+							external_id: a.seed.externalId ?? null,
+							location_id: a.seed.locationId ?? null,
+							status: "open",
+							properties: a.seed.properties,
+							...(a.seed.parentCaseId === undefined
+								? {}
+								: { parent_case_id: a.seed.parentCaseId }),
+						},
+						...(a.caseId === undefined ? {} : { caseId: a.caseId }),
+						...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
+						...(a.allowEmptyName && { allowEmptyName: true as const }),
+						...(a.seed.parentRelationship === undefined
 							? {}
-							: { parent_case_id: a.seed.parentCaseId }),
+							: { parentRelationship: a.seed.parentRelationship }),
+						...(a.caseIdTaken === undefined
+							? {}
+							: { caseIdTaken: a.caseIdTaken }),
 					},
-					...(a.caseId === undefined ? {} : { caseId: a.caseId }),
-					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
-					...(a.allowEmptyName && { allowEmptyName: true as const }),
-					...(a.seed.parentRelationship === undefined
-						? {}
-						: { parentRelationship: a.seed.parentRelationship }),
-					...(a.caseIdTaken === undefined
-						? {}
-						: { caseIdTaken: a.caseIdTaken }),
-				}),
-			updateCase: (trx, a) => this.updateInTransaction(trx, a),
+					copiedCaseLeaves,
+				),
+			updateCase: (trx, a, copiedCaseLeaves) =>
+				this.updateInTransaction(trx, a, copiedCaseLeaves),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
 				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType),
@@ -3348,6 +3366,7 @@ export class PostgresCaseStore implements CaseStore {
 			allowBlankName?: true;
 			preserveExistingProperties?: boolean;
 		},
+		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void> {
 		// Discover the immutable type without a row lock, then acquire its schema
 		// lock before re-reading the case `FOR UPDATE`. This preserves the global
@@ -3395,14 +3414,14 @@ export class PostgresCaseStore implements CaseStore {
 			for (const [key, value] of Object.entries(existing.properties)) {
 				if (validator.declared.has(key)) inherited[key] = value;
 			}
-			mergedProperties = {
-				...inherited,
-				...parseJsonbInput(args.patch.properties),
-			};
+			const writtenProperties = parseJsonbInput(args.patch.properties);
+			mergedProperties = { ...inherited, ...writtenProperties };
 			this.assertValidProperties(validator, {
 				appId: args.appId,
 				caseType: existing.case_type,
 				properties: mergedProperties,
+				writtenProperties,
+				copiedCaseLeaves,
 			});
 			if (validator.linkedOnly || args.preserveExistingProperties)
 				mergedProperties = { ...existing.properties, ...mergedProperties };
@@ -3851,7 +3870,7 @@ export class PostgresCaseStore implements CaseStore {
 		const failingCaseIds: string[] = [];
 		const samples: JsonValue[] = [];
 		for (const row of rows) {
-			if (hasNoDataToKeep(row.value)) continue;
+			if (row.value == null) continue;
 			totalWithValue++;
 			const cast = tryCastValue(row.value, args.toType);
 			if (cast.ok) continue;
@@ -4846,14 +4865,6 @@ export class PostgresCaseStore implements CaseStore {
 						? Array.isArray(value)
 						: !Array.isArray(value);
 				if (conforms) continue;
-				if (typeof value === "string" && value.trim() === "") {
-					// A blank scalar has no selection to lift — the key drops
-					// (absent ≡ nothing selected, the form-completion
-					// convention), keeping the flip total without minting a
-					// one-empty-string selection.
-					next = withoutKey(source, flip.property);
-					continue;
-				}
 				const cast = tryCastValue(value, flip.toType);
 				if (!cast.ok) continue; // unreachable — both arms are total for non-blank values
 				next = { ...source, [flip.property]: cast.value as JsonValue };
@@ -4878,9 +4889,8 @@ export class PostgresCaseStore implements CaseStore {
 	 * rewrites the value in place; an uncastable value PARKS: its key
 	 * drops from the row (merged-document validation would reject it
 	 * under the new declaration) and a `parked_case_values` entry
-	 * preserves it. The row itself always stays. A JSON `null` or
-	 * blank-string value drops with its key silently — nothing to
-	 * keep, same rule as the rename arm.
+	 * preserves it. The row itself always stays. A JSON `null` drops with its key. A present empty answer stays
+	 * present in the destination shape.
 	 *
 	 * Classification runs in TypeScript because the Postgres-side cast
 	 * produces a transaction-fatal exception on the first bad value,
@@ -4935,7 +4945,7 @@ export class PostgresCaseStore implements CaseStore {
 				const source = next ?? row.properties;
 				if (!Object.hasOwn(source, retype.property)) continue;
 				const value = source[retype.property];
-				if (hasNoDataToKeep(value)) {
+				if (value == null) {
 					next = withoutKey(source, retype.property);
 					continue;
 				}
@@ -5222,8 +5232,7 @@ export class PostgresCaseStore implements CaseStore {
 			const current = nextByCaseId.get(entry.case_id) ?? row.properties;
 			if (
 				Object.hasOwn(current, entry.property) &&
-				current[entry.property] !== null &&
-				current[entry.property] !== ""
+				current[entry.property] !== null
 			) {
 				continue; // a real value occupies the key — the entry stays
 			}
@@ -5371,8 +5380,7 @@ export class PostgresCaseStore implements CaseStore {
 			const occupant = Object.hasOwn(current, entry.property)
 				? current[entry.property]
 				: undefined;
-			const occupied =
-				occupant !== undefined && occupant !== null && occupant !== "";
+			const occupied = occupant !== undefined && occupant !== null;
 			if (!opts.overwriteExisting && occupied) {
 				// Automatic caller + a real value under the key: keep the
 				// entry rather than clobber without a human decision.
@@ -5711,6 +5719,8 @@ export class PostgresCaseStore implements CaseStore {
 	 * by the in-flight transaction.
 	 */
 	private async validateProperties(args: {
+		writtenProperties?: Readonly<Record<string, unknown>>;
+		copiedCaseLeaves?: ReadonlySet<string>;
 		appId: string;
 		caseType: string;
 		properties: Record<string, unknown>;
@@ -5734,12 +5744,31 @@ export class PostgresCaseStore implements CaseStore {
 	private assertValidProperties(
 		validator: ValidatorCacheEntry,
 		args: {
+			/** Present only when all other properties came from the locked case row. */
+			writtenProperties?: Readonly<Record<string, unknown>>;
+			copiedCaseLeaves?: ReadonlySet<string>;
 			appId: string;
 			caseType: string;
 			properties: Record<string, unknown>;
 		},
 	): void {
-		const ok = validator.validate(args.properties);
+		// A type change can put existing text under a numeric declaration.
+		// Validate every explicit write, even when it repeats the retained text.
+		let candidate = args.properties;
+		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
+			for (const key of validator.numericProperties) {
+				if (
+					typeof candidate[key] === "string" &&
+					((args.writtenProperties !== undefined &&
+						!Object.hasOwn(args.writtenProperties, key)) ||
+						args.copiedCaseLeaves?.has(key))
+				) {
+					if (candidate === args.properties) candidate = { ...candidate };
+					delete candidate[key];
+				}
+			}
+		}
+		const ok = validator.validate(candidate);
 		if (!ok) {
 			const failures = (validator.validate.errors ?? []).map(
 				ajvErrorToCaseFailure,
@@ -5817,6 +5846,11 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
+			numericProperties: new Set(
+				[...decoded.dataTypes]
+					.filter(([, type]) => NUMERIC_DATA_TYPES.has(type))
+					.map(([key]) => key),
+			),
 		};
 		this.validatorCache.set(cacheKey, entry);
 		return entry;
@@ -6119,6 +6153,7 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
 	return (
 		Array.isArray(occupant) &&
 		Array.isArray(original) &&
+		occupant.length > 0 &&
 		occupant.every((element) => original.includes(element))
 	);
 }
@@ -6272,22 +6307,6 @@ function withoutKey(source: JsonObject, key: string): JsonObject {
 const CONVERSION_IMPACT_SAMPLE_CAP = 3;
 
 /**
- * A value with nothing worth keeping through a migration: JSON
- * `null`, a blank string, or an EMPTY selection array (a cleared
- * multi-select). Such a key drops silently — parking it would fill
- * the review surface (and the couldn't-convert toast count) with
- * valueless entries.
- */
-function hasNoDataToKeep(value: unknown): boolean {
-	return (
-		value === null ||
-		value === undefined ||
-		(typeof value === "string" && value.trim() === "") ||
-		(Array.isArray(value) && value.length === 0)
-	);
-}
-
-/**
  * Per-data-type conformance validators for cast outputs, compiled
  * once from the SAME `schemaForDataType` shapes the row validator
  * embeds. `tryCastValue`'s contract is that an `ok` value ALWAYS
@@ -6354,6 +6373,9 @@ function normalizeValueForType(
 	value: unknown,
 	toType: CasePropertyDataType,
 ): CastResult {
+	if (value === "" || (Array.isArray(value) && value.length === 0)) {
+		return { ok: true, value: toType === "multi_select" ? [] : "" };
+	}
 	// A multi-select value is a JSONB array of selected option values; its
 	// string projection is the XForms wire convention — space-separated —
 	// not JS's default comma join. Every string-target arm below reads this.
@@ -6404,14 +6426,13 @@ function normalizeValueForType(
 			};
 		}
 		case "time": {
-			// A canonical datetime truncates to its time-of-day (an
-			// explicit offset survives the cut); a bare time takes the
-			// storage tag the strict `format: "time"` schema requires.
+			// Keep the clock and its supplied offset when converting a datetime.
+			// A bare time stays local.
 			const trimmed = stringValue.trim();
 			const tIndex = trimmed.indexOf("T");
 			return {
 				ok: true,
-				value: storageTimeValue(
+				value: paddedTimeOfDay(
 					tIndex >= 0 ? trimmed.slice(tIndex + 1) : trimmed,
 				),
 			};
@@ -6429,12 +6450,6 @@ function normalizeValueForType(
 		case "multi_select": {
 			if (Array.isArray(value)) {
 				return { ok: true, value: value.map(String) };
-			}
-			if (stringValue.trim() === "") {
-				return {
-					ok: false,
-					reason: "a blank value has nothing to carry into a selection list",
-				};
 			}
 			// Scalar → one-element array (the lift used when retyping
 			// any scalar data type to multi_select).
@@ -6579,7 +6594,18 @@ function strictStoredDataType(
 	if (isDeepStrictEqual(propertySchema, { type: "string", format: "date" }))
 		return "date";
 	for (const dataType of casePropertyDataTypes) {
-		if (isDeepStrictEqual(propertySchema, schemaForDataType(dataType))) {
+		const canonical = schemaForDataType(dataType);
+		if (
+			isDeepStrictEqual(propertySchema, canonical) ||
+			("anyOf" in canonical &&
+				!("type" in canonical) &&
+				isDeepStrictEqual(
+					propertySchema,
+					dataType === "time"
+						? { type: "string", format: "time" }
+						: canonical.anyOf[0],
+				))
+		) {
 			return dataType;
 		}
 	}

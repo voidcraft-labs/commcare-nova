@@ -92,6 +92,7 @@ function retainedAnswers(base: RetainedHqApp): Map<string, string> {
 				"project-spaces-case-list-actions.json",
 			);
 	}
+	if (base.workerRestore) answers.set("workerRestore", "worker-restore.json");
 	for (const tag of Object.keys(base.fixtureRows ?? {}))
 		answers.set(`fixtureRows:${tag}`, `fixture-rows-${tag}.json`);
 	for (const id of Object.keys(base.lookupDefinitions ?? {}))

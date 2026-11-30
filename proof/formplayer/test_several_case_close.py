@@ -71,10 +71,10 @@ SELECTED_CASES = "nova_selected_cases"
 PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
 
 
-def _opened(web, title):
+def _opened(web, title, *, menu=MENU):
     """The form ``title`` of the menu, opened with the first ``CHOSEN`` samples its list offers chosen together, as
     the Web Apps client asks for each screen: the form's screen, the samples chosen, and every sample offered."""
-    wanted = [MENU, title]
+    wanted = [menu, title]
     selections: list[str] = []
     chosen = offered = None
     response = web.navigate(selections)

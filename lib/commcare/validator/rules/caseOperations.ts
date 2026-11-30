@@ -104,7 +104,10 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
-import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
+import {
+	caseWriteValueField,
+	isLinkedRecordWritePath,
+} from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -1860,6 +1863,7 @@ function validateVia(
 		if (
 			!firstManualLoad ||
 			(!firstAdvancedUserWrite &&
+				!write.fromLinkedRecord &&
 				via.some(
 					(step) => step.identifier !== "parent" && step.identifier !== "host",
 				))
@@ -1874,16 +1878,10 @@ function validateVia(
 		const placement = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		)?.placement;
-		const declared = ctx.relations().reached(origin, via);
 		const answerType =
 			answer &&
 			formExpressionFacts(ctx.doc, ctx.formUuid)?.fields.get(answer.field)
 				?.type;
-		if (declared.types.length === 1)
-			return refuse(
-				"step",
-				`This connection reaches ${declared.types[0]} in the app. You can save to its property through the declared connection.`,
-			);
 		const basic =
 			operation.action === "own" &&
 			ctx.form.type === "followup" &&
@@ -1892,9 +1890,7 @@ function validateVia(
 			operation.action === "update" && placement?.kind === "advanced";
 		if (
 			(!basic && !advanced) ||
-			via.length !== 1 ||
-			(via[0].identifier !== "parent" && !directUserIndex) ||
-			via[0].throughCaseType !== undefined ||
+			!isLinkedRecordWritePath(via) ||
 			!answer ||
 			answer.link ||
 			RESERVED_CASE_OPERATION_TYPES.has(origin) ||
@@ -1908,7 +1904,7 @@ function validateVia(
 		)
 			return refuse(
 				"placement",
-				"This change needs an ordinary answer saved through one connection from the selected record.",
+				"This change needs an ordinary answer and a path of parent, host or user connections from the selected record.",
 			);
 		return undefined;
 	}

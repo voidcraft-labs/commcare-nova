@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { joinMultiSelectSearchAnswer } from "@/lib/domain";
-import {
-	choiceKeysForAnswer,
-	webSearchChoices,
-} from "../multiSelectChoiceKeys";
+import { webSearchChoices } from "@/lib/preview/engine/searchRunState";
+import { choiceKeysForAnswer } from "../multiSelectChoiceKeys";
 
 const rows = [
 	{ key: "r1", value: "open", label: "Open" },

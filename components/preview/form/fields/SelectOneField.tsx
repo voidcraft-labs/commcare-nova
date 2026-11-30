@@ -20,6 +20,7 @@ import { AndroidChoiceGrid } from "./AndroidChoiceGrid";
 import { ChoicePresentation } from "./ChoicePresentation";
 import { focusChosenChoice, retainChoiceFocus } from "./choiceLabelActivation";
 import { LookupChoicesEmpty, LookupChoicesLoading } from "./LookupChoiceStates";
+import { useChoiceWidgetValues } from "./useChoiceWidgetValues";
 import { ValidationError } from "./ValidationError";
 
 interface SelectOneFieldProps {
@@ -28,7 +29,7 @@ interface SelectOneFieldProps {
 	state: FieldState;
 	/** Visible question label rendered by InteractiveFormRenderer. */
 	labelledBy?: string;
-	onChange: (value: string) => void;
+	onChange: (value: string) => Promise<boolean>;
 	onBlur: () => void;
 }
 
@@ -61,7 +62,7 @@ export function SelectOneField({
 	// `key` is display identity: static options are validator-unique by
 	// value; lookup rows guarantee neither unique nor non-blank values,
 	// so their choices carry the source row id.
-	const options: ReadonlyArray<{
+	const rows: ReadonlyArray<{
 		key: string;
 		value: string;
 		label: string;
@@ -80,6 +81,13 @@ export function SelectOneField({
 						),
 				}))
 			: [];
+	const { options, value, change } = useChoiceWidgetValues(
+		rows,
+		state.value,
+		false,
+		platform,
+		onChange,
+	);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
 	const isEditMode = useEditMode() === "edit";
@@ -109,9 +117,9 @@ export function SelectOneField({
 					columns={layout.columns}
 					labelledBy={labelledBy}
 					path={state.path}
-					value={state.value}
+					value={value}
 					editMode={isEditMode}
-					onChoose={onChange}
+					onChoose={change}
 					onBlur={onBlur}
 				/>
 				{dynamicChoices && options.length === 0 && <LookupChoicesEmpty />}
@@ -142,9 +150,9 @@ export function SelectOneField({
 							? (state.resolvedHint ?? projectProse(hint))
 							: undefined
 					}
-					value={state.value}
+					value={value}
 					onBlur={onBlur}
-					onChange={onChange}
+					onChange={change}
 				/>
 				{showError && state.errorMessage && (
 					<ValidationError message={state.errorMessage} />
@@ -175,7 +183,7 @@ export function SelectOneField({
 					 * unanswered question as no selection, not as the blank
 					 * choice. (Blank values are export-rejected; this keeps the
 					 * transient state honest.) */
-					const isSelected = opt.value !== "" && state.value === opt.value;
+					const isSelected = opt.value !== "" && value === opt.value;
 					return (
 						<label
 							key={opt.key}
@@ -194,7 +202,7 @@ export function SelectOneField({
 								name={state.path}
 								value={opt.value}
 								checked={isSelected}
-								onChange={() => onChange(opt.value)}
+								onChange={() => change(opt.value)}
 								className="sr-only"
 							/>
 							<div

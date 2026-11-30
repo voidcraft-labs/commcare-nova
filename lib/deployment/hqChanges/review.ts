@@ -3,6 +3,12 @@ import {
 	androidRequirementsPrivilegeLost,
 	changesUnownedAndroidApps,
 } from "@/lib/commcare/androidAppDependencies";
+import { verifiedGlobalChoiceFindings } from "../globalChoiceFixture";
+import {
+	readChoiceFixtures,
+	readingFixtureDigest,
+	readingLookupDeclarations,
+} from "../reading/projectData/choiceFixtures";
 import "server-only";
 
 import { sourceUsesCaseListActionSetting } from "@/lib/commcare/hq/caseListActionSetting";
@@ -66,6 +72,7 @@ import {
 } from "@/lib/db/mediaAssets";
 import { getAppDb } from "@/lib/db/pg";
 import { getHqCredentials } from "@/lib/db/settings";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import type {
 	DeclarationChoice,
 	DeclarationChoices,
@@ -161,7 +168,6 @@ import {
 import {
 	adoptedMediaFiles,
 	type HqMediaVerdict,
-	narrowDeclarationsByMedia,
 	type ReadingMediaPlan,
 	readingMediaFindings,
 	readingMediaRows,
@@ -469,8 +475,8 @@ export interface CheckedHqChanges {
 	/** The reading now's draft. */
 	readonly draft: ReadDraft;
 	readonly readsNow: ReaderProjectDataReads;
-	/** The tags the reading now reads and the base does not. */
-	readonly newTags: readonly string[];
+	/** The new table references and changed HQ-managed tables the reviewed edit will take. */
+	readonly pendingTags: readonly string[];
 	readonly media: {
 		readonly base: ReadingMediaPlan;
 		readonly now: ReadingMediaPlan;
@@ -564,6 +570,7 @@ export interface HqChangesComputation {
 }
 
 export interface HqChangesComputeOptions {
+	readonly scratch?: DisposableStack;
 	/** Minted by a review; the one a bring-in was sent, so a newly read table's ids derive alike. */
 	readonly readingId: string;
 	/** Null in a review. In a bring-in: where the bytes of each held file CommCare HQ added
@@ -1049,7 +1056,15 @@ export async function computeHqChanges(
 	if (!roleAllowsApp(scope.role, "edit")) throw deploymentNotFound();
 	const pieces = options.pieces ?? new Pieces(options.cancel);
 	try {
-		return await computeWith(scope, target, options, operation, pieces);
+		using owned = new DisposableStack();
+		return await computeWith(
+			scope,
+			target,
+			options,
+			operation,
+			pieces,
+			options.scratch ?? owned,
+		);
 	} catch (error) {
 		/* A review whose caller cancelled it stops at its next step, and answers as a read of
 		 * CommCare HQ the same signal cut off answers. An app that went to recently deleted
@@ -1085,6 +1100,7 @@ async function computeWith(
 	options: HqChangesComputeOptions,
 	operation: HqChangesOperation,
 	pieces: Pieces,
+	scratch: DisposableStack,
 ): Promise<HqChangesComputation> {
 	const { onEvent, cancel } = options;
 	let sourceBytes: number | null = null;
@@ -1389,14 +1405,22 @@ async function computeWith(
 			layoutReplacements.length,
 		);
 	mayOfferDiscard = !hiddenFiles;
+	let matchingReview: ReturnType<typeof reviewMatchingSource> = null;
 	if (
 		!unownedAndroidSelection &&
 		!legacyLocationDiffers &&
 		!profilesNeedReview &&
 		parts.length === 0
 	) {
-		const same = reviewMatchingSource(basis);
-		if (same) return answer(same, same.readingId === null ? null : basis);
+		matchingReview = reviewMatchingSource(basis);
+		if (
+			matchingReview &&
+			!extractLookupReferenceTargets(reference.doc).tableIds.length
+		)
+			return answer(
+				matchingReview,
+				matchingReview.readingId === null ? null : basis,
+			);
 	}
 
 	/* 8. The flag a write saved only if changed needs, where either source holds one. */
@@ -1482,6 +1506,14 @@ async function computeWith(
 		return answer(unavailable("comparison-too-intricate", since));
 	if (projectData.kind === "failed")
 		return answer(failedRead(projectData.failure));
+	if (
+		matchingReview &&
+		!projectData.data.gathered.tables.some((table) => table.refreshManaged)
+	)
+		return answer(
+			matchingReview,
+			matchingReview.readingId === null ? null : basis,
+		);
 	let fetched: FetchedHqChanges = {
 		...basis,
 		projectMedia: {
@@ -1533,7 +1565,7 @@ async function computeWith(
 	}
 	const baseFirst = first.readings.base;
 	const nowFirst = first.readings.now;
-	const data = fetched.data;
+	let data = fetched.data;
 	if (nowFirst.kind === "account")
 		return answer(
 			accountReview([
@@ -1541,6 +1573,44 @@ async function computeWith(
 				...projectDataFindingsNow(fetched, data, nowFirst),
 			]),
 		);
+	const reads = projectDataReadsOf(data, nowFirst);
+	const observed = await readChoiceFixtures(
+		creds,
+		data,
+		reads,
+		nowFirst.draft,
+		scratch,
+		cancel,
+		fetched.head.doc.appSettings.runsOnlyOn,
+	);
+	if ("success" in observed) {
+		const index = observed.invalidFixtureIndex;
+		return answer(
+			index
+				? accountReview([
+						circumstanceFinding(
+							"table-index-unusable",
+							{ kind: "lookup-table", tag: index.table },
+							{ name: index.field },
+						),
+					])
+				: failedRead(classifyHqFailure(observed, "lookup-rows")),
+		);
+	}
+	data = observed.data;
+	fetched = { ...fetched, data };
+	const lookupChoices = await readingLookupDeclarations(
+		data,
+		reads,
+		nowFirst.draft,
+	);
+	if (
+		lookupChoices.needsMobileAccess(
+			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
+			fetched.head.doc.appSettings,
+		)
+	)
+		return answer({ kind: "stop", finding: atApp("cannot-read-worker-data") });
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);
 	const planned = await pieces.at("the media plan").run(() => ({
 		base: planChangeReadingMedia(
@@ -1555,9 +1625,14 @@ async function computeWith(
 			scope.appId,
 			nowFirst.draft,
 			ownPathsNow(published),
-			runsOn,
+			declaredBy(fetched.head.doc.appSettings.runsOnlyOn),
 		),
-		projectFindings: projectDataFindingsNow(fetched, data, nowFirst),
+		projectFindings: projectDataFindingsNow(
+			fetched,
+			data,
+			nowFirst,
+			lookupChoices.findings,
+		),
 	}));
 	const beforeFiles = [
 		...planned.projectFindings,
@@ -1626,12 +1701,14 @@ export function projectDataFindingsNow(
 	fetched: HqChangesBasis,
 	data: ReadingProjectData,
 	now: HqChangeReadings["now"],
+	choiceFindings?: readonly Finding[],
 ): readonly Finding[] {
 	return readingProjectDataFindingsFor(
 		data,
 		projectDataReadsOf(data, now),
 		now.kind === "account" ? null : now.draft.doc,
 		resolverOf(fetched, data),
+		choiceFindings,
 	);
 }
 
@@ -1756,7 +1833,7 @@ export async function checkHqChanges(
 ): Promise<CheckResult> {
 	const { scope, reference } = fetched;
 	const appId = scope.appId;
-	const ref = reference.doc;
+	const head = fetched.head.doc;
 	const { plans: media, ownContent } = await comparisonMedia(
 		fetched,
 		incomingMedia,
@@ -1769,6 +1846,14 @@ export async function checkHqChanges(
 			: await pieces
 					.at("the readings")
 					.steps(readingsWith(fetched, pieces, media.base, media.now, data));
+	const lookupChoices =
+		made.kind === "readings" && made.readings.now.kind === "read"
+			? await readingLookupDeclarations(
+					data,
+					projectDataReadsOf(data, made.readings.now),
+					made.readings.now.draft,
+				)
+			: undefined;
 	const stage = await pieces.at("the stage").run(() => {
 		if (made.kind === "no-base")
 			return {
@@ -1792,26 +1877,30 @@ export async function checkHqChanges(
 				]),
 			};
 		const draft = now.draft;
+		if (!lookupChoices)
+			throw new Error("Missing lookup assessment for the changed app.");
+		const allowed = lookupChoices.declarations();
 		const hqPlan = planChangeReadingMedia(
 			fetched.source,
 			appId,
 			draft,
 			ownPathsNow(fetched.published),
-			declaredBy(ref.appSettings.runsOnlyOn),
+			declaredBy(head.appSettings.runsOnlyOn),
 		).media;
 		const projectFindings = readingProjectDataFindingsFor(
 			data,
 			readsNow,
 			draft.doc,
 			resolverOf(fetched, data),
+			lookupChoices.findings,
 		);
 		const files = readingMediaFindings({
 			media: hqPlan,
 			plan: media.now,
 			runsOn:
-				draft.declaration.kind === "choices"
-					? offeredBy(draft.declaration.choices)
-					: declaredBy(ref.appSettings.runsOnlyOn),
+				allowed.kind === "choices"
+					? offeredBy(allowed.choices)
+					: declaredBy(head.appSettings.runsOnlyOn),
 		});
 		const findings = [...projectFindings, ...files.findings];
 		if (findings.length > 0)
@@ -1824,6 +1913,7 @@ export async function checkHqChanges(
 			readsNow,
 			hqPlan,
 			projectFindings,
+			lookupChoices,
 			files,
 		};
 	});
@@ -1832,17 +1922,34 @@ export async function checkHqChanges(
 		stage;
 
 	/* The app's own declaration among the choices the files leave. */
-	const narrowed: DeclarationChoices = narrowDeclarationsByMedia(
-		draft.declaration,
+	const narrowed: DeclarationChoices = stage.lookupChoices.declarations(
 		files.playsOn,
 	);
 	const offered = narrowed.kind === "choices" ? narrowed.choices : [];
 	const runs = {
-		app: declaredBy(ref.appSettings.runsOnlyOn),
+		app: declaredBy(head.appSettings.runsOnlyOn),
 		hq: offeredBy(offered),
 	};
-	const split = holdsSplit(ref, readings.base.draft) || holdsSplit(ref, draft);
-	const own = appDeclaration(offered, ref, split);
+	if (
+		stage.lookupChoices.needsMobileAccess(
+			files.playsOn.filter((platform) => runs.app.includes(platform)),
+			head.appSettings,
+		)
+	)
+		return {
+			kind: "answer",
+			review: { kind: "stop", finding: atApp("cannot-read-worker-data") },
+		};
+	const onHead = stage.lookupChoices.declarations(
+		files.playsOn.filter((platform) => runs.app.includes(platform)),
+	);
+	const split =
+		holdsSplit(head, readings.base.draft) || holdsSplit(head, draft);
+	const own = appDeclaration(
+		onHead.kind === "choices" ? onHead.choices : [],
+		head,
+		split,
+	);
 	if (narrowed.kind !== "choices" || own === undefined)
 		return {
 			kind: "answer",
@@ -1880,6 +1987,12 @@ export async function checkHqChanges(
 				...files.findings,
 			]),
 			lookup: readingLookupSnapshot(data, readsNow),
+			verifiedSources: (doc) =>
+				verifiedGlobalChoiceFindings(
+					data.sourceWorkerFixtures,
+					doc,
+					readingLookupSnapshot(data, readsNow).definitions,
+				),
 			mediaClaims: judgedPlan.claims,
 			media: {
 				files: filesOfReading(
@@ -2042,19 +2155,24 @@ export async function checkHqChanges(
 		const baseTags = new Set(
 			Object.keys(projectDataReadsOf(data, readings.base).lookupFields),
 		);
-		const newTags = Object.keys(readsNow.lookupFields)
-			.filter((tag) => !baseTags.has(tag))
+		const refreshTags = new Set(
+			data.gathered.tables
+				.filter((t) => t.refreshManaged)
+				.map((t) => t.read.table.tag),
+		);
+		const pendingTags = Object.keys(readsNow.lookupFields)
+			.filter((tag) => !baseTags.has(tag) || refreshTags.has(tag))
 			.sort(compareText);
-		const newTagSet = new Set(newTags);
+		const pendingTagSet = new Set(pendingTags);
 		const tables =
-			newTags.length === 0
+			pendingTags.length === 0
 				? []
 				: projectDataReview(
 						data,
 						readsNow,
 						draft.doc,
 						resolverOf(fetched, data),
-					).tables.filter((table) => newTagSet.has(table.tag));
+					).tables.filter((table) => pendingTagSet.has(table.tag));
 		/* The owner rules of what the app takes that the places now cannot satisfy: each asks
 		 * the person, as a bring-in's review does. */
 		const ownerRules =
@@ -2068,6 +2186,7 @@ export async function checkHqChanges(
 				: [];
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
+			choiceFixtures: readingFixtureDigest(data),
 			approvedRemovals: approved,
 			removedFiles: unused.map((file) => file.digest),
 			...(requiresReview && {
@@ -2119,7 +2238,7 @@ export async function checkHqChanges(
 			tables,
 			ownerRules,
 		});
-		return { newTags, tables, ownerRules, reviewDigest };
+		return { pendingTags, tables, ownerRules, reviewDigest };
 	});
 	const checked: CheckedHqChanges = {
 		removedFiles: unused.map((file) => file.digest),
@@ -2132,7 +2251,7 @@ export async function checkHqChanges(
 		readings,
 		draft,
 		readsNow,
-		newTags: built.newTags,
+		pendingTags: built.pendingTags,
 		media,
 		data,
 		targetIdentity: recorded,
@@ -2190,6 +2309,7 @@ export async function checkHqChanges(
 	if (
 		!requiresReview &&
 		!reviewsSearch &&
+		built.tables.length === 0 &&
 		!installations?.length &&
 		(plan.kind === "nothing" ||
 			(plan.batch.length === 0 && plan.renamedInNova.length === 0))

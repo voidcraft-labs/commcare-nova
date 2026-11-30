@@ -2444,6 +2444,44 @@ def itemset_filter_outside_predicate(authoring, app_id):
     )
 
 
+def _choice_instance_source(authoring, app_id, source):
+    from lxml import etree
+
+    nodeset = f"instance('{source}')/zones/zone"
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in itemset.attrib:
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, nodeset)
+        if source == "unserved_fixture":
+            model, = root.xpath("//*[local-name()='model']")
+            etree.SubElement(model, f"{{{etree.QName(model).namespace}}}instance",
+                             id=source, src="jr://fixture/unserved_fixture")
+
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="choice-source-without-worker-data")
+    return nodeset
+
+
+def itemset_unscanned_instance(authoring, app_id):
+    _choice_instance_source(authoring, app_id, "item-list:meeting.1")
+
+
+def itemset_over_bound_question(authoring, app_id):
+    """A named main-instance itemset source reclassifies the visible question as a repeat."""
+    from lxml import etree
+
+    def change(root, _form):
+        itemset, = root.xpath("//*[local-name()='select1' and @ref='/data/village']/*[local-name()='itemset']")
+        for key in list(itemset.attrib):
+            if key == "nodeset" or key.endswith("}nodeset"):
+                itemset.set(key, "/data/farmer_name")
+        for projection in itemset:
+            if etree.QName(projection).localname in {"label", "value"}:
+                projection.set("ref", ".")
+    ops.set_form_source(authoring, app_id, 0, 0, change, what="itemset-over-visible-question")
+
+
 def itemset_filter_position_of_scalar(authoring, app_id):
     """The Core position function with an argument expects a nodeset."""
     _change(
@@ -2549,6 +2587,16 @@ def cross_type_case_choice_columns(authoring, app_id):
     for property_name, value in (("labelRef", "survey_phase"), ("sortRef", "case_name")):
         saved = ops.builder_save(authoring, app_id, 0, 0, edit={
             "way": "itemset-property", "path": "/data/district", "property": property_name, "value": value,
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
+def choices_for_answer_across_case_types(authoring, app_id):
+    """Choose restored services matching a form answer, then save their service code."""
+    _filter_available_cases_in_vellum(authoring, app_id, "survey_ready = /data/farmer_name")
+    for prop, value in (("labelRef", "case_name"), ("valueRef", "service_code"), ("sortRef", "survey_phase")):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": prop, "value": value,
         })
         assert not saved.question_errors(), saved.question_errors()
 
@@ -4472,6 +4520,38 @@ def save_to_case_id_calculates_a_prefixed_uuid(authoring, app_id):
 
 def save_to_case_worker_overlapping_computed_text(authoring, app_id):
     save_to_case_worker_twice(authoring, app_id, "last_visit_note", value="concat('Earlier: ', /data/visit_note)")
+
+
+def save_to_case_retype_keeps_numeric_text(authoring, app_id):
+    """The numeric writer can leave either numeric-looking or unparsed text on the retyped case."""
+    _save_to_case_retype_converts(authoring, app_id, required=False)
+    _change(
+        authoring, app_id, "save-to-case-retype-keeps-numeric-text",
+        ('again/case/update/kept" calculate="/data/visit_date"',
+         'again/case/update/kept" calculate="/data/age" relevant="/data/age &gt; 18"', 1),
+    )
+
+
+def save_to_case_choice_to_decimal(authoring, app_id):
+    """A choice code stays on the retyped case until its decimal writer is relevant."""
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(
+        authoring, app_id, "save-to-case-choice-to-decimal",
+        ('mk/case/update/kept" calculate="/data/full_name"', 'mk/case/update/kept" calculate="/data/colour"', 1),
+        ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/weight"', 1),
+    )
+
+
+def save_to_case_text_to_choice(authoring, app_id):
+    save_to_case_retype_keeps_numeric_text(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-text-to-choice",
+            ('again/case/update/kept" calculate="/data/age"', 'again/case/update/kept" calculate="/data/colour"', 1))
+
+
+def save_to_case_choice_to_text(authoring, app_id):
+    save_to_case_choice_to_decimal(authoring, app_id)
+    _change(authoring, app_id, "save-to-case-choice-to-text",
+            ('again/case/update/kept" calculate="/data/weight"', 'again/case/update/kept" calculate="/data/full_name"', 1))
 
 
 def save_to_case_retype_converts_with_a_conditional_write(authoring, app_id):

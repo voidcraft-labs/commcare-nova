@@ -262,11 +262,17 @@ def api_reads(records, name, part, label):
                 for tag, answer in sorted((data.get("fixtureRows") or {}).items())
             },
         }
+        if data.get("workerRestore") is not None:
+            restore = data["workerRestore"]
+            held["workerRestore"] = {
+                "username": restore["username"],
+                "answer": _answer(restore.get("answer"), blobs, f"{where}.projectData.workerRestore.answer"),
+            }
         for key in ("locationTypes", "locations", "locationsV1"):
             if data.get(key) is not None:
                 held[key] = _answer(data[key], blobs, f"{where}.projectData.{key}")
         # The detail reads of a table a plain row list cannot carry (``proof/hq/operations.py::lookup_detail_targets``).
-        for key in ("lookupDefinitions", "fixtureDetails"):
+        for key in ("lookupDefinitions", "fixtureDetails", "lookupPages"):
             if data.get(key):
                 held[key] = {
                     remote_id: _answer(answer, blobs, f"{where}.projectData.{key}.{remote_id}")

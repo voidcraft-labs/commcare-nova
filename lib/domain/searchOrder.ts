@@ -1,27 +1,26 @@
 import {
 	isOrdinaryCaseSearchConfig,
 	type Module,
-	moduleSearchWorkflow,
-	requestedRecordTypes,
 	type SearchFilter,
 	type SearchRequestOrder,
+	searchInputRequestKey,
+	searchInputSendsAnswer,
 } from "./modules";
 
 export function moduleAllowsSearchIndexFallback(module: Module): boolean {
 	const search = module.caseSearchConfig;
-	const list = module.caseListConfig;
 	return (
 		isOrdinaryCaseSearchConfig(search) &&
-		moduleSearchWorkflow(module) === "skipToResults" &&
-		!search.formsReadSearch &&
-		search.requestOrder === undefined &&
-		search.relatedRecordIdProperty === undefined &&
-		search.relatedRecords === undefined &&
-		module.heldKind !== "advanced" &&
-		module.caseType !== undefined &&
-		requestedRecordTypes(module.caseType, list).length === 1 &&
-		(list?.searchInputs.length ?? 0) === 0 &&
-		(list?.searchFilters ?? []).every((row) => "order" in row)
+		!search.projectSearch &&
+		!(module.caseListConfig?.searchInputs ?? []).some(
+			(input) =>
+				searchInputSendsAnswer(input) &&
+				[
+					"commcare_sort",
+					"x_commcare_endpoint_id",
+					"x_commcare_data_registry",
+				].includes(searchInputRequestKey(input)),
+		)
 	);
 }
 
@@ -56,6 +55,7 @@ export function effectiveSearchOrder(
 				term.comparison === "indexed-fallback"
 					? (["number", "date", "text"] as const).map((comparison) => ({
 							property: term.property,
+							...(term.recordName && { recordName: true as const }),
 							direction: term.direction,
 							comparison,
 							missing: "last",

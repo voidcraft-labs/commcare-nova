@@ -483,11 +483,6 @@ it("keeps literal punctuation and backslashes distinct from executable reference
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
 	for (const [source, name, parse] of [
 		["concat(string(2), ' attendees')", "string", parseQueryValue],
-		[
-			"string-length(external-user('group')) > 0",
-			"string-length",
-			parseQueryPredicate,
-		],
 		["contains('Ada', 'A')", "contains", parseQueryPredicate],
 	] as const) {
 		try {
@@ -501,6 +496,13 @@ it("identifies unsupported record functions without mistaking their arguments fo
 			);
 		}
 	}
+	const lengthRule = parseQueryPredicate(
+		"string-length(external-user('group')) > 0",
+		scope,
+	);
+	expect(parseQueryPredicate(printer.predicate(lengthRule), scope)).toEqual(
+		lengthRule,
+	);
 	// Supported replacements still execute through the production runtime.
 	const session = previewSessionValues(
 		previewAsMe({ id: "worker", name: "Ada", email: "ada@example.org" }),

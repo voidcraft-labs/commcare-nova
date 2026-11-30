@@ -477,9 +477,7 @@ describe("engine → builder → executor acceptance", () => {
 				});
 				if (property) {
 					expect(row?.properties.members).toBe(
-						kind === "irrelevant" || kind === "retained-blank"
-							? undefined
-							: expectedExternalId,
+						kind === "irrelevant" ? undefined : expectedExternalId,
 					);
 				}
 				expect(await loadCase(store, SECOND_SESSION_CASE)).toMatchObject({
@@ -1038,19 +1036,41 @@ describe("engine → builder → executor acceptance", () => {
 				await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties) VALUES(${APP_ID},${PROJECT},${caseId},${type},${caseId},'open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
 					db,
 				);
+			const route = identifier.split("/");
+			const lastHop = route[route.length - 1];
+			let finalOrigin = origin;
+			for (const [position, hop] of route.slice(0, -1).entries()) {
+				const waypoint = `waypoint-${position}`;
+				await sql`INSERT INTO cases(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+					VALUES (${APP_ID}, ${PROJECT}, ${waypoint}, 'waypoint', 'Waypoint', 'open', now(), now(), ${ACTOR}, '{}')`.execute(
+					db,
+				);
+				await db
+					.insertInto("case_indices")
+					.values({
+						case_id: finalOrigin,
+						ancestor_id: waypoint,
+						target_case_type: "waypoint",
+						identifier: hop,
+						relationship: "child",
+						depth: 1,
+					})
+					.execute();
+				finalOrigin = waypoint;
+			}
 			const connect = async (caseId: string, caseType: string) => {
 				await db
 					.deleteFrom("case_indices")
-					.where("case_id", "=", origin)
-					.where("identifier", "=", identifier)
+					.where("case_id", "=", finalOrigin)
+					.where("identifier", "=", lastHop)
 					.execute();
 				await db
 					.insertInto("case_indices")
 					.values({
-						case_id: origin,
+						case_id: finalOrigin,
 						ancestor_id: caseId,
 						target_case_type: caseType,
-						identifier,
+						identifier: lastHop,
 						relationship: "child",
 						depth: 1,
 					})
@@ -1063,7 +1083,7 @@ describe("engine → builder → executor acceptance", () => {
 					omit?: boolean;
 					types?: string[];
 					declaredType?: string;
-					propertyType?: "time" | "text";
+					propertyType?: "time" | "text" | "int";
 					edited?: boolean;
 				} = {},
 			) => {
@@ -1100,7 +1120,7 @@ describe("engine → builder → executor acceptance", () => {
 										relations: [
 											...(type.relations ?? []),
 											...types.map((targetType) => ({
-												identifier,
+												identifier: route[0],
 												targetType,
 											})),
 										],
@@ -1234,11 +1254,6 @@ describe("engine → builder → executor acceptance", () => {
 				submit("missing-omitted", undefined, { omit: true }),
 			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			await connect("district-a", "district");
-			await expect(
-				submit("different-declared-type", undefined, {
-					types: ["household", "outreach"],
-				}),
-			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			const omitted = await submit("omitted", undefined, { omit: true });
 			expect(
 				omitted.caseDatabasePatch?.rows.find(
@@ -1253,9 +1268,6 @@ describe("engine → builder → executor acceptance", () => {
 					.execute(),
 			).toEqual([]);
 
-			await expect(
-				submit("repoint", () => connect("district-b", "district")),
-			).rejects.toBeInstanceOf(SubmissionRejectedError);
 			await db
 				.updateTable("cases")
 				.set({ properties: JSON.stringify({ [property]: { invalid: true } }) })
@@ -1274,6 +1286,52 @@ describe("engine → builder → executor acceptance", () => {
 				.set({ properties: JSON.stringify({ contact: "keep" }) })
 				.where("case_id", "=", "district-a")
 				.execute();
+			// The index declares outreach, while the row it names is a district.
+			await connect("district-a", "outreach");
+			const repointed = await submit(
+				"repoint",
+				() => connect("district-b", "district"),
+				{ types: ["household", "outreach"] },
+			);
+			expect(
+				repointed.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === "district-a",
+				)?.properties,
+			).toEqual({
+				contact: "keep",
+				[property]: answer,
+			});
+			expect(
+				(
+					await db
+						.selectFrom("cases")
+						.select("properties")
+						.where("case_id", "=", "district-b")
+						.executeTakeFirstOrThrow()
+				).properties,
+			).toEqual({ contact: "keep" });
+			// Reset the first row so a later misdirected save is distinguishable.
+			await db
+				.updateTable("cases")
+				.set({ properties: JSON.stringify({ contact: "keep" }) })
+				.where("case_id", "=", "district-a")
+				.execute();
+			await expect(
+				submit("lost-access", async () => {
+					await connect("district-a", "district");
+					await db
+						.updateTable("cases")
+						.set({ owner_id: "other-worker" })
+						.where("case_id", "=", "district-b")
+						.execute();
+				}),
+			).rejects.toBeInstanceOf(SubmissionRejectedError);
+			await db
+				.updateTable("cases")
+				.set({ owner_id: ACTOR })
+				.where("case_id", "=", "district-b")
+				.execute();
+			await connect("district-b", "district");
 			await expect(
 				submit("changed-type", async () => {
 					await db
@@ -1410,6 +1468,44 @@ describe("engine → builder → executor acceptance", () => {
 						)?.properties[property],
 					).toBe(edited ? "07" : "7");
 				}
+				const numericType = {
+					...type,
+					name: "district-number",
+					properties: [{ ...type.properties[0], data_type: "int" as const }],
+				};
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: numericType.name,
+					caseTypeSchemas: new Map([[numericType.name, numericType]]),
+				});
+				// Stored as text on an earlier type, then kept when HQ retyped the case.
+				await sql`update cases set case_type=${numericType.name},properties=${JSON.stringify({ [property]: "007" })}::jsonb
+					where app_id=${APP_ID} and case_id='text-row'`.execute(db);
+				await connect("text-row", numericType.name);
+				for (const edited of [true, false]) {
+					const applied = await submit(`numeric-retype-${edited}`, undefined, {
+						declaredType: numericType.name,
+						propertyType: "int",
+						edited,
+					});
+					expect(
+						applied.caseDatabasePatch?.rows.find(
+							(row) => row.case_id === "text-row",
+						)?.properties[property],
+					).toBe(edited ? "007" : answer);
+				}
+				await sql`update cases set properties=${JSON.stringify({ [property]: "blue" })}::jsonb
+					where app_id=${APP_ID} and case_id='text-row'`.execute(db);
+				const replaced = await submit("numeric-retype-replacement", undefined, {
+					declaredType: numericType.name,
+					propertyType: "int",
+					edited: true,
+				});
+				expect(
+					replaced.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === "text-row",
+					)?.properties[property],
+				).toBe(answer);
 			}
 		},
 	);
@@ -1487,6 +1583,7 @@ describe("engine → builder → executor acceptance", () => {
 			answer: string,
 			cases: typeof snapshot,
 			without?: "opening" | "route-types",
+			blueprint = doc,
 		) => {
 			const audience = {
 				app: APP_ID,
@@ -1514,7 +1611,7 @@ describe("engine → builder → executor acceptance", () => {
 				sessionData: {},
 				complete: true,
 			});
-			const input = buildEngineInput(doc, form, null);
+			const input = buildEngineInput(blueprint, form, null);
 			if (!input) throw new Error("Expected the parent user form");
 			const engine = new FormEngine(input);
 			engine.setValue("/data/mode", mode);
@@ -1526,7 +1623,7 @@ describe("engine → builder → executor acceptance", () => {
 			const projection = validateCaptureSubmissionProjection(mutation);
 			const built = buildCaseOperationProgramFromDoc({
 				device: webAppsDevice(),
-				blueprint: doc,
+				blueprint,
 				mutation,
 				projection,
 				identity: IDENTITY,
@@ -1621,6 +1718,56 @@ describe("engine → builder → executor acceptance", () => {
 				"before",
 			);
 		}
+		// The same wire block rule applies with a single typed parent step.
+		const parentForm = structuredClone(doc.forms[form]);
+		const parentWrite = parentForm.caseOperations
+			?.flatMap((op) => op.writes ?? [])
+			.find((w) => w.via);
+		if (!parentWrite?.via) throw new Error("Missing the linked answer");
+		parentWrite.via = [parentWrite.via[0]];
+		const oneStep = { ...doc, forms: { ...doc.forms, [form]: parentForm } };
+		const familySchema = buildCaseTypeMap(oneStep);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "family",
+			caseTypeSchemas: familySchema,
+		});
+		const beforeParent = await read("family", middle);
+		await expect(
+			apply(
+				id("missing typed parent"),
+				"omit",
+				"",
+				{
+					...snapshot,
+					indices: snapshot.indices.filter(
+						(edge) => edge.case_id !== SESSION_CASE,
+					),
+				},
+				undefined,
+				oneStep,
+			),
+		).rejects.toMatchObject({ rejection: { reason: "missing-connection" } });
+		expect((await read("person", SESSION_CASE))?.properties.local_note).toBe(
+			"before",
+		);
+		const parentStamp = await apply(
+			id("present typed parent"),
+			"omit",
+			"",
+			snapshot,
+			undefined,
+			oneStep,
+		);
+		expect(parentStamp.caseDatabasePatch?.rows.map((r) => r.case_id)).toContain(
+			middle,
+		);
+		expect((await read("family", middle))?.properties).toEqual(
+			beforeParent?.properties,
+		);
+		expect((await read("family", middle))?.modified_on).not.toEqual(
+			beforeParent?.modified_on,
+		);
 		const before = await read("household", terminal);
 		const omitted = await apply(id("omitted"), "omit", "", snapshot);
 		expect(omitted.caseDatabasePatch?.rows.map((row) => row.case_id)).toContain(
@@ -1648,8 +1795,9 @@ describe("engine → builder → executor acceptance", () => {
 		);
 		expect((await read("family", middle))?.properties).toEqual({});
 		await apply(id("blank"), "show", "", snapshot);
-		expect((await read("household", terminal))?.properties).not.toHaveProperty(
+		expect((await read("household", terminal))?.properties).toHaveProperty(
 			"linked_note",
+			"",
 		);
 
 		await db
@@ -1917,7 +2065,7 @@ describe("engine → builder → executor acceptance", () => {
 			await apply(entry(6), await workerRows(), ["replaced", ""]);
 			const [worker] = await workerRows();
 			expect(worker.case_id).toBe(SECOND_SESSION_CASE);
-			expect(worker.properties).not.toHaveProperty("visit_note");
+			expect(worker.properties).toHaveProperty("visit_note", "");
 		},
 	);
 
@@ -2436,7 +2584,8 @@ describe("engine → builder → executor acceptance", () => {
 			const result = await submit(doc, engine, store);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
 				visit_note: "kept",
-				...(participates ? { op_status: "pending" } : {}),
+				// The root update executes even when its input is irrelevant.
+				op_status: participates ? "pending" : "",
 			});
 			// The own case, the root read, and the repeat's create when the
 			// repeat participates.
@@ -2481,7 +2630,7 @@ describe("engine → builder → executor acceptance", () => {
 	it.each([
 		["7", "19"],
 		["3.5", "15.5"],
-		["Alice", undefined],
+		["Alice", ""],
 	] as const)(
 		"saves the case field using explicit number conversion from %s",
 		async (answer, expected) => {
@@ -3066,9 +3215,7 @@ describe("engine → builder → executor acceptance", () => {
 				writes: [
 					// Written from the free root answer.
 					{ property: "op_status", value: term(formField(ids.note)) },
-					// Written from a BLANK root answer — must land as an ABSENT
-					// key, never null or "". (A root operation may read root
-					// answers only — the validator's correlation rule.)
+					// The running operation emits its update leaf even for a blank answer.
 					{ property: "visit_note", value: term(formField(ids.extra)) },
 				],
 			} satisfies CaseOperation,
@@ -3092,7 +3239,7 @@ describe("engine → builder → executor acceptance", () => {
 
 		const row = await loadCase(store, SESSION_CASE);
 		expect(row?.properties.op_status).toBe("from-operation");
-		expect("visit_note" in (row?.properties ?? {})).toBe(false);
+		expect(row?.properties).toHaveProperty("visit_note", "");
 		expect(row?.external_id).toBe("from-own-case");
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});

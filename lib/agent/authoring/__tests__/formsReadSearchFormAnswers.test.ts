@@ -100,6 +100,7 @@ function workerOf(doc: ReturnType<typeof searchStartingOn>) {
 function answers(
 	doc: ReturnType<typeof searchStartingOn>,
 	searchAnswers?: { name: string; value: string }[],
+	device = webAppsDevice(),
 ) {
 	const identity = workerOf(doc);
 	return formsReadSearchFormAnswers(
@@ -110,7 +111,7 @@ function answers(
 		},
 		{
 			identity,
-			device: webAppsDevice(),
+			device,
 			cases: { rows: [], indices: [] },
 			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 		},
@@ -412,11 +413,24 @@ it("reads a hidden value beside the answers the check supplies", () => {
 	]);
 });
 
+it("reads the initial, replaced, and cleared Android hidden prompt when a form follows Search", () => {
+	const doc = searchWithHiddenRegion();
+	const read = (value?: string) =>
+		answers(
+			doc,
+			value === undefined ? [] : [{ name: "region", value }],
+			androidDevice(),
+		);
+	expect(read()).toEqual([{ name: "region", value: "Amina" }]);
+	expect(read("south")).toEqual([{ name: "region", value: "south" }]);
+	expect(read("")).toEqual([{ name: "region", value: "" }]);
+});
+
 it("refuses an answer for a hidden value, which the search works out itself", () => {
 	expect(() =>
 		answers(searchWithHiddenRegion(), [{ name: "region", value: "north" }]),
 	).toThrow(
-		/Search answer region is a hidden value: the search works it out when the worker searches/,
+		"Web Apps doesn't show region on the Search screen. You can leave region out to use the value the screen supplies",
 	);
 });
 
@@ -498,7 +512,7 @@ it("refuses an answer for a field Web Apps doesn't draw, and takes it on Android
 			},
 		);
 	expect(() => read(webAppsDevice())).toThrow(
-		"Web Apps doesn't show region on the Search screen, so a Web Apps run takes no answer for it",
+		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
 	expect(read(androidDevice())).toEqual([{ name: "region", value: "south" }]);
 });

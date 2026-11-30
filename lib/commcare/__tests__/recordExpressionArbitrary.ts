@@ -837,6 +837,7 @@ export const KIND_BUILDERS: { readonly [K in Expression["kind"]]: Builder } = {
 	cases: () => undefined,
 	"table-rows": () => undefined,
 	"worker-groups": () => undefined,
+	"filtered-nodes": () => undefined,
 	locations: () => undefined,
 	"selected-cases": () => undefined,
 	project: (request) =>
@@ -913,6 +914,8 @@ export const RECORD_KIND_COVERAGE: Partial<Record<Expression["kind"], string>> =
 		"table-lookup": "The corpus holds no lookup table.",
 		"table-rows": "The corpus holds no lookup table.",
 		"worker-groups": "Worker group row queries need the device fixture.",
+		"filtered-nodes":
+			"Form choice paths evaluate their leaf predicates in the selected node.",
 		locations: "No record slot reads places.",
 		"selected-cases": "Only form logic reads the cases a worker chose.",
 		call: "The record rule set has no function call.",

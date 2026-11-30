@@ -52,6 +52,7 @@ import { serializeClaimLog } from "@/lib/commcare/reader/accounting";
 import { matchingResolver } from "@/lib/commcare/reader/identity";
 import {
 	externalIdentityMap,
+	knownCalculatedSearchSettingsOf,
 	knownParentPathSearchNamesOf,
 } from "@/lib/commcare/reader/identityMap";
 import { levelsAsPublished } from "@/lib/commcare/reader/worldEntities";
@@ -160,7 +161,12 @@ export interface LaneReadInput {
 	/** Required for `identity: "mint"`: HQ's own project data answers, and its files. */
 	readonly projectData?: {
 		readonly lookupTables: RetainedHqAnswer;
+		readonly workerRestore?: {
+			readonly username: string;
+			readonly answer: RetainedHqAnswer;
+		};
 		readonly lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
+		readonly lookupPages?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureDetails?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureRows: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly locationTypes?: RetainedHqAnswer;
@@ -1052,6 +1058,7 @@ async function readBack(
 		...(caseListActionsApplied !== undefined && { caseListActionsApplied }),
 		knownCaseTypes: knownCaseTypesOf(doc),
 		knownFormEntryChoices: knownFormEntryChoicesOf(doc),
+		knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(doc),
 		knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 		knownPositionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
 		knownLanguageCodes: knownLanguageCodesOf(doc),

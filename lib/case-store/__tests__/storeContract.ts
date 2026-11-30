@@ -1997,7 +1997,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			expect(rows[0]?.properties).toEqual({ symptoms: ["fever"] });
 		});
 
-		it("conversionImpact previews the retype's own outcome — counts, samples, blank drops, and the already-held split", async () => {
+		it("conversionImpact previews the retype's own outcome — counts, samples, cleared properties, and the already-held split", async () => {
 			const store = await options.factory(TENANT_A);
 			const caseType: CaseType = {
 				name: "patient",
@@ -2011,8 +2011,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			await seedSchema(store, blueprint, "patient");
 
 			// Alice: castable everywhere. Bob: `age` fails an int cast.
-			// Carol: blank `age` (drops silently — the migration wouldn't
-			// touch it, so the preview mustn't count it). A fourth row has
+			// Carol cleared her age. The conversion retains the present blank. A fourth row has
 			// no `age` key at all.
 			await store.insert({
 				appId: APP_ID,
@@ -2061,7 +2060,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 				toType: "int",
 			});
 			expect(before).toEqual({
-				totalWithValue: 2,
+				totalWithValue: 3,
 				uncastable: 1,
 				alreadyHeld: 0,
 				samples: ["abc"],
@@ -2104,7 +2103,7 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 				toType: "int",
 			});
 			expect(after).toEqual({
-				totalWithValue: 2,
+				totalWithValue: 3,
 				uncastable: 1,
 				alreadyHeld: 1,
 				samples: ["abc"],
@@ -2921,81 +2920,93 @@ export function runStoreContract(options: RunStoreContractOptions): void {
 			});
 		});
 
-		it("a put back over a real occupying value archives the displaced value instead of destroying it", async () => {
-			const store = await options.factory(TENANT_A);
-			const textAge: CaseType = {
-				name: "patient",
-				properties: [
-					{ name: "age", label: proseText("Age"), data_type: "text" },
-				],
-			};
-			const intAge: CaseType = {
-				name: "patient",
-				properties: [
-					{ name: "age", label: proseText("Age"), data_type: "int" },
-				],
-			};
-			await seedSchema(store, buildBlueprint([textAge]), "patient");
-			await store.insert({
-				appId: APP_ID,
-				row: {
-					case_id: PATIENT_BOB_ID,
-					case_type: "patient",
-					case_name: DEFAULT_CASE_NAME,
-					status: "open",
-					properties: makeProperties({ age: "abc" }),
-				},
-			});
-			const report = await store.applySchemaChange({
-				appId: APP_ID,
-				caseType: "patient",
-				caseTypeSchemas: buildCaseTypeMap(buildBlueprint([intAge])),
-				property: "age",
-				change: { kind: "retype", fromType: "text", toType: "int" },
-			});
-			expect(report.parkedIds).toHaveLength(1);
+		it.each([55, ""])(
+			"a put back archives a worker's intervening answer %j",
+			async (answer) => {
+				const store = await options.factory(TENANT_A);
+				const textAge: CaseType = {
+					name: "patient",
+					properties: [
+						{ name: "age", label: proseText("Age"), data_type: "text" },
+					],
+				};
+				const intAge: CaseType = {
+					name: "patient",
+					properties: [
+						{ name: "age", label: proseText("Age"), data_type: "int" },
+					],
+				};
+				await seedSchema(store, buildBlueprint([textAge]), "patient");
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id: PATIENT_BOB_ID,
+						case_type: "patient",
+						case_name: DEFAULT_CASE_NAME,
+						status: "open",
+						properties: makeProperties({ age: "abc" }),
+					},
+				});
+				const report = await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildCaseTypeMap(buildBlueprint([intAge])),
+					property: "age",
+					change: { kind: "retype", fromType: "text", toType: "int" },
+				});
+				expect(report.parkedIds).toHaveLength(1);
 
-			// A real value lands under the parked key (a dismissal
-			// round-trip's form write; here a direct update). The
-			// convert-back's AUTOMATIC restore must keep the entry —
-			// never overwrite without a human decision.
-			await store.update({
-				appId: APP_ID,
-				caseId: PATIENT_BOB_ID,
-				patch: { properties: makeProperties({ age: 55 }) },
-			});
-			const revert = await store.applySchemaChange({
-				appId: APP_ID,
-				caseType: "patient",
-				caseTypeSchemas: buildCaseTypeMap(buildBlueprint([textAge])),
-			});
-			expect(revert.restored).toBe(0);
-
-			// The explicit put back proceeds — and the value it displaces
-			// ("55" after the convert-back's cast) is archived as a NEW
-			// dismissed entry, not destroyed. Archived means recoverable
-			// under Dismissed while holding nothing: the case releases.
-			expect(
-				await store.restoreParkedValues({
+				await store.setParkedValuesDismissed({
 					appId: APP_ID,
 					ids: report.parkedIds,
-				}),
-			).toEqual({ restored: 1, kept: 0, displaced: 1 });
-			const rows = await store.query({
-				reading: SEARCH_READING,
-				appId: APP_ID,
-				caseType: "patient",
-			});
-			expect(rows[0]?.properties).toEqual({ age: "abc" });
-			const listed = await store.listParkedValues({
-				appId: APP_ID,
-				caseType: "patient",
-			});
-			expect(listed).toHaveLength(1);
-			expect(listed[0]?.originalValue).toBe("55");
-			expect(listed[0]?.dismissedAt).toBeInstanceOf(Date);
-			expect(listed[0]?.reason).toContain("displaced");
-		});
+					dismissed: true,
+				});
+				await store.update({
+					appId: APP_ID,
+					caseId: PATIENT_BOB_ID,
+					patch: { properties: makeProperties({ age: answer }) },
+				});
+				await store.setParkedValuesDismissed({
+					appId: APP_ID,
+					ids: report.parkedIds,
+					dismissed: false,
+				});
+				const revert = await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildCaseTypeMap(buildBlueprint([textAge])),
+				});
+				expect(revert.restored).toBe(0);
+
+				expect(
+					await store.unparkValues({ appId: APP_ID, ids: report.parkedIds }),
+				).toEqual({ restored: 0, kept: 1 });
+				// The explicit put back proceeds — and the value it displaces
+				// (the answer after the convert-back) is archived as a NEW
+				// dismissed entry, not destroyed. Archived means recoverable
+				// under Dismissed while holding nothing: the case releases.
+				expect(
+					await store.restoreParkedValues({
+						appId: APP_ID,
+						ids: report.parkedIds,
+					}),
+				).toEqual({ restored: 1, kept: 0, displaced: 1 });
+				const rows = await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+				});
+				expect(rows[0]?.properties).toEqual({ age: "abc" });
+				const listed = await store.listParkedValues({
+					appId: APP_ID,
+					caseType: "patient",
+				});
+				expect(listed).toHaveLength(1);
+				expect(listed[0]?.originalValue).toBe(String(answer));
+				expect(listed[0]?.dismissedAt).toBeInstanceOf(Date);
+				expect(listed[0]?.reason).toContain("displaced");
+			},
+		);
 
 		it("a dismissed entry cannot be put back directly — a stale client's restore falls to kept", async () => {
 			const store = await options.factory(TENANT_A);

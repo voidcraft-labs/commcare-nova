@@ -24,6 +24,11 @@ date and time copied to another property is written again in the device's time
 zone, so it can land a day off when that zone's date differs from the date
 that was saved.
 
+A case update that saves an empty answer writes a blank value. If the update
+itself is skipped, the case keeps its previous value. A time question saves
+the clock shown to the worker. When the question starts from a saved time with
+an explicit time zone, CommCare converts it to the device's local clock.
+
 An update can assign a new owner only when a condition holds. **When to assign
 the owner** is available after you choose the new owner. If the condition is
 false, the case keeps its current owner, and the change's other values still
@@ -301,6 +306,10 @@ A case type that would conflict with the chosen case, a later type change, or a
 connection is disabled with the reason beside it; platform-owned case types
 never appear. You can choose an available option knowing it will save.
 
+When a form changes a case’s type, a Text property and a Single Answer property
+with the same name keep the stored value in either direction. An existing answer
+can stay on the case even if the next question offers different choices.
+
 If a create brought in from CommCare HQ joins pieces of fixed text to name a case
 type, Nova shows the resulting type and keeps the calculation when you publish.
 An imported create can choose between two named types using a condition,
@@ -310,6 +319,16 @@ even if neither has a case list. Preview creates the case with the type selected
 the condition. Choosing a different case type replaces an imported calculation.
 If the imported form sets the primary type again in the same submission,
 Preview and the case list keep that final type.
+When a case changes type, a Text value it already holds can carry over to a
+whole-number or decimal property. For example, a label still shows `007`,
+and a numeric filter reads it as seven. A value like `blue` stays visible and
+matches neither “equal to seven” nor “less than eight.” A new numeric answer
+replaces that text with the number the worker enters. A case change that copies
+the property to another numeric property keeps the saved text there too. If a
+condition chooses between the saved property and a new numeric answer, the
+destination keeps whichever value the worker’s form used. The same applies when
+the form first saves that calculation in an untyped Hidden Value.
+
 A case created and changed to another type in the same form can replace a Text
 property with a Date. An unanswered or hidden optional Date clears the earlier
 value.
@@ -355,11 +374,10 @@ becomes the case's external ID once the device next syncs. The worker's own
 record keeps its `hq_user_id` in step with the worker, so a form can't save it
 there.
 
-A basic follow-up that opens one case can save to a record linked through its
-parent when both links have a single declared case type and all three types
-are different. The `user` link is a connection between cases. Both linked
-cases need to exist to submit the form. An irrelevant question leaves the
+A follow-up can save an answer on a linked record. For example, it can follow the selected case’s `user` connection and then that record’s `parent` connection. The first manually chosen case in an advanced form can do this too. Each step uses the connection on the record the worker opened. The records along the path can have different types, and every connection must exist to submit the form. In the question’s **Saves to** menu, choose **Save to a linked record**, add the connections in order, and enter the property name on the last record. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
+Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
+When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.
 This path saves answers. A separate case change can save attachments.
 
 When a value's condition is false, that property stays as it was. Preview skips
@@ -516,3 +534,12 @@ It also checks saved records and values set aside by earlier conversions in
 the same transaction as the change. If any values remain, Nova keeps the
 definition and explains that a reviewed data migration is needed. This cleanup
 never deletes collected data or built-in record metadata.
+
+
+## Recovering a previous answer
+
+If a record value needs review after a property changes type, you can dismiss
+it and let workers continue editing the record. When a worker clears the
+property, the empty answer stays on the record through later type changes.
+If you move the earlier value back to review and choose **Put back**, Nova
+restores it and keeps the displaced answer under **Dismissed**.

@@ -80,7 +80,10 @@ import type { CaseWriteChoiceVerdict } from "@/lib/doc/caseWriteChoices";
 import type { CaseWriteVerdictCandidate } from "@/lib/doc/caseWriteVerdictWorkerProtocol";
 import type { FieldCaseWriteDestination } from "@/lib/doc/fieldCaseWriteMutations";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
-import { useCaseOperation } from "@/lib/doc/hooks/useCaseOperationFacts";
+import {
+	useCaseOperation,
+	useLinkedAnswerOrigin,
+} from "@/lib/doc/hooks/useCaseOperationFacts";
 import { useCasePlacements } from "@/lib/doc/hooks/useCasePlacements";
 import {
 	useEffectiveCaseTypes,
@@ -137,7 +140,7 @@ interface DestinationChoice {
 	 *  a ref is a data value and sets in mono, prose sets in the sans. */
 	readonly detailIsRef?: boolean;
 	readonly searchText: string;
-	readonly kind: "clear" | "destination" | "new";
+	readonly kind: "clear" | "destination" | "new" | "linked";
 	readonly destination?: FieldCaseWriteDestination;
 	readonly disabledReason?: string;
 	/** On a case above this form's case: the chain it is reached by, as the
@@ -385,7 +388,7 @@ function ReadOnlyRow({
 					</span>
 					<span className="mt-0.5 block break-all font-mono text-xs text-nova-text-muted">
 						{view.fromLinkedRecord
-							? `${view.via?.[0].identifier}/${view.property}`
+							? `${view.via?.map((step) => step.identifier).join("/")}/${view.property}`
 							: destinationRef(view.caseType, view.property)}
 					</span>
 				</span>
@@ -447,7 +450,11 @@ function DestinationRow({
 	const deferFocus = useDeferredFocus();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
-	const [creating, setCreating] = useState(false);
+	const [creating, setCreating] = useState<false | "property" | "linked">(
+		false,
+	);
+	const [connections, setConnections] = useState<string[]>([]);
+	const linkedOrigin = useLinkedAnswerOrigin(context?.form.uuid);
 	const [newCaseType, setNewCaseType] = useState("");
 	const [newName, setNewName] = useState("");
 	const [checking, setChecking] = useState(false);
@@ -556,7 +563,7 @@ function DestinationRow({
 	const { verdicts, evaluating, ensureVerdict } = useCaseWriteChoiceVerdicts(
 		field,
 		verdictCandidates,
-		open || creating || switchRequest !== null,
+		open || !!creating || switchRequest !== null,
 	);
 	const switchVerdict = useMemo<SwitchVerdict | undefined>(() => {
 		if (switchDestination === undefined) return undefined;
@@ -689,10 +696,22 @@ function DestinationRow({
 				kind: "new",
 			});
 		}
+		if (linkedOrigin && !isCaptureField(field)) {
+			more.push({
+				id: "__linked__",
+				group: "More choices",
+				label: "Save to a linked record",
+				detail: "Follow connections from the selected case",
+				searchText: "linked record parent host user property",
+				kind: "linked",
+			});
+		}
 		result.push({ value: "More choices", items: more });
 		return result;
 	}, [
 		ancestorTargets,
+		field,
+		linkedOrigin,
 		projectProse,
 		verdictOf,
 		workerProperties,
@@ -748,24 +767,49 @@ function DestinationRow({
 
 	const newPropertyError = newName.length === 0 ? null : nameError(newName);
 	const parsedNewName = authoredCasePropertyNameSchema.safeParse(newName);
-	const canCreate = parsedNewName.success && newCaseType !== "" && !checking;
+	const [firstConnection, ...nextConnections] = connections;
+	const canCreate =
+		parsedNewName.success &&
+		!checking &&
+		(creating === "linked"
+			? !!linkedOrigin && !!firstConnection
+			: newCaseType !== "");
 	const createProperty = () => {
 		if (!parsedNewName.success || checking) return;
-		choose({ caseType: newCaseType, property: parsedNewName.data }, () =>
-			setCreating(false),
-		);
+		if (creating === "linked") {
+			if (!linkedOrigin || !firstConnection) return;
+			choose(
+				{
+					caseType: linkedOrigin,
+					property: parsedNewName.data,
+					fromLinkedRecord: true,
+					via: [
+						{ identifier: firstConnection },
+						...nextConnections.map((identifier) => ({ identifier })),
+					],
+				},
+				() => setCreating(false),
+			);
+		} else {
+			choose({ caseType: newCaseType, property: parsedNewName.data }, () =>
+				setCreating(false),
+			);
+		}
 	};
-	const beginCreate = () => {
+	const beginCreate = (kind: "property" | "linked") => {
 		const names = writableTypes.map((caseType) => caseType.name);
 		setNewCaseType(
 			view !== undefined && names.includes(view.caseType)
 				? view.caseType
 				: (names[0] ?? ""),
 		);
-		setNewName("");
+		setConnections(view?.via?.map((step) => step.identifier) ?? []);
+		setNewName(
+			kind === "linked" && view?.fromLinkedRecord ? view.property : "",
+		);
 		setChecking(false);
 		setRejection(null);
-		setCreating(true);
+		setCreating(kind);
 		setOpen(false);
 		deferFocus(() => newNameRef.current?.focus());
 	};
@@ -775,7 +819,7 @@ function DestinationRow({
 		view === undefined
 			? "Form answer only"
 			: view.fromLinkedRecord
-				? `${view.via?.[0].identifier}/${view.property}`
+				? `${view.via?.map((step) => step.identifier).join("/")}/${view.property}`
 				: destinationRef(view.caseType, view.property);
 	const guidance = model?.guidance;
 	const describedBy = [
@@ -800,8 +844,8 @@ function DestinationRow({
 				}}
 				onValueChange={(choice: DestinationChoice | null) => {
 					if (choice === null || choice.disabledReason !== undefined) return;
-					if (choice.kind === "new") {
-						beginCreate();
+					if (choice.kind === "new" || choice.kind === "linked") {
+						beginCreate(choice.kind === "linked" ? "linked" : "property");
 						return;
 					}
 					if (choice.id === selectedId) {
@@ -829,7 +873,12 @@ function DestinationRow({
 					);
 				}}
 				onItemHighlighted={(choice: DestinationChoice | undefined) => {
-					if (choice === undefined || choice.kind === "new") return;
+					if (
+						choice === undefined ||
+						choice.kind === "new" ||
+						choice.kind === "linked"
+					)
+						return;
 					void ensureVerdict(
 						candidate(
 							choice.kind === "clear" ? null : (choice.destination ?? null),
@@ -1062,39 +1111,78 @@ function DestinationRow({
 
 			{creating && (
 				<div className="space-y-3 rounded-lg border border-white/[0.06] bg-nova-deep/35 p-3">
-					<div>
-						<label
-							htmlFor={newTypeId}
-							className={`${INSPECTOR_LABEL_CLS} mb-1.5 block`}
-						>
-							Case type
-						</label>
-						<Select
-							value={newCaseType}
-							disabled={checking}
-							onValueChange={(next) => {
-								if (next !== null) setNewCaseType(next);
-							}}
-						>
-							<SelectTrigger
-								id={newTypeId}
-								wrapValue
-								className="min-h-11 w-full"
+					{creating === "linked" ? (
+						<fieldset disabled={checking} className="space-y-2">
+							<legend className={INSPECTOR_LABEL_CLS}>
+								Connections from the selected case
+							</legend>
+							{connections.length > 0 && (
+								<p aria-live="polite">
+									{connections.map(typeLabel).join(", then ")}
+								</p>
+							)}
+							<div className="flex flex-wrap gap-1">
+								{["parent", "host", "user"].map((name) => (
+									<Button
+										key={name}
+										type="button"
+										variant="outline"
+										aria-label={`Add ${name} connection`}
+										onClick={() => setConnections((path) => [...path, name])}
+									>
+										{typeLabel(name)}
+									</Button>
+								))}
+								{connections.length > 0 && (
+									<Button
+										type="button"
+										variant="ghost"
+										onClick={() => setConnections((path) => path.slice(0, -1))}
+									>
+										Remove last connection
+									</Button>
+								)}
+							</div>
+						</fieldset>
+					) : (
+						<div>
+							<label
+								htmlFor={newTypeId}
+								className={`${INSPECTOR_LABEL_CLS} mb-1.5 block`}
 							>
-								<SelectValue>{typeLabel(newCaseType)}</SelectValue>
-							</SelectTrigger>
-							<SelectContent align="start">
-								<SelectGroup>
-									<SelectLabel>Case types this form can save to</SelectLabel>
-									{writableTypes.map((caseType) => (
-										<SelectItem key={caseType.name} value={caseType.name} wrap>
-											{typeLabel(caseType.name)}
-										</SelectItem>
-									))}
-								</SelectGroup>
-							</SelectContent>
-						</Select>
-					</div>
+								Case type
+							</label>
+							<Select
+								value={newCaseType}
+								disabled={checking}
+								onValueChange={(next) => {
+									if (next !== null) setNewCaseType(next);
+								}}
+							>
+								<SelectTrigger
+									id={newTypeId}
+									wrapValue
+									className="min-h-11 w-full"
+								>
+									<SelectValue>{typeLabel(newCaseType)}</SelectValue>
+								</SelectTrigger>
+								<SelectContent align="start">
+									<SelectGroup>
+										<SelectLabel>Case types this form can save to</SelectLabel>
+										{writableTypes.map((caseType) => (
+											<SelectItem
+												key={caseType.name}
+												value={caseType.name}
+												wrap
+											>
+												{typeLabel(caseType.name)}
+											</SelectItem>
+										))}
+									</SelectGroup>
+								</SelectContent>
+							</Select>
+						</div>
+					)}
 					<div>
 						<label
 							htmlFor={newNameId}

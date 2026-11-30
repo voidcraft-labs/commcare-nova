@@ -754,6 +754,79 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
     assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
 
 
+@pytest.mark.parametrize(("pairs", "widget", "expected", "isolated"), [
+    ((("0", "Plain"), ("1", "Upper valley")), "select1", "0", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "omitted", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, True),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", True),
+], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate", "isolated-single", "isolated-checkbox"])
+def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
+    android_documents, editor_driver, hq, android_walk_evidence, pairs, widget, expected, isolated,
+):
+    from proof.editors import pages
+    from proof.android import observe
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search, save_search_prompts, saved_receiver_source, set_district_choices
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    def add_address(app):
+        fields = app["modules"][0]["search_config"]["properties"]
+        fields.insert(0, {"name": "home", "doc_type": "CaseSearchProperty", "label": {"en": "Find an address"},
+                          "appearance": "address", "exclude": True})
+        district = next(f for f in fields if f["name"] == "district")
+        district.update(input_=widget, receiver_expression="home-region")
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        if isolated:
+            from proof.hq import operations
+            with project.unit.operation("isolated-search", widget.encode()), project.unit.app_save():
+                app = operations.held_app(project.unit, project.app_id)
+                for module in list(app.modules[1:])[::-1]:
+                    app.delete_module(module.unique_id)
+                search = app.modules[0].search_config
+                search.properties = [field for field in search.properties if field.name == "district"]
+                search.default_properties = []
+                app.save()
+        set_district_choices(project, pairs)
+        menu = save_search_prompts(project, add_address)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        with saved_receiver_source(project) as (_, _, source):
+            assert source["source"]["status"] == 200 and source["projectData"]["fixtureRows"]["districts"]["status"] == 200
+        with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            command = "search_command.m0"
+            record = observe.app(served, blobs, label="manual-address-choice", archive=observe.release_archive(served),
+                                 commands=[command], views=True,
+                                 checkbox_sequence=[0, 1, 0] if widget == "checkbox" else None)
+            answer = blobs.get_json(record["answer"])
+            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"]), "source": source})
+            if expected is None:
+                stack = (walk.get("raised") or {}).get("stack", "")
+                assert "InvalidPromptValueException" in stack and "Can't set multiple values to Spinner" in stack, walk
+                assert "QueryRequestUiController.setSpinnerData" in stack, stack
+                return
+            assert "steps" in walk, walk
+            (query,) = [s["query"] for s in walk["steps"] if "typed" in s.get("query", {})]
+            assert "home" not in query["prompts"]
+            if expected == "omitted":
+                assert "district" not in query["prompts"] and "district" not in query["typed"]["RemoteQuerySessionManager.getRawQueryParams"], query
+                return
+            assert [label for label in query["items"]["district"] if label in {"Plain", "Upper valley"}] == ["Plain", "Upper valley"]
+            if widget == "checkbox":
+                steps = query["typed"]["checkboxSequence"]
+                assert [s["checked"] for s in steps] == [["Plain"], ["Plain", "Upper valley"], ["Upper valley"]], steps
+                assert [s["sent"]["district"] for s in steps] == [["shared"], ["shared", "shared"], ["shared"]], steps
+            if widget == "select1":
+                assert query["typed"]["given"]["district"] == "Plain"
+            assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
+
+
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     android_documents, hq, android_walk_evidence,
 ):

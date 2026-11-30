@@ -69,6 +69,21 @@ export function literalInstanceId(
 	return argument.kind === "string" ? argument : undefined;
 }
 
+/** The root instance of a path, including paths which select descendants
+ * of a filtered row. The expression binder decides what each step reads. */
+export function rootInstance(node: FormSyntax): string | undefined {
+	switch (node.kind) {
+		case "group":
+			return rootInstance(node.value);
+		case "filter":
+			return rootInstance(node.base);
+		case "child":
+			return node.left && rootInstance(node.left);
+		default:
+			return literalInstanceId(node)?.value;
+	}
+}
+
 /** HQ's scanner requires the call's opening parenthesis immediately after
  * its name, and a literal directly inside it. Core ignores both distinctions. */
 export function needsInstanceDeclaration(

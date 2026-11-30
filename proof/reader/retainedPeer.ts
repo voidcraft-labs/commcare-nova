@@ -108,16 +108,25 @@ function applicationId(answers: Answers): string | undefined {
 /** Each table id of the retained lookup table list, by the tag it holds. */
 function tagsByTableId(answers: Answers): ReadonlyMap<string, string> {
 	const tags = new Map<string, string>();
-	const body = bodyJson(answers.projectData?.lookupTables);
-	const objects =
-		typeof body === "object" && body !== null
-			? (body as { readonly objects?: unknown }).objects
-			: undefined;
-	if (!Array.isArray(objects)) return tags;
-	for (const object of objects) {
-		if (typeof object !== "object" || object === null) continue;
-		const { id, tag } = object as { readonly id?: unknown; tag?: unknown };
-		if (typeof id === "string" && typeof tag === "string") tags.set(id, tag);
+	const data = answers.projectData;
+	const definitions = [
+		data?.lookupTables,
+		...Object.entries(data?.lookupPages ?? {})
+			.filter(([key]) => key.startsWith("lookup-page-"))
+			.map(([, page]) => page),
+	];
+	for (const definition of definitions) {
+		const body = bodyJson(definition);
+		const objects =
+			typeof body === "object" && body !== null
+				? (body as { readonly objects?: unknown }).objects
+				: undefined;
+		if (!Array.isArray(objects)) continue;
+		for (const object of objects) {
+			if (typeof object !== "object" || object === null) continue;
+			const { id, tag } = object as { readonly id?: unknown; tag?: unknown };
+			if (typeof id === "string" && typeof tag === "string") tags.set(id, tag);
+		}
 	}
 	return tags;
 }
@@ -192,6 +201,16 @@ function answerFor(
 	}
 	const data = answers.projectData;
 	if (data === undefined) return undefined;
+	if (
+		at === `${space}/phone/restore/` &&
+		url.search === "?overwrite_cache=true" &&
+		data.workerRestore
+	)
+		return {
+			name: "workerRestore",
+			answer: served(data.workerRestore.answer),
+			times: tagsByTableId(answers).size,
+		};
 	for (const [collection, resource, name] of [
 		[data.lookupDefinitions, "lookup_table", "lookupDefinition"],
 		[data.fixtureDetails, "lookup_table_item", "fixtureDetail"],
@@ -202,10 +221,32 @@ function answerFor(
 		if (Object.hasOwn(collection, id))
 			return { name: `${name}:${id}`, answer: served(collection[id]) };
 	}
-	if (at === `${space}/api/lookup_table/v1/`)
-		return { name: "lookupTables", answer: served(data.lookupTables) };
-	if (at === `${space}/api/fixture/v1/`) {
+	const offset = url.searchParams.get("offset");
+	const page = (name: string) => {
+		const answer =
+			data.lookupPages && Object.hasOwn(data.lookupPages, name)
+				? data.lookupPages[name]
+				: undefined;
+		return answer && { name, answer: served(answer) };
+	};
+	if (
+		at === `${space}/api/lookup_table/v1/` &&
+		url.searchParams.get("limit") === "1000"
+	) {
+		if (offset !== null) return page(`lookup-page-${offset}`);
+		return {
+			name: "lookupTables",
+			answer: served(data.lookupTables),
+			times: Object.keys(data.lookupPages ?? {}).some((key) =>
+				key.startsWith("lookup-page-"),
+			)
+				? 2
+				: 1,
+		};
+	}
+	if (at === `${space}/api/fixture/v1/` && !url.searchParams.has("limit")) {
 		const tableId = url.searchParams.get("fixture_type_id");
+		if (offset !== null) return page(`fixture-page-${tableId}-${offset}`);
 		const tag =
 			tableId === null ? undefined : tagsByTableId(answers).get(tableId);
 		const rows =
@@ -260,7 +301,8 @@ function answerFor(
  * (`lookupSource.ts::streamHqLookupTable`): its row list, its definition
  * and each row's detail, each asked again of a table that did not change,
  * which HQ answers the same. Every other answer is given once. */
-const REREAD_ANSWER = /^(?:fixtureRows|fixtureDetail|lookupDefinition):/;
+const REREAD_ANSWER =
+	/^(?:(?:fixtureRows|fixtureDetail|lookupDefinition):|(?:fixture|lookup)-page-)/;
 
 /** Answers native `fetch` from `answers` for the length of `run`, and nothing else. */
 export async function withRetainedHq<T>(
@@ -307,7 +349,14 @@ export async function withRetainedHq<T>(
 		.persist();
 	setGlobalDispatcher(agent);
 	try {
-		const result = await run({ creds: CREDS, asked: () => [...asked] });
+		const result = await run({
+			creds: {
+				...CREDS,
+				username:
+					answers.projectData?.workerRestore?.username ?? CREDS.username,
+			},
+			asked: () => [...asked],
+		});
 		if (missing !== undefined) throw new RetainedAnswerMissing(missing);
 		return result;
 	} catch (error) {

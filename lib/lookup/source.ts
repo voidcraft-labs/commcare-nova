@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LookupManifestHqOrigin } from "./types";
+import type { LookupManifestHqOrigin, LookupTableDefinition } from "./types";
 
 /** Inventory read by an editor and distribution to a worker are independent. */
 export const lookupSourceFactsSchema = z.strictObject({
@@ -26,6 +26,18 @@ export function requiresLookupProjection(
 
 export function workerLookupUnavailable(name: string) {
 	return `“${name}” needs current data for this worker. You can reconnect to its project space and refresh the worker's data in Project data.`;
+}
+
+/** A removed source field can still identify historical cells or a reference
+ * needing repair. Restore and publish read only HQ's current definition. */
+export function currentLookupSourceDefinition(table: LookupTableDefinition) {
+	const gone = table.hq?.goneColumnIds;
+	if (table.hq?.managedBy !== "commcare-hq" || !gone?.length) return table;
+	const ids = new Set(gone);
+	return {
+		...table,
+		columns: table.columns.filter((column) => !ids.has(column.id)),
+	};
 }
 
 /** Historical inline rows remain in storage across an unreadable refresh or

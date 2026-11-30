@@ -70,6 +70,7 @@ export function expressionChildPath(
 					"table-rows",
 					"locations",
 					"worker-groups",
+					"filtered-nodes",
 				].includes(parentKind)
 					? [parentKind]
 					: []),
@@ -88,6 +89,7 @@ export function expressionChildPath(
 				"not",
 				"when-input-present",
 				"project",
+				"filtered-nodes",
 				"negate",
 			].includes(parentKind)
 				? [parentKind]
@@ -248,6 +250,10 @@ export function expressionChildren(
 		case "locations":
 			items("where", node.where);
 			break;
+		case "filtered-nodes":
+			operand("of", node.of);
+			items("where", node.where);
+			break;
 		case "project":
 			operand("of", node.of);
 			operand("value", node.value);
@@ -277,6 +283,9 @@ export function expressionChildren(
 		case "literal":
 		case "choice":
 		case "case-type":
+		case "restored-links":
+		case "choice-row-node":
+		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
 		case "case-index":

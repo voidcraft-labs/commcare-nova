@@ -313,8 +313,10 @@ const english = {
 		"{subject} a search answer that was left blank, so a phone stops here. You can search again with that answer filled in.",
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
+	dataRefusalSpinner:
+		"Android found several choices selected in “{input}”. This picker can show only one. You can check the saved values and the choices available to this worker.",
 	dataRefusalStartingChoice:
-		"Search field “{input}” starts on a choice its list doesn't offer. CommCare sets such a choice aside only on a search with more than one field, so a phone won't open this search. You can give “{input}” a starting value its list offers.",
+		"Search field “{input}” starts on a choice its list doesn't offer. CommCare could not finish updating the lists. You can check the starting answers and the filters that determine which choices appear.",
 	dataRefusalWorkerPersona:
 		"{subject} worker information {worker} doesn't have, so a phone stops here. If it reads {worker}'s place, you can give {worker} a place under Users and personas in App setup.",
 	dataRefusalWorkerMe:
@@ -726,6 +728,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"{subject} una respuesta de búsqueda que quedó en blanco, así que un teléfono se detiene aquí. Puede buscar de nuevo con esa respuesta.",
 	dataRefusalStartingRange:
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
+	dataRefusalSpinner:
+		"Android encontró varias opciones seleccionadas en «{input}». Este campo solo permite una. Puede revisar los valores guardados y las opciones disponibles para esta persona.",
 	dataRefusalStartingChoice:
 		"El campo de búsqueda «{input}» empieza con una opción que su lista no ofrece. CommCare deja de lado esa opción solo en una búsqueda de más de un campo, así que un teléfono no abrirá esta búsqueda. Puede darle a «{input}» un valor inicial que su lista ofrezca.",
 	dataRefusalWorkerPersona:
@@ -1028,6 +1032,11 @@ export function dataRefusalCopy(
 			return {
 				title,
 				body: body("dataRefusalStartingRange", { input: subject.input }),
+			};
+		case "ambiguous-spinner-answer":
+			return {
+				title,
+				body: body("dataRefusalSpinner", { input: subject.input }),
 			};
 		case "starting-choice":
 			return {

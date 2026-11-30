@@ -54,6 +54,7 @@ function workerFor(engine: FormEngine) {
 			instances: engine.workerInstances(path, world, stateOverrides),
 		});
 		if (!result.ok) throw new Error(`${result.error.code}`);
+		if (result.choices !== undefined) return result.choices;
 		return result.nodesetValues === undefined
 			? deserializeXPathWorkerValue(result.value)
 			: { kind: "nodeset-values", values: result.nodesetValues };
@@ -224,6 +225,120 @@ describe("case choices in the captured device world", () => {
 				else engine.setValue("/data/case_choice", selectedId);
 				expect(engine.getState("/data/case_choice").value).toBe(selectedId);
 				expect(engine.getState("/data/id_copy").value).toBe(selectedId);
+			} finally {
+				runtime.dispose();
+			}
+		},
+	);
+	it.each([
+		["single_select", false],
+		["single_select", true],
+		["multi_select", false],
+		["multi_select", true],
+	] as const)(
+		"recalculates %s choices across restored types when an earlier answer changes (worker=%s)",
+		async (kind, stagedAsync) => {
+			const form = choiceUuid("query-form");
+			const filter = choiceUuid("readiness");
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					modules: [
+						{
+							name: "Directory",
+							forms: [
+								{
+									uuid: form,
+									name: "Services",
+									type: "survey",
+									fields: [
+										f({
+											uuid: filter,
+											kind: "text",
+											id: "readiness",
+											label: "Readiness",
+										}),
+										f({
+											kind,
+											id: "services",
+											label: "Services",
+											optionsSource: {
+												kind: "query",
+												rows: {
+													kind: "cases",
+													source: "casedb",
+													where: [
+														eq(
+															{
+																kind: "restored-property",
+																name: "survey_ready",
+															},
+															formField(filter),
+														),
+													],
+												},
+												rowValue: term({
+													kind: "restored-property",
+													name: "service_code",
+												}),
+												rowLabel: term({ kind: "prop", property: "case_name" }),
+												rowSort: term({
+													kind: "restored-property",
+													name: "priority",
+												}),
+											},
+										}),
+									],
+								},
+							],
+						},
+					],
+				}),
+			);
+			const rows = [
+				["alpha", "clinic", "Alpha", "2", "ready"],
+				["beta", "outpost", "Beta", "10", "ready"],
+				["gamma", "clinic", "Gamma", "10", "ready"],
+				["delta", "outpost", "Delta", "2", "closed"],
+			].map(([code, type, name, priority, ready]) => ({
+				...choiceRow(`${code}-id`, type, name),
+				properties: { service_code: code, priority, survey_ready: ready },
+			}));
+			const engine = new FormEngine(
+				caseChoiceInput(doc, form),
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				{ rows, indices: [] },
+				{ stagedAsync },
+			);
+			const { runtime, evaluateAsync } = workerFor(engine);
+			try {
+				if (stagedAsync) await engine.initializeAsync(evaluateAsync);
+				const answer = async (path: string, value: string) => {
+					if (stagedAsync)
+						await engine.setValueAsync(path, value, evaluateAsync);
+					else engine.setValue(path, value);
+				};
+				const choices = () =>
+					engine
+						.getState("/data/services")
+						.choices?.map(({ label, value }) => [label, value]);
+				expect(choices()).toEqual([]);
+				await answer("/data/readiness", "ready");
+				expect(choices()).toEqual([
+					["Beta", "beta"],
+					["Gamma", "gamma"],
+					["Alpha", "alpha"],
+				]);
+				await answer(
+					"/data/services",
+					kind === "multi_select" ? "beta gamma" : "gamma",
+				);
+				await answer("/data/readiness", "closed");
+				expect(choices()).toEqual([["Delta", "delta"]]);
+				await answer("/data/services", "delta");
+				expect(engine.getState("/data/services").value).toEqual("delta");
 			} finally {
 				runtime.dispose();
 			}

@@ -104,6 +104,7 @@ import {
 	ancestorSteps,
 	BASIC_CLAIMS,
 	dropCreateNameRequired,
+	linkedAnswerPath,
 	namesAttachment,
 	type PropertyNameClass,
 	type ProposedValue,
@@ -111,7 +112,6 @@ import {
 	type QuestionValue,
 	questionValue,
 	repeatOfField,
-	unresolvedWriteLink,
 } from "./basicActions";
 import {
 	ANSWER_ALONE_CLAIMS,
@@ -342,6 +342,10 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 	),
 	loadWorkerKey: refuse(
 		`${F}/a-write-of-the-worker-s-record-to-a-key-no-worker-property-takes`,
+		"schema:LoadUpdateAction.case_properties",
+	),
+	linkedPath: take(
+		`${F}/answer-through-an-ordered-case-link-path`,
 		"schema:LoadUpdateAction.case_properties",
 	),
 	linkedParent: take(
@@ -1075,28 +1079,28 @@ function readProperties(
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (
-				slashes.kind === "elsewhere" ||
-				(!firstUserIndex &&
-					!indices.every((step) => step === "parent" || step === "host"))
-			) {
+			const route = linkedAnswerPath(indices);
+			if (slashes.kind === "elsewhere" || !route) {
 				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
 				continue;
 			}
+			const mixedUserRoute = indices.includes("user") && !firstUserIndex;
 			const steps = ancestorSteps(r.ctx, slashes.caseType, indices);
-			const identifier = indices[0];
 			fromLinkedRecord =
-				steps === undefined &&
+				(steps === undefined || mixedUserRoute) &&
 				property !== "location_id" &&
 				property !== "external_id" &&
 				property !== "hq_user_id" &&
-				unresolvedWriteLink(r.ctx, slashes.caseType, indices) &&
+				!RESERVED_CASE_OPERATION_TYPES.has(slashes.caseType) &&
 				slashes.kind === "first" &&
 				property !== "name" &&
 				property !== "owner_id" &&
 				!namesAttachment(r.form, cursor.peek("question_path"));
-			if (fromLinkedRecord && identifier !== undefined) via = [{ identifier }];
-			else {
+			if (fromLinkedRecord) via = route;
+			else if (mixedUserRoute) {
+				refuseKey(ADVANCED_CLAIMS.loadViaElsewhere);
+				continue;
+			} else {
 				if (
 					firstUserIndex &&
 					(steps === undefined ||
@@ -1117,9 +1121,11 @@ function readProperties(
 			if (slashes.kind === "first")
 				cursor.holdMapEntry(
 					fromLinkedRecord
-						? identifier === "user"
+						? indices.length === 1 && indices[0] === "user"
 							? ADVANCED_CLAIMS.linkedUser
-							: ADVANCED_CLAIMS.linkedParent
+							: indices.length === 1 && indices[0] === "parent"
+								? ADVANCED_CLAIMS.linkedParent
+								: ADVANCED_CLAIMS.linkedPath
 						: ADVANCED_CLAIMS.loadViaFirst,
 				);
 		}

@@ -922,6 +922,43 @@ describe("each privilege's reasons", () => {
 		]);
 	});
 
+	it("requires the lookup privilege for queried choices even when the app reads no Project table", () => {
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Directory",
+					forms: [
+						{
+							name: "Find services",
+							type: "survey",
+							fields: [
+								f({
+									kind: "multi_select",
+									id: "service",
+									optionsSource: {
+										kind: "query",
+										rows: { kind: "cases", source: "casedb", where: [] },
+										rowLabel: {
+											kind: "term",
+											term: { kind: "prop", property: "case_name" },
+										},
+										rowValue: {
+											kind: "term",
+											term: { kind: "restored-property", name: "service_code" },
+										},
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		expect(reasonsOf(doc, "lookup_tables")).toEqual([
+			"Find services uses a query to offer choices from worker data.",
+		]);
+	});
+
 	it("asks for Lookup Tables where a form's source reads a table or the publish sends a workbook, and not for a table read only outside every form", () => {
 		/* HQ's build refuses a form whose stored source names a table
 		 * (`models/forms.py::FormBase.has_fixtures`); a menu's condition and a

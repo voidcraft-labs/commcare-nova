@@ -33,6 +33,7 @@ export type FormStructureChoices =
 	  }
 	| { readonly kind: "cases"; readonly caseType: string }
 	| { readonly kind: "available-cases" }
+	| { readonly kind: "query" }
 	| { readonly kind: "lookup"; readonly tableId: LookupTableId };
 
 /** The declarations a form expression can bind, without expression text or a
@@ -181,7 +182,7 @@ export function formStructure(
 										? { kind: "cases" as const, caseType: choices.caseType }
 										: choices.kind === "lookup"
 											? { kind: "lookup" as const, tableId: choices.tableId }
-											: { kind: "available-cases" as const },
+											: { kind: choices.kind },
 						}),
 			});
 			if (["group", "section", "repeat"].includes(field.kind)) visit(uuid);

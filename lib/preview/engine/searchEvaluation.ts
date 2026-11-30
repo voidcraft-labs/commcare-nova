@@ -48,11 +48,13 @@ import {
 	buildSearchRunState,
 	changeSearchRunDraft,
 	openSearchRunState,
+	refreshSearchChoices,
 	restoreSearchRun,
 	searchForBlankAnswerRefusal,
 	searchInputAnswerKeys,
 	undrawnSearchAnswerKeys,
 	undrawnSearchAnswerRefusal,
+	webSearchOpeningState,
 	withHiddenValues,
 } from "./searchRunState";
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
@@ -188,6 +190,9 @@ async function searchSnapshot(
 			session,
 			environment,
 			heldRanges,
+			relevant && (initialStep !== "results" || answers !== undefined)
+				? rules.searchChoiceOrder
+				: undefined,
 		);
 		if (
 			!relevant ||
@@ -195,13 +200,14 @@ async function searchSnapshot(
 			(initialStep === "results" && answers === undefined)
 		)
 			return initial;
-		const shown = webSearchRangeDraft(inputs, initial.draft);
+		const widgets = webSearchOpeningState(inputs, initial);
+		const shown = webSearchRangeDraft(inputs, widgets.draft);
 		if (shown.unavailable)
 			throw new PreviewDataRefusal({
 				kind: "unreadable-starting-range",
 				...shown.unavailable,
 			});
-		return { ...initial, draft: shown.draft };
+		return { ...widgets, draft: shown.draft };
 	});
 	if (
 		opened.kind === "refused" &&
@@ -225,7 +231,12 @@ async function searchSnapshot(
 		run = changeSearchRunDraft(
 			run,
 			run,
-			new Map(input.entry.draft.map(({ name, value }) => [name, value])),
+			input.entry.cleared
+				? run.widgetAnswers(
+						new Map(input.entry.draft.map(({ name, value }) => [name, value])),
+						true,
+					)
+				: new Map(input.entry.draft.map(({ name, value }) => [name, value])),
 			false,
 		);
 	const errors = new Map<string, string>(
@@ -246,8 +257,8 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		const values = new Map(projected.draft);
-		const answerKeys = searchInputAnswerKeys(inputs);
+		let values = run.widgetAnswers(projected.draft);
+		const answerKeys = searchInputAnswerKeys(inputs, rules);
 		const seen = new Set<string>();
 		for (const { name, value } of answers) {
 			const blankRefusal = searchForBlankAnswerRefusal(
@@ -265,20 +276,28 @@ async function searchSnapshot(
 					`Search answer ${name} is unavailable or repeated.`,
 				);
 			seen.add(name);
+			const changed = new Map(values);
 			const rangeEnd = name.endsWith(":from") || name.endsWith(":to");
 			if (rangeEnd) {
 				const field = name.slice(0, name.lastIndexOf(":"));
-				values.delete(`${field}:starting`);
-				values.delete(`${field}:opening`);
+				changed.delete(`${field}:starting`);
+				changed.delete(`${field}:opening`);
 			}
-			if (value === "") values.delete(name);
+			if (value === "") changed.delete(name);
 			else
-				values.set(
+				changed.set(
 					name,
 					rangeEnd && rules.searchRangeChosenDay === "utc-midnight"
 						? androidSelectedRangeDay(value)
 						: value,
 				);
+			values = refreshSearchChoices(
+				inputs,
+				changed,
+				session,
+				environment,
+				rules.searchChoiceOrder,
+			).answers;
 		}
 		const runtime = new XPathRuntime({
 			workerFactory: createInProcessXPathWorkerFactory(),
@@ -328,7 +347,7 @@ async function searchSnapshot(
 		answers === undefined &&
 		initialStep === "results";
 	if (launchesDefaultSearch)
-		run = changeSearchRunDraft(run, run, run.defaults, true);
+		run = changeSearchRunDraft(run, run, run.defaults, true, true);
 	/* The default search stands until the worker searches: a later step
 	 * reads the same Results, which no prompt answer narrows. */
 	const defaultSearch =

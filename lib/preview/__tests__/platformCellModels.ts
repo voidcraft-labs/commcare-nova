@@ -15,6 +15,7 @@ import {
 	ENDPOINT_MODULE,
 	endpointWireFixture,
 } from "@/lib/commcare/__tests__/endpointWireFixture";
+import { promptLookupContext } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	asMediaAssetId,
 	type CaseListOrderPlan,
@@ -1123,6 +1124,71 @@ export const PLATFORM_MODEL_CHECKS = {
 	/* Android reads no `hidden`: it draws a hidden value, with or without a
 	 * starting value, and a field Web Apps does not draw, as ordinary fields;
 	 * Web Apps draws none of them (`SearchInputForm` reads the same rule). */
+	"search-single-address-android": () => {
+		const source = {
+			kind: "address",
+			type: "address",
+			uuid: testUuid("home"),
+			name: "home",
+			label: "Home",
+		} as const;
+		if (promptLookupContext.kind !== "available")
+			throw new Error("Missing Search choices");
+		const table = promptLookupContext.definitions[0];
+		const addressReceiver = {
+			kind: "address",
+			source: source.uuid,
+			parts: ["region"] as "region"[],
+		} as const;
+		const district = simpleSearchInputDef(
+			testUuid("district"),
+			"district",
+			"District",
+			"select",
+			"district",
+			{
+				options: {
+					kind: "lookup",
+					tableId: table.id,
+					valueColumnId: table.columns[0].id,
+					labelColumnId: table.columns[1].id,
+				},
+				addressReceiver,
+			},
+		);
+		const village = simpleSearchInputDef(
+			testUuid("village"),
+			"village",
+			"Village",
+			"text",
+			"village",
+			{ addressReceiver },
+		);
+		for (const members of [[district], [district, village]]) {
+			const inputs = [source, ...members];
+			expect(drawnSearchInputs(inputs, ANDROID)).toEqual(members);
+			expect(searchInputAnswerKeys(inputs)).toEqual(
+				new Set(members.map((field) => field.name)),
+			);
+			const entered = new Map(
+				members.map(
+					(field) =>
+						[field.name, field === district ? "east" : "Hill"] as const,
+				),
+			);
+			for (const message of [{ region: "West" }, null])
+				expect(
+					applySearchAddressMessage(
+						entered,
+						inputs,
+						source.uuid,
+						message,
+						undefined,
+						ANDROID,
+					),
+				).toEqual(entered);
+		}
+	},
 	"search-address-picker-android": () => {
 		const source = {
 			kind: "address",

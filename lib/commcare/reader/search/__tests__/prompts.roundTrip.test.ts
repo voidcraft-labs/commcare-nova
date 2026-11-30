@@ -508,6 +508,53 @@ describe("Search fields over a table and over dates", () => {
 		},
 	});
 
+	it("exports and reads a choice filter bound to another prompt's identity", async () => {
+		const inputs: SearchInputDef[] = [
+			{
+				uuid: uuid(8),
+				name: "area",
+				label: "Area",
+				kind: "simple",
+				type: "text",
+				property: "notes",
+			},
+			{
+				uuid: uuid(9),
+				name: "notes",
+				label: "District",
+				kind: "simple",
+				type: "select",
+				property: "notes",
+				options: {
+					kind: "lookup",
+					tableId: TABLE,
+					valueColumnId: CODE,
+					labelColumnId: NAME,
+					filter: eq(tableColumn(TABLE, REGION), input(uuid(8))),
+				},
+			},
+		];
+		const doc = patients([plainColumn(uuid(1), "case_name", "Name")], {
+			searchInputs: inputs,
+			search: {},
+		});
+		const reading = await readLists(doc, {
+			lookupNaming: naming,
+			input: withTable,
+		});
+		const properties = reading.app.modules[0]?.search_config.properties as {
+			itemset?: { nodeset: string };
+		}[];
+		expect(properties[1]?.itemset?.nodeset).toContain(
+			"instance('search-input:results')",
+		);
+		expect(reading.findings).toEqual([]);
+		expect(
+			(comparableList(listOf(reading)) as { searchInputs: unknown[] })
+				.searchInputs,
+		).toEqual(asRead(inputs, reading));
+	});
+
 	for (const { type, label, filter } of [
 		{
 			type: "select",

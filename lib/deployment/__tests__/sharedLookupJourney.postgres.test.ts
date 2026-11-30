@@ -1,28 +1,61 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import AdmZip from "adm-zip";
 import type { MockAgent } from "undici";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { withProjectContext } from "@/lib/case-store";
 import { decrypt } from "@/lib/commcare/encryption";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
+import {
+	readManagedTableReview,
+	takeOverManagedLookupTableInTransaction,
+} from "@/lib/lookup/managed";
 import {
 	getLookupFixtureData,
 	getLookupTable,
+	getLookupTableWindow,
+	replaceLookupRows,
 	updateLookupTableTag,
 } from "@/lib/lookup/service";
+import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { submitFormAction } from "@/lib/preview/engine/caseDataBinding";
+import { blueprintRevisionDigest } from "@/lib/preview/engine/caseDataBindingClient";
+import { EngineController } from "@/lib/preview/engine/engineController";
+import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
+import {
+	restoreOpeningCases,
+	restoreOpeningLookup,
+} from "@/lib/preview/engine/formOpeningSnapshot";
+import { previewAsMe } from "@/lib/preview/engine/identity";
+import { platformOutBlock } from "@/lib/publish/bringInCopy";
 import {
 	hqAuthoredDocument,
 	loadRetainedHqApp,
 	type RetainedHqAnswer,
 } from "@/proof/corpus/hqAuthored";
 import { importFile, PROOF_DOMAIN } from "@/proof/corpus/publish";
-import { type PeerTable, withTargetPeer } from "@/proof/corpus/targetPeer";
+import {
+	type PeerTable,
+	type TargetPeer,
+	withTargetPeer,
+} from "@/proof/corpus/targetPeer";
+import { edit as editServiceVisit } from "@/proof/matrix/hand/hq-service-visits/edit";
 import { edit } from "@/proof/matrix/hand/hq-shared-table-journey/edit";
+import { bringInHqChanges, reviewHqChanges } from "../hqChanges";
 import { createInputFor, reviewOf } from "../reading/__tests__/adoptionFixture";
 import { createFromReview } from "../reading/create";
 import { authorizeBringIn, readHqAppForReview } from "../reading/read";
@@ -31,6 +64,16 @@ import { readTargetIdentity } from "../store";
 import { reloadHeadFor } from "./publishFixtures";
 import { publishFromSession } from "./publishWithGrant";
 
+const user = vi.hoisted(() => ({
+	id: "journey-editor",
+	name: "Visit coordinator",
+	email: "visits@example.invalid",
+}));
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({ user, session: { id: "visit-editor-session" } }),
+}));
+afterEach(() => vi.unstubAllEnvs());
 vi.mock("@/lib/commcare/encryption", () => ({ decrypt: vi.fn() }));
 beforeEach(() => vi.mocked(decrypt).mockResolvedValue("journey-key"));
 
@@ -52,6 +95,25 @@ const base = "hq-shared-table-journey";
 
 function body(answer: RetainedHqAnswer): Record<string, unknown> {
 	return JSON.parse(answer.body ?? "") as Record<string, unknown>;
+}
+
+async function publishedApplication(peer: TargetPeer, remoteAppId: string) {
+	const request = peer.requests.find(
+		(request) =>
+			request.method === "POST" &&
+			request.contentType?.includes("multipart/form-data") &&
+			request.body.includes(Buffer.from('name="app_file"')),
+	);
+	if (!request?.contentType)
+		throw new Error("The app update did not reach the HQ import endpoint.");
+	const parts = await new Response(new Uint8Array(request.body), {
+		headers: { "Content-Type": request.contentType },
+	}).formData();
+	expect(parts.get("app_id")).toBe(remoteAppId);
+	const file = parts.get("app_file");
+	if (!file || typeof file === "string")
+		throw new Error("The update has no app file.");
+	return JSON.parse(await file.text());
 }
 
 function answersFrom(peer: MockAgent, server: ReadingKey["server"]) {
@@ -109,13 +171,68 @@ function serveLookup(
 	serve: ReturnType<typeof answersFrom>,
 ) {
 	serve(`${root}/api/lookup_table/v1/?limit=1000`, first.lookupTables);
-	const [table] = body(first.lookupTables).objects as {
+	const tables = body(first.lookupTables).objects as {
 		id: string;
 		tag: string;
 	}[];
-	const rows = first.fixtureRows?.[table.tag];
-	if (!rows) throw new Error("The retained HQ table has no rows response.");
-	serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, rows);
+	for (const table of tables) {
+		const rows = first.fixtureRows?.[table.tag];
+		if (rows)
+			serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, rows);
+	}
+}
+
+function retainedWorkerRestore(file: string) {
+	const { xml } = JSON.parse(
+		readFileSync(
+			join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
+			"utf8",
+		),
+	) as { xml: string };
+	return {
+		status: 200,
+		body: xml,
+		headers: { "Content-Type": "application/xml" },
+	};
+}
+
+function serveWorkerFixture(
+	peer: MockAgent,
+	key: ReadingKey,
+	retained: ReturnType<typeof loadRetainedHqApp> & {
+		lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
+	},
+	restoreFile: string | ReturnType<typeof retainedWorkerRestore>,
+) {
+	const root = `/a/${key.domain}`;
+	const serve = answersFrom(peer, key.server);
+	serve(`${root}/api/lookup_table/v1/?limit=1000`, retained.lookupTables);
+	const tables = body(retained.lookupTables).objects as { id: string }[];
+	serve(
+		`${root}/phone/restore/?overwrite_cache=true`,
+		typeof restoreFile === "string"
+			? retainedWorkerRestore(restoreFile)
+			: restoreFile,
+	);
+	peer
+		.get(COMMCARE_SERVERS[key.server].baseUrl)
+		.intercept({
+			method: "GET",
+			path: (path) =>
+				tables.some((t) => path === `${root}/api/lookup_table/v1/${t.id}/`),
+		})
+		.reply(
+			200,
+			({ path }) => {
+				const table = tables.find(
+					(t) => path === `${root}/api/lookup_table/v1/${t.id}/`,
+				);
+				const detail = table && retained.lookupDefinitions?.[table.id];
+				return detail?.body ?? JSON.stringify(table);
+			},
+			{ headers: retained.lookupTables.headers },
+		)
+		.persist();
 }
 
 function appScope(appId: string) {
@@ -173,42 +290,50 @@ function identities(source: Readonly<Record<string, unknown>>) {
 	};
 }
 
-function fixtureTable(
+function fixtureTables(
 	retained: ReturnType<typeof loadRetainedHqApp>,
-): PeerTable {
-	const [table] = body(retained.lookupTables).objects as {
-		id: string;
+): PeerTable[] {
+	const tables = body(retained.lookupTables).objects as {
 		tag: string;
-	}[];
-	const answer = retained.fixtureRows?.[table.tag];
-	if (!answer) throw new Error("The retained HQ table has no rows.");
-	const rows = body(answer).objects as {
 		id: string;
-		fields: Record<string, string>;
+		is_global: boolean;
+		item_attributes: string[];
+		fields: { field_name: string; properties: string[] }[];
 	}[];
-	return {
-		...table,
-		isGlobal: true,
-		fields: ["code", "name"].map((name) => ({ name, properties: [] })),
-		itemAttributes: [],
-		description: "",
-		rows: rows.map(({ id, fields }) => ({
-			id,
-			itemAttributes: {},
-			fields: Object.fromEntries(
-				Object.entries(fields).map(([name, value]) => [
-					name,
-					[{ value, properties: {} }],
-				]),
-			),
-		})),
-	};
+	return tables.flatMap((table) => {
+		const answer = retained.fixtureRows?.[table.tag];
+		if (!answer) return [];
+		const rows = body(answer).objects as {
+			id: string;
+			fields: Record<string, string>;
+		}[];
+		return [
+			{
+				id: table.id,
+				tag: table.tag,
+				isGlobal: table.is_global,
+				fields: table.fields.map((f) => ({
+					name: f.field_name,
+					properties: f.properties,
+				})),
+				itemAttributes: table.item_attributes,
+				description: "",
+				rows: rows.map(({ id, fields }) => ({
+					id,
+					itemAttributes: {},
+					fields: Object.fromEntries(
+						Object.entries(fields).map(([name, value]) => [
+							name,
+							[{ value, properties: {} }],
+						]),
+					),
+				})),
+			},
+		];
+	});
 }
 
-it("keeps the source app and its shared lookup through renewed consent, publish, and manual delivery", async () => {
-	const retained = loadRetainedHqApp(base);
-	const remoteAppId = String(body(retained.application).id);
-	const key = { ...origin, projectId, remoteAppId };
+async function seedPublisher() {
 	await h.seedProjectMember(actorId, projectId, "owner");
 	await h
 		.db()
@@ -227,6 +352,13 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 			updated_at: new Date(),
 		})
 		.execute();
+}
+
+it("keeps the source app and its shared lookup through renewed consent, publish, and manual delivery", async () => {
+	const retained = loadRetainedHqApp(base);
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	await seedPublisher();
 	const actor = await authorizeBringIn(actorId, projectId);
 	if (!actor)
 		throw new Error(
@@ -297,7 +429,7 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(initial.hq).toMatchObject({
 		managedBy: "commcare-hq",
 		...origin,
-		remoteId: fixtureTable(retained).id,
+		remoteId: fixtureTables(retained)[0].id,
 	});
 	const sibling = await h.seedAppWithBlueprint(
 		buildDoc({
@@ -329,7 +461,7 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(extractLookupReferenceTargets(siblingBefore.doc).tableIds).toEqual([
 		tableId,
 	]);
-	const nativeTable = fixtureTable(retained);
+	const nativeTable = fixtureTables(retained)[0];
 
 	const adoptedBefore = await readTargetIdentity(appScope(appId), origin);
 	expect(adoptedBefore.entities).toHaveLength(2);
@@ -505,3 +637,1252 @@ it("keeps the source app and its shared lookup through renewed consent, publish,
 	expect(final.tableRevision).toBe(initial.tableRevision);
 	expect(final.rows).toEqual(initial.rows);
 }, 45_000);
+
+async function seedSignedPreview() {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic service visit proof secret");
+	await seedPublisher();
+	await h.pool().query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		["visit-editor-session", actorId],
+	);
+}
+
+async function acceptLaterEdit(
+	appId: string,
+	key: ReadingKey,
+	later: ReturnType<typeof loadRetainedHqApp>,
+	description: RegExp,
+) {
+	await withHttpPeer(async (peer) => {
+		serveReading(peer, key, later, false);
+		const scope = appScope(appId);
+		const offered = await reviewHqChanges(scope, origin, options);
+		if (offered.kind !== "changes") throw new Error(JSON.stringify(offered));
+		expect(offered.novaChanges).toEqual([]);
+		expect(offered.hqChanges.join(" ")).toMatch(description);
+		const accepted = await bringInHqChanges(
+			scope,
+			origin,
+			{
+				readingId: offered.readingId,
+				reviewDigest: offered.reviewDigest,
+				tableChoices: {},
+				discardNovaChanges: false,
+			},
+			options,
+		);
+		expect(accepted.kind, JSON.stringify(accepted)).toBe("brought-in");
+	});
+}
+
+it("brings in an HQ service visit, edits it, submits its signed Preview, and updates the source app", async () => {
+	await seedSignedPreview();
+	const captures = JSON.parse(
+		readFileSync(
+			join(
+				process.cwd(),
+				"proof/hq-reads/worker-choice-journeys/service-visit-journey.json",
+			),
+			"utf8",
+		),
+	) as {
+		opening: Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			| "source"
+			| "application"
+			| "currentVersion"
+			| "fixtureRows"
+			| "lookupTables"
+		>;
+		later: Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			"source" | "application" | "currentVersion"
+		>;
+	};
+	const retained = {
+		...loadRetainedHqApp("hq-service-visits"),
+		...captures.opening,
+	};
+	const remoteAppId = String(body(retained.application).id);
+	const key = { ...origin, projectId, remoteAppId };
+	const actor = await authorizeBringIn(actorId, projectId);
+	if (!actor) throw new Error("The owner could not open the Project");
+	const { appId, source } = await withHttpPeer(async (peer) => {
+		const source = serveReading(peer, key, retained, false);
+		const review = reviewOf(await readHqAppForReview(actor, key, options));
+		const created = await createFromReview(
+			actor,
+			createInputFor(key, review),
+			options,
+		);
+		if (created.kind !== "created") throw new Error(JSON.stringify(created));
+		return { appId: created.receipt.appId, source };
+	});
+	const head = reloadHeadFor(appId, actorId);
+	await applyBlueprintChangeProposal({
+		appId,
+		userId: actorId,
+		expectedProjectId: projectId,
+		batchId: crypto.randomUUID(),
+		kind: "autosave",
+		guard: { mutations: editServiceVisit((await head()).doc) },
+	});
+	const { doc, seq } = await head();
+	const service = Object.values(doc.fields).find((f) => f.id === "service");
+	if (
+		service?.kind !== "single_select" ||
+		service.optionsSource.kind !== "query"
+	)
+		throw new Error("The service question lost its source");
+	await materializeCaseStoreSchemas({ appId, blueprint: doc, syncedSeq: seq });
+	const cases = await withProjectContext(projectId, actorId, actorId);
+	for (const [site, code, name] of [
+		["north", "test", "Testing"],
+		["south", "reach", "Outreach"],
+		["north", "check", "Checkup"],
+	]) {
+		await cases.insert({
+			appId,
+			row: {
+				case_id: testUuid("service-" + code),
+				case_type: "visit",
+				case_name: name,
+				properties: { work_site: site, service_code: code },
+			},
+		});
+	}
+	const module = doc.moduleOrder[0];
+	const form = doc.formOrder[module][0];
+	const device = webAppsDevice();
+	const request = {
+		app: appId,
+		module,
+		form,
+		run: crypto.randomUUID(),
+		entry: testUuid("service-visit-entry"),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const controller = new EngineController();
+	try {
+		controller.setDocStore(store);
+		controller.setPreviewDevice(device);
+		controller.setPreviewIdentity(previewAsMe(user, doc));
+		await controller.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(opened.projection.cases),
+			undefined,
+			{
+				appId,
+				boundCases: [],
+				menuSelections: {},
+				openedEntryKey: request.entry,
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			},
+		);
+		const choices = () =>
+			controller.store
+				.getState()
+				[service.uuid].choices?.map(({ label, value }) => [label, value]);
+		expect(
+			await controller.setValueAtAsync("/data/visit_name", "Visit from Nova"),
+		).toBe(true);
+		expect(await controller.setValueAtAsync("/data/site", "north")).toBe(true);
+		expect(choices()).toEqual([
+			["Checkup", "check"],
+			["Testing", "test"],
+		]);
+		expect(await controller.setValueAtAsync("/data/service", "test")).toBe(
+			true,
+		);
+		expect(await controller.setValueAtAsync("/data/site", "south")).toBe(true);
+		expect(choices()).toEqual([["Outreach", "reach"]]);
+		expect(await controller.setValueAtAsync("/data/service", "reach")).toBe(
+			true,
+		);
+		const ready = await controller.computeSubmissionMutationAsync(
+			{},
+			request.entry,
+		);
+		if (!ready) throw new Error("Preview did not finish the registration");
+		const submitted = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence: opened.evidence },
+			},
+			appId,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+		);
+		expect(submitted).toMatchObject({ kind: "registration" });
+	} finally {
+		controller.dispose();
+		await controller.awaitSettled();
+	}
+	const saved = await h
+		.pool()
+		.query(
+			"SELECT case_type, properties->>'service_code' AS code, properties->>'work_site' AS site FROM cases WHERE app_id=$1 AND case_name=$2",
+			[appId, "Visit from Nova"],
+		);
+	expect(saved.rows).toEqual([
+		{ case_type: "visit", code: "reach", site: "south" },
+	]);
+	await withTargetPeer(targetPeer(origin.domain, remoteAppId), async (peer) => {
+		const lookup = fixtureTables(retained)[0];
+		peer.holdTables([lookup]);
+		peer.holdSource(source);
+		const sent = await publish(appId, origin);
+		if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+		expect(sent.hqAppAction).toBe("updated");
+		const received = peer.snapshot();
+		if (!received.source)
+			throw new Error("The source app did not receive the edited form");
+		expect(identities(received.source)).toEqual(
+			identities(body(retained.application)),
+		);
+		expect(JSON.stringify(received.source)).toContain(
+			"Which service did the person visit?",
+		);
+		expect(received.tables).toEqual([lookup]);
+		expect(peer.unexpected).toEqual([]);
+	});
+	const later = { ...retained, ...captures.later };
+	expect(body(later.application).id).toBe(remoteAppId);
+	expect(identities(body(later.application))).toEqual(
+		identities(body(retained.application)),
+	);
+	await acceptLaterEdit(appId, key, later, /visit/i);
+	const refreshed = (await head()).doc;
+	const fromHq = Object.values(refreshed.fields).find(
+		(f) => f.id === "visit_name",
+	);
+	if (fromHq?.kind !== "text")
+		throw new Error("HQ lost the visit name question");
+	expect(fromHq.label).toEqual({
+		parts: [{ kind: "text", text: "Name for this visit" }],
+	});
+	expect(refreshed.fields[service.uuid]).toEqual(doc.fields[service.uuid]);
+	expect(Object.keys(refreshed.fields).sort()).toEqual(
+		Object.keys(doc.fields).sort(),
+	);
+});
+
+it.each(["copy-restored-case", "copy-restored-case-hidden"])(
+	"imports %s, checks the selected case leaf in signed Preview, and publishes the edit",
+	async (fixture) => {
+		await seedSignedPreview();
+		const captured = JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
+				),
+				"utf8",
+			),
+		) as Pick<
+			ReturnType<typeof loadRetainedHqApp>,
+			| "application"
+			| "source"
+			| "currentVersion"
+			| "lookupTables"
+			| "projectSpaces"
+		>;
+		const retained = { ...loadRetainedHqApp("hq-questions"), ...captured };
+		const remoteAppId = String(body(retained.application).id);
+		const key = { ...origin, projectId, remoteAppId };
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor) throw new Error("The editor could not open the project.");
+		const { appId, source } = await withHttpPeer(async (peer) => {
+			const source = serveReading(peer, key, retained, false);
+			const review = reviewOf(await readHqAppForReview(actor, key, options));
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
+			);
+			if (created.kind !== "created") throw new Error(JSON.stringify(created));
+			return { appId: created.receipt.appId, source };
+		});
+		const head = reloadHeadFor(appId, actorId);
+		const original = (await head()).doc;
+		const module = original.moduleOrder[0],
+			form = original.formOrder[module][0];
+		const sourceId = Object.values(original.fields).find(
+			(f) => f.id === "full_name",
+		);
+		if (sourceId?.kind !== "text")
+			throw new Error("The HQ form has no source record ID question.");
+		const label = "Which restored record should supply the value?";
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: actorId,
+			expectedProjectId: projectId,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: [
+					{
+						kind: "updateField",
+						uuid: sourceId.uuid,
+						targetKind: "text",
+						patch: { label: { parts: [{ kind: "text", text: label }] } },
+					},
+				],
+			},
+		});
+		const { doc, seq } = await head();
+		await materializeCaseStoreSchemas({
+			appId,
+			blueprint: doc,
+			syncedSeq: seq,
+		});
+		const cases = await withProjectContext(projectId, actorId, actorId);
+		for (const [id, kept] of [
+			["held-number", "007"],
+			["held-blue", "blue"],
+		]) {
+			// This is the case data in the HQ restore. Seed its retained text even
+			// when the current form declares the destination as a number.
+			await cases.insert({
+				appId,
+				row: { case_id: id, case_type: "visit", case_name: id, properties: {} },
+			});
+			await h
+				.pool()
+				.query(
+					"UPDATE cases SET properties=$1::jsonb WHERE app_id=$2 AND project_id=$3 AND case_id=$4",
+					[JSON.stringify({ kept }), appId, projectId, id],
+				);
+		}
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const device = webAppsDevice();
+		const blueprintDigest = await blueprintRevisionDigest(doc);
+		const trialRows = async () =>
+			(
+				await h
+					.pool()
+					.query(
+						"SELECT case_id,case_type,properties FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id",
+						[appId, projectId],
+					)
+			).rows;
+		for (const [id, age, expected] of [
+			["held-number", 19, "007"],
+			["held-blue", 19, "blue"],
+			["held-blue", 21, 21],
+			["held-blue", 20, 12],
+		] as const) {
+			const run = crypto.randomUUID(),
+				entry = testUuid(crypto.randomUUID());
+			const opened = await readFormOpeningAction(
+				{ app: appId, module, form, run, entry, blueprintDigest },
+				device,
+			);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(JSON.stringify(opened));
+			const snapshot = restoreOpeningCases(opened.projection.cases);
+			const before = await trialRows();
+			expect(
+				snapshot.rows.find((row) => row.case_id === id)?.properties.kept,
+			).toBe(id === "held-number" ? "007" : "blue");
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(previewAsMe(user, doc));
+				await controller.activateFormAsync(
+					form,
+					undefined,
+					snapshot,
+					undefined,
+					{
+						appId,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: entry,
+						heldEntryValues: opened.projection.resolvedEntries,
+						openingLookup: restoreOpeningLookup(opened.projection.lookup),
+					},
+				);
+				expect(await controller.setValueAtAsync("/data/full_name", id)).toBe(
+					true,
+				);
+				expect(await controller.setValueAtAsync("/data/age", String(age))).toBe(
+					true,
+				);
+				const ready = await controller.computeSubmissionMutationAsync(
+					{},
+					entry,
+				);
+				if (!ready) throw new Error("The case copy produced no submission.");
+				await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: { run, module, evidence: opened.evidence },
+					},
+					appId,
+					blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+				);
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
+			const rows = await trialRows();
+			const previous = new Set(before.map((row) => row.case_id));
+			const created = rows.filter((row) => !previous.has(row.case_id));
+			expect(created).toEqual([
+				{
+					case_id: expect.any(String),
+					case_type: "visit",
+					properties: { kept: expected },
+				},
+			]);
+			expect(rows.filter((row) => previous.has(row.case_id))).toEqual(before);
+			expect(rows.find((r) => r.case_id === "held-number")?.properties).toEqual(
+				{
+					kept: "007",
+				},
+			);
+			expect(rows.find((r) => r.case_id === "held-blue")?.properties).toEqual({
+				kept: "blue",
+			});
+		}
+		await withTargetPeer(
+			targetPeer(origin.domain, remoteAppId),
+			async (peer) => {
+				peer.holdSource(source);
+				const sent = await publish(appId, origin);
+				if (!sent.landed) throw new Error(JSON.stringify(sent.refusal));
+				expect(sent.hqAppAction).toBe("updated");
+				const received = peer.snapshot().source;
+				if (!received) throw new Error("The app was not uploaded.");
+				expect(identities(received)).toEqual(
+					identities(body(retained.application)),
+				);
+				expect(JSON.stringify(received)).toContain(label);
+				const published = await publishedApplication(peer, remoteAppId);
+				const file = join(
+					process.cwd(),
+					`proof/hq-reads/worker-choice-journeys/${fixture}-update.json`,
+				);
+				expect(published).toEqual(JSON.parse(readFileSync(file, "utf8")));
+				expect(peer.unexpected).toEqual([]);
+			},
+		);
+		const later = {
+			...retained,
+			...JSON.parse(
+				readFileSync(
+					join(
+						process.cwd(),
+						`proof/hq-reads/worker-choice-journeys/${fixture}-later.json`,
+					),
+					"utf8",
+				),
+			),
+		};
+		expect(body(later.application).id).toBe(remoteAppId);
+		expect(identities(body(later.application))).toEqual(
+			identities(body(retained.application)),
+		);
+		await acceptLaterEdit(appId, key, later, /Survey.*Questions/i);
+		const refreshed = (await head()).doc;
+		const numeric = Object.values(doc.fields).find((f) => f.id === "age");
+		if (numeric?.kind !== "int")
+			throw new Error("The HQ form lost its numeric question.");
+		expect(refreshed.fields).toEqual({
+			...doc.fields,
+			[numeric.uuid]: {
+				...numeric,
+				label: {
+					parts: [{ kind: "text", text: "Number recorded at the visit" }],
+				},
+			},
+		});
+		expect(refreshed.forms).toEqual(doc.forms);
+	},
+);
+
+it.each([
+	"single-duplicate",
+	"checkbox-duplicate",
+	"isolated-single",
+	"isolated-checkbox",
+])(
+	"reads the HQ Search widget with two reachable shared codes (%s)",
+	async (fixture) => {
+		await seedPublisher();
+		const base = loadRetainedHqApp("hq-search");
+		const capture = JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					"proof/hq-reads/worker-choice-journeys",
+					`search-${fixture}.json`,
+				),
+				"utf8",
+			),
+		) as Pick<typeof base, "source" | "application" | "currentVersion"> & {
+			projectData: {
+				lookupTables: RetainedHqAnswer;
+				fixtureRows: Record<string, RetainedHqAnswer>;
+				lookupDefinitions: Record<string, RetainedHqAnswer>;
+				workerRestore: { username: string; answer: RetainedHqAnswer };
+			};
+			projectSpaces: {
+				all: RetainedHqAnswer;
+				flagged: RetainedHqAnswer;
+				caseListActions: RetainedHqAnswer;
+			};
+		};
+		const retained = { ...base, ...capture, ...capture.projectData };
+		const key = {
+			...origin,
+			projectId,
+			remoteAppId: String(body(retained.application).id),
+		};
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor)
+			throw new Error("The Project owner could not bring in the search.");
+		await h
+			.db()
+			.updateTable("user_settings")
+			.set({ commcare_username: retained.workerRestore.username })
+			.where("user_id", "=", actorId)
+			.execute();
+		await withHttpPeer(async (peer) => {
+			serveReading(peer, key, retained, false);
+			const result = await readHqAppForReview(actor, key, options);
+			const review = reviewOf(result);
+			expect(
+				review.review.runsOn.some((c) => c.runsOnlyOn !== "android"),
+				JSON.stringify(review.review.platformsOut),
+			).toBe(true);
+			const android = review.review.platformsOut.find(
+				(p) => p.platform === "android",
+			);
+			if (fixture === "isolated-single") {
+				expect(android?.searchFindings).toContainEqual(
+					expect.objectContaining({
+						code: "android-search-choice-duplicate",
+						place: expect.objectContaining({ kind: "search" }),
+						detail: { name: "district" },
+					}),
+				);
+			} else if (fixture === "isolated-checkbox") {
+				expect(android).toBeUndefined();
+				expect(
+					review.review.runsOn.some(
+						(choice) => choice.runsOnlyOn !== "web-apps",
+					),
+				).toBe(true);
+			} else {
+				expect(android?.features).toEqual(
+					expect.arrayContaining([
+						"forms-read-search",
+						"search-field-single-date",
+					]),
+				);
+			}
+			if (android)
+				expect(
+					platformOutBlock(android).features,
+					JSON.stringify(android),
+				).not.toHaveLength(0);
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
+			);
+			expect(created.kind, JSON.stringify(created)).toBe("created");
+		});
+	},
+);
+
+it.each([
+	{ platform: "android", sourceKind: "district" },
+	{ platform: "web-apps", sourceKind: "district" },
+	{ platform: "android", sourceKind: "indexed" },
+	{ platform: "android", sourceKind: "dense" },
+	{ platform: "android", sourceKind: "answer-dependent" },
+])(
+	"imports the $sourceKind village question, submits signed $platform Preview and publishes the edit to its source HQ app",
+	{ timeout: 60_000 },
+	async ({ platform, sourceKind }) => {
+		const dense = sourceKind === "dense";
+		const projected = sourceKind === "answer-dependent";
+		const sparse = sourceKind !== "district";
+		const restoreFile = projected
+			? "answer-dependent-villages-restore.json"
+			: sparse
+				? "indexed-villages-restore.json"
+				: "filtered-villages-restore.json";
+		const restore = retainedWorkerRestore(restoreFile);
+		if (dense) {
+			const extra = Array.from(
+				{ length: 998 },
+				(_, i) =>
+					`<villages><id>extra_${i}</id><name>Village ${i}</name><alias lang="en">zzz</alias></villages>`,
+			).join("");
+			restore.body = restore.body
+				.replace("<id>v3</id>", "<id/>")
+				.replace("</villages_list>", extra + "</villages_list>");
+		}
+		await seedSignedPreview();
+		const original = loadRetainedHqApp("hq-lookups");
+		const capture = JSON.parse(
+			readFileSync(
+				join(
+					process.cwd(),
+					"proof/hq-reads/worker-choice-journeys",
+					projected
+						? "answer-dependent-villages-hq-source.json"
+						: sparse
+							? "indexed-villages-hq-source.json"
+							: "filtered-villages.json",
+				),
+				"utf8",
+			),
+		) as Pick<
+			typeof original,
+			| "source"
+			| "application"
+			| "currentVersion"
+			| "lookupTables"
+			| "fixtureRows"
+			| "lookupDefinitions"
+		> & {
+			fixtureListErrors?: Record<
+				string,
+				{ exception: string; function: string }
+			>;
+		};
+		const web = platform === "web-apps";
+		const retained = {
+			...original,
+			...capture,
+			...(web
+				? (JSON.parse(
+						readFileSync(
+							join(
+								process.cwd(),
+								"proof/hq-reads/worker-choice-journeys/filtered-villages-web.json",
+							),
+							"utf8",
+						),
+					) as Partial<typeof capture>)
+				: {}),
+		};
+		const remoteAppId = String(body(retained.application).id),
+			key = { ...origin, projectId, remoteAppId };
+		const actor = await authorizeBringIn(actorId, projectId);
+		if (!actor)
+			throw new Error("The Project owner could not bring in the survey.");
+		function serveVillageApp(
+			peer: MockAgent,
+			reading: typeof retained,
+			stage: "original" | "introduce" | "refresh" = "original",
+			fixture = restore,
+		) {
+			const source = serveReading(
+				peer,
+				key,
+				{
+					...reading,
+					fixtureRows: Object.fromEntries(
+						Object.entries(reading.fixtureRows ?? {}).filter(
+							([tag]) =>
+								stage === "introduce" ||
+								(stage === "refresh"
+									? tag !== "crop-types"
+									: original.fixtureRows?.[tag]),
+						),
+					),
+				},
+				false,
+			);
+			if (sparse) {
+				expect(capture.fixtureListErrors).toEqual({
+					villages: {
+						exception: "IndexError",
+						function: "fields_without_attributes",
+					},
+				});
+				const errors = reading.fixtureListErrors ?? {};
+				const tables = body(reading.lookupTables).objects as {
+					id: string;
+					tag: string;
+				}[];
+				const serve = answersFrom(peer, key.server);
+				const root = `/a/${key.domain}`;
+				for (const [tag, error] of Object.entries(errors)) {
+					expect(error).toMatchObject({
+						exception: "IndexError",
+						function: "fields_without_attributes",
+					});
+					const table = tables.find((t) => t.tag === tag);
+					const definition = table && reading.lookupDefinitions?.[table.id];
+					if (!table || !definition)
+						throw new Error("Missing native lookup definition for " + tag);
+					serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, {
+						status: 500,
+					});
+					serve(`${root}/api/lookup_table/v1/${table.id}/`, definition);
+				}
+				serve(`${root}/phone/restore/?overwrite_cache=true`, fixture);
+			}
+			return source;
+		}
+		const { appId, source } = await withHttpPeer(async (peer) => {
+			const source = serveVillageApp(peer, retained);
+			const review = reviewOf(await readHqAppForReview(actor, key, options));
+			if (dense) {
+				expect(review.review.runsOn.map((c) => c.runsOnlyOn)).toEqual([
+					"android",
+				]);
+				expect(review.review.platformsOut).toContainEqual(
+					expect.objectContaining({
+						platform: "web-apps",
+						lookupTables: ["villages"],
+					}),
+				);
+			}
+			if (web)
+				expect(
+					review.review.runsOn.find((choice) => choice.preselected)
+						?.firstPublish.ids,
+				).toContain("list-settings-respelled");
+			const created = await createFromReview(
+				actor,
+				createInputFor(key, review),
+				options,
+			);
+			if (created.kind !== "created") throw new Error(JSON.stringify(created));
+			return { appId: created.receipt.appId, source };
+		});
+		if (sparse) {
+			const source = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["id", "hq_canonical"])
+				.where("project_id", "=", projectId)
+				.where("tag", "=", "villages")
+				.executeTakeFirstOrThrow();
+			expect(source.hq_canonical).toMatchObject({
+				source: { inventory: "unavailable", distribution: "global" },
+			});
+			expect(
+				await h
+					.db()
+					.selectFrom("lookup_rows")
+					.select("id")
+					.where("table_id", "=", source.id)
+					.execute(),
+			).toEqual([]);
+		}
+		const head = reloadHeadFor(appId, actorId);
+		const selected = Object.values((await head()).doc.fields).find(
+			(f) => f.id === "village",
+		);
+		if (selected?.kind !== "single_select")
+			throw new Error("The village question did not survive import.");
+		const label = "Which village did you visit?";
+		await applyBlueprintChangeProposal({
+			appId,
+			userId: actorId,
+			expectedProjectId: projectId,
+			batchId: crypto.randomUUID(),
+			kind: "autosave",
+			guard: {
+				mutations: [
+					{
+						kind: "updateField",
+						uuid: selected.uuid,
+						targetKind: "single_select",
+						patch: { label: { parts: [{ kind: "text", text: label }] } },
+					},
+				],
+			},
+		});
+		const runPreview = async (
+			reading: typeof retained,
+			fixture: ReturnType<typeof retainedWorkerRestore>,
+			seasonLabel?: string,
+		) => {
+			const { doc, seq } = await head();
+			await materializeCaseStoreSchemas({
+				appId,
+				blueprint: doc,
+				syncedSeq: seq,
+			});
+			const module = doc.moduleOrder[0],
+				form = doc.formOrder[module][0],
+				device = web ? webAppsDevice() : androidDevice();
+			const request = {
+				app: appId,
+				module,
+				form,
+				run: crypto.randomUUID(),
+				entry: crypto.randomUUID(),
+				blueprintDigest: await blueprintRevisionDigest(doc),
+			};
+			await withHttpPeer(async (peer) => {
+				serveWorkerFixture(peer, key, reading, fixture);
+				const opened = await readFormOpeningAction(request, device);
+				if (opened.kind !== "opening" || !opened.projection.complete)
+					throw new Error(JSON.stringify(opened));
+				const store = createBlueprintDocStore();
+				store.getState().load(doc);
+				const controller = new EngineController();
+				try {
+					controller.setDocStore(store);
+					controller.setPreviewDevice(device);
+					controller.setPreviewIdentity(previewAsMe(user, doc));
+					await controller.activateFormAsync(
+						form,
+						undefined,
+						restoreOpeningCases(opened.projection.cases),
+						undefined,
+						{
+							appId,
+							boundCases: [],
+							menuSelections: {},
+							openedEntryKey: request.entry,
+							heldEntryValues: opened.projection.resolvedEntries,
+							openingLookup: restoreOpeningLookup(opened.projection.lookup),
+						},
+					);
+					const visits = projected
+						? [
+								["en", "south", "v3"],
+								["fr", "east", "v3"],
+							]
+						: dense
+							? [["d1", "Mbeya", "v2"]]
+							: sparse
+								? [["d1", "Rusumo", "v3"]]
+								: [
+										["d1", "Mbeya", "shared"],
+										["d2", "Rusumo", "shared"],
+									];
+					for (const [district, village, code] of visits) {
+						expect(
+							await controller.setValueAtAsync("/data/farmer_name", district),
+						).toBe(true);
+						expect(
+							controller.store
+								.getState()
+								[selected.uuid].choices?.map((c) => [c.label, c.value]),
+						).toEqual([[village, code]]);
+						await controller.setValueAtAsync("/data/village", code);
+					}
+					if (seasonLabel) {
+						const crop = Object.values(doc.fields).find((f) => f.id === "crop");
+						if (!crop)
+							throw new Error("Missing crop choice from the reopened HQ form");
+						expect(
+							controller.store
+								.getState()
+								[crop.uuid].choices?.map((c) => [c.label, c.value]),
+						).toEqual([
+							[`${seasonLabel} long`, "long"],
+							[`${seasonLabel} short`, "short"],
+						]);
+						expect(
+							await controller.setValueAtAsync("/data/crop", "short"),
+						).toBe(true);
+						expect(controller.store.getState()[crop.uuid].value).toBe("short");
+					}
+					const ready = await controller.computeSubmissionMutationAsync(
+						{},
+						request.entry,
+					);
+					if (!ready)
+						throw new Error("Preview could not submit the village survey.");
+					const submitted = await submitFormAction(
+						{
+							...ready.mutation,
+							formOpening: {
+								run: request.run,
+								module,
+								evidence: opened.evidence,
+							},
+						},
+						appId,
+						request.blueprintDigest,
+						undefined,
+						undefined,
+						undefined,
+						device,
+					);
+					expect(submitted).toMatchObject({ kind: "survey" });
+				} finally {
+					controller.dispose();
+					await controller.awaitSettled();
+				}
+			});
+		};
+		const { doc } = await head();
+		await runPreview(retained, restore);
+		await withTargetPeer(
+			targetPeer(origin.domain, remoteAppId),
+			async (peer) => {
+				const tables = fixtureTables(retained);
+				peer.holdTables(tables);
+				peer.holdSource(source);
+				if (sparse) {
+					const root = `/a/${key.domain}`;
+					const actual = peer.answer.bind(peer);
+					vi.spyOn(peer, "answer").mockImplementation(async (request) => {
+						if (request.method === "GET") {
+							const read =
+								request.path === `${root}/phone/restore/?overwrite_cache=true`
+									? restore
+									: request.path.startsWith(`${root}/api/lookup_table/v1/?`)
+										? retained.lookupTables
+										: Object.entries(capture.lookupDefinitions ?? {}).find(
+												([id]) =>
+													request.path === `${root}/api/lookup_table/v1/${id}/`,
+											)?.[1];
+							if (read)
+								return {
+									status: read.status,
+									contentType:
+										read.headers?.["Content-Type"] ?? "application/json",
+									body: read.body ?? "",
+								};
+						}
+						return actual(request);
+					});
+				}
+				const outcome = await publish(appId, origin);
+				if (!outcome.landed) throw new Error(JSON.stringify(outcome.refusal));
+				expect(outcome.hqAppAction).toBe("updated");
+				const received = peer.snapshot();
+				if (!received.source)
+					throw new Error("The source app did not receive the village survey.");
+				expect(identities(received.source)).toEqual(
+					identities(body(retained.application)),
+				);
+				expect(JSON.stringify(received.source)).toContain(label);
+				const published = await publishedApplication(peer, remoteAppId);
+				const updateFile = projected
+					? "answer-dependent-villages-update.json"
+					: sparse
+						? "indexed-villages-update.json"
+						: web
+							? "filtered-villages-web-update.json"
+							: "filtered-villages-update.json";
+				expect(published).toEqual(
+					JSON.parse(
+						readFileSync(
+							join(
+								process.cwd(),
+								"proof/hq-reads/worker-choice-journeys",
+								updateFile,
+							),
+							"utf8",
+						),
+					),
+				);
+				expect(received.tables).toEqual(tables);
+				expect(
+					peer.requests.filter(
+						(r) =>
+							r.method !== "GET" &&
+							/\/(?:fixtures|lookup_table(?:_item)?)\//.test(r.path),
+					),
+				).toEqual([]);
+				expect(peer.unexpected).toEqual([]);
+			},
+		);
+		if (sparse) {
+			if (!dense && !projected) {
+				// The Project previously took over its existing districts table. Its
+				// rows now exceed the inline archive read during a later HQ edit.
+				const { id, hq_canonical } = await h
+					.db()
+					.selectFrom("lookup_tables")
+					.select(["id", "hq_canonical"])
+					.where("project_id", "=", projectId)
+					.where("tag", "=", "districts")
+					.executeTakeFirstOrThrow();
+				const review = await readManagedTableReview(projectId, id);
+				const digest = hq_canonical?.digest;
+				if (!review || typeof digest !== "string")
+					throw new Error("Missing the district table review");
+				await h.withTransaction(async (tx) =>
+					takeOverManagedLookupTableInTransaction(
+						tx,
+						await authorizeLookupWriteInTransaction(tx, projectScope, "delete"),
+						id,
+						review,
+						new Date(),
+						{ sourceDigest: digest, indexedFields: [] },
+					),
+				);
+				const districts = await getLookupTable(projectScope, id);
+				const code = districts.columns.find((c) => c.wireName === "id"),
+					name = districts.columns.find((c) => c.wireName === "name");
+				if (!code || !name) throw new Error("Missing district columns");
+				await replaceLookupRows(projectScope, {
+					tableId: id,
+					expectedTableRevision: districts.tableRevision,
+					rows: [
+						...districts.rows.map((r) => r.values),
+						...Array.from({ length: 1001 }, (_, i) => ({
+							[code.id]: `district_${i}`,
+							[name.id]: `District ${i}`,
+						})),
+					],
+				});
+			}
+			async function applyLater(
+				file: string,
+				stage: "original" | "introduce" | "refresh" = "original",
+				base = retained,
+				fixture = restore,
+			) {
+				const changes = JSON.parse(
+					readFileSync(
+						join(process.cwd(), "proof/hq-reads/worker-choice-journeys", file),
+						"utf8",
+					),
+				) as Pick<
+					typeof retained,
+					"application" | "currentVersion" | "source"
+				> &
+					Partial<typeof retained>;
+				const later = { ...base, ...changes };
+				expect(identities(body(later.application))).toEqual(
+					identities(body(retained.application)),
+				);
+				await withHttpPeer(async (peer) => {
+					serveVillageApp(peer, later, stage, fixture);
+					const scope = {
+						...appScope(appId),
+						dataGrant: {
+							kind: "session" as const,
+							sessionId: "visit-editor-session",
+						},
+					};
+					const offered = await reviewHqChanges(scope, origin, options);
+					if (offered.kind !== "changes")
+						throw new Error(
+							JSON.stringify({
+								offered,
+								file,
+								paths: peer
+									.getCallHistory()
+									?.calls()
+									.map((call) => call.fullUrl),
+							}),
+						);
+					expect(offered.novaChanges).toEqual([]);
+					if (stage !== "original")
+						expect(offered.tables).toContainEqual(
+							expect.objectContaining({
+								tag: "seasons",
+								standing: stage === "introduce" ? "new" : "same-managed",
+								...(stage === "introduce" && { projectTable: null }),
+							}),
+						);
+					const applyWith = (authority: typeof scope) =>
+						bringInHqChanges(
+							authority,
+							origin,
+							{
+								readingId: offered.readingId,
+								reviewDigest: offered.reviewDigest,
+								tableChoices: {},
+								discardNovaChanges: false,
+							},
+							options,
+						);
+					if (!dense && !projected && stage === "original") {
+						const before = await head();
+						await expect(
+							applyWith({
+								...scope,
+								dataGrant: {
+									kind: "session",
+									sessionId: "expired-visit-session",
+								},
+							}),
+						).rejects.toMatchObject({ code: "not_found", name: "LookupError" });
+						expect((await head()).seq).toBe(before.seq);
+					}
+					const applied = await applyWith(scope);
+					expect(applied.kind, JSON.stringify(applied)).toBe("brought-in");
+				});
+				return later;
+			}
+			const changed = await applyLater(
+				projected
+					? "answer-dependent-villages-later.json"
+					: "indexed-villages-later.json",
+			);
+			if (projected) await runPreview(changed, restore);
+			const brought = (await head()).doc;
+			expect(brought.fields[selected.uuid]).toEqual(doc.fields[selected.uuid]);
+			expect(
+				Object.values(brought.fields).find((f) => f.id === "farmer_name"),
+			).toMatchObject({
+				label: {
+					parts: [{ kind: "text", text: "Farmer name recorded in HQ" }],
+				},
+			});
+			if (!dense && !projected) {
+				const seasons = h
+					.db()
+					.selectFrom("lookup_tables")
+					.select("id")
+					.where("project_id", "=", projectId)
+					.where("tag", "=", "seasons");
+				expect(await seasons.executeTakeFirst()).toBeUndefined();
+				const crop = Object.values(brought.fields).find((f) => f.id === "crop");
+				if (!crop) throw new Error("Missing crop question");
+				await applyLater("indexed-villages-new-table.json", "introduce");
+				const { id } = await seasons.executeTakeFirstOrThrow();
+				const changed = (await head()).doc;
+				expect(changed.fields[selected.uuid]).toEqual(
+					brought.fields[selected.uuid],
+				);
+				expect(changed.fields[crop.uuid]).toMatchObject({
+					id: "crop",
+					kind: "single_select",
+					optionsSource: { kind: "lookup", tableId: id },
+				});
+				const table = await getLookupTable(projectScope, id);
+				const column = table.columns.find((c) => c.wireName === "id");
+				if (!column) throw new Error("Missing season code column");
+				expect(table.rows.map((r) => r.values[column.id])).toEqual([
+					"long",
+					"short",
+				]);
+				const seasonReading = await applyLater(
+					"indexed-villages-season-label.json",
+					"refresh",
+				);
+				const refreshed = await getLookupTable(projectScope, id);
+				const local = refreshed.columns.find(
+					(c) => c.wireName === "local_name",
+				);
+				if (!local) throw new Error("Missing the season label HQ now reads");
+				expect(
+					refreshed.rows.map((row) => [
+						row.values[column.id],
+						row.values[local.id],
+					]),
+				).toEqual([
+					["long", "Season long"],
+					["short", "Season short"],
+				]);
+				expect((await head()).doc.fields[crop.uuid]).toMatchObject({
+					optionsSource: { tableId: id, labelColumnId: local.id },
+				});
+				await runPreview(
+					seasonReading,
+					retainedWorkerRestore("indexed-villages-season-restore.json"),
+					"Season",
+				);
+				const formBefore = (await head()).doc;
+				const replaced = await applyLater(
+					"season-replacement.json",
+					"refresh",
+					seasonReading,
+				);
+				const rebound = await getLookupTable(projectScope, id);
+				expect(rebound.rows.map((r) => r.values)).toEqual(
+					refreshed.rows.map((r) => r.values),
+				);
+				expect(rebound.rows[0].id).not.toEqual(refreshed.rows[0].id);
+				expect(rebound.rows[1].id).toEqual(refreshed.rows[1].id);
+				let last = replaced;
+				for (const stage of ["sparse", "removed"] as const) {
+					const receipt = retainedWorkerRestore(`season-${stage}-restore.json`);
+					last = await applyLater(
+						`season-${stage}.json`,
+						"refresh",
+						last,
+						receipt,
+					);
+					const latest = await getLookupTableWindow(projectScope, id);
+					expect(latest.rowsUnavailable).toBe(true);
+					expect(latest.hq?.source?.inventory).toBe("unavailable");
+					const formerName = refreshed.columns.find(
+						(c) => c.wireName === "name",
+					);
+					if (!formerName) throw new Error("Missing original season name");
+					expect(latest.hq?.goneColumnIds.includes(formerName.id)).toBe(
+						stage === "removed",
+					);
+					expect(latest.rows).toEqual([]);
+					await runPreview(last, receipt, "Current");
+					if (stage === "removed") {
+						await withHttpPeer(async (peer) => {
+							const serve = answersFrom(peer, key.server);
+							const root = `/a/${key.domain}`;
+							serve(
+								`${root}/api/lookup_table/v1/?limit=1000`,
+								last.lookupTables,
+							);
+							for (const [id, definition] of Object.entries(
+								last.lookupDefinitions ?? {},
+							)) {
+								if (
+									["villages", "seasons"].includes(String(body(definition).tag))
+								) {
+									serve(`${root}/api/lookup_table/v1/${id}/`, definition);
+								}
+							}
+							serve(`${root}/phone/restore/?overwrite_cache=true`, receipt);
+							const current = await head();
+							const result = await prepareExportBoundary({
+								mode: "hq-upload",
+								access: appScope(appId),
+								doc: current.doc,
+								compiledAtSeq: current.seq,
+								lookupTarget: origin,
+								attachmentTarget: null,
+								archiveActor: () => ({
+									appId,
+									grant: { kind: "session", sessionId: "visit-editor-session" },
+								}),
+							});
+							if (!result.ok)
+								throw new Error(JSON.stringify(result.violations));
+						});
+					}
+				}
+				await applyLater("season-recovered.json", "refresh", last);
+				const recovered = await getLookupTable(projectScope, id);
+				expect(recovered.hq?.source?.inventory).toBe("complete");
+				expect(recovered.rows.map((r) => r.id)).toEqual(
+					rebound.rows.map((r) => r.id),
+				);
+				expect(recovered.rows.map((r) => r.values[local.id])).toEqual([
+					"Current long",
+					"Current short",
+				]);
+				expect((await head()).doc).toEqual(formBefore);
+			}
+		}
+	},
+);

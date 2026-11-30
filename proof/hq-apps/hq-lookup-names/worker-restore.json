@@ -1,0 +1,10 @@
+{
+	"username": "matrix-reader@example.org",
+	"answer": {
+		"status": 200,
+		"headers": {
+			"Content-Type": "text/xml; charset=utf-8"
+		},
+		"body": "<OpenRosaResponse xmlns=\"http://openrosa.org/http/response\"><message nature=\"ota_restore_success\">Successfully restored account matrix-reader@example.org!</message><Sync xmlns=\"http://commcarehq.org/sync\"><restore_id>e5a20980c0a311f1af4cb555b7da6d84</restore_id></Sync><Registration xmlns=\"http://openrosa.org/user/registration\"><username>matrix-reader@example.org</username><password>md5$e7W0B0FwDg6qLPinM0uuLf$d42b86a6faec15e3fbca6ef9bc779a07</password><uuid>0f24772eeeb44791a1d04129a3fc7d8c</uuid><date>2026-10-05</date><user_data><data key=\"commcare_first_name\" /><data key=\"commcare_last_name\" /><data key=\"commcare_phone_number\" /><data key=\"commcare_profile\" /><data key=\"commcare_project\">nova-proof</data><data key=\"commcare_user_type\">web</data></user_data></Registration><fixture id=\"user-groups\" user_id=\"0f24772eeeb44791a1d04129a3fc7d8c\"><groups /></fixture><fixture id=\"item-list:meeting.1\" user_id=\"0f24772eeeb44791a1d04129a3fc7d8c\"><meeting.1_list><meeting.1><site.id>garden</site.id><label.1>Garden</label.1></meeting.1><meeting.1><site.id>library</site.id><label.1>Library</label.1></meeting.1></meeting.1_list></fixture><fixture id=\"item-list:zones\" user_id=\"0f24772eeeb44791a1d04129a3fc7d8c\"><zones_list><zones><code>upland</code><clé>upland</clé><région>Upland</région><名前>upper</名前><code.1>on</code.1><zone.name>Upper zone</zone.name></zones><zones><code>lowland</code><clé>lowland</clé><région>Lowland</région><名前>lower</名前><code.1>off</code.1><zone.name>Lower zone</zone.name></zones></zones_list></fixture></OpenRosaResponse>"
+	}
+}

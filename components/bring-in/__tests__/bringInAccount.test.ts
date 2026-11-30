@@ -362,6 +362,7 @@ describe("STOP_ACTIONS", () => {
 		"plan-lacks-api-access": ["check-again", "choose-another-app"],
 		"not-a-member": ["check-again", "choose-another-app"],
 		"cannot-edit-apps": ["check-again", "choose-another-app"],
+		"cannot-read-worker-data": ["check-again", "choose-another-app"],
 		"cannot-access-apis": ["check-again", "choose-another-app"],
 		"api-cut-off": ["check-again", "choose-another-app"],
 		"browser-only": ["check-again", "choose-another-app"],
@@ -382,7 +383,7 @@ describe("STOP_ACTIONS", () => {
 		const stops = READ_CIRCUMSTANCES.filter(
 			(code) => CIRCUMSTANCE_STANDINGS[code].standing === "stop",
 		);
-		expect(stops).toHaveLength(20);
+		expect(stops).toHaveLength(21);
 		expect(Object.keys(STOP_ACTIONS).sort()).toEqual([...stops].sort());
 	});
 

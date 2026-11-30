@@ -1,17 +1,20 @@
 /**
  * The case chosen in an earlier menu, as a record slot reads it.
  *
- * Its id is the `selected-case` datum of that menu's module. Its property is
- * the one `project` shape a record slot admits: the casedb row of the menu's
- * case type whose `case_id` is that datum, projected by a property of the same
- * type. The record dialect spells them `chosen-case('<menu>')` and
- * `chosen-case-property('<menu>', '<property>')`; the checker, the record
- * printer and the Postgres compiler all recognize the property read through
- * `readChosenCaseProperty`, so each reads exactly the shape `chosenCaseProperty`
- * builds and no other `cases` or `project` tree.
+ * The menu supplies a selected-case datum. A form can also read a record by
+ * its unique ID across all restored types. The checker, printer and server
+ * compiler use the same project shapes for both reads.
  */
+
+import { FUNCTION_REGISTRY } from "../expressionFunctions";
+import {
+	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	isCalendarCaseProperty,
+} from "../standardCaseProperties";
 import type { Uuid } from "../uuid";
 import type { Expression, Term } from "./types";
+import { restoredCaseAttribute } from "./types";
+import { walkExpression } from "./walk";
 
 export type ChosenCaseDatum = Extract<Term, { kind: "session-datum" }> & {
 	readonly datum: { readonly kind: "selected-case"; readonly module: Uuid };
@@ -110,4 +113,100 @@ export function readChosenCaseProperty(
 		caseType: key.caseType,
 		property: value.property,
 	};
+}
+
+/** CommCare evaluates the comparison inside each candidate case. A scalar
+ * calculated from the same form answers and constants is one key for the
+ * whole restore. A relative read or a volatile call can vary per candidate. */
+function formSuppliesCaseKey(expression: Expression): boolean {
+	let supplied = true;
+	walkExpression(expression, {
+		visitTerm(term) {
+			if (term.kind === "field" && !term.filters && !term.role) return;
+			if (term.kind === "literal" || term.kind === "choice") return;
+			supplied = false;
+		},
+		visitRelation() {
+			supplied = false;
+		},
+		visitExpression(node) {
+			if (
+				node.kind === "here" ||
+				node.kind === "now" ||
+				node.kind === "today" ||
+				(node.kind === "call" &&
+					(node.fn === "position" || FUNCTION_REGISTRY.get(node.fn)?.volatile))
+			)
+				supplied = false;
+		},
+	});
+	return supplied;
+}
+
+/** The worker reads a single restored case by its exact id. With no case-type
+ * predicate the leaf is the actual stored key on whichever case the id names. */
+export function restoredCaseKey(of: Expression) {
+	if (
+		of.kind !== "cases" ||
+		of.source !== "casedb" ||
+		of.where.length !== 1 ||
+		(of.restoredPosition !== undefined && of.restoredPosition !== 1)
+	)
+		return;
+	const [test] = of.where;
+	if (test.kind !== "eq") return;
+	for (const [key, value, side] of [
+		[test.left, test.right, "right"],
+		[test.right, test.left, "left"],
+	] as const) {
+		if (
+			key.kind !== "term" ||
+			key.term.kind !== "prop" ||
+			key.term.property !== "case_id" ||
+			key.term.via
+		)
+			continue;
+		if (formSuppliesCaseKey(value)) return { value, side };
+	}
+}
+
+/** Core's CaseChildElement exposes three built-in children alongside dynamic
+ * properties. Its two containers are trees and each metadata attribute is
+ * distinct from a child with the same name. */
+export function restoredLeafType(
+	name: string,
+	attribute: boolean,
+): "date" | "text" | undefined {
+	if (attribute)
+		return CASE_NODE_ATTRIBUTE_PROPERTIES.has(name) ||
+			restoredCaseAttribute(name)
+			? "text"
+			: undefined;
+	if (name === "index" || name === "attachment") return;
+	return isCalendarCaseProperty(name) ? "date" : "text";
+}
+
+export function restoredPropertyById(expression: Expression) {
+	if (
+		expression.kind !== "project" ||
+		expression.value.kind !== "restored-property"
+	)
+		return;
+	const leaf = expression.value;
+	const data = restoredLeafType(leaf.name, !!leaf.attribute);
+	const key = restoredCaseKey(expression.of);
+	return key && data ? { ...key, leaf, data } : undefined;
+}
+
+/** A final case read copies the selected leaf; a function of that read
+ * produces a new value. System timestamps have their own typed semantics. */
+export function copiesCaseProperty(expression: Expression) {
+	if (expression.kind === "term" && expression.term.kind === "prop")
+		return !["date_opened", "last_modified", "closed_on"].includes(
+			expression.term.property,
+		);
+	return (
+		restoredPropertyById(expression)?.data === "text" ||
+		readChosenCaseProperty(expression) !== undefined
+	);
 }

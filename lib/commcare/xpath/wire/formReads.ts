@@ -10,19 +10,15 @@ import { relativePath } from "@/lib/domain/expression/relativePath";
 import {
 	type Expression,
 	type FormNodeRef,
+	type FormReadTerm,
 	formNodeKey,
+	formReadNode,
 	isRelationPath,
-	type Term,
 } from "@/lib/domain/expression/types";
 import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
 import type { FormNodeProjection } from "../formNodeProjection";
 import { w } from "./builders";
 import type { WireExpr, WirePath, WireStep } from "./tree";
-
-export type FormReadTerm = Extract<
-	Term,
-	{ kind: "field" | "form-node" | "repeat-row" }
->;
 
 export interface FormRead {
 	readonly node: FormNodeRef;
@@ -72,26 +68,6 @@ export function formReads(expression: Expression): readonly FormRead[] {
 	};
 	visit(expression, "value");
 	return [...reads.values()];
-}
-
-/** A leaf's identity is independent of the path spelling that reaches it. */
-export function formReadNode(term: FormReadTerm): FormNodeRef {
-	switch (term.kind) {
-		case "field":
-			return {
-				kind: "field",
-				uuid: term.uuid,
-				...(term.role === undefined ? {} : { role: term.role }),
-			};
-		case "repeat-row":
-			return {
-				kind: "repeat-row",
-				repeat: term.repeat,
-				attribute: term.attribute,
-			};
-		case "form-node":
-			return term.node;
-	}
 }
 
 /** Whether an absolute read must print `current()/…`: it sits in a

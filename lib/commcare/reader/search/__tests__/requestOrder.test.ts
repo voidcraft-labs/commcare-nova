@@ -7,6 +7,7 @@ import { literal, term } from "@/lib/domain/expression/builders";
 import { plainColumn } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { effectiveSearchOrder } from "@/lib/domain/searchOrder";
+import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import {
 	closedCodes,
@@ -14,6 +15,106 @@ import {
 	readLists,
 	searchOf,
 } from "../../caseList/__tests__/listReading";
+import { matchingResolver } from "../../identity";
+import {
+	externalIdentityMap,
+	knownCalculatedSearchSettingsOf,
+} from "../../identityMap";
+
+it.each([
+	["commcare_sort", "result-order"],
+	["case_type", "requested-type"],
+	["x_commcare_custom_related_case_property", "related-id-property"],
+])(
+	"carries the calculated %s setting through the same editor row",
+	async (property, kind) => {
+		const value = "concat('-case', '_name')";
+		const result = await readLists(patients([], { search: {} }), {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property, defaultValue: value },
+				];
+			},
+		});
+		expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+		const filters = listOf(result).searchFilters;
+		expect(filters).toMatchObject([{ target: { kind } }]);
+		const again = await readLists(
+			patients([], { search: {}, list: { searchFilters: filters } }),
+		);
+		expect(closedCodes(again)).toEqual([]);
+		expect(again.app.modules[0].search_config.default_properties).toMatchObject(
+			[
+				{
+					property,
+					defaultValue: expect.stringContaining("concat("),
+				},
+			],
+		);
+	},
+);
+
+it.each([
+	["result-order", "-case_name"],
+	["requested-type", "patient"],
+	["related-id-property", "followup"],
+	["related-id-property", ""],
+] as const)(
+	"keeps the builder's %s expression control and identity when its value is %j",
+	async (kind, value) => {
+		const filter = {
+			uuid: uuid(61),
+			target: { kind },
+			value: term(literal(value)),
+		};
+		const doc = patients([], { search: {}, list: { searchFilters: [filter] } });
+		const reading = await readLists(doc, {
+			input: (base) => ({
+				...base,
+				resolver: matchingResolver(
+					doc.appId,
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				knownCalculatedSearchSettings: knownCalculatedSearchSettingsOf(doc),
+			}),
+		});
+		expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
+		expect(listOf(reading).searchFilters).toEqual([filter]);
+	},
+);
+
+it.each([false, true])(
+	"retains a literal comparison beside a calculated reset, reversed=%s",
+	async (reverse) => {
+		const values = ["'+priority:unknown'", "concat('+priority', ':')"];
+		if (reverse) values.reverse();
+		const result = await readLists(patients([], { search: {} }), {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = values.map(
+					(defaultValue) => ({ property: "commcare_sort", defaultValue }),
+				);
+			},
+		});
+		expect(closedCodes(result), JSON.stringify(result.findings)).toEqual([]);
+		const filters = listOf(result).searchFilters;
+		expect(filters).toMatchObject(
+			values.map(() => ({ target: { kind: "result-order" } })),
+		);
+		const again = await readLists(
+			patients([], { search: {}, list: { searchFilters: filters } }),
+		);
+		expect(closedCodes(again)).toEqual([]);
+		const emitted = again.app.modules[0].search_config.default_properties;
+		expect(emitted).toMatchObject(
+			values.map((text) => ({
+				property: "commcare_sort",
+				defaultValue: text.startsWith("concat")
+					? expect.stringContaining("concat(")
+					: text,
+			})),
+		);
+	},
+);
 
 it("keeps the order, comparison and editor placement of the server's sort and exclusion", async () => {
 	const primary = [
@@ -308,10 +409,6 @@ it("discards an unused suffix without moving a sort term or filter", async () =>
 });
 
 it.each([
-	[
-		"'-date_opened:date,+priority::obsolete'",
-		"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
-	],
 	...["date-opened", "external-id", "p".repeat(256)].map((key) => [
 		`'+${key}:exact:obsolete'`,
 		"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
@@ -327,10 +424,6 @@ it.each([
 	[
 		"'+location_id:exact:obsolete'",
 		"case-search/a-server-order-naming-a-property-only-devices-hold",
-	],
-	[
-		"'++priority:exact:obsolete'",
-		"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
 	],
 	[
 		"'++priority:unknown'",
@@ -358,6 +451,29 @@ it.each([
 		expect(
 			reading.ctx.facts.sameStateRewrites.map((row) => row.register),
 		).not.toContain("search-order-direction-signs-respelled");
+	},
+);
+
+it.each(["-date_opened:date,+priority::obsolete", "++priority:exact:obsolete"])(
+	"keeps the untouched spelling of the newly admitted literal order %s",
+	async (text) => {
+		const read = await readLists(patients([], { search: {} }), {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property: "commcare_sort", defaultValue: `'${text}'` },
+				];
+			},
+		});
+		expect(closedCodes(read)).toEqual([]);
+		const first = listOf(read).searchFilters?.[0];
+		expect(first && "order" in first && requestOrderText(first.order)).toBe(
+			text,
+		);
+		expect(
+			read.ctx.facts.sameStateRewrites.filter((row) =>
+				row.path.includes("default_properties"),
+			),
+		).toEqual([]);
 	},
 );
 
@@ -427,6 +543,14 @@ it.each([
 			},
 		});
 		const findings = closedCodes(reading);
+		if (control === "later reset") {
+			expect(findings).toEqual([]);
+			const rows = listOf(reading).searchFilters ?? [];
+			expect(
+				rows.map((row) => "order" in row && requestOrderText(row.order)),
+			).toEqual(["++priority:unknown", "+priority::ignored"]);
+			return;
+		}
 		expect(findings).toContain(
 			control === "external endpoint"
 				? "unrecognized:schema:DefaultCaseSearchProperty.property"
@@ -712,6 +836,34 @@ it.each([
 	},
 );
 
+it.each([
+	"+status:exact",
+	"+status",
+	"+location_id:missing",
+	"++@owner_id:unknown",
+])(
+	"preserves a discarded leading term %s beside the effective order",
+	async (prefix) => {
+		const stored = `${prefix},+priority:,-visit:date`;
+		const input = patients([], { search: { workflow: "skipToResults" } });
+		const read = await readLists(input, {
+			edit: (app) => {
+				app.modules[0].search_config.default_properties = [
+					{ property: "commcare_sort", defaultValue: `'${stored}'` },
+				];
+			},
+		});
+		expect(closedCodes(read)).toEqual([]);
+		const filters = listOf(read).searchFilters ?? [];
+		const row = filters[0];
+		if (!row || !("order" in row)) throw new Error("Expected the saved order.");
+		expect(requestOrderText(row.order)).toBe(stored);
+		expect(
+			effectiveSearchOrder(filters, []).map((term) => term.property),
+		).toEqual(["priority", "priority", "priority", "visit"]);
+	},
+);
+
 it("preserves a mixed indexed fallback and drops its earlier date term at runtime", async () => {
 	const stored = "-visit:date,+priority::obsolete";
 	const input = patients([], { search: { workflow: "skipToResults" } });
@@ -803,67 +955,134 @@ it.each([
 	"another record type",
 	"opens on Search",
 	"unmeasured reset spelling",
-] as const)("keeps the exact fallback held beside %s", async (control) => {
+] as const)(
+	"reads the built-in receiver’s fallback beside %s",
+	async (control) => {
+		const reading = await readLists(
+			patients([], { search: { workflow: "skipToResults" } }),
+			{
+				edit: (app) => {
+					const config = app.modules[0].search_config;
+					const orders = [
+						{ property: "commcare_sort", defaultValue: "'+priority::ignored'" },
+					];
+					switch (control) {
+						case "multiple resets":
+							orders.push({
+								property: "commcare_sort",
+								defaultValue: "'+visit::ignored'",
+							});
+							break;
+						case "dynamic order":
+							orders.push({
+								property: "commcare_sort",
+								defaultValue:
+									"instance('commcaresession')/session/context/username",
+							});
+							break;
+						case "dedicated order":
+							config.custom_sort_properties = [
+								{
+									doc_type: "CaseSearchCustomSortProperty",
+									property_name: "priority",
+									sort_type: "numeric",
+									direction: "ascending",
+								},
+							];
+							break;
+						case "another receiver":
+							config.case_search_endpoint_id = 9;
+							config.properties = [
+								{ name: "priority", label: { en: "Priority" } },
+							];
+							break;
+						case "search prompt":
+							config.properties = [
+								{ name: "priority", label: { en: "Priority" } },
+							];
+							break;
+						case "another record type":
+							config.additional_case_types = ["other"];
+							break;
+						case "opens on Search":
+							config.default_search = false;
+							break;
+						case "unmeasured reset spelling":
+							orders[0].defaultValue = "'+priority:'";
+							break;
+					}
+					config.default_properties = orders;
+				},
+			},
+		);
+		const refusal =
+			"case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom";
+		if (control === "another receiver") {
+			expect(closedCodes(reading)).toContain(
+				"unrecognized:schema:DefaultCaseSearchProperty.property",
+			);
+		} else if (control === "dynamic order") {
+			expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual(
+				[],
+			);
+			expect(listOf(reading).searchFilters).toMatchObject([
+				{
+					target: { kind: "result-order" },
+					value: term(literal("+priority::ignored")),
+				},
+				{ target: { kind: "result-order" } },
+			]);
+		} else {
+			expect(closedCodes(reading)).not.toContain(refusal);
+			const first = listOf(reading).searchFilters?.[0];
+			expect(first).toMatchObject({
+				kind: "order",
+				order: [{ property: "priority", comparison: "indexed-fallback" }],
+			});
+			if (first && "order" in first)
+				expect(requestOrderText(first.order)).toBe(
+					control === "unmeasured reset spelling"
+						? "+priority:"
+						: "+priority::ignored",
+				);
+		}
+	},
+);
+
+it("keeps all saved rows while only the last empty comparison chooses the server order", async () => {
+	const texts = [
+		"---visit:unknown:old:parts,+priority:",
+		"--+visit::,priority:exact:old:parts",
+		"+--priority::one:two,-visit:date",
+	];
 	const reading = await readLists(
 		patients([], { search: { workflow: "skipToResults" } }),
 		{
 			edit: (app) => {
-				const config = app.modules[0].search_config;
-				const orders = [
-					{ property: "commcare_sort", defaultValue: "'+priority::ignored'" },
-				];
-				switch (control) {
-					case "multiple resets":
-						orders.push({
-							property: "commcare_sort",
-							defaultValue: "'+visit::ignored'",
-						});
-						break;
-					case "dynamic order":
-						orders.push({
-							property: "commcare_sort",
-							defaultValue:
-								"instance('commcaresession')/session/context/username",
-						});
-						break;
-					case "dedicated order":
-						config.custom_sort_properties = [
-							{
-								doc_type: "CaseSearchCustomSortProperty",
-								property_name: "priority",
-								sort_type: "numeric",
-								direction: "ascending",
-							},
-						];
-						break;
-					case "another receiver":
-						config.case_search_endpoint_id = 9;
-						config.properties = [
-							{ name: "priority", label: { en: "Priority" } },
-						];
-						break;
-					case "search prompt":
-						config.properties = [
-							{ name: "priority", label: { en: "Priority" } },
-						];
-						break;
-					case "another record type":
-						config.additional_case_types = ["other"];
-						break;
-					case "opens on Search":
-						config.default_search = false;
-						break;
-					case "unmeasured reset spelling":
-						orders[0].defaultValue = "'+priority:'";
-						break;
-				}
-				config.default_properties = orders;
+				app.modules[0].search_config.default_properties = texts.map((text) => ({
+					property: "commcare_sort",
+					defaultValue: `'${text}'`,
+				}));
 			},
 		},
 	);
-	expect(closedCodes(reading)).toContain(
-		control === "another receiver"
-			? "unrecognized:schema:DefaultCaseSearchProperty.property"
-			: "case-search/default-properties-entry-keyed-commcare-sort-x-commcare-custom",
-	);
+	expect(closedCodes(reading), JSON.stringify(reading.findings)).toEqual([]);
+	const rows = listOf(reading).searchFilters ?? [];
+	expect(
+		rows.map((row) => "order" in row && requestOrderText(row.order)),
+	).toEqual(texts);
+	expect(
+		effectiveSearchOrder(rows, []).map(
+			({ property, comparison, direction }) => [
+				property,
+				comparison,
+				direction,
+			],
+		),
+	).toEqual([
+		["priority", "number", "ascending"],
+		["priority", "date", "ascending"],
+		["priority", "text", "ascending"],
+		["visit", "date", "descending"],
+	]);
 });

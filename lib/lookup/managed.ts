@@ -994,61 +994,15 @@ export async function refreshManagedLookupTableInTransaction(
 			? undefined
 			: managedCanonicalSchema.parse(table.hq_canonical);
 	const sourceChanged = !deepEqual(previousCanonical?.source, canonical.source);
-	if (canonical.source?.inventory === "unavailable") {
-		if (!managedInHq || !sameOrigin || table.hq_remote_id !== origin.remoteId)
-			throw new LookupError(
-				"conflict",
-				"This source has no complete row snapshot. You can refresh it before transferring management.",
-			);
-		// Keep the last complete physical rows and their member identities. The
-		// source state gates all current reads; an unknown inventory is never
-		// an empty generation. The canonical source names the current schema.
-
-		if (
-			previousCanonical &&
-			(!deepEqual(previousCanonical.fields, canonical.fields) ||
-				!deepEqual(
-					previousCanonical.itemAttributes ?? [],
-					canonical.itemAttributes ?? [],
-				))
-		)
-			throw new LookupError(
-				"conflict",
-				"The source definition changed while its rows were unavailable. You can refresh with a complete inventory to update this table.",
-			);
-		const changed =
-			sourceChanged || previousCanonical?.digest !== canonical.digest;
-		const revision = changed
-			? await advanceLookupProjectRevision(tx, scope.projectId)
-			: undefined;
-		const updated = await updateLockedLookupTable(
-			tx,
-			scope.projectId,
-			tableId,
-			{
-				hq_canonical: JSON.stringify(origin.canonical),
-				hq_refreshed_at: at,
-				hq_refreshed_by: scope.actorId,
-				...(revision
-					? {
-							definition_revision: revision,
-							rows_revision: revision,
-							updated_by: scope.actorId,
-							updated_at: at,
-						}
-					: {}),
-			},
+	const definitionOnly = canonical.source?.inventory === "unavailable";
+	if (
+		definitionOnly &&
+		(!managedInHq || !sameOrigin || table.hq_remote_id !== origin.remoteId)
+	)
+		throw new LookupError(
+			"conflict",
+			"This source has no complete row snapshot. You can refresh it before transferring management.",
 		);
-		if (revision)
-			await notifyCommittedLookupMutation(tx, scope.projectId, revision);
-		return {
-			changed: changed ? "definition" : "nothing",
-			addedColumns: [],
-			removedColumns: [],
-			keptGoneColumns: [],
-			...lookupTableRevisions(updated),
-		};
-	}
 
 	if (
 		mode === "refresh" &&
@@ -1099,7 +1053,7 @@ export async function refreshManagedLookupTableInTransaction(
 	);
 	for (const column of stored) {
 		if (fieldSet.has(column.wire_name)) continue;
-		if (keptIds.has(column.id)) {
+		if (keptIds.has(column.id) || definitionOnly) {
 			kept.push({
 				column,
 				apps: await appsReadingColumn(
@@ -1186,7 +1140,8 @@ export async function refreshManagedLookupTableInTransaction(
 			content.rowDetails?.[index] ?? {},
 		),
 	);
-	if (!generation) await holdCaps(tx, table.tag, content, rows, contents);
+	if (!generation && !definitionOnly)
+		await holdCaps(tx, table.tag, content, rows, contents);
 	checkCells(table.tag, rich.columns, rows);
 
 	// Which columns read as gone from CommCare HQ is part of the definition
@@ -1323,7 +1278,9 @@ export async function refreshManagedLookupTableInTransaction(
 		definitionChanged = true;
 	for (const column of rich.columns) {
 		const before = byWireName.get(column.wireName);
-		const repeated = column.repeated ?? false;
+		// A definition alone cannot show that a formerly repeated field has become scalar.
+		const repeated =
+			column.repeated ?? (definitionOnly && before?.repeated === true);
 		if (before && before.repeated !== repeated && keptIds.has(before.id)) {
 			const blockingApps = await appsReadingColumn(
 				tx,
@@ -1352,6 +1309,47 @@ export async function refreshManagedLookupTableInTransaction(
 			definitionChanged = true;
 		}
 	}
+	if (definitionOnly) {
+		// A schema change can be bound from HQ's definition. Keep the last physical
+		// row generation for recovery, including identities under fields now gone.
+		// All current worker reads must use the source while inventory is unavailable.
+		const changed =
+			definitionChanged || previousCanonical?.digest !== canonical.digest;
+		const revision = changed
+			? await advanceLookupProjectRevision(tx, scope.projectId)
+			: undefined;
+		const updated = await updateLockedLookupTable(
+			tx,
+			scope.projectId,
+			tableId,
+			{
+				column_count: columnCount,
+				hq_canonical: JSON.stringify(origin.canonical),
+				hq_refreshed_at: at,
+				hq_refreshed_by: scope.actorId,
+				...(revision && {
+					definition_revision: revision,
+					rows_revision: revision,
+					updated_by: scope.actorId,
+					updated_at: at,
+				}),
+			},
+		);
+		if (revision)
+			await notifyCommittedLookupMutation(tx, scope.projectId, revision);
+		return {
+			...lookupTableRevisions(updated),
+			changed: changed ? "definition" : "nothing",
+			addedColumns,
+			removedColumns: [],
+			keptGoneColumns: kept.map(({ column, apps }) => ({
+				id: lookupColumnIdSchema.parse(column.id),
+				wireName: column.wire_name,
+				apps,
+			})),
+		};
+	}
+
 	if (generation) {
 		if (
 			content.rows.length ||

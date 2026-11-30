@@ -272,15 +272,15 @@ function checkSuppliedSearchAnswers(
 	const hiddenNames = new Set(
 		fields.filter((field) => field.kind === "hidden").map(({ name }) => name),
 	);
-	const allowed = searchInputAnswerKeys(fields);
 	const rules = previewPlatformRules(device.platform);
+	const allowed = searchInputAnswerKeys(fields, rules);
 	for (const [key, value] of values) {
 		const blankRefusal = searchForBlankAnswerRefusal(fields, rules, key, value);
 		if (blankRefusal !== undefined)
 			throw new FormEvaluationInputError(blankRefusal);
 		const undrawn = undrawnSearchAnswerRefusal(fields, rules, key);
 		if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
-		if (hiddenNames.has(key))
+		if (rules.hiddenSearchField !== "editable" && hiddenNames.has(key))
 			throw new FormEvaluationInputError(
 				`Search answer ${key} is a hidden value: the search works it out when the worker searches, and the form reads that value. Leave it out of searchAnswers.`,
 			);
@@ -307,8 +307,8 @@ function checkSuppliedSearchAnswers(
  * answers the check supplies (`FormEvaluationInput.searchAnswers`), or, where
  * it supplies none, each Search field's starting value, as the Search screen
  * fills its prompts and as Web Apps rebuilds a form opened with no search
- * behind it (`RemoteQuerySessionManager.initUserAnswers`). Either way each
- * hidden value is the one the search works out, which no worker answers. A
+ * behind it (`RemoteQuerySessionManager.initUserAnswers`). Web Apps supplies the hidden defaults.
+ * Android permits a worker to replace or clear them. A
  * form of any other module reads none.
  */
 export function formsReadSearchFormAnswers(
@@ -374,7 +374,23 @@ export function formsReadSearchFormAnswers(
 		form.searchAnswers === undefined
 			? defaults
 			: new Map(form.searchAnswers.map(({ name, value }) => [name, value]));
-	return [...withHiddenValues(answered, hidden)].map(([name, value]) => ({
+	const unedited = new Map(hidden);
+	if (
+		previewPlatformRules(world.device.platform).hiddenSearchField ===
+			"editable" &&
+		form.searchAnswers !== undefined
+	) {
+		for (const field of module.caseListConfig?.searchInputs ?? []) {
+			const start = defaults.get(field.name);
+			if (
+				field.kind === "hidden" &&
+				start !== undefined &&
+				!answered.has(field.name)
+			)
+				unedited.set(field.name, start);
+		}
+	}
+	return [...withHiddenValues(answered, unedited)].map(([name, value]) => ({
 		name,
 		value,
 	}));

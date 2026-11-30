@@ -715,6 +715,17 @@ const APP_TEST_RUNTIME_ROUTINES = [
 	{ name: "nova_drop_app_test_namespace", identityArguments: "test_id uuid" },
 ] as const;
 
+const CASE_NUMBER_ROUTINES = [
+	{
+		name: "nova_case_number_text",
+		identityArguments: "value double precision",
+	},
+	{
+		name: "nova_java_double_text",
+		identityArguments: "value double precision",
+	},
+] as const;
+
 const EXPIRED_FORM_OPENINGS = {
 	name: "nova_reclaim_expired_form_openings",
 	identityArguments: "",
@@ -735,6 +746,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
+	...CASE_NUMBER_ROUTINES,
 	{ name: "nova_dispose_deleted_app_test", identityArguments: "" },
 	{ name: "rotate_deployment_push_token", identityArguments: "" },
 	{ name: "nova_fill_deployment_resource_target", identityArguments: "" },
@@ -787,6 +799,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
 	...APP_TEST_RUNTIME_ROUTINES,
+	...CASE_NUMBER_ROUTINES,
 	{
 		name: "nova_insert_app_change_genesis_fold_baseline",
 		identityArguments: "text",

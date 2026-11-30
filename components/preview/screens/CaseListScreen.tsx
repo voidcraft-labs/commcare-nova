@@ -1000,13 +1000,9 @@ export function CaseListScreen({
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
 			if (!currentSearchScreen.current) return;
-			searchRun.submit(next);
+			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
-			const given = Object.fromEntries(next);
-			const answers = {
-				...given,
-				...Object.fromEntries(searchRun.resolveHidden()),
-			};
+			const answers = searchRun.requestAnswers(next, automatic);
 			const submission = newSearchSubmission();
 			if (!automatic) setPreviewSearchInputs(moduleUuid, answers);
 			const search = (
@@ -1036,10 +1032,7 @@ export function CaseListScreen({
 		(next: ReadonlyMap<string, string>) => {
 			searchRun.changeDraft(next);
 			if (moduleUuid !== undefined)
-				setPreviewSearchInputs(moduleUuid, {
-					...Object.fromEntries(next),
-					...Object.fromEntries(searchRun.resolveHidden()),
-				});
+				setPreviewSearchInputs(moduleUuid, searchRun.requestAnswers(next));
 		},
 		[searchRun, moduleUuid, setPreviewSearchInputs],
 	);
@@ -3521,6 +3514,7 @@ export function CaseListScreen({
 							evaluateOnDevice={evaluateSearchScreenXPath}
 							environment={searchEnvironment}
 							value={searchRun.draft}
+							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
 							onSubmit={submitSearch}
 							submitLabel={searchButton}

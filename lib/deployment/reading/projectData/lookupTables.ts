@@ -15,6 +15,7 @@ import type {
 import { alternativeLookupCarrier } from "@/lib/commcare/lookup/carrier";
 import { lookupFixtureCellText } from "@/lib/commcare/lookup/cellText";
 import { lookupHqCellTextFindings } from "@/lib/commcare/lookup/hqCellText";
+import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
 	MAX_HQ_FIXTURE_WORKBOOK_ROWS,
 	TYPES_SHEET,
@@ -1231,7 +1232,15 @@ export function readingLookupSnapshot(
 					`The reading holds no rows of the Project's lookup table ${standing.table.id}.`,
 				);
 			}
-			definitions.push(standing.table);
+			const observed =
+				standing.table.hq?.managedBy === "commcare-hq" &&
+				standing.table.hq.server === data.gathered.origin.server &&
+				standing.table.hq.domain === data.gathered.origin.domain &&
+				standing.table.hq.remoteId === read.table.id &&
+				data.sourceIndices?.get(read.table.id);
+			definitions.push(
+				observed ? withFixtureIndex(standing.table, observed) : standing.table,
+			);
 			if (rows !== undefined && !scoped)
 				rowsByTable.set(standing.table.id, rows);
 			continue;
@@ -1250,7 +1259,7 @@ export function readingLookupSnapshot(
 			restricted ? [] : read.rows,
 			binding,
 		);
-		definitions.push({
+		const sourceTable: LookupTableDefinition = {
 			id: definition.id,
 			name: definition.name,
 			tag: definition.tag,
@@ -1272,9 +1281,16 @@ export function readingLookupSnapshot(
 				goneColumnIds: [],
 			},
 			...(source.attributes.length ? { attributes: source.attributes } : {}),
-		});
+		};
+		const observedIndex = data.sourceIndices?.get(read.table.id);
+		definitions.push(
+			observedIndex
+				? withFixtureIndex(sourceTable, observedIndex)
+				: sourceTable,
+		);
 		if (!restricted) rowsByTable.set(binding.tableId, source.rows);
 	}
+
 	return {
 		projectId: data.gathered.project.projectId,
 		projectRevision: data.gathered.project.projectRevision,

@@ -97,10 +97,7 @@ export function SearchFilters({
 	const resetIndex = searchOrderResetPosition(filters);
 	const canUseFallback =
 		module !== undefined && moduleAllowsSearchIndexFallback(module);
-	const fallbackProperties = relatedProperties.filter(
-		(property) =>
-			!Object.hasOwn(CANONICAL_STANDARD_CASE_PROPERTY_LABELS, property),
-	);
+	const fallbackProperties = orderProperties.map(({ value }) => value);
 	const [adding, setAdding] = useState(false);
 	const [text, setText] = useState("");
 	const [chosen, setChosen] = useState<SearchFilterTarget>({
@@ -114,6 +111,15 @@ export function SearchFilters({
 			label: "Include related records when a value is present",
 			target: { kind: "include-related-records" },
 		},
+		{
+			label: "Calculated record type to request",
+			target: { kind: "requested-type" },
+		},
+		{
+			label: "Calculated name of a related record ID property",
+			target: { kind: "related-id-property" },
+		},
+		{ label: "Calculated result order", target: { kind: "result-order" } },
 		{ label: "Record ID", target: { kind: "record-id" } },
 		{ label: "Record owner", target: { kind: "owner" } },
 		{
@@ -306,11 +312,7 @@ export function SearchFilters({
 						<SearchResultOrder
 							order={row.order}
 							properties={orderProperties}
-							fallbackProperties={
-								canUseFallback && (resetIndex === -1 || resetIndex === index)
-									? fallbackProperties
-									: []
-							}
+							fallbackProperties={canUseFallback ? fallbackProperties : []}
 							onChange={(order) =>
 								onEdit(
 									order.length

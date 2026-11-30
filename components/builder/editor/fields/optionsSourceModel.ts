@@ -9,6 +9,7 @@ import {
 	type InlineOptionsSource,
 	type LookupOptionsSource,
 	type LookupTableId,
+	type QueriedOptionsSource,
 	type SelectOptionsSource,
 } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
@@ -30,7 +31,8 @@ export type SourceDraft =
 	| InlineOptionsSource
 	| LookupSourceDraft
 	| CaseOptionsSource
-	| AvailableCasesOptionsSource;
+	| AvailableCasesOptionsSource
+	| QueriedOptionsSource;
 
 export function freshInlineSource(): InlineOptionsSource {
 	return {
@@ -57,6 +59,18 @@ export function beginOptionsSource(
 	caseTypes: readonly CaseType[] = [],
 ) {
 	if (next === null) return { kind: "unchanged" as const };
+	if (next === "query") {
+		const draft: QueriedOptionsSource = {
+			kind: "query",
+			rows: { kind: "cases", source: "casedb", where: [] },
+			rowLabel: { kind: "term", term: { kind: "prop", property: "case_name" } },
+			rowValue: { kind: "term", term: { kind: "prop", property: "case_id" } },
+		};
+		return {
+			kind: "draft" as const,
+			draft: source.kind === "query" ? null : draft,
+		};
+	}
 	if (next === "available-cases")
 		return {
 			kind: "draft" as const,

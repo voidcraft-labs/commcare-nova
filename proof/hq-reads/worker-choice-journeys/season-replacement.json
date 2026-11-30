@@ -1,0 +1,47 @@
+{
+	"fixtureListErrors": {
+		"villages": {
+			"exception": "IndexError",
+			"function": "fields_without_attributes"
+		}
+	},
+	"fixtureRows": {
+		"crop-types": {
+			"body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 2}, \"objects\": [{\"fields\": {\"id\": \"maize\", \"name\": \"Maize\"}, \"fixture_type\": \"crop-types\", \"id\": \"0a3e0f81ad0b468c8497c86ba6420658\", \"resource_uri\": \"\"}, {\"fields\": {\"id\": \"beans\", \"name\": \"Beans\"}, \"fixture_type\": \"crop-types\", \"id\": \"f4b7089e509543b09cf16395edc1875a\", \"resource_uri\": \"\"}]}",
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"status": 200
+		},
+		"districts": {
+			"body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 2}, \"objects\": [{\"fields\": {\"id\": \"d1\", \"name\": \"Upper valley\"}, \"fixture_type\": \"districts\", \"id\": \"f7994ef7123b404f933bd83f15ca6b40\", \"resource_uri\": \"\"}, {\"fields\": {\"id\": \"d2\", \"name\": \"Lower valley\"}, \"fixture_type\": \"districts\", \"id\": \"3fd99b570aad4824a8f05b0a5f84104a\", \"resource_uri\": \"\"}]}",
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"status": 200
+		},
+		"seasons": {
+			"body": "{\"meta\": {\"limit\": 1000, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 2}, \"objects\": [{\"fields\": {\"id\": \"long\", \"local_name\": \"Season long\", \"name\": \"Long rains\"}, \"fixture_type\": \"seasons\", \"id\": \"0c5c899843db4b50972be11d3b80b93b\", \"resource_uri\": \"\"}, {\"fields\": {\"id\": \"short\", \"local_name\": \"Season short\", \"name\": \"Short rains\"}, \"fixture_type\": \"seasons\", \"id\": \"9d2081ee7508441b98c7b5d969be6d58\", \"resource_uri\": \"\"}]}",
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"status": 200
+		}
+	},
+	"lookupDefinitions": {
+		"92aeecd811d142b88219e3d1cec73872": {
+			"body": "{\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}, {\"field_name\": \"district\", \"properties\": []}, {\"field_name\": \"alias\", \"properties\": [\"lang\"]}], \"id\": \"92aeecd811d142b88219e3d1cec73872\", \"is_global\": true, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"villages\"}",
+			"headers": {
+				"Content-Type": "application/json; charset=utf-8"
+			},
+			"status": 200
+		}
+	},
+	"lookupTables": {
+		"body": "{\"meta\": {\"limit\": 100, \"next\": null, \"offset\": 0, \"previous\": null, \"total_count\": 4}, \"objects\": [{\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}, {\"field_name\": \"local_name\", \"properties\": []}], \"id\": \"391a013544ce4f2696c791eec1507daa\", \"is_global\": true, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"seasons\"}, {\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}], \"id\": \"4a3afab461774667ad130253c878b338\", \"is_global\": true, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"districts\"}, {\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}, {\"field_name\": \"district\", \"properties\": []}, {\"field_name\": \"alias\", \"properties\": [\"lang\"]}], \"id\": \"92aeecd811d142b88219e3d1cec73872\", \"is_global\": true, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"villages\"}, {\"fields\": [{\"field_name\": \"id\", \"properties\": []}, {\"field_name\": \"name\", \"properties\": []}], \"id\": \"97154b0c81ab4a858368a96182745d7f\", \"is_global\": true, \"item_attributes\": [], \"resource_uri\": \"\", \"tag\": \"crop-types\"}]}",
+		"headers": {
+			"Content-Type": "application/json; charset=utf-8"
+		},
+		"status": 200
+	}
+}

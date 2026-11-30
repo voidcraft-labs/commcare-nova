@@ -28,6 +28,8 @@ HQ's build does) is the build's, in no source class.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import json
 import html
 import re
@@ -1081,6 +1083,7 @@ class App:
         self.read = read
         self.forms = {}  # a form's unique_id -> Form
         self.readings = None
+        self.address_options = {}  # query.js option dictionaries observed for individual Search prompt paths
         self.case_types = None  # the document's declared types, or the optional metadata a control retained
 
     @cached_property
@@ -5466,7 +5469,11 @@ def request_config_key_runtime_value(use, manifest):
     read as one literal."""
     at, config = _search(use)
     if config is None:
-        return None
+        element = _suite_search_child(use, "data", "key") if use.key == "csql-key:commcare_sort" else None
+        if element is None:
+            return None
+        ref = element.get("ref")
+        return isinstance(ref, str) and xpath_tokens(ref) is not None and _literal_text(ref) is None
     unsure = False
     for entry in _default_entries(at, config):
         if entry.get("property") not in ("commcare_sort", "x_commcare_custom_related_case_property", "case_type"):
@@ -5576,64 +5583,29 @@ def named_search_order(use, manifest):
 def _ordinary_sort_text(text):
     if text is None:
         return False
-    repeated_signs = discarded_suffix = False
-    for term in text.split(","):
-        repeated_signs |= bool(re.match(r"[+-]{2}", term))
-        parts = term.lstrip("+-").split(":")
-        if len(parts) > 3 or (len(parts) == 3 and not parts[-1]):
-            return False
-        key = parts[0]
-        if not searchable_order_key(key):
-            return False
-        if len(parts) > 1 and parts[1] not in {"exact", "date", "numeric"}:
-            return False
-        discarded_suffix |= len(parts) == 3
-    return not (repeated_signs and discarded_suffix)
-
-
-def _index_fallback_text(text):
-    terms = (text or "").split(",")
-    if len(terms) not in (1, 2, 3):
-        return False
-    if len(terms) > 1:
-        if not re.fullmatch(r"-[A-Za-z][A-Za-z0-9_-]*:date", terms[0]) or not _ordinary_sort_text(terms[0]):
-            return False
-        terms = terms[1:]
-        first_suffix = "obsolete"
-    else:
-        first_suffix = "ignored"
-    for index, term in enumerate(terms):
-        suffix = first_suffix if index == 0 else "ignored"
-        sign = "[+-]" if len(terms) == 1 and first_suffix == "ignored" else r"\+"
-        match = re.fullmatch(rf"{sign}([A-Za-z][A-Za-z0-9_-]*)::{suffix}", term)
-        if match is None or match.group(1) in SERVER_ORDER_RECORD_KEYS or not searchable_order_key(match.group(1)):
-            return False
-    return True
-
-
-def _discarded_order_comparison(text):
-    parsed = re.fullmatch(r"[+-]{0,2}([A-Za-z][A-Za-z0-9_-]*):([A-Za-z][A-Za-z0-9_-]{0,63})", text or "")
-    if parsed is None:
-        return False
-    property_name, comparison = parsed.groups()
-    return (
-        property_name not in SERVER_ORDER_RECORD_KEYS and searchable_order_key(property_name)
-        and comparison not in ("exact", "numeric", "date", "phonetic")
-    )
+    return all(searchable_order_key(parts[0]) and (len(parts) == 1 or parts[1] in ("exact", "date", "numeric"))
+               for term in text.split(",") for parts in [term.lstrip("+-").split(":")])
 
 
 def _orders_held_by_index_fallback(values):
-    reset_positions = [i for i, value in enumerate(values) if _index_fallback_text(value)]
-    if len(reset_positions) != 1:
-        return set()
-    reset, = reset_positions
-    held = {reset}
-    for i, value in enumerate(values):
-        if i == reset or _ordinary_sort_text(value):
-            continue
-        if i >= reset or not _discarded_order_comparison(value):
+    """Classify flattened terms in the order the native Search receiver reads them."""
+    terms = []
+    for row, value in enumerate(values):
+        if value is None:
             return set()
-        held.add(i)
+        for part in value.split(","):
+            fields = part.lstrip("+-").split(":")
+            if not searchable_order_key(fields[0]):
+                return set()
+            terms.append((row, fields[1] if len(fields) > 1 else "exact"))
+    last_reset = max((index for index, (_, kind) in enumerate(terms) if not kind), default=-1)
+    held = set()
+    for index, (row, kind) in enumerate(terms):
+        if kind in ("exact", "date", "numeric"):
+            continue
+        if index > last_reset:
+            return set()
+        held.add(row)
     return held
 
 
@@ -5643,19 +5615,16 @@ def default_filter_index_fallback(use, manifest):
     if config is not None:
         row = at.nearest("DefaultCaseSearchProperty")
         if (
-            row is None or row.get("property") != "commcare_sort" or at.nearest("Module") is None
+            row is None or row.get("property") != "commcare_sort"
             or config.get("case_search_endpoint_id") or config.get("data_registry")
-            or any(config.get(key, []) != [] for key in (
-                "properties", "custom_sort_properties", "additional_case_types", "additional_registry_cases",
-            ))
-            or config.get("inline_search") is True or config.get("include_all_related_cases") is True
-            or config.get("custom_related_case_property")
-            or config.get("auto_launch") is not True or config.get("default_search") is not True
+            or any(isinstance(prompt, dict) and prompt.get("is_group") is not True and prompt.get("name") in
+                   ("commcare_sort", "x_commcare_endpoint_id", "x_commcare_data_registry")
+                   for prompt in config.get("properties") or [])
         ):
             return False
         defaults = config.get("default_properties")
         if not isinstance(defaults, list) or any(
-            not isinstance(item, dict) or item.get("property") not in ("commcare_sort", "_xpath_query")
+            not isinstance(item, dict) or item.get("property") in ("x_commcare_endpoint_id", "x_commcare_data_registry")
             for item in defaults
         ):
             return False
@@ -5670,10 +5639,8 @@ def default_filter_index_fallback(use, manifest):
     if element is None or element.get("key") != "commcare_sort":
         return False
     query = element.getparent()
-    if query.xpath("./*[local-name()='prompt']") or any(
-        child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry", "x_commcare_custom_related_case_property")
-        for child in query
-    ):
+    if any(child.get("key") in ("x_commcare_endpoint_id", "x_commcare_data_registry")
+           or (_local(child) == "prompt" and child.get("key") == "commcare_sort") for child in query):
         return False
     sorts = [child for child in query if child.get("key") == "commcare_sort"]
     held = _orders_held_by_index_fallback([_literal_text(child.get("ref")) for child in sorts])
@@ -6273,8 +6240,8 @@ allow_blank_on_a_hidden_prompt = _prompt_reader(
     lambda prompt: bool(prompt.get("hidden")) and bool(prompt.get("allow_blank_value"))
 )
 allow_blank_on_a_hidden_prompt.__doc__ = """``case-search/allow-blank-value-on-a-hidden-prompt``: ``allow_blank_value`` on a
-``hidden`` prompt, whose row Web Apps hides whole (``query.js``, ``d-none``) while it still reads a starting value
-that begins with a blank as the box ticked (``query.js::decodeValue``)."""
+``hidden`` prompt, whose row Web Apps hides whole (``query.js``, ``d-none``) and whose checkbox starts unchecked
+(``query.js::initialize``)."""
 
 allow_blank_beside_the_owner = _prompt_reader(
     lambda prompt: not prompt.get("hidden")
@@ -6344,7 +6311,7 @@ receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on
 field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
 the expression is ``case-search/receiver-expression``'s."""
 
-ADDRESS_RECEIVE_SELECTOR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)")
+ADDRESS_RECEIVE_SELECTOR = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)-([A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*)(?:-([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*))?")
 ADDRESS_MESSAGE_PARTS = frozenset({
     "full", "geopoint", "street", "city", "district", "county", "zipcode", "postcode", "region",
     "state_long", "state_short", "us_state", "us_state_short", "country", "country_short",
@@ -6352,7 +6319,7 @@ ADDRESS_MESSAGE_PARTS = frozenset({
 
 
 def _address_receiver_widget(prompt):
-    if prompt.get("is_group") or prompt.get("hidden"):
+    if prompt.get("is_group"):
         return None
     appearance = editor_appearance(prompt)
     if appearance == "" and not prompt.get("input_"):
@@ -6385,7 +6352,7 @@ def _has_address_publisher(config, topic):
 
 
 def _active_address_receive(config, prompt):
-    if prompt is None or prompt.get("is_group") or prompt.get("hidden"):
+    if prompt is None or prompt.get("is_group"):
         return None
     if editor_appearance(prompt) in RECEIVER_REFUSED_APPEARANCES:
         return None
@@ -6502,19 +6469,37 @@ def address_receive_without_component(use, manifest):
             and _has_address_publisher(config, value))
 
 
+def wrong_address_positions(options):
+    """Model the Web Apps option dictionary and compare query.js's actual assigned key on a unique label or miss."""
+    labels = {key: label.strip() for key, label in options if key != "__proto__"}
+    if "-1" in labels:
+        return True
+    integers = sorted(int(key) for key in labels
+                      if key.isascii() and key.isdecimal() and len(key) <= 10
+                      and str(int(key)) == key and int(key) < 4294967295)
+    numeric = {str(key) for key in integers}
+    ordered = [str(key) for key in integers] + [key for key in labels if key not in numeric]
+    counts = Counter(labels.values())
+    return any(label and counts[label] == 1 and key != str(position)
+               for position, key in enumerate(ordered) for label in [labels[key]])
+
+
 def single_choice_receives_from_address(use, manifest):
-    """Web Apps assigns a single choice's displayed position instead of its lookup key."""
+    """A single-choice control with a live subscription uses its Web Apps position semantics on any fixture."""
     at, config = _search(use)
     if config is None:
         return None
     prompt = at.nearest("CaseSearchProperty")
-    return (at.key == "receiver_expression" and prompt is not None
-            and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None)
+    if not (at.key == "receiver_expression" and prompt is not None
+            and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None):
+        return False
+    selector = _active_address_receive(config, prompt)
+    return set(selector[2].split("||")) <= ADDRESS_MESSAGE_PARTS and not address_receiver_shared_with_choice(use, manifest)
 
 
 def address_receiver_shared_with_choice(use, manifest):
     """Web Apps query.js reselects every receiver with the same attribute, then handles the entire match
-    as one input or one list. Two text fields receive safely; multiple matches including a choice do not."""
+    as one input or one list. A shared selector that includes a choice uses the group assignment rule."""
     at, config = _search(use)
     if config is None:
         return None
@@ -12552,6 +12537,57 @@ def _lookup_itemset_predicate(use):
     return form, tree[3][1]
 
 
+def itemset_undeclared_unscanned_source(use, manifest):
+    form, itemset = _form_element(use)
+    if form is None:
+        return None
+    source = expression_tree(itemset.get("nodeset") or "")
+    if not source or source[0] != "path" or not source[1].startswith("instance:"):
+        return False
+    name = source[1].removeprefix("instance:")
+    if name in dict(form.declared_instances):
+        return False
+    if form.app_form is None:
+        return name not in scanned_instance_names(etree.tostring(form.root, encoding="unicode"))
+    # Observe every installed language profile, whose itext can supply an
+    # instance used elsewhere even when the choice expression does not.
+    _ = form.scanned_instance_ids
+    return not any(name in scan.get("names", ()) for scan in form.scans.values()) and name not in form.working_instances
+
+
+def itemset_changes_repeat_ancestry(use, manifest):
+    """Core's implicit repeat competes with the enclosing repeat of a bound body control."""
+    from proof.checks.xpath_tree import tree
+
+    form, itemset = _form_element(use)
+    if form is None:
+        return None
+    source = tree(itemset.get("nodeset") or "")
+    if not source or source[0] != "path":
+        return False
+    _, start, base, steps = source
+    if start == "DBL_SLASH" or base not in (None, ("call", "current", ())):
+        return False
+    if start == "SLASH" and base is None and not steps:
+        return True
+    context = form.control_path(itemset.getparent())
+    path = [] if start == "SLASH" and base is None else (context or "").strip("/").split("/")
+    for _, axis, name, _ in steps:
+        if axis == "self":
+            continue
+        if axis == "parent" and path:
+            path.pop()
+        elif axis == "child" and "*" not in name and name != "node()":
+            path.append(name)
+        else:
+            return False
+    key = "/" + "/".join(path)
+    if any(_local(c) == "repeat" for c in form.controls.get(key, ())):
+        return False
+    return any((p == key or p.startswith(key + "/")) and any(_local(c) in QUESTION_CONTROLS for c in controls)
+               for p, controls in form.controls.items())
+
+
 def itemset_position_of_number(use, manifest):
     """A normal lookup itemset reaches Core's nodeset cast with a literal number."""
     form, predicate = _lookup_itemset_predicate(use)
@@ -12583,6 +12619,85 @@ def itemset_literal_row_index(use):
     if numeric is None:
         return None
     return "ordinal" if numeric[2] is not None else "other-number"
+
+
+def queried_worker_choice_value(use):
+    """Classify projections by the node the worker actually selected.
+
+    Core contextualizes each binding at that node (XFormParser.getAbsRef).
+    A parent step cannot be bound this way, including in a sort reference.
+    An instance-datum is supplied by the entry opening the form.
+    """
+    from proof.checks.xpath_tree import tree
+
+    form, node = _form_element(use)
+    if form is None:
+        return False
+    itemset = node if _local(node) == "itemset" else node.getparent()
+    if itemset is None or _local(itemset) != "itemset":
+        return False
+    rows = tree(itemset.get("nodeset") or "")
+    if not rows or rows[:2] != ("path", "SLASH"):
+        return False
+    _, _, instance, steps = rows
+    if not instance or instance[:2] != ("call", "instance") or len(instance[2]) != 1:
+        return False
+    argument, = instance[2]
+    if argument[0] != "str" or any(step[1] != "child" for step in steps):
+        return False
+    src = dict(form.declared_instances).get(argument[1])
+    children = _children(itemset)
+    fields = {_local(child): tree(child.get("ref") or "") for child in children}
+    if (len(fields) != len(children) or set(fields) not in ({"label", "value"}, {"label", "value", "sort"})
+            or not all(path and path[:3] == ("path", None, None)
+                       and all(step[1] in ("attribute", "child", "self") for step in path[3])
+                       for path in fields.values())):
+        return False
+    def local_test(expr):
+        if expr[0] in ("num", "str"):
+            return True
+        if expr[0] == "path":
+            return (expr[:3] == ("path", None, None) and len(expr[3]) == 1
+                    and expr[3][0][1] in ("attribute", "self", "child") and not expr[3][0][3])
+        if expr[0] == "call":
+            return ((expr[1] in ("position", "true", "false") and not expr[2]) or
+                    (expr[1] in ("upper-case", "lower-case", "string-length") and len(expr[2]) == 1
+                     and local_test(expr[2][0])))
+        return expr[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(local_test(e) for e in expr[1:])
+
+    if not all(local_test(expr) for path_steps in (steps, *(path[3] for path in fields.values()))
+               for step in path_steps for expr in step[3]):
+        return False
+    names = tuple(step[2] for step in steps)
+
+    def projected_details(attributes):
+        # A link, group-data leaf or chosen ID supplies its own value. Only
+        # the first two have attributes that can identify the entry.
+        return all(len(path[3]) == 1 and (
+            path[3][0][1:3] == ("self", "node()")
+            or (path[3][0][1] == "attribute" and path[3][0][2] in attributes)
+        ) for path in fields.values())
+
+    if src == "jr://fixture/user-groups" and names == ("groups", "group", "group_data", "data"):
+        return projected_details({"key"})
+    if src and src == f"jr://instance/selected-entities/{argument[1]}" and names == ("results", "value"):
+        entries = _form_entries(form)
+        return bool(entries and all(entry.xpath(
+            "./session/instance-datum[@id=$datum]", datum=argument[1]
+        ) for entry in entries)) and projected_details(set())
+    if src != "jr://instance/casedb" or names[:2] != ("casedb", "case"):
+        return False
+    if len(names) == 4 and names[2] == "index":
+        return projected_details({"case_type", "relationship"})
+    if len(names) != 2:
+        return False
+    unmatched_status = any(
+        predicate[0] == "EQ" and predicate[1] == tree("@status")
+        and predicate[2][0] == "str" and predicate[2][1] not in ("open", "closed")
+        for predicate in steps[-1][3]
+    )
+    return (all(len(path[3]) == 1 for path in fields.values())
+            and (fields["value"] != tree("@case_id") or unmatched_status))
 
 
 def case_itemset_survey_readiness(use):
@@ -14754,74 +14869,59 @@ def _prompt_slot(use, key):
     return at.owner
 
 
-def _parent_path_prompt_key(use, prefix, widget=None):
-    """An unmodified native prompt on an ordinary related property."""
+def _parent_path_prompt_key(use, depth, widget=None, *, or_more=False):
+    """A native Search key follows each saved index identifier to its terminal property."""
     prompt = _prompt_slot(use, "name")
     if prompt is None:
         return None
-    name = prompt.get("name")
-    if not isinstance(name, str) or not name.startswith(prefix):
+    key = prompt.get("name")
+    if not isinstance(key, str):
         return False
-    prop = name.removeprefix(prefix)
+    *links, prop = key.split("/")
+    if len(links) < depth or (not or_more and len(links) != depth):
+        return False
+    if not all(_index_is_xml_name(link) and all(_worker_name_acceptance(link)) for link in links):
+        return False
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", prop) or not _authored_property_name(prop):
         return False
     if prop in {"case_id", "case_name", "date_opened", "last_modified", "owner_id", "external_id",
                 "status", "name", "case_type", "closed_on", "location_id", "commcare_search_score"}:
         return False
-    at = _json(use)
-    config = at.nearest("CaseSearch")
-    if config and (config.get("case_search_endpoint_id") or any(
-        item.get("is_group") or item.get("group_key")
-        for item in (config.get("properties") or ()) if isinstance(item, dict)
-    )):
-        return False
-    label = prompt.get("label") or {}
-    itemset = prompt.get("itemset") or {}
-    required = prompt.get("required") or {}
-    return (
-        isinstance(label, dict) and any(isinstance(text, str) and text.strip() for text in label.values())
-        and isinstance(itemset, dict) and not (itemset.keys() - {"doc_type"})
-        and isinstance(required, dict) and not required.get("test")
-        and (prompt.get("input_") or None) == widget
-        and not any(prompt.get(key) for key in (
-            "hidden", "exclude", "allow_blank_value", "group_key", "appearance",
-            "receiver_expression", "default_value", "validations",
-        ))
-    )
+    config = _json(use).nearest("CaseSearch") or {}
+    return (not config.get("case_search_endpoint_id") and not prompt.get("exclude")
+            and not prompt.get("is_group") and (prompt.get("input_") or None) == widget)
 
 
 def direct_parent_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/")
+    return _parent_path_prompt_key(use, 1)
 
 
 def direct_parent_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/", "date")
+    return _parent_path_prompt_key(use, 1, "date")
 
 
 def two_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/", "date")
+    return _parent_path_prompt_key(use, 2, "date")
 
 
 def three_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/", "date")
+    return _parent_path_prompt_key(use, 3, "date")
 
 
 def four_parent_links_date_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/parent/", "date")
+    return _parent_path_prompt_key(use, 4, "date")
 
 
 def five_parent_links_date_prompt_key(use, manifest):
-    return (_parent_path_prompt_key(use, "parent/" * 5, "date")
-            or _parent_path_prompt_key(use, "parent/" * 6, "date")
-            or _parent_path_prompt_key(use, "parent/" * 7, "date"))
+    return _parent_path_prompt_key(use, 5, "date", or_more=True)
 
 
 def two_parent_links_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/")
+    return _parent_path_prompt_key(use, 2)
 
 
 def three_parent_links_text_prompt_key(use, manifest):
-    return _parent_path_prompt_key(use, "parent/parent/parent/")
+    return _parent_path_prompt_key(use, 3, or_more=True)
 
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
@@ -15823,6 +15923,8 @@ VALUE_CLASSES = {
     "questions/a-default-value-s-setvalue-whose-event-does-not-match-where-the": default_event_mismatching_placement,
     "questions/setvalue-event-xforms-value-changed-authored-xforms-revalidate": form_level_setvalue,
 
+    "questions/undeclared-choice-instance-outside-hq-scan": itemset_undeclared_unscanned_source,
+    "questions/itemset-introduces-an-unbound-repeat": itemset_changes_repeat_ancestry,
     "questions/itemset-position-called-on-a-number": itemset_position_of_number,
     "questions/savetocase-owner-condition-on-an-aliased-create": conditioned_aliased_create_owner,
     "questions/savetocase-update-owner-condition": conditioned_unsupported_update_owner,
@@ -16022,7 +16124,6 @@ VALUE_CLASSES = {
     "case-search/a-server-order-naming-a-property-nova-reserves": server_order_reserved_property,
     "case-search/a-server-order-naming-a-property-only-devices-hold": server_order_device_only_property,
     "case-search/a-related-record-property-only-devices-hold": related_case_device_only_property,
-    "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/an-x-commcare-custom-related-case-property-entry-together-with": related_case_property_twice,
     "case-search/default-properties-entry-keyed-x-commcare-data-registry": data_registry_key,
     "case-search/data-registry-data-registry-workflow-additional-registry-cases": registry_named,
@@ -16040,19 +16141,16 @@ VALUE_CLASSES = {
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
     "case-search/search-group-shares-its-display-key-with-a-field": search_group_display_key_shared,
-    "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "case-search/validations-1": later_validations,
     "case-search/input-select1-select-commcare-reports-itemset-mobile-ucr": mobile_ucr_reports,
     "case-search/input-no-runtime-names": input_no_runtime_names,
     "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": receiver_on_another_appearance,
-    "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/case-itemset-without-an-editor-source": case_search_case_itemset_without_editor_source,
     "case-search/receiver-expression": address_receive_with_extra_hyphen,
     "case-search/address-receiver-uses-a-reserved-component-name": address_receiver_reserved_component,
     "case-search/address-receiver-matching-a-picker-without-a-component": address_receive_without_component,
-    "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/search-button-label-any-other-value": other_search_button_label,
     "case-search/workflow-legacy-classic-auto-launch-false-in-an-app-with": list_first_with_web_apps,
     "case-search/a-prompt-that-reaches-hq-as-its-own-key-named-as-a-config-keys": reserved_request_key,
@@ -16267,6 +16365,10 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
+    "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
+    "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
+    "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text

@@ -15,6 +15,9 @@
 		"hq-advanced/conditional-open-index-named-with-a-web-only-letter",
 		"hq-advanced/disabled-schedule-on-a-gone-question",
 		"hq-advanced/first-load-indexed",
+		"hq-advanced/first-load-write-through-an-unfixed-host",
+		"hq-advanced/first-load-write-through-host-user-parent-host",
+		"hq-advanced/first-load-write-through-user-then-parent",
 		"hq-advanced/first-load-writes-through-an-unbound-parent",
 		"hq-advanced/first-load-writes-through-parent",
 		"hq-advanced/first-load-writes-through-worker-index",
@@ -311,12 +314,16 @@
 		"hq-case-management/update-from-a-photo",
 		"hq-case-management/update-key-with-an-unaddressable-uncased-letter",
 		"hq-case-management/update-multi-beside-the-update",
+		"hq-case-management/whole-number-through-the-user-link",
 		"hq-case-management/worker-record-first-name",
 		"hq-case-management/worker-record-preload-alone",
 		"hq-case-management/write-through-a-typed-parent-user-index",
 		"hq-case-management/write-through-a-user-index",
+		"hq-case-management/write-through-an-unfixed-host",
 		"hq-case-management/write-through-an-unfixed-parent",
-		"hq-case-management/write-through-an-unknown-index"
+		"hq-case-management/write-through-an-unknown-index",
+		"hq-case-management/write-through-parent-user-host-user",
+		"hq-case-management/write-through-user-then-parent"
 	],
 	"hq-connect-deliver": [
 		"hq-connect-deliver/auto-gps-capture-on",
@@ -388,6 +395,7 @@
 	],
 	"hq-lookup-types": [],
 	"hq-lookups": [
+		"hq-lookups/choices-for-answer-across-case-types",
 		"hq-lookups/cross-type-case-choice-columns",
 		"hq-lookups/declared-report-fixture",
 		"hq-lookups/itemset-copy",
@@ -406,7 +414,8 @@
 		"hq-lookups/itemset-filters-available-cases-by-survey-readiness",
 		"hq-lookups/itemset-property-as-label",
 		"hq-lookups/itemset-requires-multiple-available-case-properties",
-		"hq-lookups/itemset-sort"
+		"hq-lookups/itemset-sort",
+		"hq-lookups/itemset-unknown-available-case-status"
 	],
 	"hq-media": [
 		"hq-media/form-media-for-every-language",
@@ -677,6 +686,10 @@
 		"hq-questions/save-to-case-create-and-close",
 		"hq-questions/save-to-case-create-with-conditioned-owner-update",
 		"hq-questions/save-to-case-create-with-other-unchecked-owner",
+		"hq-questions/save-to-case-retype-keeps-numeric-text",
+		"hq-questions/save-to-case-text-to-choice",
+		"hq-questions/save-to-case-choice-to-decimal",
+		"hq-questions/save-to-case-choice-to-text",
 		"hq-questions/save-to-case-date-as-text",
 		"hq-questions/save-to-case-declared-type-choice",
 		"hq-questions/save-to-case-dynamic-type",
@@ -776,6 +789,7 @@
 		"hq-search/address-choice-shares-its-receiver-with-text",
 		"hq-search/address-field",
 		"hq-search/address-fills-a-single-choice-by-position",
+		"hq-search/address-fills-a-single-choice-with-positional-values",
 		"hq-search/address-picker-with-a-calculated-default",
 		"hq-search/address-picker-with-a-clock-drift-default",
 		"hq-search/address-picker-with-a-device-id-default",
@@ -915,6 +929,7 @@
 		"hq-search/visits-form-reads-the-inline-results",
 		"hq-search/visits-list-reads-the-inline-results"
 	],
+	"hq-service-visits": [],
 	"hq-shared-table-journey": [],
 	"starter-agriculture": [],
 	"starter-health": [],

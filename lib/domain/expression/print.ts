@@ -15,6 +15,7 @@ import {
 	type Expression,
 	type FormNodeRef,
 	formNodeKey,
+	formReadNode,
 	type ItextUnit,
 	isExpression,
 	isRelationPath,
@@ -277,20 +278,7 @@ function printWith(
 		path: CheckPath,
 		ctx: FormPrintContext,
 	): void {
-		const target: FormNodeRef =
-			term.kind === "form-node"
-				? term.node
-				: term.kind === "field"
-					? {
-							kind: "field",
-							uuid: term.uuid,
-							...(term.role === undefined ? {} : { role: term.role }),
-						}
-					: {
-							kind: "repeat-row",
-							repeat: term.repeat,
-							attribute: term.attribute,
-						};
+		const target = formReadNode(term);
 		const spelling = term.spelling;
 		const graph = ctx.graph;
 		if (spelling !== "relative" && spelling !== "current") {
@@ -481,6 +469,25 @@ function printWith(
 			case "case-type":
 				literal(term.caseType, path);
 				break;
+			case "restored-links":
+				emit(
+					`index/${term.identifier ?? "*"}${term.detail === "record-type" ? "/@case_type" : term.detail ? "/@relationship" : ""}`,
+				);
+				break;
+			case "choice-row-node":
+				emit(
+					term.detail === "record-type"
+						? "@case_type"
+						: term.detail
+							? term.detail === "group-key"
+								? "@key"
+								: "@relationship"
+							: ".",
+				);
+				break;
+			case "restored-property":
+				emit((term.attribute ? "@" : "") + term.name);
+				break;
 			case "search-result-field":
 				emit(term.name);
 				break;
@@ -537,7 +544,14 @@ function printWith(
 	function predicates(
 		node: Extract<
 			Expression,
-			{ kind: "cases" | "table-rows" | "locations" | "worker-groups" }
+			{
+				kind:
+					| "cases"
+					| "table-rows"
+					| "locations"
+					| "worker-groups"
+					| "filtered-nodes";
+			}
 		>,
 		path: CheckPath,
 		ctx: FormPrintContext,
@@ -789,6 +803,10 @@ function printWith(
 				}
 				break;
 			}
+			case "filtered-nodes":
+				child(node, "of", node.of, path, ctx);
+				predicates(node, path, ctx);
+				break;
 			case "project":
 				child(node, "of", node.of, path, ctx);
 				emit("/");

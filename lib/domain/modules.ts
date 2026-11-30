@@ -1811,6 +1811,10 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("address"),
 		source: uuidSchema,
 		parts: z.array(z.enum(SEARCH_ADDRESS_PARTS)).min(1),
+		suffix: z
+			.string()
+			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
+			.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal("address-clear"),
@@ -1821,6 +1825,10 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
 		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		suffix: z
+			.string()
+			.regex(/^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*$/)
+			.optional(),
 		fields: z
 			.string()
 			.regex(/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/),
@@ -1939,7 +1947,7 @@ const visibleSearchInputBase = searchInputBase
 		 * `d-none`). Neither Core nor Android reads the attribute, so Android
 		 * draws the field like any other, where the worker can change it, and
 		 * draws none of a widget its Search screen does not show. A hidden field
-		 * carries no hint, requirement, check or search for blank, since nobody
+		 * carries no hint, requirement or check, since nobody
 		 * in Web Apps can see them (`hiddenSearchFieldRefusal`). Absent is
 		 * shown. A value the search never matches is the `hidden` arm.
 		 */
@@ -2178,6 +2186,9 @@ export type ProjectParameterSearchInput =
 export const hiddenSearchInputSchema = searchInputBase
 	.extend({
 		kind: z.literal("hidden"),
+		addressReceiver: searchAddressReceiverSchema.optional(),
+		/** HQ keeps this checkbox setting even when Web Apps hides the entire row. */
+		allowBlank: z.literal(true).optional(),
 		/** Send the computed value to the search supplied by the project space. */
 		sendAnswer: z.literal(true).optional(),
 		value: valueSchema.optional(),
@@ -3000,10 +3011,30 @@ export function simpleSearchInputHasCoherentRangeWidget(
 	);
 }
 
+/** Whether this input's answer is sent to the matching service under its own
+ * key. A condition-only input can have the same name as a service setting. */
+export function searchInputSendsAnswer(input: SearchInputDef): boolean {
+	if (input.kind === "hidden" || input.kind === "parameter")
+		return input.sendAnswer === true;
+	if (input.kind !== "simple") return false;
+	if (input.matching === "project-space") return true;
+	if (
+		(input.via !== undefined && input.via.kind !== "self") ||
+		input.name !== input.property
+	)
+		return false;
+	const mode = effectiveSimpleSearchModeKind(input);
+	return (
+		mode === "range" ||
+		(mode === "exact" &&
+			input.type !== "date" &&
+			!CASE_NODE_ATTRIBUTE_PROPERTIES.has(input.property))
+	);
+}
+
 /** The ordinary dynamic properties a parent-path Search field can match. */
 export function isParentPathSearchProperty(property: string): boolean {
 	return (
-		/^[A-Za-z][A-Za-z0-9_]*$/.test(property) &&
 		authoredCasePropertyNameSchema.safeParse(property).success &&
 		!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, property) &&
 		!isDeviceOnlyCaseProperty(property) &&
@@ -3013,9 +3044,6 @@ export function isParentPathSearchProperty(property: string): boolean {
 	);
 }
 
-export const MAX_PARENT_PATH_SEARCH_LINKS = 3;
-export const MAX_PARENT_PATH_SEARCH_DATE_LINKS = 7;
-
 function parentPathSearchKey(
 	input: Pick<SimpleSearchInputDef, "property" | "via" | "type" | "mode">,
 ): string | undefined {
@@ -3023,43 +3051,20 @@ function parentPathSearchKey(
 	return path?.kind === "ancestor" &&
 		(input.type === "text" || input.type === "date") &&
 		(input.mode === undefined || input.mode.kind === "exact") &&
-		path.via.length <=
-			(input.type === "date"
-				? MAX_PARENT_PATH_SEARCH_DATE_LINKS
-				: MAX_PARENT_PATH_SEARCH_LINKS) &&
-		path.via.every(
-			(step) =>
-				step.identifier === "parent" && step.throughCaseType === undefined,
-		) &&
+		path.via.every((step) => isAdvancedCaseIndexIdentifier(step.identifier)) &&
 		isParentPathSearchProperty(input.property)
-		? `${"parent/".repeat(path.via.length)}${input.property}`
+		? [...path.via.map((step) => step.identifier), input.property].join("/")
 		: undefined;
 }
 
 /** The worker sends the typed parent path. Nova authors address the field by
- * its UUID and see its own name. Each hop repeats the same typed edge. */
+ * its UUID and see its own name. Each hop carries its own saved link identifier. */
 export function parentPathSearchRequestKey(
 	input: SearchInputDef,
 ): string | undefined {
 	return input.kind === "simple" && input.matching === "project-space"
 		? parentPathSearchKey(input)
 		: undefined;
-}
-
-/** Settings that would give a parent Search field another runtime use. */
-export function parentPathSearchSettingsFit(
-	input: SimpleSearchInputDef,
-): boolean {
-	return (
-		input.group === undefined &&
-		input.default === undefined &&
-		!input.hidden &&
-		input.required === undefined &&
-		input.validation === undefined &&
-		!input.allowBlank &&
-		input.addressReceiver === undefined &&
-		input.label.trim() !== ""
-	);
 }
 
 export function searchInputRequestKey(input: SearchInputDef): string {
@@ -3070,8 +3075,7 @@ export function searchInputRequestKey(input: SearchInputDef): string {
  * Whether a simple field can take the project space's own matching
  * (`matching: "project-space"`): its prompt rides the bare key CommCare HQ
  * matches by its own rule. The key names this case's own property, or an
- * ordinary property across up to three parent links for text or seven for a
- * single date. HQ matches the answer whatever the property's type, so a field
+ * ordinary property reached by following the field’s parent links. HQ matches the answer whatever the property's type, so a field
  * whose widget doesn't fit the property's type can still search it there.
  * Shared by the commit gate and the builder so the builder offers the
  * matching, and the widgets it admits, exactly where the gate does.
@@ -3118,9 +3122,21 @@ export function projectSpaceMatchingFits(
 export function searchForBlankRefusal(
 	input: Pick<
 		SimpleSearchInputDef,
-		"name" | "property" | "via" | "type" | "mode" | "matching"
+		| "name"
+		| "property"
+		| "via"
+		| "type"
+		| "mode"
+		| "matching"
+		| "hidden"
+		| "addressReceiver"
 	>,
 ): string | undefined {
+	// A hidden checkbox cannot add a term unless an address picker toggles it.
+	if (input.hidden && input.addressReceiver?.kind !== "address")
+		return undefined;
+	if (input.matching === "project-space" && parentPathSearchKey(input))
+		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self")
 		return "Searching for blank works on this case's own properties, not a linked case's.";
 	if (input.matching === "project-space")
@@ -3164,8 +3180,6 @@ export function hiddenSearchFieldRefusal(
 		return "A field Web Apps hides can't show a hint. Remove the hint, or leave the field shown.";
 	if (input.required !== undefined || input.validation !== undefined)
 		return "Nobody in Web Apps can answer a field it hides, so a hidden field can't be required or checked. Remove the requirement and the check, or leave the field shown.";
-	if (input.allowBlank === true)
-		return "Nobody in Web Apps can tick the box to also find blank on a field it hides. Turn off Also find blank, or leave the field shown.";
 	if (input.type === "text" && !textRidesItsOwnName(input))
 		return "A hidden text field can only search the property of its own name exactly. Change how it matches, or use a hidden value that a condition reads.";
 	return undefined;
@@ -3563,6 +3577,9 @@ export const searchFilterTargetSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({ kind: z.literal("record-id") }),
 	z.strictObject({ kind: z.literal("include-related-records") }),
+	z.strictObject({ kind: z.literal("result-order") }),
+	z.strictObject({ kind: z.literal("requested-type") }),
+	z.strictObject({ kind: z.literal("related-id-property") }),
 	z.strictObject({
 		kind: z.literal("record-name"),
 		ancestors: z.tuple([relationStepSchema], relationStepSchema).optional(),
@@ -3633,57 +3650,67 @@ export type SearchRequestOrder = z.infer<typeof searchRequestOrderSchema>;
  * missing values last. Choosing it discards all earlier request order terms. */
 const searchFilterResetTermSchema = z.strictObject({
 	property: authoredCasePropertyNameSchema,
+	recordName: z.literal(true).optional(),
 	comparison: z.literal("indexed-fallback"),
 	direction: searchRequestOrderTermSchema.shape.direction,
 });
 export const searchFilterOrderSchema = z
 	.array(z.union([searchRequestOrderTermSchema, searchFilterResetTermSchema]))
-	.min(1)
-	.refine(
-		(order) =>
-			order.length === 1 ||
-			order.every((term) => term.comparison !== "indexed-fallback"),
-		{ error: "Give the automatic comparison its own order filter." },
-	);
-const discardedSearchOrderTermSchema = z.strictObject({
-	property: authoredCasePropertyNameSchema,
-	comparison: z.literal("discarded"),
-	savedComparison: z
-		.string()
-		.regex(/^[A-Za-z][A-Za-z0-9_-]*$/)
-		.max(64),
-	savedDirectionSigns: z.enum(["", "+", "-", "++", "+-", "-+", "--"]),
-});
+	.min(1);
+const savedDirectionSigns = z.string().regex(/^[+-]*$/);
+const savedSortSuffix = z.string().regex(/^[^,]*$/);
 const storedSearchFilterOrderSchema = z
 	.array(
 		z.union([
-			searchRequestOrderTermSchema,
+			searchRequestOrderTermSchema
+				.safeExtend({
+					savedDirectionSigns: savedDirectionSigns.optional(),
+					savedSuffix: savedSortSuffix.optional(),
+				})
+				.refine(
+					(term) =>
+						!(term.implicitComparison && term.savedSuffix !== undefined) &&
+						!(term.implicitDirection && term.savedDirectionSigns !== undefined),
+					{ error: "Choose how the order is written." },
+				),
 			searchFilterResetTermSchema.extend({
-				savedSuffix: z.literal("obsolete").optional(),
+				savedDirectionSigns: savedDirectionSigns.optional(),
+				// Older documents print the default suffix. Null retains a source
+				// that ended immediately after the empty comparison.
+				savedSuffix: savedSortSuffix.nullable().optional(),
 			}),
-			discardedSearchOrderTermSchema,
+			z.strictObject({
+				// A later reset removes this term before the search runs. A saved
+				// literal key may have no corresponding record property.
+				property: z.string().regex(/^[^:,]*$/),
+				literalKey: z.literal(true).optional(),
+				recordName: z.literal(true).optional(),
+				comparison: z.literal("discarded"),
+				savedComparison: z
+					.string()
+					.regex(/^[^:,]*$/)
+					.nullable(),
+				savedDirectionSigns,
+				savedSuffix: savedSortSuffix.optional(),
+			}),
 		]),
 	)
 	.min(1)
 	.refine(
+		(terms) =>
+			terms.every((term) => !term.recordName || term.property === "case_name"),
+		{ error: "Choose the record name." },
+	)
+	.refine(
 		(order) =>
-			order.length === 1 ||
 			order.every(
 				(term) =>
-					term.comparison !== "indexed-fallback" &&
-					term.comparison !== "discarded",
-			) ||
-			((order.length === 2 || order.length === 3) &&
-				order[0].comparison === "date" &&
-				order[0].direction === "descending" &&
-				order[1].comparison === "indexed-fallback" &&
-				order[1].direction === "ascending" &&
-				order[1].savedSuffix === "obsolete" &&
-				(order[2] === undefined ||
-					(order[2].comparison === "indexed-fallback" &&
-						order[2].direction === "ascending" &&
-						order[2].savedSuffix === undefined))),
-		{ error: "Give the automatic comparison or saved order its own filter." },
+					term.comparison === "discarded" ||
+					term.savedDirectionSigns === undefined ||
+					term.savedDirectionSigns.startsWith("-") ===
+						(term.direction === "descending"),
+			),
+		{ error: "Choose the direction of this order." },
 	);
 export type SearchFilterOrder = z.infer<typeof storedSearchFilterOrderSchema>;
 
@@ -3902,26 +3929,22 @@ export const caseListDeviceLookupSchema = z
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
-	"receiver-type":
-		"An address can fill a visible text or multiple-choice field.",
+	"receiver-type": "An address can fill a text or choice field.",
 	"unmatched-topic-type":
-		"A saved address topic without a picker can stay on a visible text field. Clear the topic to change the field’s type.",
-	"single-choice":
-		"Web Apps can select a different lookup value when an address fills a single-choice Search field. Link a text or multiple-choice field instead.",
+		"A saved address topic without a picker can stay on a text field. Clear the topic to change the field’s type.",
 	"source-link":
 		"Choose an address field from this Search screen or clear the link.",
-	"duplicate-receiver":
-		"Choose different address parts or a different address field for each linked choice field.",
 };
 
 export function searchAddressReceiverProblem(
-	input: VisibleSearchInputDef,
+	input: VisibleSearchInputDef | HiddenSearchInputDef,
 	inputs: readonly SearchInputDef[],
 ): keyof typeof SEARCH_ADDRESS_RECEIVER_MESSAGES | undefined {
 	const receiver = input.addressReceiver;
+	const type = input.kind === "hidden" ? "text" : input.type;
 	if (receiver === undefined) return undefined;
 	if (receiver.kind === "address-clear") {
-		if (input.hidden === true || input.type !== "text") return "receiver-type";
+		if (type !== "text") return "receiver-type";
 		return inputs.some(
 			(source) => source.kind === "address" && source.uuid === receiver.source,
 		)
@@ -3929,18 +3952,12 @@ export function searchAddressReceiverProblem(
 			: "source-link";
 	}
 	if (receiver.kind === "unsubscribed-topic")
-		return input.hidden !== true && input.type === "text"
-			? undefined
-			: "unmatched-topic-type";
+		return type === "text" ? undefined : "unmatched-topic-type";
 	if (
-		input.hidden === true ||
-		(input.type !== "text" &&
-			input.type !== "select" &&
-			input.type !== "multi-select")
+		(input.kind !== "hidden" && input.hidden === true) ||
+		(type !== "text" && type !== "select" && type !== "multi-select")
 	)
 		return "receiver-type";
-	if (input.type === "select" && receiver.kind === "address")
-		return "single-choice";
 	const active = inputs.some(
 		(source) =>
 			source.kind === "address" &&
@@ -3949,25 +3966,7 @@ export function searchAddressReceiverProblem(
 				: source.name === receiver.topic),
 	);
 	if (active !== (receiver.kind === "address")) return "source-link";
-	if (receiver.kind === "address") {
-		const parts = receiver.parts.join("||");
-		if (
-			inputs.some(
-				(other) =>
-					other.uuid !== input.uuid &&
-					isVisibleSearchInput(other) &&
-					other.hidden !== true &&
-					(other.type === "text" ||
-						other.type === "select" ||
-						other.type === "multi-select") &&
-					other.addressReceiver?.kind === "address" &&
-					other.addressReceiver.source === receiver.source &&
-					other.addressReceiver.parts.join("||") === parts &&
-					(input.type !== "text" || other.type !== "text"),
-			)
-		)
-			return "duplicate-receiver";
-	}
+
 	return undefined;
 }
 
@@ -4037,7 +4036,7 @@ export const caseListConfigSchema = z
 	})
 	.superRefine((config, ctx) => {
 		for (const [index, input] of config.searchInputs.entries()) {
-			if (!isVisibleSearchInput(input)) continue;
+			if (input.kind === "address") continue;
 			const problem = searchAddressReceiverProblem(input, config.searchInputs);
 			if (problem !== undefined)
 				ctx.addIssue({

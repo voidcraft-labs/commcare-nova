@@ -300,17 +300,20 @@ def project_data_reads(authoring, app_id, credential):
     state = authoring.state
     found = {}
     with authoring.step("reads", b"lookupTables"):
-        found["lookupTables"] = operations.lookup_tables_read(state, credential)
-    tables = _body(found["lookupTables"]).get("objects", []) if found["lookupTables"].status == 200 else []
+        found["lookupTables"], pages, tables = operations.lookup_pages(state, credential)
+        found.update(pages)
     for table in tables:
         with authoring.step("reads", f"fixtureRows:{table['tag']}".encode()):
-            listed = operations.fixture_rows_read(state, table["id"], credential)
+            listed, pages, rows = operations.lookup_pages(state, credential, table["id"])
+            found.update(pages)
             found[f"fixtureRows:{table['tag']}"] = listed
-        rows = _body(listed).get("objects", []) if listed.status == 200 else []
         for name, resource, remote_id in operations.lookup_detail_targets(table, rows):
             key = f"{name}:{remote_id}"
             with authoring.step("reads", key.encode()):
                 found[key] = operations.lookup_detail_read(state, resource, remote_id, credential)
+    if any(table.get("is_global") for table in tables):
+        with authoring.step("reads", b"workerRestore"):
+            found["workerRestore"] = operations.global_lookup_restore(state, credential)
     with authoring.step("reads", b"locationTypes"):
         found["locationTypes"] = operations.location_types_read(state, credential)
     with authoring.step("reads", b"locations"):
@@ -366,6 +369,7 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         },
         "projectData": {
             "lookupTables": project_answers["lookupTables"].retained(),
+            **({"workerRestore": project_answers["workerRestore"]} if "workerRestore" in project_answers else {}),
             "lookupDefinitions": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("lookupDefinition:")},
             "fixtureDetails": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("fixtureDetail:")},
             "fixtureRows": {
@@ -387,6 +391,10 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         "identity": "mint",
         "claims": claims,
     }
+    pages = {key: answer.retained() for key, answer in project_answers.items()
+             if key.startswith(("lookup-page-", "fixture-page-"))}
+    if pages:
+        found["projectData"]["lookupPages"] = pages
     if base.declaration is not None:
         found["declaration"] = base.declaration.as_json()
     if base.owner_rule_choices:
@@ -506,6 +514,7 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-case-list-actions", answers["projectSpaces:caseListActions"])
     for name, file_name in (
         ("lookupTables", "lookup-tables"),
+        ("workerRestore", "worker-restore"),
         ("locationTypes", "location-types"),
         ("locations", "locations"),
         ("locationsV1", "locations-v1"),
@@ -516,6 +525,8 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         for kind, prefix in (("lookupDefinition:", "lookup-definition-"), ("fixtureDetail:", "fixture-detail-")):
             if name.startswith(kind) and wanted(name):
                 retained.keep(prefix + name[len(kind):], read)
+        if name.startswith(("lookup-page-", "fixture-page-")) and wanted(name):
+            retained.keep(name, read)
         if name.startswith("fixtureRows:") and wanted(name):
             retained.keep(lane_input.fixture_rows_stem(name.split(":", 1)[1]), read)
     read_rows = [row for row, _ in media if wanted(f"media:{row['path']}")]
@@ -616,13 +627,14 @@ class VariantOutcome:
     """What one variant's making and reading gave: the exception HQ raised making its change (its class name), or
     else whether HQ's source read serves each set-json value, HQ's own answers, and the bundle's answer."""
 
-    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=()):
+    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None):
         self.variant = variant
         self.raised = raised
         self.unserved = tuple(unserved)
         self.answers = answers
         self.answer = answer
         self.base_source = base_source
+        self.address_options = address_options or {}
         # The row's holds as the bundle was asked them, keyed by app or the entity's external key.
         self.holds = tuple(holds)
 
@@ -815,8 +827,10 @@ def read_variant(authoring, base, app_id, credential, variant, kept) -> VariantO
     if held:
         request["holds"] = held
     (answer,) = run_bundle([request])
+    from proof.checks.lookup_parity import address_receiver_options
     return VariantOutcome(
-        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held
+        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held,
+        address_options=address_receiver_options(source, request["input"].get("projectData")),
     )
 
 

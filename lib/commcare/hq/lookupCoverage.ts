@@ -1,3 +1,4 @@
+import { hqFixtureElementText } from "@/lib/commcare/lookup/hqFixtureText";
 import "server-only";
 
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
@@ -47,11 +48,42 @@ export function lookupDeviceRow(
 				: value;
 		return occurrences.map((item) => ({
 			name,
-			text: item.value.replace(/\r\n?/g, "\n"),
+			text: hqFixtureElementText(item.value),
 			properties: item.properties,
 		}));
 	});
 	return { attributes: recordFromEntries(attributes), fields };
+}
+
+/** Observe the index schema missing from the JSON list, bound to the same
+ * selected table and its complete ordered row contents. */
+export async function readGlobalLookupIndex(
+	creds: CommCareCredentials,
+	domain: string,
+	table: HqLookupTable,
+	rows: readonly HqFixtureRow[],
+	binding: string,
+	cancel?: AbortSignal,
+) {
+	const observed = await readGlobalLookupRestoreWitness(creds, domain, table, {
+		binding,
+		cancel,
+	});
+	if ("success" in observed) return observed;
+	const inventory = lookupDeviceWitness();
+	for (const row of rows) {
+		const device = lookupDeviceRow(table, row);
+		if (!device) return HQ_LIST_MOVED;
+		inventory.observe(device);
+	}
+	const expected = inventory.finish();
+	if (expected.count !== observed.count || expected.digest !== observed.digest)
+		return HQ_LIST_MOVED;
+	return (
+		(await verifyHqLookupDefinition(creds, domain, table, cancel)) ?? {
+			indexedFields: observed.indexedFields,
+		}
+	);
 }
 
 /** Complete a global table that HQ's ordered fixture list cannot serialize.

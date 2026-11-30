@@ -33,7 +33,6 @@ export function expressionReadsCaseDatabase(
 	const visitor: ExpressionVisitor = {
 		visitExpression: (node) => {
 			if (node.kind === "cases" && node.source === "casedb") reads = true;
-			if (node.kind === "project") reads = true;
 			// The worker's places ride the device snapshot, as a restore
 			// delivers its `locations` fixture beside the cases.
 			if (node.kind === "locations" || node.kind === "worker-groups")

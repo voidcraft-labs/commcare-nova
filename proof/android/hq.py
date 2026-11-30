@@ -217,6 +217,7 @@ class DevicePeer:
                     cases[case_id] = {
                         "name": case.name,
                         "type": case.type,
+                        "properties": case.case_json,
                         "forms": [t.form_id for t in CaseTransaction.objects.get_transactions(case_id)],
                     }
                 record["cases"] = cases

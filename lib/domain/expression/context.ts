@@ -82,9 +82,17 @@ import {
 import { inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
+import { simplifyForEmission } from "./simplify";
 import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
 import { expressionRowScope } from "./typeChecker";
-import { datumRefKey, type FormNodeRef, type SlotContextRef } from "./types";
+import {
+	datumRefKey,
+	type Expression,
+	type FormNodeRef,
+	formReadNode,
+	isQueriedChoiceSlot,
+	type SlotContextRef,
+} from "./types";
 
 export type LookupTypeIndex = ReadonlyMap<
 	LookupTableId,
@@ -124,6 +132,76 @@ export interface SearchInputDecl {
 	readonly name: string;
 	readonly data_type?: CasePropertyDataType;
 }
+/** Whether the question can evaluate any of its three projection paths.
+ * A row ruled out by a predicate never supplies a label, code or sort key. */
+export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
+	if (
+		ctx.slot.entity !== "field" ||
+		ctx.slot.slot === "choice_rows" ||
+		!isQueriedChoiceSlot(ctx.slot.slot)
+	)
+		return false;
+	const source = ctx.form?.expressionAt({
+		entity: "field",
+		uuid: ctx.slot.uuid,
+		slot: "choice_rows",
+	});
+	if (
+		source?.kind !== "cases" &&
+		source?.kind !== "locations" &&
+		source?.kind !== "table-rows" &&
+		source?.kind !== "worker-groups" &&
+		source?.kind !== "filtered-nodes"
+	)
+		return false;
+	return source.where.some((p) => {
+		const simplified = simplifyForEmission(p);
+		return (
+			simplified.kind === "match-none" ||
+			(simplified.kind === "term" &&
+				simplified.term.kind === "literal" &&
+				(simplified.term.value === false ||
+					(typeof simplified.term.value === "number" &&
+						simplified.term.value < 1)))
+		);
+	});
+}
+/** Predicates select a subset of the same XML nodes, including their attributes. */
+export function projectedNodeKind(
+	source: Expression,
+): "link" | "group-detail" | "value" {
+	while (source.kind === "filtered-nodes") source = source.of;
+	const leaf =
+		source.kind === "project"
+			? source.value
+			: source.kind === "term"
+				? source.term
+				: undefined;
+	if (
+		leaf?.kind === "case-index" ||
+		(leaf?.kind === "restored-links" && !leaf.detail)
+	)
+		return "link";
+	if (
+		leaf?.kind === "worker-group-field" &&
+		typeof leaf.field === "object" &&
+		leaf.field.detail === "value"
+	)
+		return "group-detail";
+	return "value";
+}
+export function withProjectedNode(
+	ctx: ExpressionContext,
+	source: Expression,
+): ExpressionContext {
+	return {
+		...ctx,
+		rows: [],
+		contextNode: undefined,
+		projectedNode: projectedNodeKind(source),
+	};
+}
+
 export interface CaseRowScope {
 	readonly kind: "case";
 	readonly root: "casedb" | "results" | "results:inline";
@@ -246,6 +324,7 @@ function ancestorHopsUnresolvedOf(
 }
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
+	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
 	readonly slot: SlotContextRef;
 	readonly ruleSet: RuleSet;
 	readonly profile: SlotProfile;
@@ -305,6 +384,7 @@ export interface RecordQueryContext {
 		 * `hiddenHeld`), the one the gate reads, so a yes or no Hidden Value
 		 * stands as a condition here as it does there. Absent is the class
 		 * its type gives. */
+		readonly calculationOf?: (id: Uuid) => Expression | undefined;
 		readonly formFieldHeld: ReadonlyMap<Uuid, ScalarHeld>;
 		readonly knownInputs: readonly SearchInputDecl[];
 		readonly operationIds: ReadonlySet<Uuid>;
@@ -493,6 +573,7 @@ export function recordQueryContext(input: {
 	readonly lookupTables?: LookupTypeIndex;
 	readonly lookupTableId?: LookupTableId;
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
+	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
 	readonly knownInputs?: readonly SearchInputDecl[];
 	readonly organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
@@ -520,6 +601,7 @@ export function recordQueryContext(input: {
 		lookupTables: input.lookupTables ?? new Map(),
 		bindings: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
+			calculationOf: input.calculationOf,
 			formFieldHeld: input.formFieldHeld ?? new Map(),
 			knownInputs: input.knownInputs ?? [],
 			operationIds: input.operationIds ?? new Set(),
@@ -827,6 +909,7 @@ export function slotContext(
 	let profile: SlotProfile;
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
+	let projectedNode: ExpressionContext["projectedNode"];
 	let sourceNode: FormNodeRef | undefined;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
@@ -896,6 +979,53 @@ export function slotContext(
 						: { kind: "value" },
 			{ searchInputs: form.searchInputs },
 		);
+		if (isQueriedChoiceSlot(slot.slot)) {
+			if (field.choices?.kind !== "query") return undefined;
+			profile = slotProfile(
+				"form",
+				"form",
+				["XF", "PV"],
+				slot.slot === "choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ searchInputs: form.searchInputs },
+			);
+			if (slot.slot !== "choice_rows") {
+				const base = slotContext(
+					doc,
+					{ entity: "field", uuid: slot.uuid, slot: "choice_rows" },
+					lookupTables,
+					options,
+				);
+				const source = form.expressionAt({
+					entity: "field",
+					uuid: slot.uuid,
+					slot: "choice_rows",
+				});
+				if (!source || !base) return undefined;
+				projectedNode = projectedNodeKind(source);
+				let nodes = source;
+				while (nodes.kind === "filtered-nodes") nodes = nodes.of;
+				// A projection selects the leaf. Filters retain that leaf's identity.
+				const row =
+					nodes.kind === "project"
+						? undefined
+						: expressionRowScope(nodes, base);
+				rows = row ? [row] : [];
+				const leaf =
+					nodes.kind === "project"
+						? nodes.value
+						: nodes.kind === "term"
+							? nodes.term
+							: undefined;
+				sourceNode =
+					leaf?.kind === "field" ||
+					leaf?.kind === "repeat-row" ||
+					leaf?.kind === "form-node"
+						? formReadNode(leaf)
+						: undefined;
+			}
+		}
 		if (slot.slot === "lookup_options_source") {
 			const choices = field.choices;
 			if (choices?.kind !== "lookup" && choices?.kind !== "cases")
@@ -1296,6 +1426,7 @@ export function slotContext(
 			"case_list_column_expression",
 			"case_list_sort_expression",
 			"search_input_predicate",
+			"search_input_options",
 			"excluded_owner_ids",
 			"project_search_parameter",
 			"search_input_required_when",
@@ -1473,9 +1604,6 @@ export function slotContext(
 			)
 				profile = {
 					...profile,
-					...(input.kind === "simple" &&
-						input.type === "text" &&
-						input.hidden !== true && { searchTextDefault: true }),
 					expectation: {
 						kind: "value",
 						type: SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES[input.type],
@@ -1515,6 +1643,7 @@ export function slotContext(
 				runsOnSearchResults: true,
 			}),
 		profile,
+		...(projectedNode && { projectedNode }),
 		facts,
 		...(form === undefined ? {} : { form }),
 		...(sourceNode === undefined

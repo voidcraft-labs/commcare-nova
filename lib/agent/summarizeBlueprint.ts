@@ -95,7 +95,7 @@ function summarizeField(
 	}
 	// Every place the answer is saved, read off the form's case changes.
 	for (const view of fieldCaseWriteViews(doc, uuid))
-		pieces[0] += ` → ${view.fromLinkedRecord ? view.via?.[0].identifier : view.caseType}.${view.property}`;
+		pieces[0] += ` → ${view.fromLinkedRecord ? view.via?.map((step) => step.identifier).join("/") : view.caseType}.${view.property}`;
 	const rows = queryRepeatRows(doc, field);
 	if (rows !== undefined)
 		pieces[0] += ` [rows ${rows === "set-when-opened" ? "set when opened" : "follow query"}${queryRepeatRowsKept(field) ? ", kept" : ""}]`;
@@ -454,6 +454,12 @@ function searchFilterTargetText(target: SearchFilterTarget): string {
 				: "owners left out of the online matches (default filter)";
 		case "project-space":
 			return "the project space";
+		case "requested-type":
+			return "an additional record type Search requests";
+		case "related-id-property":
+			return "the property holding related record IDs";
+		case "result-order":
+			return "the order in which Search returns records";
 		case "include-related-records":
 			return "include related records when the result is nonempty";
 		case "link":

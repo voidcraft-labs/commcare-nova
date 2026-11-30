@@ -38,7 +38,7 @@ import {
 } from "../platform";
 import { XPathDate } from "../xpath/types";
 import { AppTestActionError } from "./errors";
-import { lookupRowsForTestWorker } from "./lookupAccess";
+import { lookupForTestWorker } from "./lookupAccess";
 import type { AppTestSessionState, AppTestSnapshot } from "./types";
 
 export function appTestLanguage(
@@ -227,7 +227,7 @@ async function contextFor(
 		restoreScope: { ownerIds },
 		lookup: previewLookupData({
 			...snapshot.lookup,
-			rowsByTable: lookupRowsForTestWorker(snapshot.lookup, state.personaUuid),
+			...lookupForTestWorker(snapshot.lookup, state.personaUuid),
 		}),
 	};
 }

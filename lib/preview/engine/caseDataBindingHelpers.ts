@@ -1,5 +1,4 @@
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
@@ -36,7 +35,6 @@ import "server-only";
 
 import { workerDistanceValueId } from "@/lib/domain";
 import {
-	caseWriteLabelSavesEmpty,
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
@@ -104,10 +102,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
-} from "@/lib/commcare/placement";
+import { basicOwnTextOverlap } from "@/lib/commcare/placement";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -2609,6 +2604,18 @@ function programSlot(slot: string): boolean {
 	);
 }
 
+function bindProgramChoices(
+	value: Expression,
+	options: ReturnType<typeof expressionFacts>["options"],
+) {
+	return mapExpressionAst(value, {
+		mapTerm: (term) =>
+			term.kind === "choice"
+				? { kind: "literal", value: choiceValue(term, options) }
+				: term,
+	});
+}
+
 /**
  * SQL executes a committed program without the form's option catalog. Resolve
  * static choice identities once, in that same committed snapshot, to the saved
@@ -2640,12 +2647,7 @@ function committedProgramForm(
 		{ entity: "form", uuid: formUuid },
 		(value, ref) => {
 			if (!programSlot(ref.slot) || !isExpression(value)) return value;
-			return mapExpressionAst(value, {
-				mapTerm: (term) =>
-					term.kind === "choice"
-						? { kind: "literal", value: choiceValue(term, options) }
-						: term,
-			});
+			return bindProgramChoices(value, options);
 		},
 	);
 	const operations = orderedCaseOperations(form).map((operation) => {
@@ -2830,8 +2832,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const ownOpenCondition = ownCase?.openCondition;
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
-	const workerOverlap =
-		entryUuid === formUuid ? basicWorkerTextOverlap(doc, formUuid) : undefined;
+
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -2883,7 +2884,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (write.fromLinkedRecord) return true;
+			if (
+				write.fromLinkedRecord ||
+				(write.via && (args.opening || args.testOpening))
+			)
+				return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -2909,7 +2914,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			? operation
 			: { ...operation, writes };
 	};
-	let relationCatalog: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -2944,8 +2948,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
-		const route = boundOperation.writes?.find((write) =>
-			isParentUserWritePath(write.via),
+		const route = boundOperation.writes?.find(
+			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
 		const parentUserCaseTypes =
 			route &&
@@ -2966,30 +2970,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 		) {
 			const { name: _name, ...otherEffects } = operation;
 			operation = otherEffects;
-		}
-		const emptyTextWrites = new Set<number>();
-		if (workerOverlap?.managed === operation.uuid) {
-			const index = operation.writes?.findIndex(
-				(write) => write.property === workerOverlap.property,
-			);
-			if (index !== undefined && index >= 0) emptyTextWrites.add(index);
-		}
-		if (operation.action === "own" && form.type === "followup") {
-			for (const [index, write] of (operation.writes ?? []).entries()) {
-				const answer = caseWriteValueField(write.value);
-				const field =
-					answer === undefined ? undefined : doc.fields[answer.field];
-				if (
-					(overlap?.own === operation.uuid &&
-						overlap.property === write.property) ||
-					(write.via === undefined &&
-						answer?.link === false &&
-						field?.kind === "label" &&
-						caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))
-				) {
-					emptyTextWrites.add(index);
-				}
-			}
 		}
 		const guardConditions = [...(guards.get(operation.uuid) ?? [])]
 			.map((uuid) => operationsByUuid.get(uuid)?.condition)
@@ -3018,21 +2998,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			actualType,
 			blueprint.caseTypes ?? [],
 		);
-		const linkedRecordTypes = new Map<string, Set<string>>();
-		for (const write of operation.writes ?? []) {
-			if (!actualType || !write.fromLinkedRecord || !write.via) continue;
-			relationCatalog ??= appCaseRelationCatalog(doc);
-			const { identifier } = write.via[0];
-			linkedRecordTypes.set(
-				identifier,
-				new Set(
-					relationCatalog
-						.edges(actualType, identifier)
-						.map((edge) => edge.targetType),
-				),
-			);
-		}
-
 		return {
 			operation,
 			guardConditions,
@@ -3041,8 +3006,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
-			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
-			...(emptyTextWrites.size > 0 && { emptyTextWrites }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
@@ -3108,6 +3071,17 @@ export function buildCaseOperationProgramFromDoc(args: {
 		throw new CaptureSubmissionRejectedError(
 			"This form needs one group to own its new cases. You can check this worker's groups and places, then open it again.",
 		);
+	const formFacts = formExpressionFacts(doc, formUuid);
+	const calculations = new Map<Uuid, Expression>();
+	for (const [id, field] of formFacts?.fields ?? []) {
+		if (field.hiddenValueSource !== "calculate") continue;
+		const calc = doc.fields[id];
+		if (calc?.kind === "hidden" && calc.calculate)
+			calculations.set(
+				id,
+				bindProgramChoices(calc.calculate, expressionFacts(doc).options),
+			);
+	}
 	const openingDatums = args.opening?.datums ?? args.testOpening?.datums;
 	const openingCreateIds =
 		args.opening?.caseCreateIds ?? args.testOpening?.createIds;
@@ -3146,18 +3120,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(args.workerPlaceIds === undefined
 				? {}
 				: { workerPlaceIds: args.workerPlaceIds }),
+			formFieldCalculations: calculations,
 			formFieldTypes: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].map(
-					([uuid, field]) => [uuid, field.type],
-				),
+				[...(formFacts?.fields ?? [])].map(([uuid, field]) => [
+					uuid,
+					field.type,
+				]),
 			),
 			dayNumberEpoch: previewPlatformRules(args.device.platform).dayNumberEpoch,
 			formFieldHeld: new Map(
-				[...(formExpressionFacts(doc, formUuid)?.fields ?? [])].flatMap(
-					([uuid, field]) =>
-						typeof field.held === "string" && field.held !== "sequence"
-							? [[uuid, field.held] as const]
-							: [],
+				[...(formFacts?.fields ?? [])].flatMap(([uuid, field]) =>
+					typeof field.held === "string" && field.held !== "sequence"
+						? [[uuid, field.held] as const]
+						: [],
 				),
 			),
 			...(openingDatums && {

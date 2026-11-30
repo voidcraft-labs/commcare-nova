@@ -153,14 +153,11 @@ export interface EnvelopeCaseOperation {
 	 * type's schema lock before any effect and converts the value to that
 	 * type's declared property.
 	 */
-	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
 	readonly basicOwnNameDay?: true;
-	/** A present Case Management text leaf or participating label saves its empty value. */
-	readonly emptyTextWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */
@@ -270,6 +267,8 @@ export interface CaseOperationProgram {
 	/** Schema map for expression compilation (`buildCaseTypeMap` at the
 	 * caller's boundary). */
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType>;
+	/** Calculations from the committed form, for verifying a case-to-case copy through a hidden answer. */
+	readonly formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
 	readonly formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
 	/** What CommCare holds each answer as (`TermCompileContext.formFieldHeld`):
 	 * the truth of an answer read where a condition belongs. */

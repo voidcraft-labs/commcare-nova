@@ -254,7 +254,8 @@ def test_reaching_shared_forms_by_android_intent_keeps_each_routes_command_and_b
         assert opened["form"]["FormEntryActivity.getHeaderString"] == f"Field visits > {menu} > Visit notes", opened
 
 
-def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_documents, hq):
+@pytest.mark.parametrize("other_type", [False, True], ids=["same-type", "other-type"])
+def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_documents, hq, other_type):
     """Android finishes a visit a deep link opened when its first form ends, submitted or left, before any
     after-submit runs: home resets the session and hands RESULT_CANCELED back to the app that opened the link
     (``SessionLaunchDelegate.kt::exitFromExternalLaunch``, ``ccodk_exit_after_form_submission`` true unless the
@@ -262,11 +263,16 @@ def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_docu
     menu; Preview running as Android shows the phone's home screen on a new session
     (``lib/session/store.ts::previewEntryPointVisit``)."""
     doc = android_documents["targeted-forms-in-menu-above-one-case"]
+    def menus(app):
+        if other_type:
+            app["modules"][1].update(case_type="household", put_in_root=False)
+
+    fresh_path = ["m1", "m1-f0"] if other_type else ["m1-f0"]
     navs = _navs(
         doc,
         "first-menu-patient",
         endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "complete": True}],
-        paths=[["m1-f0"]],
+        change=menus, paths=[fresh_path],
     )
     submitted = navs["endpoint:patient_visit"]
     assert "raised" not in submitted, submitted
@@ -280,13 +286,13 @@ def test_a_form_a_deep_link_opened_ends_the_visit_submitted_or_left(android_docu
     left = _navs(
         doc,
         "first-menu-patient-left",
-        endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "leave": True}],
+        change=menus, endpoints=[{"id": "patient_visit", "arguments": ["patient-2"], "leave": True}],
     )["endpoint:patient_visit"]
     assert "raised" not in left, left
     assert any(step["screen"] == FORM_ENTRY for step in _steps(left["landed"])), left
     assert left["landed"]["finished"] is True, left["landed"]
     assert left["landed"]["resultCode"] == RESULT_CANCELED, left["landed"]
-    fresh = _steps(navs["path:m1-f0"])
+    fresh = _steps(navs["path:" + "/".join(fresh_path)])
     assert any(step["screen"] == LIST for step in fresh), fresh
 
 

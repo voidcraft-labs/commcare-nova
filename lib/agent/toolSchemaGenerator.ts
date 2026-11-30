@@ -3,6 +3,7 @@ import { androidAppAnswerSchema } from "@/lib/domain/fields/androidApp";
 import { connectActivitySchema } from "@/lib/domain/fields/connectActivity";
 import {
 	availableCasesOptionsSourceSchema,
+	queriedOptionsSourceSchema,
 	caseOptionsSourceSchema as storedCaseOptionsSourceSchema,
 } from "@/lib/domain/fields/selectOptionsSource";
 import { displaySchemas } from "@/lib/domain/questionDisplaySchemas";
@@ -342,6 +343,7 @@ export const projectedOptionsSourceSchema = z
 		lookupOptionsSourceSchema,
 		caseOptionsSourceSchema,
 		availableCasesOptionsSourceSchema,
+		queriedOptionsSourceSchema,
 	])
 	.describe(FIELD_DOCS.optionsSource);
 

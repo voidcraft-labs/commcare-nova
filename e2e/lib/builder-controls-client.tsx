@@ -1115,7 +1115,10 @@ const CASE_WRITE_SOURCE = buildDoc({
 			caseType: "patient",
 			caseListConfig: {
 				...caseListConfig([{ field: "phone", header: "Phone" }]),
-				selection: { kind: "multiple", maximum: 10 },
+				selection:
+					new URLSearchParams(location.search).get("selection") === "single"
+						? undefined
+						: { kind: "multiple", maximum: 10 },
 			},
 			forms: [
 				{

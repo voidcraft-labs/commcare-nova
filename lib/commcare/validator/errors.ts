@@ -316,6 +316,7 @@ export type ValidationErrorCode =
 	| "LOOKUP_SELECT_FILTER_TERM_NOT_ALLOWED"
 	| "LOOKUP_SELECT_FILTER_FIELD_NOT_EARLIER"
 	| "LOOKUP_SELECT_FILTER_FIELD_REPEAT_SCOPE"
+	| "QUERY_CHOICE_BINDING_INVALID"
 	| "CASE_SELECT_SOURCE_INVALID"
 	| "CASE_SELECT_FILTER_INVALID"
 	| "CASE_SELECT_FILTER_NOT_ON_DEVICE"
@@ -527,6 +528,10 @@ export type ValidationErrorCode =
 	// What each carrier can hold: fixture bytes a downloadable app embeds,
 	// rows CommCare HQ's importer takes in one workbook, and the sheet name
 	// its importer keeps for its own list of tables.
+	| "LOOKUP_CHOICE_INDEX_UNOBSERVED"
+	| "LOOKUP_SEARCH_ANDROID_DUPLICATE"
+	| "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+	| "LOOKUP_CHOICE_FILTER_INVALID_PATH"
 	| "LOOKUP_WORKER_SOURCE_UNAVAILABLE"
 	| "LOOKUP_FIXTURE_EXPORT_TOO_LARGE"
 	| "LOOKUP_HQ_PUSH_TOO_LARGE"

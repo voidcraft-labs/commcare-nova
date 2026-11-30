@@ -35,6 +35,7 @@ import {
 	type HqPlace,
 } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
+import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import { workerRecordWriteSlugs } from "./caseManagement";
@@ -65,8 +66,14 @@ import { appPlace, whereText } from "./place";
 import { searchRowUserFields } from "./search";
 import { refusedInstanceNameOf } from "./search/settings";
 import { sourceFormExpression } from "./syntaxCompare";
+import { sharedFormSyntax } from "./syntaxRead";
 import { worldEntitiesFromReads } from "./worldEntities";
-import { type DraftField, expressionEnvOf, type ReadXForm } from "./xform";
+import {
+	type DraftField,
+	expressionEnvOf,
+	inDocumentOrder,
+	type ReadXForm,
+} from "./xform";
 import { registerAttributeUses } from "./xform/attributeUses";
 
 // ── The provisional document ─────────────────────────────────────────────
@@ -986,11 +993,12 @@ export function applyExpressionReading(
 	ctx.doc = freeze(reading.doc, true);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
-	const underInline = readsOfRefusedInlineInstances(ctx, reading);
+	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
+	const missingChoiceSources = new Map<Uuid, Finding>();
 	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`).
 	const deferred = new Map<number, (() => void)[]>();
 	const apply = (source: number, step: () => void) => {
-		if (underInline.has(source)) return;
+		if (covered.has(source)) return;
 		if (
 			source < 0 ||
 			pending[source]?.deferRefusal !== true ||
@@ -1010,9 +1018,47 @@ export function applyExpressionReading(
 			reading.bound[claim.source] !== undefined
 		)
 			continue;
+		const ref = pending[claim.source].ref;
+		const refusal = claim.refusal ?? claim;
+		if (
+			ref.entity === "field" &&
+			(ref.slot === "choice_row_label" ||
+				ref.slot === "choice_row_value" ||
+				ref.slot === "choice_row_sort") &&
+			refusal.entryId ===
+				"questions/itemset-over-casedb-or-another-instance-advanced-data-source"
+		) {
+			// These relative projections need the row binding. Report the missing
+			// source once, while retaining independent, specific projection findings.
+			const source = missingChoiceSources.get(ref.uuid);
+			if (source !== undefined) covered.set(claim.source, source);
+		}
 		apply(claim.source, () =>
 			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
 		);
+		if (
+			ref.entity === "field" &&
+			ref.slot === "choice_rows" &&
+			refusal.detail.reason === "parse:instance-unknown"
+		) {
+			const parsed = sharedFormSyntax(pending[claim.source].text);
+			if (
+				!parsed.ok ||
+				!parsed.node ||
+				rootInstance(parsed.node) !== refusal.detail.name
+			)
+				continue;
+			const source =
+				covered.get(claim.source) ??
+				ctx.accounting
+					.findings()
+					.find(
+						(finding) =>
+							finding.code === refusal.entryId &&
+							whereText(finding.place) === whereText(claim.place),
+					);
+			if (source !== undefined) missingChoiceSources.set(ref.uuid, source);
+		}
 	}
 	claimDeclarations(ctx, reading);
 	for (const row of reading.circumstances)
@@ -1023,7 +1069,7 @@ export function applyExpressionReading(
 				row.source >= 0 ? ctx.pending.site(row.source).at : undefined,
 			),
 		);
-	for (const [source, finding] of underInline)
+	for (const [source, finding] of covered)
 		ctx.accounting.cover(ctx.pending.site(source).at, finding);
 	// A tree a registrar's own read claims holds its slot only once the stage binds it: one the
 	// stage held no tree for and named no reason for is the reader's own gap, never a slot kept
@@ -1032,7 +1078,7 @@ export function applyExpressionReading(
 		if (
 			registration.readerClaimed !== true ||
 			reading.bound[index] !== undefined ||
-			underInline.has(index) ||
+			covered.has(index) ||
 			reading.claims.some(
 				(claim) =>
 					claim.source === index &&
@@ -1116,6 +1162,69 @@ export function applyExpressionReading(
 		});
 }
 
+/** Try the compact condition against the actual form, table and case catalog.
+ * A form query can still bind even when the condition editor cannot express it.
+ * Resolve all candidates together, before registering uses or committing claims. */
+function* resolveFilteredChoices(
+	ctx: ReadContext,
+): Generator<void, void, void> {
+	const proposals = ctx.draft.modules.flatMap((module) =>
+		module.forms.flatMap((form) =>
+			form.xform
+				? inDocumentOrder(form.xform).flatMap((field) => {
+						const proposal = field.filteredChoices;
+						const uuid = field.uuid;
+						if (!uuid || !proposal) return [];
+						const at = ctx.pending
+							.of("field", uuid)
+							.find(
+								(i) =>
+									ctx.pending.list()[i].ref.slot === "lookup_options_source",
+							);
+						if (at === undefined)
+							throw new Error(
+								"The filtered question has no registered condition.",
+							);
+						return [{ field, proposal, uuid, at }];
+					})
+				: [],
+		),
+	);
+	if (!proposals.length) return;
+	const trial = yield* readExpressionsSteps(
+		provisionalDocument(ctx),
+		proposals.map(({ at }) => ctx.pending.list()[at]),
+		expressionEnvOf(ctx),
+	);
+	for (const [index, { field, proposal, uuid, at }] of proposals.entries()) {
+		if (trial.bound[index] !== undefined) {
+			proposal.claimCompact?.();
+			continue;
+		}
+		const before = field.expressions.length;
+		ctx.writeDraft(proposal.useQuery);
+		for (const entry of field.expressions.slice(before)) {
+			if (entry.slot === "choice_rows")
+				ctx.pending.registerFullChoiceRows(at, entry.text);
+			else if (
+				entry.slot === "choice_row_value" ||
+				entry.slot === "choice_row_label" ||
+				entry.slot === "choice_row_sort"
+			)
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: entry.slot },
+						text: entry.text,
+						mode: entry.mode,
+						place: field.place,
+						key: entry.key,
+					},
+					entry.at,
+				);
+		}
+	}
+}
+
 /**
  * Stage 7: every pending expression bound against the provisional document, each attribute a
  * form reader claimed that Core parses as XPath and no slot holds whole registered first for its
@@ -1137,6 +1246,7 @@ export function bindExpressions(ctx: ReadContext): void {
 export function* bindExpressionsSteps(
 	ctx: ReadContext,
 ): Generator<void, void, void> {
+	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
 	const env = expressionEnvOf(ctx);
 	const pending = ctx.pending.list();

@@ -405,7 +405,7 @@ def vellum_spec(options: DesignerOptions, *, load_delay, seeded=True, edit=None)
 
 # The ways a run's edit is made (``driver/steps/vellum/edit.js``): through the advanced data source UI,
 # or through Vellum's question model where the driver cannot work the question as a person does.
-EDIT_WAYS = ("builder-model", "add-questions", "itemset-query", "itemset-property")
+EDIT_WAYS = ("builder-model", "add-questions", "question-type", "itemset-query", "itemset-property")
 
 
 class VellumEditRefused(AssertionError):
@@ -420,7 +420,7 @@ def _check_edit(edit, outcome, form_unique_id):
         raise ValueError(f"A Vellum run's edit names the way {edit.get('way')!r}; the driver makes it {EDIT_WAYS}.")
     if edit["way"] == "add-questions":
         expected = edit["questions"]
-    elif edit["way"] == "itemset-query" or "property" in edit:
+    elif edit["way"] in ("question-type", "itemset-query") or "property" in edit:
         expected = edit["value"]
     else:
         expected = edit["label"]
@@ -464,7 +464,7 @@ def open_and_save(
     property, value, way}``, that property of the question (its Default Value,
     ``defaultValue``) set to ``value``; ``way`` is one of ``EDIT_WAYS``
     (``driver/steps/vellum/edit.js``). An add-questions edit names the type, id, optional label and properties
-    of each new root question. The driver creates them through Vellum's own Add Question action. The run's
+    and optional parent path of each new question. The driver creates them through Vellum's own Add Question action. The run's
     spec names the edit, so a transcript of a run with no edit never stands for one with it. An edit
     that did not take fails the run before the save (``VellumEditRefused``).
 

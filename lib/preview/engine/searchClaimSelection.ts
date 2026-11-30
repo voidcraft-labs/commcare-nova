@@ -10,6 +10,7 @@ import {
 } from "@/lib/domain";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
+import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
 import { searchInputAnswerKeys } from "./searchRunState";
 import { type ServerSearchWorld, serverRecordsRead } from "./serverSearchRead";
@@ -59,7 +60,10 @@ async function selectionMembership(
 	const searching = source.answers !== undefined;
 	if (searching && !effectiveCaseSearchConfig(mod))
 		throw new SearchChoiceUnavailable();
-	const keys = searchInputAnswerKeys(mod.caseListConfig?.searchInputs ?? []);
+	const keys = searchInputAnswerKeys(
+		mod.caseListConfig?.searchInputs ?? [],
+		previewPlatformRules(world.device.platform),
+	);
 	const answers = source.defaultSearch
 		? undefined
 		: source.answers?.filter((input) => keys.has(input.name));

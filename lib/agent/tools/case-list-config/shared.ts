@@ -675,7 +675,7 @@ export const SEARCH_FOR_BLANK_DESCRIPTION =
 /** What hiding a field from Web Apps does, and what it can't carry
  * (`hiddenSearchFieldRefusal`, which the gate enforces). */
 export const HIDDEN_SEARCH_FIELD_DESCRIPTION =
-	"Web Apps doesn't show the field and searches with its starting value as it stands; Android still shows it, where people can change it. A hidden field carries no hint, requirement, check or allowBlank, and a hidden text field matches its own property by its own name exactly (or matching project-space). For a value the search never matches, add a hidden value instead.";
+	"Web Apps hides the field and its blank-search checkbox. Android shows the field so people can change the answer. A hidden field carries no hint, requirement or check, and a hidden text field matches its own property by its own name exactly (or matching project-space). For a value the search never matches, add a hidden value instead.";
 
 /**
  * The three prompt slots every visible arm shares. The descriptions are

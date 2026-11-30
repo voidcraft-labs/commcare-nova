@@ -115,6 +115,7 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 	const valueColumnId = lookupColumnIdSchema.parse(table.columnIds[0].id);
 	const labelColumnId = lookupColumnIdSchema.parse(table.columnIds[1].id);
 	const question = testUuid("signed-worker-clinic");
+	const team = testUuid("signed-worker-team");
 	const blueprint = buildDoc({
 		appId: app,
 		modules: [
@@ -137,6 +138,24 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 									labelColumnId,
 								},
 							},
+							{
+								kind: "single_select",
+								id: "team",
+								uuid: team,
+								label: "Team",
+								optionsSource: {
+									kind: "query",
+									rows: { kind: "worker-groups", where: [] },
+									rowLabel: {
+										kind: "term",
+										term: { kind: "worker-group-field", field: "name" },
+									},
+									rowValue: {
+										kind: "term",
+										term: { kind: "worker-group-field", field: "id" },
+									},
+								},
+							},
 						],
 					},
 				],
@@ -153,6 +172,21 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 		owner: member.id,
 		projectId: project,
 	});
+	for (const { persona, value } of workers) {
+		const id = testUuid(`signed-team-${value}`);
+		await h
+			.pool()
+			.query(
+				"INSERT INTO worker_groups (project_id,id,name,shares_cases) VALUES ($1,$2,$3,true)",
+				[project, id, `Team ${value}`],
+			);
+		await h
+			.pool()
+			.query(
+				"INSERT INTO worker_group_members (project_id,group_id,app_id,persona_id) VALUES ($1,$2,$3,$4)",
+				[project, id, app, persona.uuid],
+			);
+	}
 	const expectedTableRevision = table.revisions?.tableRevision;
 	if (!expectedTableRevision) throw new Error("Missing lookup table revision");
 	await saveLookup({
@@ -178,7 +212,6 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
 	);
-	await h.seedProjectMember(member.id, project, "viewer");
 	const module = doc.moduleOrder[0];
 	const form = doc.formOrder[module][0];
 	expect(formNeedsOpeningEvidence(doc, form)).toBe(true);
@@ -192,8 +225,10 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 	};
 	const device = webAppsDevice();
 	for (const { persona, value, label } of workers) {
+		await h.seedProjectMember(member.id, project, "viewer");
+		const entry = testUuid(`worker-opening-${value}`);
 		const opened = await readFormOpeningAction(
-			{ ...request, persona: persona.uuid },
+			{ ...request, entry, persona: persona.uuid },
 			device,
 		);
 		if (opened.kind !== "opening" || !opened.projection.complete)
@@ -208,6 +243,9 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 		const controller = new EngineController();
 		try {
 			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			const faults: unknown[] = [];
+			controller.setFaultReporter((_, error) => faults.push(error));
 			controller.setPreviewIdentity(
 				previewAsPersona(
 					{ id: member.id, name: "Builder", email: "builder@example.invalid" },
@@ -224,11 +262,12 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 					appId: app,
 					boundCases: [],
 					menuSelections: {},
-					openedEntryKey: request.entry,
+					openedEntryKey: entry,
 					heldEntryValues: opened.projection.resolvedEntries,
 					openingLookup: restoreOpeningLookup(opened.projection.lookup),
 				},
 			);
+			if (faults.length) throw faults[0];
 			expect(controller.entryStore.getState()).toMatchObject({
 				ready: true,
 				fault: undefined,
@@ -237,6 +276,39 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 			expect(controller.store.getState()[question].choices).toEqual([
 				expect.objectContaining({ value, label }),
 			]);
+			expect(controller.store.getState()[team].choices).toEqual([
+				expect.objectContaining({
+					label: `Team ${value}`,
+					value: testUuid(`signed-team-${value}`),
+				}),
+			]);
+			expect(await controller.setValueAtAsync("/data/clinic", value)).toBe(
+				true,
+			);
+			expect(
+				await controller.setValueAtAsync(
+					"/data/team",
+					testUuid(`signed-team-${value}`),
+				),
+			).toBe(true);
+			const ready = await controller.computeSubmissionMutationAsync({}, entry);
+			if (!ready) throw new Error("The worker's form could not be submitted");
+			await h.seedProjectMember(member.id, project, "editor");
+			const submitted = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence: opened.evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				persona.uuid,
+				undefined,
+				device,
+			);
+			expect(submitted, JSON.stringify(submitted)).toMatchObject({
+				kind: "survey",
+			});
 		} finally {
 			controller.dispose();
 			await controller.awaitSettled();
@@ -246,6 +318,7 @@ it("opens assigned lookup choices for the signed Preview worker", async () => {
 				await readFormOpeningAction(
 					{
 						...request,
+						entry,
 						persona: second.uuid,
 						previous: opened.evidence,
 						restore: true,

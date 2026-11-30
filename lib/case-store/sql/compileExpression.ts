@@ -43,7 +43,10 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
-import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
+import {
+	readChosenCaseProperty,
+	restoredPropertyById,
+} from "@/lib/domain/expression/chosenCase";
 import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
 import {
 	compilerBugMessage,
@@ -62,7 +65,11 @@ import {
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	hasCaseCopyOutput,
+	scalarDataType,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -82,12 +89,15 @@ import {
 	compileBoundRef,
 	compileBoundValue,
 	compileChosenCaseProperty,
+	compileRestoredCaseLeaf,
 	compileStoredText,
 	compileTerm,
 	recordQueryContextFor,
+	storedTextDataType,
 	type TermCompileContext,
 } from "./compileTerm";
 import { compileCoreDayNumber, compileEpochDayInstant } from "./coreDayNumber";
+import { coreNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	NAIVE_TEMPORAL_TEXT_PATTERN,
@@ -157,6 +167,8 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileExpression(conditionalBranches(expr.args), ctx);
 	if (isConditionArm(expr)) {
 		if (ctx.compilePredicate === undefined)
 			throw new Error(
@@ -238,6 +250,8 @@ export function compileExpression(
 		case "concat":
 			return compileConcat(expr.parts, ctx);
 		case "coalesce":
+			if (canReturnNumericCaseText(expr, ctx))
+				return numericCaseValue(expr, ctx);
 			return compileCoalesce(expr.values, ctx);
 		case "if":
 			return compileIf(expr.cond, expr.then, expr.else, ctx);
@@ -270,6 +284,13 @@ export function compileExpression(
 		case "table-lookup":
 			return compileTableLookup(expr, ctx);
 		case "project": {
+			const read = restoredPropertyById(expr);
+			if (read)
+				return compileRestoredCaseLeaf(
+					read.leaf,
+					compileExpression(read.value, ctx),
+					ctx,
+				);
 			const chosen = readChosenCaseProperty(expr);
 			if (chosen !== undefined) return compileChosenCaseProperty(chosen, ctx);
 			throw new Error(
@@ -277,10 +298,14 @@ export function compileExpression(
 					where: "compileExpression",
 					invariant: "a `project` read reached a server record query",
 					detail:
-						"The one `project` a Postgres slot admits is a property of the case chosen in an earlier menu; any other appears only inside a CSQL runtime segment, which the fold evaluates in the browser first.",
+						"A compiled record projection needs either a chosen case or a unique restored case ID.",
 				}),
 			);
 		}
+		case "filtered-nodes":
+			throw new Error(
+				"A form choice path reached the server record query compiler.",
+			);
 		case "value-list":
 			throw new Error(
 				compilerBugMessage({
@@ -343,6 +368,131 @@ export function compileExpression(
 	}
 }
 
+/** Core holds a case leaf as text even when authors use the property
+ * numerically. A selection can return that leaf or a calculated number.
+ * Carry both native scalar kinds through the selection until a consumer
+ * asks for text, arithmetic, or equality. */
+export function canReturnNumericCaseText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return canReturnNumericCaseText(conditionalBranches(expr.args), ctx);
+	switch (expr.kind) {
+		case "term": {
+			if (expr.term.kind !== "prop") return false;
+			const type = storedTextDataType(expr.term, ctx);
+			return type === "decimal" || type === "int";
+		}
+		case "project":
+			return (
+				readChosenCaseProperty(expr) !== undefined &&
+				isNumericOperand(expr, ctx)
+			);
+		case "if":
+			return (
+				canReturnNumericCaseText(expr.then, ctx) ||
+				canReturnNumericCaseText(expr.else, ctx)
+			);
+		case "switch":
+			return (
+				expr.cases.some((c) => canReturnNumericCaseText(c.then, ctx)) ||
+				canReturnNumericCaseText(expr.fallback, ctx)
+			);
+		case "coalesce":
+			return expr.values.some((v) => canReturnNumericCaseText(v, ctx));
+		default:
+			return false;
+	}
+}
+
+export function compileCaseScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCaseScalar(conditionalBranches(expr.args), ctx);
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileCaseScalar,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+	if (expr.kind === "term" && expr.term.kind === "prop")
+		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
+	if (expr.kind === "project") {
+		const chosen = readChosenCaseProperty(expr);
+		if (chosen)
+			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
+	}
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		// The tag survives a missing numeric result (Core's NaN). An absent
+		// case leaf is instead a blank string. JSONB represents both with
+		// SQL NULL if the type distinction is discarded here.
+		return sql`jsonb_build_array((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+}
+
+/** A computed number retains its numeric type, even when its value is NaN.
+ * Raw case leaves enter numeric comparison through Core's text conversion. */
+function caseScalarNumber(
+	value: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const parsed = coreNumber(
+		sql`(${value} #>> '{}')`,
+		ctx.bindings.viewerTimeZone,
+	);
+	return sql<number>`(case when jsonb_typeof(${value}) = 'array'
+		then coalesce((${value}->>0)::float8, 'NaN'::float8) else ${parsed} end)`;
+}
+
+export function caseScalarEquality(
+	left: AliasableExpression<unknown>,
+	right: AliasableExpression<unknown>,
+	ctx: ExpressionCompileContext,
+) {
+	const lhs = sql.ref("compared_case_values.lhs");
+	const rhs = sql.ref("compared_case_values.rhs");
+	return sql<SqlBool>`(select case when jsonb_typeof(lhs) = 'array' or jsonb_typeof(rhs) = 'array'
+		then (select case when sign(x) <> sign(y) and greatest(abs(x), abs(y)) >= 1 then false
+			else abs(x - y) < 1e-12 end
+			from (select ${caseScalarNumber(lhs, ctx)} as x, ${caseScalarNumber(rhs, ctx)} as y offset 0) as numbers)
+		else coalesce(lhs #>> '{}', '') = coalesce(rhs #>> '{}', '') end
+		from (select (${left}) as lhs, (${right}) as rhs offset 0) as compared_case_values)`;
+}
+
+export function numericCaseValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql`(select nullif(${caseScalarNumber(sql.ref("case_value.v"), ctx)}, 'NaN'::float8)::numeric
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as case_value)`;
+}
+
+function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
+	return sql<string>`(select case when jsonb_typeof(v) = 'array' then
+		case when n is null then 'NaN' when abs(n) < 1e-12 then '0'
+		when n between -2147483648 and 2147483647 and abs(n - trunc(n)) < 1e-12 then trunc(n)::int::text
+		else public.nova_java_double_text(n) end
+		else v #>> '{}' end
+		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as scalar_value
+		cross join lateral (select case when jsonb_typeof(v) = 'array' then (v->>0)::float8 end as n offset 0) as number_value)`;
+}
+
 /** HQ's `json_format_datetime` as a Postgres pattern: UTC, six fraction
  *  digits, `Z` (`lib/domain/temporalValues.ts::hqInstantText`). */
 const HQ_DATETIME_PATTERN = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
@@ -358,6 +508,7 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -417,21 +568,117 @@ export function compileDeviceTextExpression(
 	end)`;
 }
 
+/** Keep the source of a final case leaf when writing a numeric property.
+ * A selection carries the chosen branch's provenance. Arithmetic, casts and
+ * worker answers supply new values and undergo normal destination validation. */
+function compileNumericWrite(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileNumericWrite(conditionalBranches(expr.args), ctx);
+	if (expr.kind === "if")
+		return compileIf(expr.cond, expr.then, expr.else, ctx, compileNumericWrite);
+	if (expr.kind === "switch")
+		return compileSwitch(
+			expr.on,
+			expr.cases,
+			expr.fallback,
+			ctx,
+			compileNumericWrite,
+		);
+	if (expr.kind === "coalesce")
+		return compileCoalesce(expr.values, ctx, compileNumericWrite);
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		!expr.term.filters &&
+		!expr.term.role
+	) {
+		const id = expr.term.uuid;
+		const supplied = ctx.bindings.formFields?.get(id);
+		const definitions = ctx.formFieldCalculations;
+		const calculation = definitions?.get(id);
+		if (
+			calculation &&
+			definitions &&
+			hasCaseCopyOutput(calculation, (uuid) => definitions.get(uuid))
+		) {
+			if (supplied === "" || supplied == null) return sql`null::jsonb`;
+			// An irrelevant or subsequently changed answer may differ from a
+			// calculation. Only the exact leaf selected in this signed entry
+			// authorizes a verbatim copy. A fresh value still gets validated.
+			const selection = compileNumericWrite(calculation, ctx);
+			return sql`(select case when v->>'caseLeaf' = ${String(supplied)}::text then v
+                            else to_jsonb(${String(supplied)}::text) end
+                        from (select ${selection} as v offset 0) as calculated_answer)`;
+		}
+	}
+	const restored = restoredPropertyById(expr);
+	const chosen = readChosenCaseProperty(expr);
+	const leaf = restored
+		? compileRestoredCaseLeaf(
+				restored.leaf,
+				compileExpression(restored.value, ctx),
+				ctx,
+			)
+		: expr.kind === "term" && expr.term.kind === "prop"
+			? compileStoredText(expr.term, ctx)
+			: chosen && compileChosenCaseProperty(chosen, ctx, "stored-text");
+	if (leaf) return sql`jsonb_build_object('caseLeaf', (${leaf})::text)`;
+	// A bound field can be an untyped SQL parameter; give it its result
+	// type before wrapping it in JSON. Empty numeric questions save blank.
+	if (isNumericOperand(expr, ctx)) {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "field" &&
+			ctx.bindings.formFields?.get(expr.term.uuid) === ""
+		)
+			return sql`null::jsonb`;
+		return sql`to_jsonb((${compileCast(expr, "numeric", ctx)})::float8)`;
+	}
+	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
+}
+
 /**
- * A case operation's value saved to a text property, with a number read
- * back as a double. A device computes a number as a Java `double` and
- * submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
+ * A direct property read keeps its source text through a type change. A
+ * computed number saved to a text property is read back as a double.
+ * A device submits the text `Recalculate.wrapData` holds for it (`IntegerData` for a
  * whole number in `int`'s range, `LongData` past it, else `DecimalData`'s
  * `Double.toString`), so the executor prints the double it reads with
  * `numberLiteral.ts::numericAnswerText`; a `numeric` would come back as
  * Postgres's own text of it (`3.0` where a device submits `3`). Every other
  * value is the expression's own.
  */
-export function compileSubmittedTextValue(
+export function compileSubmissionValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	savedAsText: boolean,
+	savedAsNumber = false,
 ): AliasableExpression<unknown> {
+	if (
+		savedAsNumber &&
+		hasCaseCopyOutput(expr, (uuid) => ctx.formFieldCalculations?.get(uuid))
+	)
+		return compileNumericWrite(expr, ctx);
+	// A calculated answer already carries the lexical form written by Core's
+	// Recalculate.wrapData for its actual branch, including dates and strings
+	// on nodes whose other branch produces a number.
+	if (
+		savedAsText &&
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		ctx.formFieldCalculations?.has(expr.term.uuid)
+	) {
+		const submitted = ctx.bindings.formFields?.get(expr.term.uuid);
+		if (typeof submitted === "string")
+			return eb.cast(eb.val(submitted), "text");
+	}
+	if (canReturnNumericCaseText(expr, ctx))
+		return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end
+			from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as saved_case_value)`;
 	const compiled = compileExpression(expr, ctx);
+	if (!savedAsText) return compiled;
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
 	return data === "int" || data === "decimal"
 		? eb.cast(compiled, "float8")
@@ -488,6 +735,8 @@ function compileCast(
 	cast: "date" | "timestamptz" | "numeric",
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (cast === "numeric" && canReturnNumericCaseText(value, ctx))
+		return numericCaseValue(value, ctx);
 	const inner = compileExpression(value, ctx);
 	return eb.cast(
 		cast === "numeric"
@@ -800,7 +1049,7 @@ function compileConcat(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	const partExprs = parts.map((p) =>
-		eb.cast(compileExpression(p, ctx), "text"),
+		eb.cast(compileReadingText(p, ctx), "text"),
 	);
 	return eb.fn<string>("concat", partExprs);
 }
@@ -873,14 +1122,38 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+/** Core tests each condition in order and returns the selected argument unchanged. */
+function conditionalBranches(
+	args: readonly DomainExpression[],
+): DomainExpression {
+	let result = args[args.length - 1];
+	for (let i = args.length - 3; i >= 0; i -= 2) {
+		result = {
+			kind: "if",
+			cond: args[i],
+			// biome-ignore lint/suspicious/noThenProperty: Canonical expression arm.
+			then: args[i + 1],
+			else: result,
+		};
+	}
+	return result;
+}
+
+type BranchCompiler = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+) => AliasableExpression<unknown>;
+
 function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 	contexts?: readonly ExpressionCompileContext[],
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
+		branch(value, contexts?.[index] ?? ctx, promotions[index]),
 	);
 }
 
@@ -905,6 +1178,7 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
 	const promotions = temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
@@ -916,7 +1190,7 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = branch(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -937,18 +1211,15 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
-		valueContext = withNumericBranchCondition(
-			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
-		);
+		const blank =
+			branch === compileCaseScalar
+				? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
+				: branch === compileNumericWrite
+					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end)`
+					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
+		valueContext = withNumericBranchCondition(valueContext, blank);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -965,6 +1236,7 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -994,6 +1266,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		branch,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1011,14 +1284,23 @@ function compileIf(
 }
 
 /** Compile `switch` through a simple-CASE dispatch and one selected branch. */
-function compileSwitch(
+function switchDispatch(
 	on: DomainExpression,
 	cases: ReadonlyArray<SwitchCase>,
-	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
-	const nullSelector =
-		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
+) {
+	if (
+		ctx.reading !== "search" &&
+		canReturnNumericCaseText(on, ctx) &&
+		cases.length > 0
+	) {
+		const clauses = cases.map((entry, index) => {
+			const match = compileCaseScalar({ kind: "term", term: entry.when }, ctx);
+			return sql`when ${caseScalarEquality(sql.ref("selector.v"), match, ctx)} then ${eb.lit(index)}`;
+		});
+		return sql`(select case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end
+			from (select (${compileCaseScalar(on, ctx)}) as v offset 0) as selector)`;
+	}
 	const comparisonValues = compileTemporalValues(
 		[
 			on,
@@ -1033,27 +1315,35 @@ function compileSwitch(
 		if (type === "int" || type === "decimal")
 			comparisonValues[0] = compileCast(on, "numeric", ctx);
 	}
-	const alias = branchAlias(ctx, "switch");
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch
 			.when(comparisonValues[index + 1])
 			.then(eb.lit(index)) as unknown as typeof dispatch;
 	}
+	return (
+		dispatch as unknown as {
+			else: (e: AliasableExpression<unknown>) => {
+				end: () => AliasableExpression<unknown>;
+			};
+		}
+	)
+		.else(eb.lit(cases.length))
+		.end();
+}
+
+function compileSwitch(
+	on: DomainExpression,
+	cases: ReadonlyArray<SwitchCase>,
+	fallback: DomainExpression,
+	ctx: ExpressionCompileContext,
+	branch: BranchCompiler = compileBranchValue,
+): AliasableExpression<unknown> {
+	const nullSelector =
+		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
+	const alias = branchAlias(ctx, "switch");
 	const projection = projectBranchValue(
-		// A literal null cannot match. Keep the result CASE below so its
-		// unreachable branches still supply the fallback's ordinary SQL type.
-		nullSelector
-			? eb.lit(cases.length)
-			: (
-					dispatch as unknown as {
-						else: (e: AliasableExpression<unknown>) => {
-							end: () => AliasableExpression<unknown>;
-						};
-					}
-				)
-					.else(eb.lit(cases.length))
-					.end(),
+		nullSelector ? eb.lit(cases.length) : switchDispatch(on, cases, ctx),
 		alias,
 		ctx,
 	);
@@ -1065,6 +1355,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		branch,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't

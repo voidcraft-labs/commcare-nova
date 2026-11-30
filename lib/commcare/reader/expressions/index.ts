@@ -687,6 +687,7 @@ function refusalOf(
 				? slotDefault(doc, pending.ref, () => M3)
 				: answer.entryId,
 		reason: answer.reason,
+		...(answer.name !== undefined && { name: answer.name }),
 	};
 }
 
@@ -1042,11 +1043,12 @@ export function* readExpressionsSteps(
 		withdrawn.forEach((taken, index) => {
 			if (!settled.has(index)) taken.clear();
 		});
-		// A Details tab's records are the rows its fields read, so each field's
-		// scope comes from the tab's bound collection: the collections bind
-		// first, and every other slot binds over the document holding them.
-		const supplies = (index: number) =>
-			(pending[index] as PendingExpression).ref.slot === "case_detail_tab_rows";
+		// Bind the collections first. Each detail column and each choice's
+		// display, saved value and sort key resolve in their actual row.
+		const supplies = (index: number) => {
+			const slot = pending[index].ref.slot;
+			return slot === "case_detail_tab_rows" || slot === "choice_rows";
+		};
 		let bound = 0;
 		for (const index of bindable.filter(supplies)) {
 			if (bound > 0 && bound % SLOTS_PER_STEP === 0) yield;

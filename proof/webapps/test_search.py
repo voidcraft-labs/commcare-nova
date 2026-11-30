@@ -1620,3 +1620,158 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert submitted == ([submitted_value] if answer else [None]), observed
     expected = f"Entered [{submitted_value if answer else ''}]"
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
+
+
+@pytest.mark.parametrize("default, expected", [("#,#north", "north"), ("#,#", None), ("north#,#south", None)])
+def test_hidden_search_for_blank_preserves_the_workers_actual_request(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, default, expected,
+):
+    from proof.hq import operations
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        prompt = next(p for p in menu.search_config.properties if p.name == "village")
+        prompt.hidden = True
+        prompt.allow_blank_value = True
+        prompt.default_value = f"'{default}'"
+        app.cloudcare_enabled = True
+        app.save()
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        reopened = operations.held_app(project.unit, project.app_id).modules[0]
+        held = next(p for p in reopened.search_config.properties if p.name == "village")
+        evidence("hidden-blank-editor", {"hidden": held.hidden, "allowBlank": held.allow_blank_value, "default": held.default_value})
+        assert held.hidden and held.allow_blank_value and held.default_value == prompt.default_value
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                steps.SCREEN, *steps.type_prompt(0, "Worker entry"), *steps.run_search(), steps.SCREEN,
+            ])
+            requests = [entry["inputs"] for req in _menu_requests(run) if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            evidence("hidden-blank-worker", {"requests": requests, "screens": run.screens})
+            assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
+            assert requests == [{"client_name": "Worker entry", **({"village": expected} if expected is not None else {})}], requests
+
+
+@pytest.mark.parametrize("starting, guard", [(False, False), (True, False), (False, True)],
+                         ids=["blank", "selected", "guarded-blank"])
+def test_worker_changes_a_search_answer_that_filters_another_prompts_choices(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, starting, guard,
+):
+    from proof.hq import operations
+    from proof.editors.test_service_visit_journey import _reads
+
+    document = webapps_documents["hq-search"]
+    district_state = {"eval": """() => {
+        const district = document.querySelector("select.query-field");
+        return {chosen: district.value, offered: [...district.options].filter(o => o.value)
+            .map(o => [o.value, o.text.trim()])};
+    }"""}
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        field = next(p for p in menu.search_config.properties if p.name == "district")
+        rows = "instance('search-input:results')/input/field"
+        answer = f"{rows}[@name='village']"
+        if guard:
+            answer = f"if(count({rows}) > 0, {answer}, '')"
+        field.itemset.nodeset += f"[id = {answer}]"
+        if starting:
+            next(p for p in menu.search_config.properties if p.name == "village").default_value = "'d1'"
+        original = field.itemset.nodeset
+        app.cloudcare_enabled = True
+        app.save()
+        for _ in range(2):
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            menu = operations.held_app(project.unit, project.app_id).modules[0]
+            assert next(p for p in menu.search_config.properties if p.name == "district").itemset.nodeset == original
+        evidence("cascading-search-hq-source", _reads(project.unit, project.app_id))
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            walk = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+            opening = Session(release, editor_driver).run([*walk, steps.SCREEN])
+            responses = [exchange.json() for exchange in opening.answered("navigate_menu")]
+            evidence("cascade-opening", {"responses": responses, "screens": opening.screens})
+            if not starting and not guard:
+                errors = [r["exception"] for r in responses if r.get("status") == "error"]
+                assert len(errors) == 1 and "not a valid question or value" in errors[0] and "village" in errors[0], responses
+                assert opening.screens[-1]["alerts"] == errors
+                return
+            assert any(response.get("type") == "query" for response in responses), responses[-1]
+            states = []
+            for edit in (None, (1, "d1"), (5, "d1"), (1, "d2"), (5, "d2")):
+                if edit:
+                    walk.extend(steps.type_prompt(*edit))
+                states.append(len(walk))
+                walk.append(district_state)
+            run = Session(release, editor_driver).run([*walk, *steps.run_search(), steps.SCREEN])
+            actual = [run.value(i) for i in states]
+            requests = [entry["inputs"] for req in _menu_requests(run) if req["searched"]
+                        for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            evidence("cascading-search", {"states": actual, "requests": requests, "screens": run.screens})
+            assert run.page_errors == [], run.page_errors
+            assert actual == [
+                {"chosen": "", "offered": [["d1", "Upper valley"]] if starting else []},
+                {"chosen": "", "offered": [["d1", "Upper valley"]]},
+                {"chosen": "d1", "offered": [["d1", "Upper valley"]]},
+                {"chosen": "", "offered": [["d2", "Lower valley"]]},
+                {"chosen": "d2", "offered": [["d2", "Lower valley"]]},
+            ]
+            assert requests == [{"village": "d2", "district": "d2"}], requests
+
+
+@pytest.mark.parametrize("clear", [False, True], ids=["edit", "clear"])
+def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, clear,
+):
+    from proof.hq import operations
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        menu = app.modules[0]
+        fields = {p.name: p for p in menu.search_config.properties}
+        supplier = fields["village"]
+        supplier.hidden = True
+        supplier.exclude = True
+        supplier.allow_blank_value = True
+        supplier.default_value = "'#,#d2'"
+        picker = fields["district"]
+        field = "instance('search-input:results')/input/field[@name='village']"
+        picker.itemset.nodeset += f"[if(count({field}) = 1, id = {field}, false())]"
+        app.cloudcare_enabled = True
+        app.save()
+        for _ in range(2):
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).modules[0]
+        actual = {p.name: p for p in held.search_config.properties}
+        assert actual["village"].hidden and actual["village"].exclude and actual["village"].allow_blank_value
+        assert actual["village"].default_value == supplier.default_value
+        assert actual["district"].itemset.nodeset == picker.itemset.nodeset
+        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+            options = {"eval": """() => [...document.querySelector("select.query-field").options]
+                .filter(o => o.value).map(o => [o.value, o.text.trim()])"""}
+            walk = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+            initial = len(walk)
+            walk.extend([options, *steps.type_prompt(0, "Worker entry")])
+            refreshed = len(walk)
+            walk.append(options)
+            if clear:
+                walk.extend([*steps.clear_prompts(), *steps.type_prompt(0, "After clear"), options])
+            run = Session(release, editor_driver).run([*walk, *steps.run_search(), steps.SCREEN])
+            requests = _menu_requests(run)
+            states = [run.value(initial), run.value(refreshed)]
+            evidence("hidden-supplier-refresh", {"options": states, "requests": requests, "screens": run.screens})
+            assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
+            assert states == [[], [["d2", "Lower valley"]]], states
+            submitted = [entry["inputs"] for req in requests if req["searched"]
+                         for entry in req["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            if clear:
+                assert submitted[-1] == {"client_name": "After clear"}, submitted
+                assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
+            else:
+                assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted

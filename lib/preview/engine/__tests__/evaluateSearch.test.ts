@@ -26,6 +26,7 @@ import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { refreshSearchChoices } from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -187,7 +188,7 @@ it("keeps the search draft and validation between bounded calls, and submits hid
 			{ moduleUuid, answers: [{ name: "region", value: "south" }] },
 			context,
 		),
-	).rejects.toThrow("unavailable");
+	).rejects.toThrow("Web Apps doesn't show region on the Search screen");
 });
 
 it("opens and submits the worker platform’s date-range values and keeps internal answers private", async () => {
@@ -393,7 +394,7 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	await expect(
 		run(webAppsDevice(), [{ name: "region", value: "south" }]),
 	).rejects.toThrow(
-		"Web Apps doesn't show region on the Search screen, so a Web Apps run takes no answer for it",
+		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
 	const pressed = await run(webAppsDevice(), []);
 	expect(pressed.submitted).toEqual([{ name: "region", value: "north" }]);
@@ -464,6 +465,23 @@ it("lists only names of the requested status and type from the worker's restore"
 			{ key: "a", label: "Asha", value: "Asha" },
 			{ key: "z", label: "Zane", value: "Zane" },
 		],
+	);
+	environment.caseDatabase.rows.push({
+		...choiceRow("second-asha", "client", "Asha"),
+		status: "closed",
+	});
+	const choices = (answer: string, order: "rows" | "values") =>
+		refreshSearchChoices(
+			[closedPrompt],
+			new Map([["case_name", answer]]),
+			session,
+			environment,
+			order,
+		);
+	expect(choices("Zane", "rows").answers.get("case_name")).toBe("Zane");
+	expect(choices("Asha", "values").answers.get("case_name")).toBe("Asha");
+	expect(() => choices("Asha", "rows")).toThrow(
+		/Android cannot display several selected choices/,
 	);
 });
 

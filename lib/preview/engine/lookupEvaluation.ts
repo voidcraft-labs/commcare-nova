@@ -1,4 +1,6 @@
+import { hqWorkerRow } from "@/lib/commcare/lookup/hqFixtureText";
 import { lookupChoiceBaseFindings } from "@/lib/commcare/lookup/selectSourceRows";
+import { isQueriedChoiceSlot } from "@/lib/domain/expression/types";
 
 // lib/preview/engine/lookupEvaluation.ts
 //
@@ -44,7 +46,6 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
-import { javaTrim } from "../xpath/javaString";
 import { isXPathNodeSet, type XPathRuntimeValue } from "../xpath/runtimeValues";
 import { PreviewDataRefusal } from "./dataRefusal";
 import type { LookupChoice } from "./types";
@@ -72,10 +73,19 @@ export function previewLookupData(snapshot: {
 	readonly definitions: readonly LookupTableDefinition[];
 	readonly rowsByTable: ReadonlyMap<LookupTableId, readonly LookupFixtureRow[]>;
 }): PreviewLookupData {
+	const rowsByTable = new Map(snapshot.rowsByTable);
+	for (const table of snapshot.definitions) {
+		const rows = rowsByTable.get(table.id);
+		if (rows && table.hq?.managedBy === "commcare-hq")
+			rowsByTable.set(
+				table.id,
+				rows.map((row) => hqWorkerRow(table, row)),
+			);
+	}
 	return {
 		projectRevision: snapshot.projectRevision,
 		definitions: snapshot.definitions,
-		rowsByTable: snapshot.rowsByTable,
+		rowsByTable,
 		naming: lookupWireNaming(snapshot.definitions),
 		tablesById: new Map(snapshot.definitions.map((table) => [table.id, table])),
 	};
@@ -220,7 +230,10 @@ export function formLogicLookupExpressions(
 				)
 			: []),
 	]
-		.filter(({ ref }) => ref.slot !== "lookup_options_source")
+		.filter(
+			({ ref }) =>
+				ref.slot !== "lookup_options_source" && !isQueriedChoiceSlot(ref.slot),
+		)
 		.map(({ expression }) => expression);
 }
 
@@ -267,28 +280,10 @@ export function lookupOptionsSourceCovered(
 	return collector.covered;
 }
 
-/** A choice's text as a device reads it. Core builds an itemset's choices
- * from the restored fixture, whose element text `TreeElementParser.parse`
- * trims and whose attributes it keeps as written: a cell or a repeated value
- * reads trimmed, a row detail or a value detail as stored. */
-function deviceChoiceText(
-	row: Parameters<typeof lookupReadText>[0],
-	read: LookupRead,
-	column: Parameters<typeof lookupReadText>[2],
-): string {
-	const text = lookupReadText(row, read, column);
-	return typeof read !== "string" &&
-		("attributeId" in read || read.propertyId !== undefined)
-		? text
-		: javaTrim(text);
-}
-
 /**
  * A lookup-backed select's live choices from its evaluated itemset nodeset:
- * each selected row, projected to its value/label column cell text. Rows
- * whose cells are blank stay included: row-dependent validity (blank values,
- * duplicates) is the export boundary's verdict, and the running preview
- * renders the fixture the device would carry.
+ * each selected row, projected to its value/label column cell text. Validate the
+ * rows actually offered together each time the filter is evaluated.
  *
  * A row node's sibling multiplicity is its position in the table's ordered
  * rows, which is the order the fixture instance holds them in.
@@ -300,34 +295,18 @@ function deviceChoiceText(
  * (`ItemsetBinding.sortChoices` compares Java strings with a stable sort),
  * never a locale's collation.
  */
-const choiceBaseBySnapshot = new WeakMap<
-	PreviewLookupData,
-	Map<string, string | null>
->();
-export function lookupChoicesFromNodeset(
+export function checkedChoiceColumns(
 	source: LookupOptionsSource,
 	data: PreviewLookupData,
-	nodeset: XPathRuntimeValue,
+	positions: readonly number[],
 	sortColumnId?: LookupRead,
-): readonly LookupChoice[] {
-	if (!isXPathNodeSet(nodeset))
-		throw new Error(
-			"A lookup choice list's itemset did not select rows. Preview evaluates the nodeset the form writes, which always names the table's rows.",
-		);
+	searchPrompt = false,
+) {
 	const { table, rows } = requireTable(
 		data,
 		source.tableId,
 		"lookupChoicesFromNodeset",
 	);
-	/* A table with no rows has no row step on a device (a plain
-	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid
-	 * path and Core's `ItemSetUtils.populateDynamicChoices` refuses the
-	 * question rather than offering no choices. */
-	if (!nodeset.validPath)
-		throw new PreviewDataRefusal({
-			kind: "empty-choice-table",
-			tableId: table.id,
-		});
 	const valueColumn = requireColumn(
 		table,
 		source.valueColumnId,
@@ -342,51 +321,70 @@ export function lookupChoicesFromNodeset(
 		sortColumnId === undefined
 			? undefined
 			: requireColumn(table, sortColumnId, "lookupChoicesFromNodeset");
-	const key = JSON.stringify([
-		source.tableId,
-		source.valueColumnId,
-		source.labelColumnId,
-		sortColumnId,
-	]);
-	let checks = choiceBaseBySnapshot.get(data);
-	if (!checks) {
-		checks = new Map();
-		choiceBaseBySnapshot.set(data, checks);
-	}
-	if (!checks.has(key)) {
-		const [issue] = lookupChoiceBaseFindings({
-			source: { ...source, sortColumnId },
-			location: { scope: "app" },
-			owner: "This choice list",
-			table,
-			rows,
-			valueColumn,
-			labelColumn,
+	const [issue] = lookupChoiceBaseFindings({
+		source: { ...source, sortColumnId },
+		location: { scope: "app" },
+		owner: "This choice list",
+		searchPrompt,
+		table,
+		rows,
+		positions,
+		valueColumn,
+		labelColumn,
+	});
+	if (issue) throw new Error(issue.message);
+	return { table, rows, valueColumn, labelColumn, sortColumn };
+}
+
+export function lookupChoicesFromNodeset(
+	source: LookupOptionsSource,
+	data: PreviewLookupData,
+	nodeset: XPathRuntimeValue,
+	sortColumnId?: LookupRead,
+	searchPrompt = false,
+): readonly LookupChoice[] {
+	if (!isXPathNodeSet(nodeset))
+		throw new Error(
+			"A lookup choice list's itemset did not select rows. Preview evaluates the nodeset the form writes, which always names the table's rows.",
+		);
+	const { table, rows, valueColumn, labelColumn, sortColumn } =
+		checkedChoiceColumns(
+			source,
+			data,
+			nodeset.nodes.map((node) => node.fixtureSourceIndex ?? node.multiplicity),
+			sortColumnId,
+			searchPrompt,
+		);
+	/* A table with no rows has no row step on a device (a plain
+	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid
+	 * path and Core's `ItemSetUtils.populateDynamicChoices` refuses the
+	 * question rather than offering no choices. */
+	if (!nodeset.validPath)
+		throw new PreviewDataRefusal({
+			kind: "empty-choice-table",
+			tableId: table.id,
 		});
-		checks.set(key, issue?.message ?? null);
-	}
-	const issue = checks.get(key);
-	if (issue) throw new Error(issue);
 	const choices: {
 		readonly choice: LookupChoice;
 		readonly sortText: string;
 	}[] = [];
 	for (const node of nodeset.nodes) {
-		const row = rows[node.multiplicity];
+		const sourceIndex = node.fixtureSourceIndex ?? node.multiplicity;
+		const row = rows[sourceIndex];
 		if (row === undefined)
 			throw new Error(
-				`A lookup choice list selected row ${node.multiplicity + 1} of table \`${table.name}\`, which holds ${rows.length} rows in the loaded snapshot.`,
+				`A lookup choice list selected row ${sourceIndex + 1} of table \`${table.name}\`, which holds ${rows.length} rows in the loaded snapshot.`,
 			);
 		choices.push({
 			choice: {
 				key: row.id as string,
-				value: deviceChoiceText(row, source.valueColumnId, valueColumn),
-				label: deviceChoiceText(row, source.labelColumnId, labelColumn),
+				value: lookupReadText(row, source.valueColumnId, valueColumn),
+				label: lookupReadText(row, source.labelColumnId, labelColumn),
 			},
 			sortText:
 				sortColumn === undefined
 					? ""
-					: deviceChoiceText(
+					: lookupReadText(
 							row,
 							sortColumnId ?? source.labelColumnId,
 							sortColumn,

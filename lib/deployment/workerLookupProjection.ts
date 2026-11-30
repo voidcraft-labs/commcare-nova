@@ -7,16 +7,19 @@ import {
 } from "@/lib/auth/dataGrant";
 import { NOVA_MCP_FLOOR_SCOPES } from "@/lib/auth-public";
 import {
-	readLookupWorkerRestore,
 	readWorkerGroupsRestore,
+	stageFullWorkerLookupRows,
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
 import { findHqMobileWorkers } from "@/lib/commcare/hq/workers";
+import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import { resolveAppScopeInTransaction } from "@/lib/db/appAccess";
 import { loadAppInTransaction } from "@/lib/db/canonicalCommitKernel";
 import { type AppDatabase, withAppTx } from "@/lib/db/pg";
 import { getHqCredentials, lockedConnection } from "@/lib/db/settings";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { personaSchema, uuidSchema } from "@/lib/domain";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { authorizeAgentScopeInTransaction } from "@/lib/lookup/agentService";
@@ -27,6 +30,7 @@ import {
 	DEVICE_FIXTURE_BYTES,
 } from "@/lib/lookup/fixtureValues";
 import {
+	currentLookupSourceDefinition,
 	requiresLookupProjection,
 	workerLookupUnavailable,
 } from "@/lib/lookup/source";
@@ -40,7 +44,14 @@ import {
 	workerRestoreScope,
 } from "@/lib/preview/engine/restoreScope";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { bindWorkerFixtureRows } from "./workerLookupRows";
+import {
+	fixtureIndexFailure,
+	fixtureIndexReads,
+	hasUnobservedFixtureShape,
+	readInlineFixtureIndex,
+	readsUnobservedFixtureShape,
+} from "./lookupFixtureIndex";
+import { workerFixtureRowBinder } from "./workerLookupRows";
 
 export interface WorkerProjectionAccess {
 	scope: { appId: string; projectId: string; actorUserId: string };
@@ -255,7 +266,9 @@ async function lookupBinding(
 async function readRemoteWorkerTable(
 	access: WorkerProjectionAccess,
 	definition: LookupTableDefinition,
+	remaining: { bytes: number },
 ) {
+	definition = currentLookupSourceDefinition(definition);
 	const target = access.target ?? definition.hq;
 	if (!target) return unavailable(definition.name);
 	const selected = { ...access, target };
@@ -287,7 +300,9 @@ async function readRemoteWorkerTable(
 		)
 			return unavailable(definition.name);
 	}
-	const proof = await readLookupWorkerRestore(
+	const bind = workerFixtureRowBinder(definition);
+	const rows: ReturnType<typeof bind>[] = [];
+	const proof = await stageFullWorkerLookupRows(
 		creds,
 		target.domain,
 		table,
@@ -300,9 +315,20 @@ async function readRemoteWorkerTable(
 				definition.definitionRevision,
 			]),
 		},
+		(incoming) => {
+			const row = bind(incoming);
+			chargeDeviceFixture(
+				128 + Buffer.byteLength(JSON.stringify(row)),
+				remaining,
+			);
+			rows.push(row);
+		},
 	);
+	if ("success" in proof) {
+		fixtureIndexFailure(proof, definition);
+		return unavailable(definition.name);
+	}
 	if (
-		"success" in proof ||
 		proof.read !== "full" ||
 		proof.principal !== (access.personaUuid ? "commcare" : "web") ||
 		(initial.worker.userId && proof.workerId !== initial.worker.userId)
@@ -310,8 +336,18 @@ async function readRemoteWorkerTable(
 		return unavailable(definition.name);
 	if (await verifyHqLookupDefinition(creds, target.domain, table))
 		return unavailable(definition.name);
+	const names = new Set(proof.indexedFields);
+	if (
+		table.fields.length !== definition.columns.length ||
+		table.fields.some((name, i) => name !== definition.columns[i].wireName)
+	)
+		return unavailable(definition.name);
+	// The table API omits index flags. This definition belongs only to the
+	// authenticated reading whose restore declared this schema.
+	const projectedDefinition = withFixtureIndex(definition, names);
 	return {
-		rows: bindWorkerFixtureRows(definition, proof),
+		definition: projectedDefinition,
+		rows,
 		selected,
 		digest: canonicalJsonDigest(initial),
 		principal: canonicalJsonDigest([
@@ -320,6 +356,7 @@ async function readRemoteWorkerTable(
 			initial.tableId,
 			proof.principal,
 			proof.workerId,
+			proof.indexedFields,
 			table,
 		]),
 	};
@@ -369,28 +406,46 @@ export async function readWorkerLookupProjection(
 				{ ...authority.worker, remoteAssignments: !!access.target },
 				remaining,
 			);
+			const inspectIndex = snapshot.definitions.some(hasUnobservedFixtureShape);
 			const app =
-				includeGroups && !explicit
+				(includeGroups && !explicit) || inspectIndex
 					? await loadAppInTransaction(tx, access.scope.appId)
 					: undefined;
-			const groupScope = app
-				? await workerRestoreScope(tx, {
-						appId: access.scope.appId,
-						projectId: access.scope.projectId,
-						blueprint: app.blueprint,
-						identity: {
-							actorUserId: access.scope.actorUserId,
-							personaUuid: access.personaUuid,
-							ownerId: access.personaUuid ?? access.scope.actorUserId,
-						},
-					})
-				: undefined;
+			const doc =
+				inspectIndex && app
+					? hydratePersistedBlueprint(app.blueprint)
+					: undefined;
+			const indexRefs = doc && {
+				refs: extractLookupReferenceTargets(doc),
+				behavior: fixtureIndexReads(doc),
+			};
+			const groupScope =
+				includeGroups && !explicit && app
+					? await workerRestoreScope(tx, {
+							appId: access.scope.appId,
+							projectId: access.scope.projectId,
+							blueprint: app.blueprint,
+							identity: {
+								actorUserId: access.scope.actorUserId,
+								personaUuid: access.personaUuid,
+								ownerId: access.personaUuid ?? access.scope.actorUserId,
+							},
+						})
+					: undefined;
 			if (includeGroups && !explicit && !groupScope) return dataAccessLost();
-			return { authority, explicit, snapshot, remaining, groupScope };
+			return {
+				authority,
+				explicit,
+				snapshot,
+				remaining,
+				groupScope,
+				indexRefs,
+			};
 		},
 		{ isolationLevel: "repeatable read" },
 	);
 	const rowsByTable = new Map(initial.snapshot.rowsByTable);
+	const definitions = [...initial.snapshot.definitions];
 	const principals = [
 		initial.authority.principal,
 		initial.explicit?.principal ?? null,
@@ -430,29 +485,55 @@ export async function readWorkerLookupProjection(
 			Buffer.byteLength(JSON.stringify(groupScope)),
 			initial.remaining,
 		);
+	const indexChecks: WorkerProjectionGrantCheck[] = [];
 	const reads: {
 		access: WorkerProjectionAccess;
 		definition: LookupTableDefinition;
 		digest: string;
 	}[] = [];
-	for (const definition of initial.snapshot.definitions)
+	for (const [index, definition] of definitions.entries())
 		if (
 			requiresLookupProjection(definition.hq) ||
 			(access.target && definition.workerAccess === "assigned")
 		) {
-			const read = await readRemoteWorkerTable(access, definition);
-			for (const row of read.rows)
-				chargeDeviceFixture(
-					128 + Buffer.byteLength(JSON.stringify(row)),
-					initial.remaining,
-				);
+			const read = await readRemoteWorkerTable(
+				access,
+				definition,
+				initial.remaining,
+			);
 			rowsByTable.set(definition.id, read.rows);
+			definitions[index] = read.definition;
 			principals.push(read.principal);
 			reads.push({ access: read.selected, definition, digest: read.digest });
+		} else if (
+			initial.indexRefs &&
+			readsUnobservedFixtureShape(
+				definition,
+				initial.indexRefs.refs,
+				initial.indexRefs.behavior,
+				rowsByTable.get(definition.id),
+			)
+		) {
+			const rows = rowsByTable.get(definition.id);
+			if (!rows) return unavailable(definition.name);
+			const observed = await readInlineFixtureIndex(
+				access.scope.actorUserId,
+				definition,
+				rows,
+			);
+			definitions[index] = observed.definition;
+			indexChecks.push(observed.check);
+			principals.push(
+				canonicalJsonDigest([
+					observed.connectionDigest,
+					observed.definition.columns.map((c) => c.index ?? null),
+				]),
+			);
 		}
 
 	const check: WorkerProjectionGrantCheck = async (tx) => {
 		const now = await lockWorkerAccess(tx, access);
+		for (const confirm of indexChecks) await confirm(tx);
 		if (now.digest !== initial.authority.digest) return dataAccessLost();
 		if (
 			initial.explicit &&
@@ -471,6 +552,7 @@ export async function readWorkerLookupProjection(
 	await withAppTx(check);
 	const projected = {
 		...initial.snapshot,
+		definitions,
 		rowsByTable,
 		workerBinding: canonicalJsonDigest(principals),
 		...(groupScope && { groupScope }),

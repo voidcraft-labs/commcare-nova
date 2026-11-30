@@ -202,6 +202,7 @@ describe("the circumstance table", () => {
 			"api-cut-off": true,
 			"not-a-member": true,
 			"cannot-edit-apps": true,
+			"cannot-read-worker-data": true,
 			"cannot-access-apis": true,
 			"cannot-read-organization": true,
 			"app-gone": true,

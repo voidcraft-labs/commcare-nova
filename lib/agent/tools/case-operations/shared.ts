@@ -272,7 +272,7 @@ export const linkedRecordWriteInput = z
 	.literal(true)
 	.optional()
 	.describe(
-		"Verify the destination when the form submits. Use one unqualified parent or user connection from the selected case. The linked record supplies its type.",
+		"Verify the destination when the form submits. List the parent, host or user connections in order from the selected case, without type qualifiers. Each record supplies the next connection and the last record supplies its type.",
 	);
 
 const ownWriteInputSchema = z

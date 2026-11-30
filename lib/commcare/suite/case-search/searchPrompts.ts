@@ -76,12 +76,12 @@ import type { ModuleExpressionSlotRef } from "@/lib/domain/expression/types";
 import {
 	type RestoredCaseNameSearchOptions,
 	searchInputRequestKey,
+	searchInputSendsAnswer,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import { savedAddressDefaultWire } from "./savedAddressDefault";
 import { groupedSearchWire, searchGroupElement } from "./searchGroups";
-import { simpleArmNeedsXPathQueryEmission } from "./simpleArmDerivation";
 
 /**
  * The Element-returning shape `buildSearchPrompts` produces for the
@@ -272,13 +272,14 @@ export function searchPromptWire(
 		rewrites: (slot) => rewrites?.(slot),
 	};
 	const mapping = promptAttributeMapping(input);
-	const receiver = input.kind === "hidden" ? undefined : input.addressReceiver;
+	const receiver = input.addressReceiver;
 	let receive: string | undefined;
 	if (receiver?.kind === "address")
 		receive = addressReceiveExpression(
 			allInputs,
 			receiver.source,
 			receiver.parts,
+			receiver.suffix,
 		);
 	else if (receiver?.kind === "address-clear") {
 		const selector =
@@ -287,7 +288,9 @@ export function searchPromptWire(
 				: `${receiver.component}-${receiver.suffix}`;
 		receive = addressReceiveExpression(allInputs, receiver.source, [selector]);
 	} else if (receiver?.kind === "unsubscribed")
-		receive = `${receiver.topic}-${receiver.fields}`;
+		receive = [receiver.topic, receiver.fields, receiver.suffix]
+			.filter((value) => value !== undefined)
+			.join("-");
 	else if (receiver?.kind === "unsubscribed-topic") receive = receiver.topic;
 	// When `input.label` is empty the locale registers `input.name`
 	// — gives the runtime something readable to render rather than
@@ -342,7 +345,7 @@ export function searchPromptWire(
 			input.kind === "address"
 				? input.excludeFromRequest === true
 				: searchInputSuppressesAutoMatch(input),
-		allowBlank: input.kind !== "hidden" && input.allowBlank === true,
+		allowBlank: input.allowBlank === true,
 		...(itemset === undefined ? {} : { itemset }),
 		...(required === undefined ? {} : { required }),
 		...(validation === undefined ? {} : { validation }),
@@ -353,10 +356,13 @@ function addressReceiveExpression(
 	inputs: readonly SearchInputDef[],
 	source: SearchInputDef["uuid"],
 	parts: readonly string[],
+	suffix?: string,
 ): string | undefined {
 	const input = inputs.find((candidate) => candidate.uuid === source);
 	return input?.kind === "address"
-		? `${input.name}-${parts.join("||")}`
+		? [input.name, parts.join("||"), suffix]
+				.filter((value) => value !== undefined)
+				.join("-")
 		: undefined;
 }
 
@@ -532,10 +538,7 @@ export function buildSearchPrompts(
  * instance, never to match a case property named after it.
  */
 export function searchInputSuppressesAutoMatch(input: SearchInputDef): boolean {
-	if (input.kind === "parameter" || input.kind === "hidden")
-		return !input.sendAnswer;
-	if (input.kind !== "simple") return true;
-	return simpleArmNeedsXPathQueryEmission(input);
+	return !searchInputSendsAnswer(input);
 }
 
 /**
@@ -690,10 +693,9 @@ function restoredCaseNameItemset(
  * `value` name the two columns' current wire names as row-relative
  * steps, `sort` names the column whose text orders the choices (Core sorts
  * them by it, `ItemsetBinding.sortChoices`), and an authored row filter
- * becomes the nodeset predicate. The
- * search screen has no case, so the filter's case anchor is
- * unaddressable; the validator admits only table columns and globals
- * there.
+ * becomes the nodeset predicate. A filter can read the candidate row,
+ * the search answers and the worker's device data. A search has no case
+ * selected at this point.
  */
 function buildItemset(
 	options: SearchInputLookupOptions,
@@ -713,6 +715,7 @@ function buildItemset(
 			types: emission.types("search_input_options"),
 			naming: lookupNaming,
 			instanceScope: "suite",
+			bindings: { searchInputInstanceId: emission.searchInputInstanceId },
 			...withRewrites(emission.rewrites("search_input_options")),
 		}),
 		label: w.context(lookupReadSteps(table, options.labelColumnId)),

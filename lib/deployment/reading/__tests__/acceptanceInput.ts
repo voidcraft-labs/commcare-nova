@@ -28,7 +28,7 @@ import type {
 } from "@/lib/lookup/types";
 import type { AcceptReadingInput } from "../acceptance";
 import { readingAppStrings } from "../appStrings";
-import { narrowDeclarationsByMedia } from "../projectData/media";
+import { readingDeclarations } from "../projectData/declarations";
 
 const CREDS = { username: "account", apiKey: "key", server: "india" } as const;
 export const HOST = "https://india.commcarehq.org";
@@ -154,10 +154,7 @@ export function acceptanceInput(
 	outcome: AcceptReadingInput["outcome"],
 	overrides: Partial<AcceptReadingInput> = {},
 ): AcceptReadingInput {
-	const choices = narrowDeclarationsByMedia(outcome.draft.declaration, [
-		"web-apps",
-		"android",
-	]);
+	const choices = readingDeclarations(outcome.draft, ["web-apps", "android"]);
 	if (choices.kind !== "choices")
 		throw new Error("The reading offers no declaration.");
 	return {
