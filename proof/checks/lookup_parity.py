@@ -320,3 +320,48 @@ def changed_form_condition_refusals(base, variant):
                 issues.add(("lookup-model:TypeField.name", INTERPOLATED_COLUMN))
         for key, entry in sorted(issues):
             yield key, where, entry
+
+def address_receiver_options(source, data):
+    """Read full-table Search options from the global rows served by HQ. A filtered
+    worker fixture needs its own observation of the reachable answer state."""
+    observed = {}
+    if not data:
+        return observed
+    tables = None
+    for mi, module in enumerate(source.get("modules", ())):
+        config = module.get("search_config") or {}
+        for pi, prompt in enumerate(config.get("properties") or ()):
+            if prompt.get("input_") != "select1" or not prompt.get("receiver_expression"):
+                continue
+            item = prompt.get("itemset") or {}
+            instance = item.get("instance_id") or ""
+            if not instance.startswith("item-list:"):
+                continue
+            tag = instance.removeprefix("item-list:")
+            if item.get("nodeset") != f"instance('{instance}')/{tag}_list/{tag}":
+                continue
+            if tables is None:
+                tables = _objects("Search address receiver", data.get("lookupTables"), "lookup tables") or []
+            table = next((row for row in tables if row["tag"] == tag and row.get("is_global")), None)
+            if table is None:
+                continue
+            columns = {definition["field_name"] for definition in table["fields"]}
+            value, label = item.get("value"), item.get("label")
+            sort = item.get("sort") or label
+            if not {value, label, sort} <= columns:
+                continue
+            rows = _objects("Search address receiver", data["fixtureRows"].get(tag), f"{tag} rows")
+            if rows is None:
+                continue
+            options = []
+            for row in rows:
+                values = [_cell_values(row["fields"].get(column)) for column in (value, label, sort)]
+                if not all(v and len(v) == 1 for v in values):
+                    break
+                options.append(tuple(v[0].strip(" \t\r\n") for v in values))
+            else:
+                options.sort(key=lambda r: r[2].encode("utf-16-be"))
+                observed[f"/modules/{mi}/search_config/properties/{pi}/receiver_expression"] = [
+                    (key, text) for key, text, _ in options
+                ]
+    return observed

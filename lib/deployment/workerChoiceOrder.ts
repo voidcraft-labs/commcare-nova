@@ -40,9 +40,38 @@ export async function* orderedWorkerRows(
 		if (!atom) return Buffer.alloc(0);
 		return Buffer.from(await readFixtureSlotText(atom, load));
 	}
-	type Item = { position: number; key: Buffer };
+	const entry = async (item: PositionedChoiceRow) => ({
+		...item,
+		key: await key(item.row),
+	});
+	const initial = async function* () {
+		for await (const item of physicalRows(rows)) yield await entry(item);
+	};
+	yield* orderedWorkerEntries(
+		db,
+		initial(),
+		async (position) => entry({ position, row: await reopen(position) }),
+		Buffer.compare,
+		(item) => item.key.length + Buffer.byteLength(JSON.stringify(item.row.row)),
+	);
+}
+
+interface SortEntry<Key> {
+	readonly position: number;
+	readonly key: Key;
+}
+
+/** Sort bounded runs of worker data. Only row ordinals reach the scratch
+ * database. A merge reopens its keys from the same immutable worker reading. */
+export async function* orderedWorkerEntries<Key, Item extends SortEntry<Key>>(
+	db: DatabaseSync,
+	input: AsyncIterable<Item>,
+	reopen: (position: number) => Promise<Item>,
+	compareKeys: (a: Key, b: Key) => number,
+	sizeOf: (item: Item) => number,
+): AsyncGenerator<Item> {
 	const compare = (a: Item, b: Item) =>
-		Buffer.compare(a.key, b.key) || a.position - b.position;
+		compareKeys(a.key, b.key) || a.position - b.position;
 	db.exec(
 		"CREATE TEMP TABLE choice_order(run INTEGER, slot INTEGER, pos INTEGER, PRIMARY KEY(run,slot)) WITHOUT ROWID",
 	);
@@ -50,7 +79,7 @@ export async function* orderedWorkerRows(
 	const entries = () =>
 		db.prepare("SELECT pos FROM choice_order WHERE run=? ORDER BY slot");
 	let run = 0;
-	let batch: (Item & { row: WorkerChoiceRow })[] = [];
+	let batch: Item[] = [];
 	let size = 0;
 	function flush() {
 		const sorted = batch.sort(compare);
@@ -60,17 +89,14 @@ export async function* orderedWorkerRows(
 		batch = [];
 	}
 	try {
-		for await (const item of physicalRows(rows)) {
-			const sort = await key(item.row);
-			const cost =
-				sort.length + Buffer.byteLength(JSON.stringify(item.row.row)) + 128;
+		for await (const item of input) {
+			const cost = sizeOf(item) + 128;
 			if (size && size + cost > 2 * 1024 * 1024) flush();
+			batch.push(item);
 			size += cost;
-			batch.push({ ...item, key: sort });
 		}
 		if (!run) {
-			for (const item of batch.sort(compare))
-				yield { position: item.position, row: item.row };
+			yield* batch.sort(compare);
 			return;
 		}
 		if (batch.length) flush();
@@ -89,7 +115,7 @@ export async function* orderedWorkerRows(
 					if (next.done) heads.delete(i);
 					else {
 						const position = Number(next.value.pos);
-						heads.set(i, { position, key: await key(await reopen(position)) });
+						heads.set(i, await reopen(position));
 					}
 				}
 				try {
@@ -113,7 +139,7 @@ export async function* orderedWorkerRows(
 		}
 		for (const { pos } of entries().iterate(start)) {
 			const position = Number(pos);
-			yield { position, row: await reopen(position) };
+			yield await reopen(position);
 		}
 	} finally {
 		db.exec("DROP TABLE choice_order");

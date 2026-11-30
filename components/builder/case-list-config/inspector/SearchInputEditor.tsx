@@ -1202,7 +1202,9 @@ function VisibleSearchInputEditor({
 				)}
 
 				{parentKey === undefined &&
-					(value.type === "text" || value.type === "multi-select") && (
+					(value.type === "text" ||
+						value.type === "select" ||
+						value.type === "multi-select") && (
 						<AddressFillSetting
 							hidden={value.hidden}
 							inputs={siblings}

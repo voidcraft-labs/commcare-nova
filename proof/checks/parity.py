@@ -1353,7 +1353,8 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
     ]
 
 
-def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = ""):
+def variant_differences(base_source: dict, variant_source: dict, claims, entries, *, document: str = "",
+                        address_options=None, findings=()):
     """A variant's parity, as the lane judges one (the row's own uses, ``row_uses``, joined to its claim log): the
     uses judged, and the differences. A row whose judged uses are none is one the lane's check does not decide."""
     uses = row_uses(added_uses(base_source, variant_source, entries=entries), claims, entries)
@@ -1361,7 +1362,32 @@ def variant_differences(base_source: dict, variant_source: dict, claims, entries
         by_id = _entries_by_id(manifest())
         for key, where, entry in lookup_parity.changed_form_condition_refusals(base_source, variant_source):
             uses.append(Decided(manifest_usage.Use(key, "app.json", where), manifest_usage.REFUSED, (by_id[entry],)))
-    return uses, join(uses, claims, document=document)
+    # Bind the receiver by identity even on an app with unusable lookup data.
+    # Independently judge the data finding using the *same reading's* HQ rows.
+    data_differences = []
+    if address_options:
+        from proof.checks.manifest_value_classes import single_choice_receives_from_address
+        held = manifest()
+        wire_entry = _entries_by_id(held)["case-search/address-picker-receiver-on-a-search-screen"]
+        defect = "case-search/address-receiver-single-choice-lookup-position"
+        for use in source_uses(variant_source, held).uses:
+            if use.key != "schema:CaseSearchProperty.receiver_expression" or use.where not in address_options:
+                continue
+            use.at.app.address_options = address_options
+            broken = single_choice_receives_from_address(use, held)
+            if broken is None:
+                continue
+            uses.append(Decided(use, manifest_usage.HELD, (wire_entry,)))
+            menu = int(use.where.split("/")[2])
+            actual = any(f.get("code") == defect and f.get("standing") == "fix-in-hq" and
+                         f.get("place", {}).get("menu") == menu for f in findings)
+            # One menu can have several receivers. Each broken receiver needs
+            # a finding; a menu whose every receiver is sound needs none.
+            peers = [p for p in address_options if p.split("/")[2] == str(menu)]
+            if broken != actual and (broken or len(peers) == 1):
+                data_differences.append(_difference(document, (use.key, "app.json", use.where), STANDING,
+                                                    {"wrongAddressValue": broken}, {"wrongAddressValue": actual}))
+    return uses, join(uses, claims, document=document) + data_differences
 
 
 def _identity(decided: Decided):

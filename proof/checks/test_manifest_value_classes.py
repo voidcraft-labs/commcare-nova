@@ -1594,6 +1594,7 @@ class Shape:
     readings: bool = False
     media: tuple = ()
     named: bool = True  # whether the class's entry names the key (False: a use of the class the check never sees)
+    address_options: dict | None = None
     case_types: dict | None = None  # declared types, supplied beside the recorded export as a retained control's are
     # The configurations an app JSON was sent under (``App.configurations``), which a flag's class reads.
     configurations: tuple | None = None
@@ -4746,11 +4747,16 @@ def _search_and_menus():
                 ])),
                 "schema:CaseSearchProperty.receiver_expression",
                 f"{prompts}/receiver_expression",
+                address_options={f"{prompts}/receiver_expression": choices} if choices is not None else None,
             )
-            for make, input_, receiver in (
-                (refused, "select1", "home-region"),
-                (accepted, "select", "home-region"),
-                (accepted, "select1", "away-region"),
+            for make, input_, receiver, choices in (
+                (refused, "select1", "home-region", [("d1", "Upper"), ("d2", "Lower")]),
+                (accepted, "select1", "home-region", [("1", "Upper"), ("0", "Lower")]),
+                (accepted, "select1", "home-region", [("4", "Same"), ("7", "Same")]),
+                (refused, "select1", "home-region", [("0", "Same"), ("-1", "Same")]),
+                (unsettled, "select1", "home-region", None),
+                (accepted, "select", "home-region", None),
+                (accepted, "select1", "away-region", None),
             )
         ),
         "case-search/receiver-expression-on-a-prompt-whose-editor-appearance-is": tuple(
@@ -9852,6 +9858,8 @@ def _shape_uses(shape, manifest, readings=None):
     for document in found.documents:
         if isinstance(document, (classes.App, classes.Form, classes.Runtime)):
             document.case_types = shape.case_types
+        if isinstance(document, classes.App) and shape.address_options is not None:
+            document.address_options = shape.address_options
         if isinstance(document, classes.Form) and shape.entry_suites:
             document.entry_suites = tuple(etree.fromstring(suite) for suite in shape.entry_suites)
     if readings is not None:

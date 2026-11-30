@@ -300,6 +300,7 @@ export function checkedChoiceColumns(
 	data: PreviewLookupData,
 	positions: readonly number[],
 	sortColumnId?: LookupRead,
+	searchPrompt = false,
 ) {
 	const { table, rows } = requireTable(
 		data,
@@ -324,6 +325,7 @@ export function checkedChoiceColumns(
 		source: { ...source, sortColumnId },
 		location: { scope: "app" },
 		owner: "This choice list",
+		searchPrompt,
 		table,
 		rows,
 		positions,
@@ -339,6 +341,7 @@ export function lookupChoicesFromNodeset(
 	data: PreviewLookupData,
 	nodeset: XPathRuntimeValue,
 	sortColumnId?: LookupRead,
+	searchPrompt = false,
 ): readonly LookupChoice[] {
 	if (!isXPathNodeSet(nodeset))
 		throw new Error(
@@ -350,6 +353,7 @@ export function lookupChoicesFromNodeset(
 			data,
 			nodeset.nodes.map((node) => node.fixtureSourceIndex ?? node.multiplicity),
 			sortColumnId,
+			searchPrompt,
 		);
 	/* A table with no rows has no row step on a device (a plain
 	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid

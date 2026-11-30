@@ -36,6 +36,7 @@ import {
 	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
+import { ADDRESS_CHOICE_POSITION_MESSAGE } from "@/lib/commcare/lookup/searchAddressChoices";
 import {
 	type FixtureAtomBytes,
 	readFixtureSlotText,
@@ -61,6 +62,7 @@ import type {
 } from "@/lib/lookup/types";
 import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { verifyAddressChoicePositions } from "./workerAddressChoices";
 import { orderedWorkerRows } from "./workerChoiceOrder";
 
 /** A row and its pinned streaming atoms in one authenticated worker reading.
@@ -73,6 +75,7 @@ type Role = "value" | "label" | "sort";
 type Issue =
 	| "index-unobserved"
 	| "filter-unverified"
+	| "address-position"
 	| "invalid-filter-path"
 	| "unavailable"
 	| "empty-source"
@@ -621,12 +624,15 @@ async function checkWorkerChoicePass(
 		canonicalJsonDigest([
 			options.workerBinding,
 			table,
-			sources.map(({ owner, source, predicates, projections }) => [
-				owner,
-				source,
-				predicates,
-				projections ?? null,
-			]),
+			sources.map(
+				({ owner, source, predicates, projections, singleAddressReceiver }) => [
+					owner,
+					singleAddressReceiver ?? false,
+					source,
+					predicates,
+					projections ?? null,
+				],
+			),
 		]),
 	);
 	const unverified = new Set<string>();
@@ -715,6 +721,7 @@ async function checkWorkerChoicePass(
 				return [
 					{
 						owner: id,
+						searchPrompt: owner.kind === "search-input",
 						orderField,
 						choose,
 						projection,
@@ -830,6 +837,7 @@ async function checkWorkerChoicePass(
 						issue(owner, role, "whitespace", position);
 						continue;
 					}
+					if (selector.searchPrompt) continue;
 					for (const group of membership) {
 						const slot = keyPosition++;
 						if (slot < start) continue;
@@ -897,6 +905,83 @@ async function checkWorkerChoicePass(
 				);
 			position = ordinal;
 		}
+		if (start === 0)
+			for (const carrier of sources) {
+				if (
+					!carrier.singleAddressReceiver ||
+					carrier.owner.kind !== "search-input"
+				)
+					continue;
+				const owner = carrier.owner.inputUuid;
+				const roles = selectors.filter((s) => s.owner === owner);
+				const value = roles.find((s) => s.role === "value");
+				const label = roles.find((s) => s.role === "label");
+				const sort = roles.find((s) => s.role === "sort");
+				if (!value || !label) continue;
+				const [order] = choiceTraversalColumns(
+					doc,
+					carrier,
+					table,
+					position,
+					possibleCoveringField,
+					["web-apps"],
+				);
+				await verifyAddressChoicePositions(
+					db,
+					orderedWorkerRows(db, table, order, rows, options.reopenRow),
+					async ({ position, row }, ordinal) => {
+						let group: ChoiceMembership | undefined;
+						try {
+							group = value.fixtureFilter
+								? await value.fixtureFilter(row, template)
+								: await value.workerMembership(row, ordinal, template);
+						} catch (error) {
+							if (!fixtureFilterRefused(error)) throw error;
+							issue(owner, "value", "invalid-filter-path", position);
+							return;
+						}
+						if (!group?.length) return;
+						if (group.length !== 1 || typeof group[0] !== "string")
+							throw new Error(
+								"Expected one Search answer partition for the worker row.",
+							);
+						const valueAtom = await value.choose(row, template);
+						const labelAtom = await label.choose(row, template);
+						const sortAtom = sort
+							? await sort.choose(row, template)
+							: labelAtom;
+						if (
+							!valueAtom ||
+							!labelAtom ||
+							valueAtom === "ambiguous" ||
+							labelAtom === "ambiguous" ||
+							sortAtom === "ambiguous"
+						)
+							return;
+						const code = await readFixtureSlotText(valueAtom, row.read);
+						if (
+							value.population.kind === "during-entry" &&
+							!value.fixtureFilter &&
+							code !== "0" &&
+							code !== "__proto__"
+						)
+							issue(owner, "value", "filter-unverified", position);
+						const text = await readFixtureSlotText(labelAtom, row.read);
+						return {
+							group: group[0],
+							value: code,
+							label: text,
+							sort: !sort
+								? text
+								: sortAtom
+									? await readFixtureSlotText(sortAtom, row.read)
+									: "",
+						};
+					},
+					async (p) => ({ position: p, row: await options.reopenRow(p) }),
+					(p) => issue(owner, "value", "address-position", p),
+				);
+			}
 		if (!position)
 			for (const selector of selectors)
 				if (selector.role === "value")
@@ -966,6 +1051,10 @@ export function workerChoiceFindings(
 			"index-unobserved": [
 				"LOOKUP_CHOICE_INDEX_UNOBSERVED",
 				"The choices depend on the table's indexes. You can reconnect to its project space to check the current worker fixture.",
+			],
+			"address-position": [
+				"LOOKUP_SEARCH_ADDRESS_POSITION",
+				ADDRESS_CHOICE_POSITION_MESSAGE,
 			],
 			"filter-unverified": [
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",

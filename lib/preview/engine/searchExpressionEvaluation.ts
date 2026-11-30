@@ -601,6 +601,7 @@ export function resolveSearchInputChoices(
 		lookupData,
 		evaluateRuntime(nodeset, searchScreenEvalContext(instances, session)),
 		sortColumnId,
+		true,
 	);
 }
 

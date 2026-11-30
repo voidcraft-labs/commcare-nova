@@ -63,6 +63,11 @@ import {
 	resolveLookupRead,
 } from "./read";
 import { LookupFixtureShape, workerFixtureRow } from "./row";
+import {
+	ADDRESS_CHOICE_POSITION_MESSAGE,
+	type AddressChoiceRow,
+	addressPositionOffences,
+} from "./searchAddressChoices";
 import { lookupTableManagedInDomain } from "./xmlText";
 
 const XML_WHITESPACE = /[\t\n\r ]/;
@@ -140,6 +145,11 @@ export function lookupChoiceBaseFindings(args: {
 	/** Zero-based fixture positions that the question offers together. */
 	readonly positions?: Iterable<number>;
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
+	/** Search prompt views key their options by the saved answer. */
+	readonly searchPrompt?: boolean;
+	readonly singleAddressReceiver?: boolean;
+	readonly unknownAddressSubsets?: boolean;
+	readonly addressOrdinals?: ReadonlyMap<number, number>;
 	readonly projections?: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
 	>;
@@ -153,6 +163,8 @@ export function lookupChoiceBaseFindings(args: {
 	const blankValues: RowOffence[] = [];
 	const whitespaceValues: RowOffence[] = [];
 	const blankLabels: RowOffence[] = [];
+	const uncertainPositionRows: RowOffence[] = [];
+	const addressGroups = new Map<string, AddressChoiceRow[]>();
 	const positionsByValue = new Map<string, RowOffence[]>();
 
 	const checkRow = (index: number) => {
@@ -180,18 +192,20 @@ export function lookupChoiceBaseFindings(args: {
 			const selected = args.projections?.[role];
 			return selected ? selected(row) : scalar(read, resolved);
 		};
-		let value: string | undefined, label: string | undefined;
+		let value: string | undefined,
+			label: string | undefined,
+			sortText: string | undefined;
 		try {
 			value = project("value", source.valueColumnId, valueColumn);
 			label = project("label", source.labelColumnId, labelColumn);
 			const sort = source.sortColumnId;
 			const sortResolved = sort && resolveLookupRead(table, sort);
+			sortText =
+				sort && sortResolved ? project("sort", sort, sortResolved) : label;
 			if (
 				value === undefined ||
 				label === undefined ||
-				(sort &&
-					sortResolved &&
-					project("sort", sort, sortResolved) === undefined)
+				sortText === undefined
 			) {
 				ambiguous.push(offence);
 				return;
@@ -205,13 +219,29 @@ export function lookupChoiceBaseFindings(args: {
 			blankValues.push(offence);
 		} else if (XML_WHITESPACE.test(value)) {
 			whitespaceValues.push(offence);
-		} else {
+		} else if (!args.searchPrompt) {
 			const seen = positionsByValue.get(value);
 			if (seen === undefined) positionsByValue.set(value, [offence]);
 			else seen.push(offence);
 		}
 
 		if (label.trim().length === 0) blankLabels.push(offence);
+		if (args.singleAddressReceiver) {
+			if (args.unknownAddressSubsets && value !== "0" && value !== "__proto__")
+				uncertainPositionRows.push(offence);
+			for (const membership of args.memberships?.get(index) ?? ["all"]) {
+				const key = choicePartition(membership);
+				const group = addressGroups.get(key) ?? [];
+				group.push({
+					value,
+					label,
+					sort: sortText,
+					position: index + 1,
+					ordinal: args.addressOrdinals?.get(index) ?? index,
+				});
+				addressGroups.set(key, group);
+			}
+		}
 	};
 	if (args.positions) {
 		for (const index of args.positions) checkRow(index);
@@ -275,6 +305,37 @@ export function lookupChoiceBaseFindings(args: {
 	};
 
 	const errors: ValidationError[] = [];
+	if (uncertainPositionRows.length)
+		errors.push(
+			validationError(
+				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+				location.scope,
+				"Nova could not verify which option positions a worker can reach in the address-linked Search field.",
+				location,
+				{ ...baseDetails, ...offenceDetails(uncertainPositionRows) },
+			),
+		);
+	const wrongPositions = new Set(
+		[...addressGroups.values()].flatMap(addressPositionOffences),
+	);
+	if (wrongPositions.size) {
+		const offences = [...wrongPositions]
+			.sort((a, b) => a - b)
+			.map((position) => ({ position, rowId: rows[position - 1].id }));
+		errors.push(
+			validationError(
+				"LOOKUP_SEARCH_ADDRESS_POSITION",
+				location.scope,
+				ADDRESS_CHOICE_POSITION_MESSAGE,
+				location,
+				{
+					...baseDetails,
+					...lookupFindingTarget(source.valueColumnId),
+					...offenceDetails(offences),
+				},
+			),
+		);
+	}
 	if (invalidPaths.length)
 		errors.push(
 			validationError(
@@ -664,9 +725,42 @@ function choiceFindingsForEntry(
 			};
 		}
 	}
+	const webOrder =
+		carrier.singleAddressReceiver &&
+		choiceTraversalColumns(
+			doc,
+			carrier,
+			table,
+			rows.length,
+			possibleCoveringField,
+			["web-apps"],
+		)[0];
+	const orderColumn =
+		webOrder && table.columns.find((column) => column.wireName === webOrder);
+	const orderRead = orderColumn && resolveLookupRead(table, orderColumn.id);
+	const addressOrdinals =
+		orderColumn && orderRead
+			? new Map(
+					orderedFixtureRows(
+						rows.map((_, i) => i),
+						(i) =>
+							javaTrim(
+								lookupReadNodes(rows[i], orderColumn.id, orderRead).next().value
+									?.text ?? "",
+							),
+					).map((index, rank) => [index, rank]),
+				)
+			: undefined;
+	const unverified =
+		(population.kind === "during-entry" && !testRow) ||
+		("possibleOnly" in population && population.possibleOnly);
 	const findings = lookupChoiceBaseFindings({
 		source: carrier.source,
 		location: carrier.location,
+		searchPrompt: carrier.owner.kind === "search-input",
+		singleAddressReceiver: carrier.singleAddressReceiver,
+		unknownAddressSubsets: population.kind === "during-entry" && !testRow,
+		addressOrdinals,
 		projections,
 		owner: describeLookupOptionsSourceOwner(carrier.owner),
 		table,
@@ -676,11 +770,7 @@ function choiceFindingsForEntry(
 		valueColumn,
 		labelColumn,
 	});
-	if (
-		((population.kind === "during-entry" && !testRow) ||
-			("possibleOnly" in population && population.possibleOnly)) &&
-		findings.length
-	) {
+	if (unverified && findings.length) {
 		return [
 			validationError(
 				"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",

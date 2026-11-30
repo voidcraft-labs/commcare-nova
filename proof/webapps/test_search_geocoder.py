@@ -223,18 +223,21 @@ def test_address_query_sends_ordered_fallback_and_lookup_value_without_the_addre
     database = casedata.document_case_database(document)
     clear_and_choose = [CLEAR_ADDRESS, steps.SETTLE, RECEIVERS, *select] if viewport is None else []
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        from proof.observe.search_address import rebuild_reviewed_receivers, save_search_prompts, set_district_choices
+
         if mode in ADDRESS_LOOKUP_CASES:
-            from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow
-            table = LookupTable.objects.get(domain=project.unit.domain, tag="districts")
-            with project.unit.operation("address-choice-keys", mode.encode()):
-                rows = list(LookupTableRow.objects.filter(domain=project.unit.domain, table=table).order_by("sort_key", "id"))
-                assert len(rows) == 2
-                for row, (code, label) in zip(rows, ADDRESS_LOOKUP_CASES[mode][0], strict=True):
-                    row.fields["id"] = [Field(value=code, properties={})]
-                    row.fields["name"] = [Field(value=label, properties={})]
-                    row.save()
+            set_district_choices(project, ADDRESS_LOOKUP_CASES[mode][0])
+        change = lambda app: _geocoder_fields(app, mode)
+        if mode in ("single-positional", "single-ambiguous", "duplicate-key"):
+            menu_id = save_search_prompts(project, change)
+            saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            rebuild_reviewed_receivers(project, {"district": "home-region"})
+            reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+            change = None
         with project.released(
-            formplayer_runner, change=lambda app: _geocoder_fields(app, mode), database=database
+            formplayer_runner, change=change, database=database
         ) as release:
             run = Session(release, editor_driver).run([
                 {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},

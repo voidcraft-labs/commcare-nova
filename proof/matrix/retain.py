@@ -621,13 +621,14 @@ class VariantOutcome:
     """What one variant's making and reading gave: the exception HQ raised making its change (its class name), or
     else whether HQ's source read serves each set-json value, HQ's own answers, and the bundle's answer."""
 
-    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=()):
+    def __init__(self, variant, *, raised=None, unserved=(), answers=None, answer=None, base_source=None, holds=(), address_options=None):
         self.variant = variant
         self.raised = raised
         self.unserved = tuple(unserved)
         self.answers = answers
         self.answer = answer
         self.base_source = base_source
+        self.address_options = address_options or {}
         # The row's holds as the bundle was asked them, keyed by app or the entity's external key.
         self.holds = tuple(holds)
 
@@ -820,8 +821,10 @@ def read_variant(authoring, base, app_id, credential, variant, kept) -> VariantO
     if held:
         request["holds"] = held
     (answer,) = run_bundle([request])
+    from proof.checks.lookup_parity import address_receiver_options
     return VariantOutcome(
-        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held
+        variant, unserved=unserved, answers=answers, answer=answer, base_source=base_source, holds=held,
+        address_options=address_receiver_options(source, request["input"].get("projectData")),
     )
 
 

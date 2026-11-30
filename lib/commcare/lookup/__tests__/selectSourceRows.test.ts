@@ -72,7 +72,10 @@ function carrierDoc(source: SelectOptionsSource = SOURCE): BlueprintDoc {
 }
 
 /** A Search prompt carrying the same choice list a select field would. */
-function searchPromptDoc(source: LookupOptionsSource = SOURCE): BlueprintDoc {
+function searchPromptDoc(
+	source: LookupOptionsSource = SOURCE,
+	address = false,
+): BlueprintDoc {
 	return buildDoc({
 		appName: "Lookup search",
 		caseTypes: [
@@ -90,13 +93,33 @@ function searchPromptDoc(source: LookupOptionsSource = SOURCE): BlueprintDoc {
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Name" }]),
 					searchInputs: [
+						...(address
+							? [
+									{
+										kind: "address" as const,
+										type: "address" as const,
+										uuid: testUuid("search-address"),
+										name: "home",
+										label: "Find an address",
+									},
+								]
+							: []),
 						simpleSearchInputDef(
 							testUuid("search-status"),
 							"status",
 							"Status",
 							"select",
 							"status",
-							{ options: source },
+							{
+								options: source,
+								...(address && {
+									addressReceiver: {
+										kind: "address" as const,
+										source: testUuid("search-address"),
+										parts: ["region" as const],
+									},
+								}),
+							},
 						),
 					],
 				},
@@ -422,7 +445,7 @@ describe("lookupSelectSourceRowFindings — reported-position cap", () => {
 });
 
 describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
-	it("judges a Search prompt's choice list by the same row rules, in the module's voice", () => {
+	it("reports an empty Search answer on its module and accepts two labels for the same saved answer", () => {
 		// The carrier list names the prompt as its owner, so the finding
 		// lands on the module (there is no field) and says "Search field".
 		const errors = lookupSelectSourceRowFindings(
@@ -436,7 +459,6 @@ describe("lookupSelectSourceRowFindings — Search prompt owner", () => {
 
 		expect(errors.map((e) => e.code)).toEqual([
 			"LOOKUP_SELECT_SOURCE_VALUE_BLANK",
-			"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
 		]);
 		for (const error of errors) {
 			expect(error.scope).toBe("module");
@@ -558,6 +580,173 @@ it("keeps distinct Unicode spellings and non-XML whitespace inside saved values"
 			row(vals({ [VALUE_COL]: "a\u00a0b", [LABEL_COL]: "Same" })),
 		]),
 	).toEqual([]);
+});
+
+it.each([
+	{
+		cells: [
+			["1", "Upper"],
+			["0", "Plain"],
+		],
+		wrong: [],
+	},
+	{
+		cells: [
+			["1", "Upper"],
+			["3", "Plain"],
+		],
+		wrong: [1, 2],
+	},
+	{
+		cells: [
+			["0", "Plain"],
+			["2", "Upper"],
+		],
+		wrong: [2],
+	},
+	{
+		cells: [
+			["3", "Same"],
+			["2", "Same"],
+		],
+		wrong: [],
+	},
+	{
+		cells: [
+			["-1", "Same"],
+			["2", "Same"],
+		],
+		wrong: [1],
+	},
+	{
+		cells: [
+			["0", "Plain"],
+			["2", "Upper"],
+			["0", "Upper"],
+		],
+		wrong: [],
+	},
+	{
+		cells: [
+			["00", "Leading zero"],
+			["0", "Plain"],
+		],
+		wrong: [1],
+	},
+	{
+		cells: [
+			["__proto__", "Hidden"],
+			["0", "Plain"],
+		],
+		wrong: [],
+	},
+])(
+	"judges the unique labels and saved positions on a Search picker, including streamed rows: $cells",
+	async ({ cells, wrong }) => {
+		const doc = searchPromptDoc(SOURCE, true);
+		const definition = table();
+		const rows = cells.map(([value, label]) =>
+			row(vals({ [VALUE_COL]: value, [LABEL_COL]: label })),
+		);
+		const findings = lookupSelectSourceRowFindings(
+			doc,
+			snapshot(definition, rows),
+		);
+		expect(
+			findings.map((e) => [e.code, e.details?.offendingRowPositions]),
+		).toEqual(
+			wrong.length ? [["LOOKUP_SEARCH_ADDRESS_POSITION", wrong.join(",")]] : [],
+		);
+		const result = await verifyWorkerChoices(
+			doc,
+			definition,
+			async function* () {
+				for (const row of rows) yield { row };
+			},
+			{
+				rowCount: rows.length,
+				workerBinding: "address worker",
+				reopenRow: async (p) => ({ row: rows[p - 1] }),
+			},
+		);
+		expect(
+			result.issues.map((i) => [
+				i.kind,
+				i.firstPositions.toSorted((a, b) => a - b),
+			]),
+		).toEqual(wrong.length ? [["address-position", wrong]] : []);
+	},
+);
+
+it("checks address positions within each answer a Search field can send, in memory and in a worker restore", async () => {
+	const district = ABSENT_COL;
+	const definition = {
+		...table(),
+		columns: [
+			...table().columns,
+			{
+				id: district,
+				wireName: "district",
+				label: "District",
+				dataType: "text" as const,
+			},
+		],
+	};
+	const region = testUuid("search-region");
+	const doc = searchPromptDoc(
+		{
+			...SOURCE,
+			filter: eq(tableColumn(TABLE, district), {
+				kind: "term",
+				term: { kind: "input", searchInputUuid: region },
+			}),
+		},
+		true,
+	);
+	const menu = doc.modules[doc.moduleOrder[0]];
+	if (!menu.caseListConfig) throw new Error("Missing Search screen");
+	menu.caseListConfig.searchInputs.unshift({
+		uuid: region,
+		name: "region",
+		label: "Region",
+		kind: "parameter",
+		sendAnswer: true,
+		type: "text",
+	});
+	for (const [last, wrong] of [
+		["0", []],
+		["1", [3]],
+	] as const) {
+		const rows = [
+			["0", "First", "north"],
+			["1", "Second", "north"],
+			[last, "Other", "south"],
+		].map(([v, l, d]) =>
+			row(vals({ [VALUE_COL]: v, [LABEL_COL]: l, [district]: d })),
+		);
+		const findings = lookupSelectSourceRowFindings(
+			doc,
+			snapshot(definition, rows),
+		);
+		expect(
+			findings.map((e) => [e.code, e.details?.offendingRowPositions]),
+		).toEqual(wrong.length ? [["LOOKUP_SEARCH_ADDRESS_POSITION", "3"]] : []);
+		const verified = await verifyWorkerChoices(
+			doc,
+			definition,
+			async function* () {
+				for (const row of rows) yield { row };
+			},
+			{
+				rowCount: rows.length,
+				workerBinding: "search regions",
+				reopenRow: async (p) => ({ row: rows[p - 1] }),
+			},
+		);
+		expect(verified.issues.map((i) => [i.kind, i.firstPositions])).toEqual(
+			wrong.length ? [["address-position", [3]]] : [],
+		);
+	}
 });
 
 describe("lookupSelectSourceRowFindings — a table with no rows", () => {

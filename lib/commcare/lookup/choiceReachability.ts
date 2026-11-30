@@ -289,6 +289,7 @@ export function choicePopulation(
 		);
 	}
 	let allowTransforms = false;
+	let limitedSearchAnswer = false;
 	let leadingIndex = indexed;
 	const visit = (predicate: Expression): boolean => {
 		const left =
@@ -397,6 +398,32 @@ export function choicePopulation(
 				return true;
 			}
 			if (predicate.kind !== "eq") continue;
+			if (
+				term.kind === "input" &&
+				!term.supplier &&
+				carrier.owner.kind === "search-input"
+			) {
+				const sibling = doc.modules[
+					carrier.owner.moduleUuid
+				]?.caseListConfig?.searchInputs?.find(
+					(input) => input.uuid === term.searchInputUuid,
+				);
+				if (sibling && sibling.kind !== "address") {
+					if (
+						sibling.kind === "hidden" ||
+						sibling.hidden ||
+						sibling.type !== "text"
+					)
+						limitedSearchAnswer = true;
+					conditions.push({
+						kind: "answer",
+						indexedFirst,
+						read,
+						answer: term.searchInputUuid,
+					});
+					return true;
+				}
+			}
 			if (term.kind === "field" && !term.filters && !term.role) {
 				const field = doc.fields[term.uuid];
 				if (!sharedRow(term)) return false;
@@ -510,7 +537,13 @@ export function choicePopulation(
 			return { kind: "filtered", conditions, possibleOnly: true };
 		return { kind: "during-entry" };
 	}
-	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
+	return conditions.length
+		? {
+				kind: "filtered",
+				conditions,
+				...(limitedSearchAnswer && { possibleOnly: true as const }),
+			}
+		: { kind: "all" };
 }
 
 /** The column that orders the row sequence for each declared reader. A
@@ -523,6 +556,7 @@ export function choiceTraversalColumns(
 	table: LookupTableDefinition,
 	count: number,
 	possibleCoveringField?: string,
+	platforms = declaredPlatforms(doc),
 ) {
 	const indexed = table.columns.filter((c) => c.index === "indexed");
 	if (!indexed.length) return [undefined];
@@ -551,7 +585,7 @@ export function choiceTraversalColumns(
 				? column.wireName
 				: null;
 	}
-	const orders = declaredPlatforms(doc).map((platform) => {
+	const orders = platforms.map((platform) => {
 		const strategy = previewPlatformRules(platform).fixtureIteration;
 		if (batched)
 			return strategy === "dense-id-spans" && negative ? negative : undefined;

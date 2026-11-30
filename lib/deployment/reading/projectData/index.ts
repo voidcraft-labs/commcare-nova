@@ -885,6 +885,23 @@ function tableChoicesUnusable(
 	];
 	for (const error of errors) {
 		const tableId = error.details?.tableId as LookupTableId;
+		if (error.code === "LOOKUP_SEARCH_ADDRESS_POSITION") {
+			const id = error.location.moduleUuid;
+			const module = id && doc.modules[id];
+			if (!module) throw new Error("The address choice has no Search menu.");
+			findings.push(
+				manifestFinding(
+					"case-search/address-receiver-single-choice-lookup-position",
+					{
+						kind: "search",
+						menu: doc.moduleOrder.indexOf(module.uuid),
+						name: module.name,
+					},
+					`the address-linked Search field using ${byId.get(tableId)?.name ?? "the lookup table"}`,
+				),
+			);
+			continue;
+		}
 		if (named.has(tableId)) continue;
 		const table = byId.get(tableId);
 		if (table === undefined) {

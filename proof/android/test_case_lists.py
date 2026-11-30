@@ -754,6 +754,43 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
     assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
 
 
+@pytest.mark.parametrize(("pairs", "expected"), [
+    ((("0", "Plain"), ("1", "Upper valley")), "0"),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "shared"),
+], ids=["positional", "duplicate"])
+def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
+    android_documents, hq, android_walk_evidence, pairs, expected,
+):
+    from proof.android import observe
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    def add_address(app):
+        fields = app["modules"][0]["search_config"]["properties"]
+        fields.insert(0, {"name": "home", "doc_type": "CaseSearchProperty", "label": {"en": "Find an address"},
+                          "appearance": "address", "exclude": True})
+        next(f for f in fields if f["name"] == "district")["receiver_expression"] = "home-region"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        set_district_choices(project, pairs)
+        save_search_prompts(project, add_address)
+        with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            command = "search_command.m0"
+            record = observe.app(served, blobs, label="manual-address-choice", archive=observe.release_archive(served),
+                                 commands=[command], views=True)
+            answer = blobs.get_json(record["answer"])
+            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+            (query,) = [s["query"] for s in answer["walks"][command]["steps"] if "typed" in s.get("query", {})]
+            android_walk_evidence({"query": query, "requests": blobs.get_json(record["hq"])})
+            assert "home" not in query["prompts"]
+            assert [label for label in query["items"]["district"] if label in {"Plain", "Upper valley"}] == ["Plain", "Upper valley"]
+            assert query["typed"]["given"]["district"] == "Plain"
+            assert query["typed"]["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [expected]
+
+
 def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
     android_documents, hq, android_walk_evidence,
 ):

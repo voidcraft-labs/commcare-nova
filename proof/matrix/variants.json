@@ -50385,6 +50385,27 @@
 		}
 	},
 	{
+		"id": "hq-search/address-fills-a-single-choice-with-positional-values",
+		"base": "hq-search",
+		"entry": "case-search/address-picker-receiver-on-a-search-screen",
+		"change": {
+			"op": "named",
+			"name": "address_picker_positional_choice_values"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/6/addressReceiver/parts",
+				"value": ["region"]
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/6/type",
+				"value": "select"
+			}
+		]
+	},
+	{
 		"id": "hq-search/two-fields-receive-from-the-address-picker",
 		"base": "hq-search",
 		"entry": "case-search/address-picker-receiver-on-a-search-screen",

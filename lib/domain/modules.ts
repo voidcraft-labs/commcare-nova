@@ -3909,11 +3909,9 @@ export const caseListDeviceLookupSchema = z
 export type CaseListDeviceLookup = z.infer<typeof caseListDeviceLookupSchema>;
 
 export const SEARCH_ADDRESS_RECEIVER_MESSAGES = {
-	"receiver-type": "An address can fill a text or multiple-choice field.",
+	"receiver-type": "An address can fill a text or choice field.",
 	"unmatched-topic-type":
 		"A saved address topic without a picker can stay on a text field. Clear the topic to change the field’s type.",
-	"single-choice":
-		"Web Apps can select a different lookup value when an address fills a single-choice Search field. Link a text or multiple-choice field instead.",
 	"source-link":
 		"Choose an address field from this Search screen or clear the link.",
 	"duplicate-receiver":
@@ -3942,7 +3940,6 @@ export function searchAddressReceiverProblem(
 		(type !== "text" && type !== "select" && type !== "multi-select")
 	)
 		return "receiver-type";
-	if (type === "select" && receiver.kind === "address") return "single-choice";
 	const active = inputs.some(
 		(source) =>
 			source.kind === "address" &&

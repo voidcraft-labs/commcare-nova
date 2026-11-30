@@ -421,10 +421,6 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}receiver-expression-on-a-prompt-whose-editor-appearance-is`,
 		"schema:CaseSearchProperty.receiver_expression",
 	),
-	receiverSingleChoice: refuse(
-		`${S}address-receiver-single-choice-lookup-position`,
-		"schema:CaseSearchProperty.receiver_expression",
-	),
 	blankReceiver: drop(
 		BLANK_IS_ABSENT,
 		"schema:CaseSearchProperty.receiver_expression",
@@ -1397,8 +1393,6 @@ function readPrompt(
 			};
 		} else if (bareTopic)
 			refuseWith("receiver_expression", P.addressReceiverNoComponent);
-		else if (validSource && prompt.peek("input_") === "select1")
-			refuseWith("receiver_expression", P.receiverSingleChoice);
 		else if (
 			wire === null &&
 			inputType === "" &&

@@ -28,6 +28,8 @@ HQ's build does) is the build's, in no source class.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import json
 import html
 import re
@@ -1081,6 +1083,7 @@ class App:
         self.read = read
         self.forms = {}  # a form's unique_id -> Form
         self.readings = None
+        self.address_options = {}  # query.js option dictionaries observed for individual Search prompt paths
         self.case_types = None  # the document's declared types, or the optional metadata a control retained
 
     @cached_property
@@ -6462,14 +6465,32 @@ def address_receive_without_component(use, manifest):
             and _has_address_publisher(config, value))
 
 
+def wrong_address_positions(options):
+    """Model the Web Apps option dictionary and compare query.js's actual assigned key on a unique label or miss."""
+    labels = {key: label.strip() for key, label in options if key != "__proto__"}
+    if "-1" in labels:
+        return True
+    integers = sorted(int(key) for key in labels
+                      if key.isascii() and key.isdecimal() and len(key) <= 10
+                      and str(int(key)) == key and int(key) < 4294967295)
+    numeric = {str(key) for key in integers}
+    ordered = [str(key) for key in integers] + [key for key in labels if key not in numeric]
+    counts = Counter(labels.values())
+    return any(label and counts[label] == 1 and key != str(position)
+               for position, key in enumerate(ordered) for label in [labels[key]])
+
+
 def single_choice_receives_from_address(use, manifest):
-    """Web Apps assigns a single choice's displayed position instead of its lookup key."""
+    """The source holds the receiver. Whether its choices break it depends on the worker's actual keys and labels."""
     at, config = _search(use)
     if config is None:
         return None
     prompt = at.nearest("CaseSearchProperty")
-    return (at.key == "receiver_expression" and prompt is not None
-            and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None)
+    if not (at.key == "receiver_expression" and prompt is not None
+            and prompt.get("input_") == "select1" and _active_address_receive(config, prompt) is not None):
+        return False
+    options = at.app.address_options.get(use.where)
+    return wrong_address_positions(options) if options is not None else None
 
 
 def address_receiver_shared_with_choice(use, manifest):
