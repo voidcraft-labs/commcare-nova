@@ -192,6 +192,16 @@ function answerFor(
 	}
 	const data = answers.projectData;
 	if (data === undefined) return undefined;
+	if (
+		at === `${space}/phone/restore/` &&
+		url.search === "?overwrite_cache=true" &&
+		data.workerRestore
+	)
+		return {
+			name: "workerRestore",
+			answer: served(data.workerRestore.answer),
+			times: tagsByTableId(answers).size,
+		};
 	for (const [collection, resource, name] of [
 		[data.lookupDefinitions, "lookup_table", "lookupDefinition"],
 		[data.fixtureDetails, "lookup_table_item", "fixtureDetail"],
@@ -307,7 +317,14 @@ export async function withRetainedHq<T>(
 		.persist();
 	setGlobalDispatcher(agent);
 	try {
-		const result = await run({ creds: CREDS, asked: () => [...asked] });
+		const result = await run({
+			creds: {
+				...CREDS,
+				username:
+					answers.projectData?.workerRestore?.username ?? CREDS.username,
+			},
+			asked: () => [...asked],
+		});
 		if (missing !== undefined) throw new RetainedAnswerMissing(missing);
 		return result;
 	} catch (error) {

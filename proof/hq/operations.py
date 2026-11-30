@@ -725,6 +725,12 @@ def fixture_rows_read(state, table_id, credential: ApiCredential, *, query="") -
     return api_request(state, "GET", f"{path}{query or f'?fixture_type_id={table_id}'}", credential=credential)
 
 
+def global_lookup_restore(state, credential):
+    """The full restore on the same API grant used to read the table list."""
+    answer = api_request(state, "GET", f"/a/{state.domain}/phone/restore/?overwrite_cache=true", credential=credential)
+    return {"username": credential.username, "answer": answer.retained()}
+
+
 def lookup_detail_targets(table, rows):
     """The detail reads a first reading makes of one listed table whose definition or rows a plain row list cannot
     carry: a field with properties, a row attribute, or a row the list serves with its fields' values in the detailed
@@ -737,7 +743,7 @@ def lookup_detail_targets(table, rows):
         or any(field.get("properties") for field in table["fields"])
         or any(not isinstance(value, str) for row in rows for value in row["fields"].values())
     ):
-        return []
+        return [("lookupDefinition", "lookup_table", table["id"])] if table.get("is_global") else []
     return [("lookupDefinition", "lookup_table", table["id"])] + [
         ("fixtureDetail", "lookup_table_item", row["id"]) for row in rows
     ]

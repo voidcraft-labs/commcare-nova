@@ -14,6 +14,7 @@
 				"locations.json",
 				"locations-v1.json",
 				"lookup-tables.json",
+				"worker-restore.json",
 				"media-reads.json",
 				"media.json",
 				"places.json",

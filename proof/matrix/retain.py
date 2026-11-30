@@ -311,6 +311,9 @@ def project_data_reads(authoring, app_id, credential):
             key = f"{name}:{remote_id}"
             with authoring.step("reads", key.encode()):
                 found[key] = operations.lookup_detail_read(state, resource, remote_id, credential)
+    if any(table.get("is_global") for table in tables):
+        with authoring.step("reads", b"workerRestore"):
+            found["workerRestore"] = operations.global_lookup_restore(state, credential)
     with authoring.step("reads", b"locationTypes"):
         found["locationTypes"] = operations.location_types_read(state, credential)
     with authoring.step("reads", b"locations"):
@@ -366,6 +369,7 @@ def reading_input(app_id_answers, project_answers, media, base, *, claims) -> di
         },
         "projectData": {
             "lookupTables": project_answers["lookupTables"].retained(),
+            **({"workerRestore": project_answers["workerRestore"]} if "workerRestore" in project_answers else {}),
             "lookupDefinitions": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("lookupDefinition:")},
             "fixtureDetails": {name.split(":", 1)[1]: result.retained() for name, result in project_answers.items() if name.startswith("fixtureDetail:")},
             "fixtureRows": {
@@ -506,6 +510,7 @@ def keep_answers(retained, answers, project_answers, media, asked=None):
         retained.keep("project-spaces-case-list-actions", answers["projectSpaces:caseListActions"])
     for name, file_name in (
         ("lookupTables", "lookup-tables"),
+        ("workerRestore", "worker-restore"),
         ("locationTypes", "location-types"),
         ("locations", "locations"),
         ("locationsV1", "locations-v1"),

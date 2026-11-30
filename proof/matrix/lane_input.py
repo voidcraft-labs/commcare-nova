@@ -111,6 +111,7 @@ def project_data(members: Mapping[str, bytes]) -> dict:
             found[kind] = details
     for key, name in (
         ("lookupTables", "lookup-tables.json"),
+        ("workerRestore", "worker-restore.json"),
         ("locationTypes", "location-types.json"),
         ("locations", "locations.json"), ("locationsV1", "locations-v1.json"),
     ):

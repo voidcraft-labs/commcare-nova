@@ -160,6 +160,10 @@ export interface LaneReadInput {
 	/** Required for `identity: "mint"`: HQ's own project data answers, and its files. */
 	readonly projectData?: {
 		readonly lookupTables: RetainedHqAnswer;
+		readonly workerRestore?: {
+			readonly username: string;
+			readonly answer: RetainedHqAnswer;
+		};
 		readonly lookupDefinitions?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureDetails?: Readonly<Record<string, RetainedHqAnswer>>;
 		readonly fixtureRows: Readonly<Record<string, RetainedHqAnswer>>;

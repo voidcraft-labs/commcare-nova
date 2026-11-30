@@ -1045,6 +1045,7 @@ class _Unit:
                     details[f"{kind}s"][remote_id] = kept(answer)
             data = {
                 "lookupTables": kept(listed),
+                **({"workerRestore": operations.global_lookup_restore(unit, credential)} if any(t.get("is_global") for t in tables) else {}),
                 "fixtureRows": {tag: kept(answer) for tag, answer in rows_read.items()},
                 **{kind: found for kind, found in details.items() if found},
                 "locationTypes": kept(operations.location_types_read(unit, credential)),
