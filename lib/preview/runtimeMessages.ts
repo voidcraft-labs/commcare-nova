@@ -314,7 +314,7 @@ const english = {
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
 	dataRefusalStartingChoice:
-		"Search field “{input}” starts on a choice its list doesn't offer. CommCare sets such a choice aside only on a search with more than one field, so a phone won't open this search. You can give “{input}” a starting value its list offers.",
+		"Search field “{input}” starts on a choice its list doesn't offer. CommCare could not finish updating the lists. You can check the starting answers and the filters that determine which choices appear.",
 	dataRefusalWorkerPersona:
 		"{subject} worker information {worker} doesn't have, so a phone stops here. If it reads {worker}'s place, you can give {worker} a place under Users and personas in App setup.",
 	dataRefusalWorkerMe:

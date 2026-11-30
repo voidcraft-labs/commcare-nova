@@ -15,6 +15,7 @@ import {
 	type Expression,
 	type FormNodeRef,
 	formNodeKey,
+	formReadNode,
 	type ItextUnit,
 	isExpression,
 	isRelationPath,
@@ -277,20 +278,7 @@ function printWith(
 		path: CheckPath,
 		ctx: FormPrintContext,
 	): void {
-		const target: FormNodeRef =
-			term.kind === "form-node"
-				? term.node
-				: term.kind === "field"
-					? {
-							kind: "field",
-							uuid: term.uuid,
-							...(term.role === undefined ? {} : { role: term.role }),
-						}
-					: {
-							kind: "repeat-row",
-							repeat: term.repeat,
-							attribute: term.attribute,
-						};
+		const target = formReadNode(term);
 		const spelling = term.spelling;
 		const graph = ctx.graph;
 		if (spelling !== "relative" && spelling !== "current") {

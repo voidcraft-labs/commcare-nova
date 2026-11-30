@@ -690,10 +690,9 @@ function restoredCaseNameItemset(
  * `value` name the two columns' current wire names as row-relative
  * steps, `sort` names the column whose text orders the choices (Core sorts
  * them by it, `ItemsetBinding.sortChoices`), and an authored row filter
- * becomes the nodeset predicate. The
- * search screen has no case, so the filter's case anchor is
- * unaddressable; the validator admits only table columns and globals
- * there.
+ * becomes the nodeset predicate. A filter can read the candidate row,
+ * the search answers and the worker's device data. A search has no case
+ * selected at this point.
  */
 function buildItemset(
 	options: SearchInputLookupOptions,
@@ -713,6 +712,7 @@ function buildItemset(
 			types: emission.types("search_input_options"),
 			naming: lookupNaming,
 			instanceScope: "suite",
+			bindings: { searchInputInstanceId: emission.searchInputInstanceId },
 			...withRewrites(emission.rewrites("search_input_options")),
 		}),
 		label: w.context(lookupReadSteps(table, options.labelColumnId)),

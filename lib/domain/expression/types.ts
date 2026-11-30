@@ -226,6 +226,31 @@ export const formNodeRefSchema = z.discriminatedUnion("kind", [
 	}),
 ]);
 export type FormNodeRef = z.infer<typeof formNodeRefSchema>;
+export type FormReadTerm = Extract<
+	Term,
+	{ kind: "field" | "form-node" | "repeat-row" }
+>;
+
+/** A leaf's identity is independent of the path spelling that reaches it. */
+export function formReadNode(term: FormReadTerm): FormNodeRef {
+	switch (term.kind) {
+		case "field":
+			return {
+				kind: "field",
+				uuid: term.uuid,
+				...(term.role === undefined ? {} : { role: term.role }),
+			};
+		case "repeat-row":
+			return {
+				kind: "repeat-row",
+				repeat: term.repeat,
+				attribute: term.attribute,
+			};
+		case "form-node":
+			return term.node;
+	}
+}
+
 export type FormStepFilter = {
 	step: Exclude<FormNodeRef, { kind: "form-root" }>;
 	where: [Expression, ...Expression[]];

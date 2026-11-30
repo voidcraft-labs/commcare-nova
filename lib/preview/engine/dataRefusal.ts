@@ -68,11 +68,8 @@ export type PreviewDataRefusalReason =
 			readonly tableId: LookupTableId;
 			readonly fieldUuid?: Uuid;
 	  }
-	/** A Search screen of one field whose starting value is a choice the
-	 * field's list does not offer: Core lets such a choice go only in a pass
-	 * it gives a second field, so the screen fails ("Invalid itemset state",
-	 * `RemoteQuerySessionManager.refreshItemSetChoices`). `input` is the
-	 * field's label, or its name where it has none. */
+	/** Core discarded a choice on its final refresh pass. The label identifies
+	 * the field whose last unoffered answer was removed. */
 	| {
 			readonly kind: "unoffered-starting-choice";
 			readonly inputUuid: Uuid;
@@ -123,7 +120,7 @@ export class PreviewDataRefusal extends Error {
 										: reason.kind === "unreadable-starting-range"
 											? "Web Apps could not open the starting dates for this search."
 											: reason.kind === "unoffered-starting-choice"
-												? `CommCare refuses this Search screen: its one field “${reason.input}” starts on a choice its list doesn't offer.`
+												? `CommCare could not finish refreshing the choices for “${reason.input}”.`
 												: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
@@ -199,8 +196,7 @@ export type PreviewDataRefusalSubject =
 			readonly fieldUuid?: Uuid;
 	  }
 	| { readonly kind: "search-answers" }
-	/** A Search field of a one-field screen that starts on a choice its list
-	 *  does not offer, by its label. */
+	/** The Search field that lost its choice on the last refresh pass, or whose dates could not open. */
 	| {
 			readonly kind: "starting-choice" | "starting-range";
 			readonly input: string;

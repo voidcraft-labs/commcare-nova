@@ -88,6 +88,7 @@ import { expressionRowScope } from "./typeChecker";
 import {
 	datumRefKey,
 	type FormNodeRef,
+	formReadNode,
 	isQueriedChoiceSlot,
 	type SlotContextRef,
 } from "./types";
@@ -977,17 +978,26 @@ export function slotContext(
 					slot: "choice_rows",
 				});
 				if (!source || !base) return undefined;
-				// A projection selects the leaf, whose context is its own node.
+				let nodes = source;
+				while (nodes.kind === "filtered-nodes") nodes = nodes.of;
+				// A projection selects the leaf. Filters retain that leaf's identity.
 				const row =
-					source.kind === "project"
+					nodes.kind === "project"
 						? undefined
-						: expressionRowScope(source, base);
+						: expressionRowScope(nodes, base);
 				rows = row ? [row] : [];
-				const term = source.kind === "term" ? source.term : undefined;
-				if (term?.kind === "field")
-					sourceNode = { kind: "field", uuid: term.uuid };
-				else if (term?.kind === "form-node") sourceNode = term.node;
-				else sourceNode = undefined;
+				const leaf =
+					nodes.kind === "project"
+						? nodes.value
+						: nodes.kind === "term"
+							? nodes.term
+							: undefined;
+				sourceNode =
+					leaf?.kind === "field" ||
+					leaf?.kind === "repeat-row" ||
+					leaf?.kind === "form-node"
+						? formReadNode(leaf)
+						: undefined;
 			}
 		}
 		if (slot.slot === "lookup_options_source") {
@@ -1390,6 +1400,7 @@ export function slotContext(
 			"case_list_column_expression",
 			"case_list_sort_expression",
 			"search_input_predicate",
+			"search_input_options",
 			"excluded_owner_ids",
 			"project_search_parameter",
 			"search_input_required_when",

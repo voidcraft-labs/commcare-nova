@@ -530,8 +530,7 @@ export function resolveSearchHiddenValues(
  * The choices a lookup-backed Search prompt offers right now: the source
  * table's rows in the order of the sort column's text (the label column's
  * when none is chosen), as the device lists them, filtered by the authored row filter over
- * table columns and session values (the search screen has no case and the
- * filter admits no sibling answer). `undefined` while the held snapshot
+ * table columns, session values and current search answers. `undefined` while the held snapshot
  * does not cover the source, which the widget renders as its loading
  * state; blank or duplicate values stay in the list, exactly as the device
  * fixture would carry them.
@@ -540,6 +539,7 @@ export function resolveSearchInputChoices(
 	input: SelectSearchInputDef,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
+	answers: SearchInputValues = new Map(),
 ): readonly LookupChoice[] | undefined {
 	if (input.options.kind === "restored-case-names") {
 		const { caseType, status = "open" } = input.options;
@@ -567,7 +567,7 @@ export function resolveSearchInputChoices(
 	}
 	const instances = searchScreenXPathInstances({
 		session,
-		answers: new Map(),
+		answers,
 		lookupData,
 		...(environment.sessionData === undefined
 			? {}

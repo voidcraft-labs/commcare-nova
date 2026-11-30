@@ -641,13 +641,17 @@ Android or Web Apps. Multiple choice offers a selection list in Web Apps. Nova d
 the Search screen, so a fixed yes/no choice is a two-row table you own. A
 multiple-choice field finds cases whose value is any of the chosen answers.
 
-A phone reads every choice field's table as the Search screen opens, before a
-menu that opens on its results runs its search. If the table has no rows, the
-search doesn't open, and Preview shows why in its place. A starting value the
-table doesn't offer is left blank, as a phone leaves it, on a search with more
-than one field. On a search whose only field is that choice field, a phone
-can't set the choice aside, so the search doesn't open either, and Preview
-names the field so you can give it a starting value its table offers.
+A choice filter can use another Search field's answer. For example, a worker
+can choose a district and then choose a village in that district. Changing the
+district updates the villages and clears a village selection that no longer
+appears. On a multiple-choice field, selections that are still offered stay
+selected.
+
+CommCare reads the choice tables as the Search screen opens. If a table has
+no rows, Preview explains why the search could not open. CommCare refreshes
+the lists in field order and allows one pass per field. If it clears an
+unavailable choice on the last pass, the screen cannot open. This can happen
+on a single-field search whose starting choice is missing from the table.
 
 A search field's rule can also compare a case value with a list of values. A
 case matches when its value is any one of them, and a value in the list can be

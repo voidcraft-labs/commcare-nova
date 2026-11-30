@@ -37,10 +37,9 @@ import {
 	clearSearchRun,
 	openSearchRunState,
 	reconcileSearchRunState,
+	refreshSearchChoices,
 	restoreSearchRun,
 	searchScreenOpeningCovered,
-	searchStartingChoicesFail,
-	searchStartingValuesOffered,
 	withHiddenValues,
 } from "../searchRunState";
 
@@ -583,21 +582,25 @@ describe("the Search screen as it opens", () => {
 		});
 
 		it("fails only where the one round Core gives a one-prompt screen lets a choice go", () => {
-			const rows = [
-				{ key: "1", value: "north", label: "North" },
-				{ key: "2", value: "east", label: "East" },
-			];
 			const region = inputs.find((input) => input.name === "region");
 			if (region === undefined) throw new Error("The menu has a Region.");
 			const fails = (
 				fields: readonly SearchInputDef[],
 				value: string,
-			): string | undefined =>
-				searchStartingChoicesFail(
-					fields,
-					new Map([["region", value]]),
-					new Map([["region", rows]]),
-				)?.name;
+			): string | undefined => {
+				const result = readPreviewScreen(() =>
+					refreshSearchChoices(
+						fields,
+						new Map([["region", value]]),
+						SESSION,
+						environment,
+					),
+				);
+				return result.kind === "refused" &&
+					result.refusal.reason.kind === "unoffered-starting-choice"
+					? "region"
+					: undefined;
+			};
 			expect(fails([region], "west")).toBe("region");
 			expect(fails([region], "north#,#west")).toBe("region");
 			// Every value offered, a blank choice, and the trailing empty
@@ -609,19 +612,63 @@ describe("the Search screen as it opens", () => {
 			expect(fails(inputs, "west")).toBeUndefined();
 		});
 
+		it("refreshes a chain in reverse prompt order when an earlier selection loses its source", () => {
+			const region = inputs.find((field) => "options" in field);
+			if (!region || !("options" in region) || region.options.kind !== "lookup")
+				throw new Error("Expected a table-backed region");
+			const options = region.options;
+			const parent = input("north");
+			const choice = (
+				uuid: typeof INPUT,
+				name: string,
+				upstream: typeof INPUT,
+			) => ({
+				...region,
+				uuid,
+				name,
+				default: term(literal("north")),
+				options: {
+					...options,
+					filter: eq(
+						term({
+							kind: "table-column",
+							tableId: options.tableId,
+							columnId: options.valueColumnId,
+						}),
+						term({ kind: "input", searchInputUuid: upstream }),
+					),
+				},
+			});
+			const middle = choice(region.uuid, "middle", parent.uuid);
+			const leaf = choice(testUuid("leaf-choice"), "leaf", middle.uuid);
+			const fields = [leaf, middle, parent];
+			const env = { ...runEnvironment(fields), lookup: environment.lookup };
+			const opened = openSearchRunState("cascade", fields, PLACED, env);
+			expect(Object.fromEntries(opened.defaults)).toEqual({
+				name: "north",
+				middle: "north",
+				leaf: "north",
+			});
+			const draft = new Map(opened.defaults).set("name", "east");
+			const refreshed = refreshSearchChoices(fields, draft, PLACED, env);
+			expect(Object.fromEntries(refreshed.answers)).toEqual({ name: "east" });
+			expect(refreshed.choices.get(leaf.uuid)).toEqual([]);
+			expect(
+				refreshed.choices.get(middle.uuid)?.map((row) => row.label),
+			).toEqual(["East"]);
+		});
+
 		it("keeps the chosen values the list offers, in their order", () => {
-			const rows = [
-				{ key: "1", value: "north", label: "North" },
-				{ key: "2", value: "east", label: "East" },
-			];
 			const offered = (value: string) =>
-				searchStartingValuesOffered(
+				refreshSearchChoices(
+					inputs,
 					new Map([
 						["region", value],
 						["name", "Ada"],
 					]),
-					new Map([["region", rows]]),
-				);
+					SESSION,
+					environment,
+				).answers;
 			expect([...offered("east#,#west#,#north")]).toEqual([
 				["region", "east#,#north"],
 				["name", "Ada"],
@@ -630,7 +677,7 @@ describe("the Search screen as it opens", () => {
 			// An answer every value of which the list offers is kept as it is.
 			const kept = new Map([["region", "north"]]);
 			expect(
-				searchStartingValuesOffered(kept, new Map([["region", rows]])),
+				refreshSearchChoices(inputs, kept, SESSION, environment).answers,
 			).toBe(kept);
 		});
 	});

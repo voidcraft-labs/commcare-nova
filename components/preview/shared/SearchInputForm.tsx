@@ -102,10 +102,9 @@ import {
 	heldCheckRefusal,
 	type SearchCheckWorld,
 } from "@/lib/preview/engine/searchCheckRefusal";
-import {
-	type PreviewSearchEnvironment,
-	resolveSearchInputChoices,
-	type SearchScreenXPath,
+import type {
+	PreviewSearchEnvironment,
+	SearchScreenXPath,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
 import {
 	searchInputRequiredMarks,
@@ -118,6 +117,7 @@ import {
 } from "@/lib/preview/engine/searchRangeAnswer";
 import {
 	applySearchAddressMessage,
+	refreshSearchChoices,
 	webSearchChoices,
 } from "@/lib/preview/engine/searchRunState";
 import {
@@ -339,6 +339,25 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	const choicesRead = useMemo(
+		() =>
+			readPreviewScreen(() =>
+				readSession === undefined
+					? {
+							answers: sourceDraft,
+							choices: new Map<string, readonly LookupChoice[] | undefined>(),
+						}
+					: refreshSearchChoices(
+							searchInputs,
+							sourceDraft,
+							readSession,
+							environment,
+						),
+			),
+		[searchInputs, sourceDraft, readSession, environment],
+	);
+	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
+		setDraft(choicesRead.value.answers);
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;
 		readonly values: ReadonlyMap<string, string>;
@@ -488,27 +507,6 @@ export function SearchInputForm({
 						),
 			),
 		[draft, environment, platformRules, searchInputs, readSession],
-	);
-	/* Each choice prompt's rows, to draw. The screen's run state already read
-	 * them as it opened (`searchRunState.ts::openSearchRunState`), so a table
-	 * with no rows, or a filter over data the device lacks, refused the
-	 * Search screen there (`RemoteQuerySessionManager.populateItemSetChoices`)
-	 * whatever step the list shows; this read holds the same refusal as its
-	 * state, never an error leaving the render. */
-	const choicesRead = useMemo(
-		() =>
-			readPreviewScreen(() => {
-				const choices = new Map<string, readonly LookupChoice[] | undefined>();
-				if (readSession === undefined) return choices;
-				for (const input of searchInputs)
-					if (input.kind !== "hidden" && "options" in input)
-						choices.set(
-							input.uuid,
-							resolveSearchInputChoices(input, readSession, environment),
-						);
-				return choices;
-			}),
-		[environment, readSession, searchInputs],
 	);
 	const requiredMarks =
 		requiredRead.kind === "read" ? requiredRead.value : undefined;
@@ -664,7 +662,7 @@ export function SearchInputForm({
 				searchInputs,
 				source.uuid,
 				message,
-				choicesRead.kind === "read" ? choicesRead.value : undefined,
+				choicesRead.kind === "read" ? choicesRead.value.choices : undefined,
 				platformRules,
 			),
 		);
@@ -773,7 +771,7 @@ export function SearchInputForm({
 				required={requiredNow(input)}
 				choices={
 					choicesRead.kind === "read"
-						? choicesRead.value.get(input.uuid)
+						? choicesRead.value.choices.get(input.uuid)
 						: undefined
 				}
 				error={

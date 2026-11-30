@@ -19,6 +19,7 @@ import {
 import {
 	type SearchInputValues,
 	searchForBlankKey,
+	searchInputInstanceValues,
 } from "@/lib/preview/engine/runtimeBindings";
 import {
 	type PreviewSearchEnvironment,
@@ -378,7 +379,7 @@ export function searchPromptKeys(
  * rows, or a row filter over data the device lacks, is
  * `ItemSetUtils.populateDynamicChoices`' refusal), letting go of each chosen
  * value of a starting value the rows do not offer (`checkForValidSelectValue`,
- * `searchStartingValuesOffered`), then each required condition and the
+ * `refreshSearchChoices`), then each required condition and the
  * check of each prompt a starting value still answers
  * (`validateUserAnswers`,
  * `searchInputConstraints.ts::readSearchScreenConditionsAtOpen`). A read of
@@ -404,26 +405,18 @@ export function openSearchRunState(
 		undefined,
 		openedRanges,
 	);
-	resolveSearchHiddenValues(searchInputs, session, environment);
-	const choices = new Map<string, readonly LookupChoice[]>();
-	for (const input of searchInputs) {
-		if (input.kind === "hidden" || !("options" in input)) continue;
-		const offered = resolveSearchInputChoices(input, session, environment);
-		if (offered !== undefined) choices.set(input.name, offered);
-	}
-	const failed = searchStartingChoicesFail(searchInputs, read, choices);
-	if (failed !== undefined)
-		throw new PreviewDataRefusal({
-			kind: "unoffered-starting-choice",
-			inputUuid: failed.uuid,
-			input: failed.label || failed.name,
-		});
+	const refreshed = refreshSearchChoices(
+		searchInputs,
+		read,
+		session,
+		environment,
+	);
 	const opened = buildSearchRunState(
 		scopeKey,
 		searchInputs,
 		session,
 		environment,
-		searchStartingValuesOffered(read, choices),
+		refreshed.answers,
 	);
 	readSearchScreenConditionsAtOpen(
 		searchInputs,
@@ -434,79 +427,63 @@ export function openSearchRunState(
 	return opened;
 }
 
-/**
- * The starting values once each choice prompt's rows are read: a chosen
- * value the rows do not offer is let go, and a starting value left with no
- * chosen value is none, as Core's `refreshItemSetChoices` does before it
- * judges a required condition or a check
- * (`RemoteQuerySessionManager.checkForValidSelectValue`, over the answer
- * split at `ANSWER_DELIMITER` as `extractMultipleChoices` splits it with
- * Java's `String.split`, a single choice's answer included). Core repeats
- * the pass until no value changes; a choice list here reads no answer, so
- * one pass settles it. Core gives that repeat as many passes as the screen
- * has prompts, so on a screen of one prompt a value it lets go fails the
- * screen instead (`searchStartingChoicesFail`).
- */
-export function searchStartingValuesOffered(
-	startingValues: SearchInputValues,
-	choices: ReadonlyMap<string, readonly LookupChoice[]>,
-): SearchInputValues {
-	let offered: Map<string, string> | undefined;
-	for (const [name, rows] of choices) {
-		const value = startingValues.get(name);
-		if (value === undefined) continue;
-		const chosen = javaSplit(
-			value,
-			MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
-		).filter(
-			(token) => token === "" || rows.some((row) => row.value === token),
-		);
-		const kept =
-			chosen.length > 0 ? joinMultiSelectSearchAnswer(chosen) : undefined;
-		if (kept === value) continue;
-		offered ??= new Map(startingValues);
-		if (kept === undefined) offered.delete(name);
-		else offered.set(name, kept);
-	}
-	return offered ?? startingValues;
-}
-
-/**
- * The field whose starting choice fails the Search screen, if one does.
- * Core's `RemoteQuerySessionManager.refreshItemSetChoices` repeats its choice
- * pass while a pass lets a value go, and gives it one pass for each prompt
- * the query holds (every Search field, a hidden one included: each is a
- * `<prompt>`, `suite/case-search/searchPrompts.ts::buildSearchPrompts`),
- * throwing "Invalid itemset state" when it is still letting values go after
- * that many. A choice list here reads no answer, so the pass after the one
- * that lets the starting choices go lets nothing go: two passes settle any
- * screen, and only a screen of one prompt fails, as soon as its one field
- * starts on a choice its list does not offer. Formplayer then answers the
- * screen with that error, and Android's `QueryRequestActivity`, which
- * catches only an `XPathException` as it builds the manager, stops the app.
- */
-export function searchStartingChoicesFail(
+/** Core rebuilds each select in prompt order from the current answer instance.
+ * Losing an unoffered value triggers another pass, including earlier prompts
+ * whose filters may have read it. The query allows one pass per prompt. */
+export function refreshSearchChoices(
 	searchInputs: readonly SearchInputDef[],
-	startingValues: SearchInputValues,
-	choices: ReadonlyMap<string, readonly LookupChoice[]>,
-): SearchInputDef | undefined {
-	/* The pass that lets a value go is dirty, and the next one is clean. */
-	const passesGiven = searchInputs.length;
-	if (passesGiven >= 2) return undefined;
-	return searchInputs.find((input) => {
-		const rows = choices.get(input.name);
-		const value = startingValues.get(input.name);
-		if (rows === undefined || value === undefined) return false;
-		/* `checkForValidSelectValue`: a blank choice is always valid. */
-		return javaSplit(value, MULTI_SELECT_SEARCH_ANSWER_DELIMITER).some(
-			(token) => token !== "" && !rows.some((row) => row.value === token),
-		);
-	});
+	draft: SearchInputValues,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+) {
+	const hidden = resolveSearchHiddenValues(searchInputs, session, environment);
+	const choices = new Map<string, readonly LookupChoice[] | undefined>();
+	let answers: Map<string, string> | undefined;
+	for (let pass = 0; pass < searchInputs.length; pass++) {
+		let discarded: SearchInputDef | undefined;
+		for (const input of searchInputs) {
+			if (!("options" in input)) continue;
+			const instance = searchInputInstanceValues(
+				searchInputs,
+				withHiddenValues(answers ?? draft, hidden),
+			);
+			const rows = resolveSearchInputChoices(
+				input,
+				session,
+				environment,
+				instance,
+			);
+			choices.set(input.uuid, rows);
+			const value = (answers ?? draft).get(input.name);
+			if (rows === undefined || value === undefined) continue;
+			const selected = javaSplit(value, MULTI_SELECT_SEARCH_ANSWER_DELIMITER);
+			const offered = new Set(rows.map((row) => row.value));
+			const valid = selected.filter(
+				(token) => token === "" || offered.has(token),
+			);
+			if (valid.length < selected.length) discarded = input;
+			const kept = valid.length
+				? joinMultiSelectSearchAnswer(valid)
+				: undefined;
+			if (kept === value) continue;
+			answers ??= new Map(draft);
+			if (kept === undefined) answers.delete(input.name);
+			else answers.set(input.name, kept);
+		}
+		if (discarded === undefined) break;
+		if (pass + 1 === searchInputs.length)
+			throw new PreviewDataRefusal({
+				kind: "unoffered-starting-choice",
+				inputUuid: discarded.uuid,
+				input: discarded.label || discarded.name,
+			});
+	}
+	return { answers: answers ?? draft, choices };
 }
 
-/** Java's `String.split` over a literal separator: trailing empty parts are
- *  dropped, leading and inner ones kept. */
+/** Java's String.split retains an empty input and drops trailing empty parts after a match. */
 function javaSplit(value: string, separator: string): string[] {
+	if (value === "") return [""];
 	const parts = value.split(separator);
 	while (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 	return parts;

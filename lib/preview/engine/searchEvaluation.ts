@@ -48,6 +48,7 @@ import {
 	buildSearchRunState,
 	changeSearchRunDraft,
 	openSearchRunState,
+	refreshSearchChoices,
 	restoreSearchRun,
 	searchForBlankAnswerRefusal,
 	searchInputAnswerKeys,
@@ -246,7 +247,7 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		const values = new Map(projected.draft);
+		let values = projected.draft;
 		const answerKeys = searchInputAnswerKeys(inputs);
 		const seen = new Set<string>();
 		for (const { name, value } of answers) {
@@ -265,20 +266,27 @@ async function searchSnapshot(
 					`Search answer ${name} is unavailable or repeated.`,
 				);
 			seen.add(name);
+			const changed = new Map(values);
 			const rangeEnd = name.endsWith(":from") || name.endsWith(":to");
 			if (rangeEnd) {
 				const field = name.slice(0, name.lastIndexOf(":"));
-				values.delete(`${field}:starting`);
-				values.delete(`${field}:opening`);
+				changed.delete(`${field}:starting`);
+				changed.delete(`${field}:opening`);
 			}
-			if (value === "") values.delete(name);
+			if (value === "") changed.delete(name);
 			else
-				values.set(
+				changed.set(
 					name,
 					rangeEnd && rules.searchRangeChosenDay === "utc-midnight"
 						? androidSelectedRangeDay(value)
 						: value,
 				);
+			values = refreshSearchChoices(
+				inputs,
+				changed,
+				session,
+				environment,
+			).answers;
 		}
 		const runtime = new XPathRuntime({
 			workerFactory: createInProcessXPathWorkerFactory(),
