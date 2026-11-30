@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Platform } from "@/lib/domain/platforms";
 import type { LookupChoice } from "@/lib/preview/engine/types";
+import { previewPlatformRules } from "@/lib/preview/platform";
 
 /** A widget addresses individual rows. More than one row can save the same
  * text. Core's FormEntryPrompt resolves a held token to the first matching
@@ -16,6 +17,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	platform: Platform,
 	onChange: (value: string) => Promise<boolean>,
 ) {
+	const { retainCheckedChoiceRows } = previewPlatformRules(platform);
 	const update = useRef(0);
 	const [android, setAndroid] = useState<{
 		readonly keys: ReadonlySet<string>;
@@ -35,7 +37,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 						row.label === android.rows[i].label,
 				)));
 	const held =
-		android && sameRows && android.saved === saved && platform === "android"
+		android && sameRows && android.saved === saved && retainCheckedChoiceRows
 			? android
 			: null;
 	if (android && !held) setAndroid(null);
@@ -66,7 +68,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 		const lexical = rows[i].value;
 		return (
 			received.has(lexical) &&
-			((platform === "android" && multiple) || option.value === lexical)
+			((retainCheckedChoiceRows && multiple) || option.value === lexical)
 		);
 	});
 	const value = restored.length
@@ -90,7 +92,7 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 		}
 		const text = answer.join(" ");
 		const accepted = await onChange(text);
-		if (accepted && platform === "android" && update.current === revision)
+		if (accepted && retainCheckedChoiceRows && update.current === revision)
 			setAndroid({ rows, keys, saved: text });
 		return accepted;
 	};
