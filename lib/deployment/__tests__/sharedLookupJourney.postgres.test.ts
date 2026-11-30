@@ -150,6 +150,44 @@ function serveLookup(
 	}
 }
 
+function serveWorkerFixture(
+	peer: MockAgent,
+	key: ReadingKey,
+	retained: ReturnType<typeof loadRetainedHqApp>,
+	restoreFile: string,
+) {
+	const root = `/a/${key.domain}`;
+	const serve = answersFrom(peer, key.server);
+	serve(`${root}/api/lookup_table/v1/?limit=1000`, retained.lookupTables);
+	const tables = body(retained.lookupTables).objects as { id: string }[];
+	const restore = JSON.parse(
+		readFileSync(join(process.cwd(), "proof/hq-reads", restoreFile), "utf8"),
+	) as { xml: string };
+	serve(`${root}/phone/restore/?overwrite_cache=true`, {
+		status: 200,
+		body: restore.xml,
+		headers: { "Content-Type": "application/xml" },
+	});
+	peer
+		.get(COMMCARE_SERVERS[key.server].baseUrl)
+		.intercept({
+			method: "GET",
+			path: (path) =>
+				tables.some((t) => path === `${root}/api/lookup_table/v1/${t.id}/`),
+		})
+		.reply(
+			200,
+			({ path }) => {
+				const table = tables.find(
+					(t) => path === `${root}/api/lookup_table/v1/${t.id}/`,
+				);
+				return JSON.stringify(table);
+			},
+			{ headers: retained.lookupTables.headers },
+		)
+		.persist();
+}
+
 function appScope(appId: string) {
 	return { appId, projectId, actorUserId: actorId, role: projectScope.role };
 }
@@ -886,67 +924,74 @@ it.each(["android", "web-apps"] as const)(
 			entry: testUuid("village-visit-entry"),
 			blueprintDigest: await blueprintRevisionDigest(doc),
 		};
-		const opened = await readFormOpeningAction(request, device);
-		if (opened.kind !== "opening" || !opened.projection.complete)
-			throw new Error(JSON.stringify(opened));
-		const store = createBlueprintDocStore();
-		store.getState().load(doc);
-		const controller = new EngineController();
-		try {
-			controller.setDocStore(store);
-			controller.setPreviewDevice(device);
-			controller.setPreviewIdentity(previewAsMe(user, doc));
-			await controller.activateFormAsync(
-				form,
-				undefined,
-				restoreOpeningCases(opened.projection.cases),
-				undefined,
-				{
+		await withHttpPeer(async (peer) => {
+			serveWorkerFixture(peer, key, retained, "filtered-villages-restore.json");
+			const opened = await readFormOpeningAction(request, device);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(JSON.stringify(opened));
+			const store = createBlueprintDocStore();
+			store.getState().load(doc);
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(previewAsMe(user, doc));
+				await controller.activateFormAsync(
+					form,
+					undefined,
+					restoreOpeningCases(opened.projection.cases),
+					undefined,
+					{
+						appId,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: request.entry,
+						heldEntryValues: opened.projection.resolvedEntries,
+						openingLookup: restoreOpeningLookup(opened.projection.lookup),
+					},
+				);
+				for (const [district, village] of [
+					["d1", "Mbeya"],
+					["d2", "Rusumo"],
+				]) {
+					expect(
+						await controller.setValueAtAsync("/data/farmer_name", district),
+					).toBe(true);
+					expect(
+						controller.store
+							.getState()
+							[selected.uuid].choices?.map((c) => [c.label, c.value]),
+					).toEqual([[village, "shared"]]);
+					await controller.setValueAtAsync("/data/village", "shared");
+				}
+				const ready = await controller.computeSubmissionMutationAsync(
+					{},
+					request.entry,
+				);
+				if (!ready)
+					throw new Error("Preview could not submit the village survey.");
+				const submitted = await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: {
+							run: request.run,
+							module,
+							evidence: opened.evidence,
+						},
+					},
 					appId,
-					boundCases: [],
-					menuSelections: {},
-					openedEntryKey: request.entry,
-					heldEntryValues: opened.projection.resolvedEntries,
-					openingLookup: restoreOpeningLookup(opened.projection.lookup),
-				},
-			);
-			for (const [district, village] of [
-				["d1", "Mbeya"],
-				["d2", "Rusumo"],
-			]) {
-				expect(
-					await controller.setValueAtAsync("/data/farmer_name", district),
-				).toBe(true);
-				expect(
-					controller.store
-						.getState()
-						[selected.uuid].choices?.map((c) => [c.label, c.value]),
-				).toEqual([[village, "shared"]]);
-				await controller.setValueAtAsync("/data/village", "shared");
+					request.blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+				);
+				expect(submitted).toMatchObject({ kind: "survey" });
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
 			}
-			const ready = await controller.computeSubmissionMutationAsync(
-				{},
-				request.entry,
-			);
-			if (!ready)
-				throw new Error("Preview could not submit the village survey.");
-			const submitted = await submitFormAction(
-				{
-					...ready.mutation,
-					formOpening: { run: request.run, module, evidence: opened.evidence },
-				},
-				appId,
-				request.blueprintDigest,
-				undefined,
-				undefined,
-				undefined,
-				device,
-			);
-			expect(submitted).toMatchObject({ kind: "survey" });
-		} finally {
-			controller.dispose();
-			await controller.awaitSettled();
-		}
+		});
 		await withTargetPeer(
 			targetPeer(origin.domain, remoteAppId),
 			async (peer) => {

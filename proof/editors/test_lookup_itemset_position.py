@@ -476,7 +476,7 @@ def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
             _replace_village_filter(authoring, app_id, "[2]", "second-village")
             saved = ops.builder_save(authoring, app_id, 0, 0)
             assert _state(saved.stored_source)["nodeset"].endswith("[2]")
-            write_evidence("indexed-villages-hq-source", _reads(unit, app_id))
+            write_evidence("indexed-villages-hq-source", _reads(unit, app_id, zero_occurrence_tables={"villages"}))
             write_evidence("indexed-villages-restore", {"xml": _signed_lookup_restore(unit)})
         write_evidence("repeated-lookup-index-" + index, observed)
         for label, _, expected in controls:

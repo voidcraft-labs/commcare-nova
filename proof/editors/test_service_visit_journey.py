@@ -36,7 +36,7 @@ def database():
     ))
 
 
-def _reads(unit, app_id):
+def _reads(unit, app_id, *, zero_occurrence_tables=()):
     from corehq import privileges
     from proof.hq.seams import also_granted, api_rate_limits
 
@@ -48,8 +48,26 @@ def _reads(unit, app_id):
         )}
         tables = operations.lookup_tables_read(unit, credential)
         reads["lookupTables"] = tables.retained()
-        reads["fixtureRows"] = {table["tag"]: operations.fixture_rows_read(unit, table["id"], credential).retained()
-                                for table in json.loads(reads["lookupTables"]["body"])["objects"]}
+        reads["fixtureRows"] = {}
+        for table in json.loads(reads["lookupTables"]["body"])["objects"]:
+            if table["tag"] in zero_occurrence_tables:
+                # FixtureResource cannot render a field with no occurrences. Its
+                # definition and full worker restore remain independently readable.
+                import traceback
+                import pytest
+
+                with pytest.raises(IndexError) as failure:
+                    operations.fixture_rows_read(unit, table["id"], credential)
+                frame = traceback.extract_tb(failure.value.__traceback__)[-1]
+                assert frame.name == "fields_without_attributes" and frame.filename.endswith("/fixtures/models.py")
+                reads.setdefault("fixtureListErrors", {})[table["tag"]] = {
+                    "exception": type(failure.value).__name__, "function": frame.name,
+                }
+                reads.setdefault("lookupDefinitions", {})[table["id"]] = operations.lookup_detail_read(
+                    unit, "lookup_table", table["id"], credential,
+                ).retained()
+            else:
+                reads["fixtureRows"][table["tag"]] = operations.fixture_rows_read(unit, table["id"], credential).retained()
     return reads
 
 
