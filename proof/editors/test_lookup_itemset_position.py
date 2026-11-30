@@ -302,6 +302,8 @@ def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, edito
             table = LookupTable.objects.get(domain=unit.domain, tag="villages")
             table.item_attributes = ["area"]
             table.fields.append(TypeField("alias", properties=["lang"]))
+            for column in table.fields:
+                column.is_indexed = False
             assert not table.is_indexed
             table.save()
             for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
@@ -318,17 +320,20 @@ def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, edito
             ("several-elements", "[alias = 'east']", None),
         )
         observed = {}
+        differences = []
         for label, predicate, expected in controls:
             _replace_village_filter(authoring, app_id, predicate, label)
             saved = ops.builder_save(authoring, app_id, 0, 0)
             assert _state(saved.stored_source)["nodeset"].endswith(predicate)
             screen = _worker(unit, app_id, formplayer_runner, document, label)
-            if expected is None:
-                assert screen_kind(screen) != "form" and "multiple" in str(screen).lower(), screen
-                observed[label] = screen
-            else:
-                assert screen_kind(screen) == "form", screen
+            if screen_kind(screen) == "form":
                 q, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village")
-                assert (q.get("choices") or []) == expected, (label, q)
-                observed[label] = expected
+                observed[label] = q.get("choices") or []
+                if observed[label] != expected:
+                    differences.append((label, expected, observed[label]))
+            else:
+                observed[label] = screen
+                if expected is not None or "multiple" not in str(screen).lower():
+                    differences.append((label, expected, screen))
         write_evidence("fixture-filter-comparisons", observed)
+        assert not differences, differences
