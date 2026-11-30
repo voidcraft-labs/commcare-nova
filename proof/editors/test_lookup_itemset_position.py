@@ -47,14 +47,14 @@ def _worker(unit, app_id, runner, document, label):
         return _opened(apps.web(runner, served))
 
 
-def _village_choices(unit, app_id, runner, document, label, *, submit=False, earlier=None):
+def _village_choices(unit, app_id, runner, document, label, *, submit=False, earlier=None, answer_leaf="farmer_name"):
     with formplayer.serve(unit, document, app_id, runner=runner, label=label) as served, served.run(label):
         web = apps.web(runner, served)
         screen = _opened(web)
         assert screen_kind(screen) == "form", (label, screen)
         if earlier is not None:
-            farmer, = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/farmer_name"]
-            refreshed = web.answer(screen["session_id"], farmer["ix"], earlier)
+            question, = [q for q in _questions(screen["tree"]) if (q.get("binding") or "").split("/")[-1] == answer_leaf]
+            refreshed = web.answer(screen["session_id"], question["ix"], earlier)
             assert refreshed["status"] == "accepted", refreshed
             screen = {**screen, "tree": refreshed["tree"]}
         village, = [q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village"]
@@ -791,4 +791,9 @@ def test_itemset_over_a_prior_answer_in_the_main_instance(hq, editor_driver, for
             return
         result = _village_choices(unit, app_id, formplayer_runner, document, "roster-choice", submit=True)
         assert result == {"choices": ["visit_23"], "submitted": "visit_23"}, result
-        write_evidence("main-instance-choice", {"editor": held, "worker": result})
+        from proof.editors.test_service_visit_journey import _reads
+        write_evidence("roster-hq-source", _reads(unit, app_id))
+        edited = _village_choices(unit, app_id, formplayer_runner, document, "edited-roster-choice", submit=True,
+                                  earlier="second_visit", answer_leaf="member")
+        assert edited == {"choices": ["second_visit"], "submitted": "second_visit"}, edited
+        write_evidence("main-instance-choice", {"editor": held, "worker": result, "editedWorkerAnswer": edited})
