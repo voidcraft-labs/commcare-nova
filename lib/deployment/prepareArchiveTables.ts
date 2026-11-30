@@ -1,3 +1,7 @@
+import {
+	LookupRuntimeValueLimit,
+	lookupRuntimeValueFinding,
+} from "@/lib/commcare/lookup/runtimeStrings";
 import "server-only";
 import { ApiError } from "@/lib/apiError";
 import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
@@ -52,20 +56,28 @@ export async function prepareArchiveTables(
 					}
 				: authority;
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
-		const checked = await verifyWorkerChoices(
-			doc,
-			mode === "ccz" ? embeddedFixtureDefinition(definition) : definition,
-			reader.rows,
-			{
-				workerBinding: canonicalJsonDigest([
-					"all-workers",
-					authority.projectId,
-					definition.id,
-					snapshot.projectRevision,
-				]),
-				reopenRow: reader.reopenRow,
-			},
-		);
+		let checked: Awaited<ReturnType<typeof verifyWorkerChoices>>;
+		try {
+			checked = await verifyWorkerChoices(
+				doc,
+				mode === "ccz" ? embeddedFixtureDefinition(definition) : definition,
+				reader.rows,
+				{
+					workerBinding: canonicalJsonDigest([
+						"all-workers",
+						authority.projectId,
+						definition.id,
+						snapshot.projectRevision,
+					]),
+					rowCount: size.rowCount,
+					reopenRow: reader.reopenRow,
+				},
+			);
+		} catch (error) {
+			if (!(error instanceof LookupRuntimeValueLimit)) throw error;
+			issues.push(lookupRuntimeValueFinding(definition));
+			continue;
+		}
 		for (const issue of checked.issues) {
 			const message =
 				issue.kind === "index-unobserved"

@@ -312,7 +312,8 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
 
 
 @pytest.mark.reader("android")
-def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("source", ["district", "indexed"])
+def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner, source):
     import json
     from pathlib import Path
     from proof.editors.test_service_visit_journey import _identity
@@ -322,13 +323,23 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        app_id, authoring = _district_source(unit, document, editor_driver)
+        if source == "indexed":
+            app_id, authoring = _repeated_village_source(unit, document, editor_driver, {"alias"})
+            _replace_village_filter(authoring, app_id, "[2]", "second-village")
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith("[2]")
+            capture_name, update_name = "indexed-villages-hq-source", "indexed-villages-update"
+            visits = (("d1", "Rusumo", "v3"),)
+        else:
+            app_id, authoring = _district_source(unit, document, editor_driver)
+            capture_name, update_name = "filtered-villages", "filtered-villages-update"
+            visits = (("d1", "Mbeya", "shared"), ("d2", "Rusumo", "shared"))
         observed = {}
         directory = Path(__file__).resolve().parents[1] / "hq-reads"
-        captured = json.loads((directory / "filtered-villages.json").read_text())
+        captured = json.loads((directory / f"{capture_name}.json").read_text())
         original = _identity(unit, app_id)
         assert original[0] == json.loads(captured["application"]["body"])["id"]
-        edited = json.loads((directory / "filtered-villages-update.json").read_text())
+        edited = json.loads((directory / f"{update_name}.json").read_text())
         with unit.operation("filtered-villages:update", app_id.encode()):
             uploaded = operations.apply_upload(unit, nova_shaped_upload(edited, edited["name"], app_id))
             assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
@@ -338,7 +349,7 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
         assert _identity(unit, app_id) == original
         with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="edited-villages") as served:
             archive = observe.release_archive(served)
-            for district, name in (("d1", "Mbeya"), ("d2", "Rusumo")):
+            for district, name, code in visits:
                 answer, submissions = _app(
                     served, archive, "village-" + district, commands=[FORM], controls=True, delivered=True,
                     questions={"/data/farmer_name": [district], "/data/village": ["1"]},
@@ -346,12 +357,12 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 form = _completed_walk(answer, FORM)
                 village, = (q for screen in form["screens"] for q in screen["questions"]
                             if q["reference"] == "/data/village[1]")
-                assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [(name, "shared")]
+                assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [(name, code)]
                 observed[district] = village["control"]["choices"]
                 instance, = submissions
                 xml = etree.fromstring(instance)
-                assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, "shared")
-        write_evidence("filtered-villages-published", {"identities": original, "districts": observed})
+                assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, code)
+        write_evidence(f"{capture_name}-published", {"identities": original, "districts": observed})
 
 
 @pytest.mark.parametrize("indexed", [False, True], ids=["plain", "indexed"])

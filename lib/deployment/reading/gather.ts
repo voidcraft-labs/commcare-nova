@@ -36,13 +36,11 @@ import {
 	hqReadCircumstance,
 } from "@/lib/commcare/hq/failure";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
-import { readGlobalLookupIndex } from "@/lib/commcare/hq/lookupCoverage";
 import {
 	publishedCaseBlocks,
 	sourceHoldsEditMode,
 } from "@/lib/commcare/hq/publishedCaseBlocks";
 import { lookupTagCollidesWithInstanceName } from "@/lib/commcare/lookup/naming";
-import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
 import { TYPES_SHEET } from "@/lib/commcare/lookup/workbook";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { addressSearchFormReasons } from "@/lib/commcare/planPrivileges";
@@ -57,7 +55,6 @@ import {
 	type ClaimRecord,
 	serializeClaimLog,
 } from "@/lib/commcare/reader/accounting";
-
 import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { placeOrder } from "@/lib/commcare/reader/place";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
@@ -134,6 +131,7 @@ import {
 import { type AcceptedReading, acceptReadingSteps } from "./acceptance";
 import { adoptionExportBoundary } from "./adoptionBoundary";
 import { Pieces } from "./pieces";
+import { readChoiceFixtures } from "./projectData/choiceFixtures";
 
 export { Pieces } from "./pieces";
 
@@ -1539,49 +1537,16 @@ async function gatherFromHqWith(
 	}
 
 	const draft = first.draft;
-	// HQ does not expose index flags in the table list. Most selections can
-	// be proved on either kind of fixture. Resolve only those which differ,
-	// using this credential's current restore of this global table.
-	const snapshot = readingLookupSnapshot(data, reads);
-	const dependent = new Set(
-		lookupSelectSourceRowFindings(draft.doc, snapshot)
-			.filter((error) => error.code === "LOOKUP_CHOICE_INDEX_UNOBSERVED")
-			.map((error) => error.details?.tableId),
+	const choiceFixtures = await readChoiceFixtures(
+		creds,
+		data,
+		reads,
+		draft.doc,
+		cancel,
 	);
-	if (dependent.size) {
-		const indices = new Map<string, ReadonlySet<string>>();
-		for (const { read, binding } of data.gathered.tables) {
-			if (
-				read.kind !== "read" ||
-				!read.table.isGlobal ||
-				!binding ||
-				!dependent.has(binding.tableId)
-			)
-				continue;
-			const definition = snapshot.definitions.find(
-				(t) => t.id === binding.tableId,
-			);
-			if (
-				definition?.hq?.managedBy !== "commcare-hq" ||
-				definition.hq.server !== key.server ||
-				definition.hq.domain !== key.domain ||
-				definition.hq.remoteId !== read.table.id
-			)
-				continue;
-			const observed = await readGlobalLookupIndex(
-				creds,
-				key.domain,
-				read.table,
-				read.rows,
-				read.canonical.digest,
-				cancel,
-			);
-			if ("success" in observed)
-				return answer(failedRead(classifyHqFailure(observed, "lookup-rows")));
-			indices.set(read.table.id, new Set(observed.indexedFields));
-		}
-		data = { ...data, sourceIndices: indices };
-	}
+	if ("success" in choiceFixtures)
+		return answer(failedRead(classifyHqFailure(choiceFixtures, "lookup-rows")));
+	data = choiceFixtures.data;
 	tally.expressionRounds = draft.facts.expressionRounds;
 	const planned = await pieces.at("the project data plan").run(() => {
 		const projectFindings = readingProjectDataFindingsFor(
@@ -2055,6 +2020,17 @@ async function checkWith(
 		);
 		return reviewDigestOf({
 			v: 3,
+			...(data.sourceIndices?.size && {
+				choiceFixtures: canonicalJsonDigest(
+					[...data.sourceIndices]
+						.map(([id, fields]) => [
+							id,
+							[...fields].sort(),
+							data.sourceWorkerFixtures?.get(id)?.digest ?? null,
+						])
+						.sort(([a], [b]) => String(a).localeCompare(String(b))),
+				),
+			}),
 			authority: {
 				appId,
 				...key,

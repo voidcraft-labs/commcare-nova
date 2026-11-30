@@ -8,6 +8,7 @@ import {
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choicePopulation,
+	choiceTraversalColumns,
 	comparisonPathPresent,
 	type FixtureTemplate,
 	fixtureMembershipTest,
@@ -41,6 +42,7 @@ import type {
 } from "@/lib/lookup/types";
 import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { orderedWorkerRows } from "./workerChoiceOrder";
 
 /** A row and its pinned streaming atoms in one authenticated worker reading.
  * Ordinals are local to this reading. They are never HQ row identities. */
@@ -353,6 +355,7 @@ export async function verifyWorkerChoices(
 	rows: () => AsyncIterable<WorkerChoiceRow>,
 	options: {
 		workerBinding: string;
+		rowCount?: number;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
 ) {
@@ -360,12 +363,24 @@ export async function verifyWorkerChoices(
 		(c) => c.source.tableId === table.id,
 	);
 	const [first, ...others] = possibleChoiceFixtures(table, sources);
-	const initial = await checkWorkerFixture(doc, first, rows, options);
+	const initial = await checkWorkerFixture(
+		doc,
+		first.table,
+		rows,
+		options,
+		first.coveringField,
+	);
 	if (!others.length) return initial;
 	const differs = new Set<string>();
 	const digests = [initial.digest];
 	for (const other of others) {
-		const alternative = await checkWorkerFixture(doc, other, rows, options);
+		const alternative = await checkWorkerFixture(
+			doc,
+			other.table,
+			rows,
+			options,
+			other.coveringField,
+		);
 		if (initial.rows !== alternative.rows)
 			throw new Error("The worker’s lookup rows changed during verification.");
 		const owners = new Set(
@@ -399,8 +414,10 @@ async function checkWorkerFixture(
 	rows: () => AsyncIterable<WorkerChoiceRow>,
 	options: {
 		workerBinding: string;
+		rowCount?: number;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
 	},
+	possibleCoveringField?: string,
 ) {
 	if (!options.workerBinding)
 		throw new Error("Choose a verified worker before checking their choices.");
@@ -421,6 +438,8 @@ async function checkWorkerFixture(
 	);
 	const findings = new Map<string, Finding>();
 	const unverified = new Set<string>();
+	let firstIssue: ((key: string, position: number) => boolean) | undefined;
+	const severalOrders = new Set<string>();
 	function issue(owner: string, role: Role, kind: Issue, position: number) {
 		if (
 			unverified.has(owner) &&
@@ -429,6 +448,8 @@ async function checkWorkerFixture(
 		)
 			kind = "filter-unverified";
 		const key = JSON.stringify([owner, role, kind]);
+		if (severalOrders.has(owner) && firstIssue && !firstIssue(key, position))
+			return;
 		const finding = findings.get(key) ?? {
 			owner,
 			role,
@@ -437,65 +458,102 @@ async function checkWorkerFixture(
 			firstPositions: [],
 		};
 		finding.count++;
-		if (position > 0 && finding.firstPositions.length < 5)
+		if (position > 0) {
 			finding.firstPositions.push(position);
+			finding.firstPositions.sort((a, b) => a - b);
+			if (finding.firstPositions.length > 5) finding.firstPositions.pop();
+		}
 		findings.set(key, finding);
+	}
+	let declaredCount = options.rowCount;
+	if (
+		declaredCount === undefined &&
+		table.columns.some((c) => c.index === "indexed")
+	) {
+		declaredCount = 0;
+		for await (const _row of rows()) declaredCount++;
 	}
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const population = choicePopulation(doc, carrier, table);
 		const workerMembership = prepareWorkerMembership(population, table);
-		const staticFilter = fixtureMembershipTest(doc, carrier, table, population);
-		const filterNode =
-			staticFilter && streamedFixtureNode(table, carrier.predicates);
-		const fixtureFilter =
-			staticFilter && filterNode
-				? async (
-						row: WorkerChoiceRow,
-						template: ReturnType<LookupFixtureShape["template"]> | undefined,
-					) => staticFilter(await filterNode(row, template))
-				: undefined;
-		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
-		if (population.kind === "during-entry" && !fixtureFilter)
-			unverified.add(id);
-		const reads = [
-			["value", source.valueColumnId],
-			["label", source.labelColumnId],
-			["sort", source.sortColumnId],
-		] as const;
-		return reads.flatMap(([role, read]) => {
-			if (!read) return [];
-			const resolved = resolveLookupRead(table, read);
-			if (!resolved) {
-				issue(id, role, "unavailable", 0);
-				return [];
-			}
-			const expression = carrier.projections?.[role];
-			const projection =
-				expression &&
-				compileChoiceProjection(doc, carrier, table, role, expression);
-			const projectionNode =
-				expression && streamedFixtureNode(table, [expression]);
-			const choose =
-				projection && projectionNode
+		const orderDependent =
+			population.kind === "ordinal"
+				? !!population.positions
+				: population.kind === "fixture-filter" ||
+					population.kind === "closed-answers" ||
+					population.kind === "during-entry";
+		const orders = orderDependent
+			? choiceTraversalColumns(
+					doc,
+					carrier,
+					table,
+					declaredCount ?? 0,
+					possibleCoveringField,
+				)
+			: [undefined];
+		return orders.flatMap((orderField) => {
+			const staticFilter = fixtureMembershipTest(
+				doc,
+				carrier,
+				table,
+				population,
+			);
+			const filterNode =
+				staticFilter && streamedFixtureNode(table, carrier.predicates);
+			const fixtureFilter =
+				staticFilter && filterNode
 					? async (
 							row: WorkerChoiceRow,
 							template: ReturnType<LookupFixtureShape["template"]> | undefined,
-						) => projection(row.row, await projectionNode(row, template))
-					: (row: WorkerChoiceRow) => selected(row, { read, resolved });
-			return [
-				{
-					owner: id,
-					choose,
-					projection,
-					role,
-					read,
-					resolved,
-					population,
-					fixtureFilter,
-					workerMembership,
-				},
-			];
+						) => staticFilter(await filterNode(row, template))
+					: undefined;
+			const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
+			if (population.kind === "during-entry" && !fixtureFilter)
+				unverified.add(id);
+			const reads = [
+				["value", source.valueColumnId],
+				["label", source.labelColumnId],
+				["sort", source.sortColumnId],
+			] as const;
+			return reads.flatMap(([role, read]) => {
+				if (!read) return [];
+				const resolved = resolveLookupRead(table, read);
+				if (!resolved) {
+					issue(id, role, "unavailable", 0);
+					return [];
+				}
+				const expression = carrier.projections?.[role];
+				const projection =
+					expression &&
+					compileChoiceProjection(doc, carrier, table, role, expression);
+				const projectionNode =
+					expression && streamedFixtureNode(table, [expression]);
+				const choose =
+					projection && projectionNode
+						? async (
+								row: WorkerChoiceRow,
+								template:
+									| ReturnType<LookupFixtureShape["template"]>
+									| undefined,
+							) => projection(row.row, await projectionNode(row, template))
+						: (row: WorkerChoiceRow) => selected(row, { read, resolved });
+				return [
+					{
+						owner: id,
+						orderField,
+						sharedOwner: orders.length > 1,
+						choose,
+						projection,
+						role,
+						read,
+						resolved,
+						population,
+						fixtureFilter,
+						workerMembership,
+					},
+				];
+			});
 		});
 	});
 	const release = claimExportWorkspace("workerChoices");
@@ -505,7 +563,7 @@ async function checkWorkerFixture(
 		db = new DatabaseSync("");
 		const secret = randomBytes(32);
 		db.exec(
-			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(owner TEXT,key BLOB,position INTEGER,PRIMARY KEY(owner,key,position)) WITHOUT ROWID; CREATE TABLE duplicates(owner TEXT,position INTEGER,PRIMARY KEY(owner,position)) WITHOUT ROWID",
+			"PRAGMA page_size=4096; PRAGMA max_page_count=8192; PRAGMA temp.page_size=4096; PRAGMA temp.max_page_count=8192; PRAGMA journal_mode=OFF; PRAGMA cache_size=-1024; CREATE TABLE seen(owner TEXT,key BLOB,position INTEGER,PRIMARY KEY(owner,key,position)) WITHOUT ROWID; CREATE TABLE duplicates(owner TEXT,position INTEGER,PRIMARY KEY(owner,position)) WITHOUT ROWID",
 		);
 		const next = db.prepare(
 			"SELECT position FROM seen WHERE owner=? AND key=? AND position>? ORDER BY position LIMIT 1",
@@ -516,6 +574,15 @@ async function checkWorkerFixture(
 		const recordDuplicate = db.prepare(
 			"INSERT OR IGNORE INTO duplicates(owner,position) VALUES(?,?)",
 		);
+		for (const selector of selectors)
+			if (selector.sharedOwner) severalOrders.add(selector.owner);
+		if (severalOrders.size) {
+			db.exec(
+				"CREATE TEMP TABLE reported(finding TEXT, pos INTEGER, PRIMARY KEY(finding,pos)) WITHOUT ROWID",
+			);
+			const mark = db.prepare("INSERT OR IGNORE INTO reported VALUES(?,?)");
+			firstIssue = (k, p) => !!mark.run(k, p).changes;
+		}
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
 			selectors.some(
@@ -533,96 +600,117 @@ async function checkWorkerFixture(
 			for await (const row of rows()) shape.observe(fixture, row.row);
 			template = shape.template();
 		}
-		for await (const row of rows()) {
-			position++;
-			const populations = new Map<
-				ChoicePopulation,
-				ChoiceMembership | undefined
-			>();
-			for (const selector of selectors) {
-				const { owner, role } = selector;
-				if (!populations.has(selector.population)) {
-					let membership: ChoiceMembership | undefined;
-					try {
-						membership = selector.fixtureFilter
-							? await selector.fixtureFilter(row, template)
-							: await selector.workerMembership(row, position, template);
-					} catch (error) {
-						if (!fixtureFilterRefused(error)) throw error;
-						issue(owner, role, "invalid-filter-path", position);
-						receipt.update("invalid-filter-path");
-					}
-					populations.set(selector.population, membership);
-					receipt.update(
-						canonicalJsonDigest([position, owner, membership ?? null]),
-					);
-				}
-				const membership = populations.get(selector.population);
-				if (!membership) continue;
-				let atom: FixtureAtom | "ambiguous" | undefined;
-				try {
-					atom = await selector.choose(row, template);
-				} catch (error) {
-					if (!selector.projection || !fixtureFilterRefused(error)) throw error;
-					issue(owner, role, "invalid-filter-path", position);
-					continue;
-				}
-				if (atom === "ambiguous") {
-					issue(owner, role, "ambiguous", position);
-					receipt.update("A");
-					continue;
-				}
-				if (!atom) {
-					if (role !== "sort") issue(owner, role, "blank", position);
-					receipt.update("M");
-					continue;
-				}
-				const value = await lexical(atom, row, secret);
-				receipt.update(`V${value.digest}`);
-				if (role === "label" && value.allBlank) {
-					issue(owner, role, "blank", position);
-					continue;
-				}
-				if (role !== "value") continue;
-				if (!value.bytes) {
-					issue(owner, role, "blank", position);
-					continue;
-				}
-				if (value.hasSpace) {
-					issue(owner, role, "whitespace", position);
-					continue;
-				}
-				for (const group of membership) {
-					const groupOwner = createHmac("sha256", secret)
-						.update(owner)
-						.update(group)
-						.digest("hex");
-					let represented = false;
-					let prior = 0;
-					for (;;) {
-						const hit = next.get(groupOwner, value.key, prior);
-						if (!hit) {
-							if (!represented) add.run(groupOwner, value.key, position);
-							break;
+		const orderFields = new Set(selectors.map((s) => s.orderField));
+		if (!orderFields.size) orderFields.add(undefined);
+		for (const field of orderFields) {
+			const orderedSelectors = selectors.filter((s) => s.orderField === field);
+			let ordinal = 0;
+			for await (const { position, row } of orderedWorkerRows(
+				db,
+				table,
+				field,
+				rows,
+				options.reopenRow,
+			)) {
+				ordinal++;
+				const populations = new Map<
+					ChoicePopulation,
+					ChoiceMembership | undefined
+				>();
+				for (const selector of orderedSelectors) {
+					const { owner, role } = selector;
+					if (!populations.has(selector.population)) {
+						let membership: ChoiceMembership | undefined;
+						try {
+							membership = selector.fixtureFilter
+								? await selector.fixtureFilter(row, template)
+								: await selector.workerMembership(row, ordinal, template);
+						} catch (error) {
+							if (!fixtureFilterRefused(error)) throw error;
+							issue(owner, role, "invalid-filter-path", position);
+							receipt.update("invalid-filter-path");
 						}
-						prior = Number(hit.position);
-						const earlier = await options.reopenRow(prior);
-						const representative = await selector.choose(earlier, template);
-						if (!representative || representative === "ambiguous")
-							throw new Error(
-								"The worker’s lookup rows changed during verification.",
-							);
-						if (
-							!(await sameBytes(body(atom, row), body(representative, earlier)))
-						)
-							continue;
-						represented = true;
-						for (const at of [prior, position])
-							if (recordDuplicate.run(owner, at).changes)
-								issue(owner, role, "duplicate", at);
+						populations.set(selector.population, membership);
+						receipt.update(
+							canonicalJsonDigest([position, owner, membership ?? null]),
+						);
+					}
+					const membership = populations.get(selector.population);
+					if (!membership) continue;
+					let atom: FixtureAtom | "ambiguous" | undefined;
+					try {
+						atom = await selector.choose(row, template);
+					} catch (error) {
+						if (!selector.projection || !fixtureFilterRefused(error))
+							throw error;
+						issue(owner, role, "invalid-filter-path", position);
+						continue;
+					}
+					if (atom === "ambiguous") {
+						issue(owner, role, "ambiguous", position);
+						receipt.update("A");
+						continue;
+					}
+					if (!atom) {
+						if (role !== "sort") issue(owner, role, "blank", position);
+						receipt.update("M");
+						continue;
+					}
+					const value = await lexical(atom, row, secret);
+					receipt.update(`V${value.digest}`);
+					if (role === "label" && value.allBlank) {
+						issue(owner, role, "blank", position);
+						continue;
+					}
+					if (role !== "value") continue;
+					if (!value.bytes) {
+						issue(owner, role, "blank", position);
+						continue;
+					}
+					if (value.hasSpace) {
+						issue(owner, role, "whitespace", position);
+						continue;
+					}
+					for (const group of membership) {
+						const groupOwner = createHmac("sha256", secret)
+							.update(JSON.stringify([owner, field ?? null]))
+							.update(group)
+							.digest("hex");
+						let represented = false;
+						let prior = 0;
+						for (;;) {
+							const hit = next.get(groupOwner, value.key, prior);
+							if (!hit) {
+								if (!represented) add.run(groupOwner, value.key, position);
+								break;
+							}
+							prior = Number(hit.position);
+							const earlier = await options.reopenRow(prior);
+							const representative = await selector.choose(earlier, template);
+							if (!representative || representative === "ambiguous")
+								throw new Error(
+									"The worker’s lookup rows changed during verification.",
+								);
+							if (
+								!(await sameBytes(
+									body(atom, row),
+									body(representative, earlier),
+								))
+							)
+								continue;
+							represented = true;
+							for (const at of [prior, position])
+								if (recordDuplicate.run(owner, at).changes)
+									issue(owner, role, "duplicate", at);
+						}
 					}
 				}
 			}
+			if (declaredCount !== undefined && ordinal !== declaredCount)
+				throw new Error(
+					"The worker’s lookup rows changed during verification.",
+				);
+			position = ordinal;
 		}
 		if (!position)
 			for (const selector of selectors)

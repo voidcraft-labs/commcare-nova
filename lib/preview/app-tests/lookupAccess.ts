@@ -7,7 +7,7 @@ import {
 import { type AppTestScope, appTestLookupProof } from "@/lib/db/appTests";
 import { withAppTx } from "@/lib/db/pg";
 import {
-	indexSensitiveComparisons,
+	fixtureIndexReads,
 	readsUnobservedFixtureShape,
 } from "@/lib/deployment/lookupFixtureIndex";
 import type { WorkerProjectionAccess } from "@/lib/deployment/workerLookupProjection";
@@ -150,25 +150,36 @@ export async function captureAppTestLookup(
 	};
 	const catalog = await getLookupDefinitions(project, tableIds);
 	const references = extractLookupReferenceTargets(doc);
-	const comparisons = indexSensitiveComparisons(doc);
-	const privateIds = catalog.definitions
-		.filter(
-			(table) =>
-				table.workerAccess === "assigned" ||
-				requiresLookupProjection(table.hq) ||
-				readsUnobservedFixtureShape(table, references, comparisons),
-		)
-		.map((table) => table.id);
-	const restricted = new Set(privateIds);
+	const reads = fixtureIndexReads(doc);
+	const privateSources = new Set(
+		catalog.definitions
+			.filter(
+				(t) => t.workerAccess === "assigned" || requiresLookupProjection(t.hq),
+			)
+			.map((t) => t.id),
+	);
 	const shared = await getLookupFixtureData(
 		project,
-		tableIds.filter((id) => !restricted.has(id)),
+		tableIds.filter((id) => !privateSources.has(id)),
 	);
 	if (shared.projectRevision !== catalog.projectRevision) return unavailable();
+	const privateIds = catalog.definitions
+		.filter(
+			(t) =>
+				privateSources.has(t.id) ||
+				readsUnobservedFixtureShape(
+					t,
+					references,
+					reads,
+					shared.rowsByTable.get(t.id),
+				),
+		)
+		.map((t) => t.id);
+	const restricted = new Set(privateIds);
 	const lookup: AppTestSnapshot["lookup"] = {
 		projectRevision: shared.projectRevision,
 		definitions: catalog.definitions,
-		rows: [...shared.rowsByTable],
+		rows: [...shared.rowsByTable].filter(([id]) => !restricted.has(id)),
 	};
 	// Group membership changes the worker's case list even with automatic group ownership off.
 	const groups =

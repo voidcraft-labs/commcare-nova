@@ -115,6 +115,14 @@ export interface ReadingLookupTable {
 export interface ReadingProjectData {
 	/** Fresh index evidence for source tables whose choice verdict depends on it.
 	 * Held for this reading; the Project inventory keeps its own provenance. */
+	readonly sourceWorkerFixtures?: ReadonlyMap<
+		string,
+		{
+			tableId: LookupTableId;
+			rows: readonly LookupFixtureRow[];
+			digest: string;
+		}
+	>;
 	readonly sourceIndices?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly suiteDetails?: import("@/lib/commcare/reader/types").ReaderInput["suiteDetails"];
 	readonly sourceProjectFactories?: import("@/lib/commcare/reader/types").ReaderInput["sourceProjectFactories"];
@@ -802,7 +810,7 @@ function tableChoicesUnusable(
 		)
 			continue;
 		named.add(tableId);
-		if (unreadable.has(table.tag)) {
+		if (unreadable.has(table.tag) && !snapshot.rowsByTable.has(tableId)) {
 			findings.push(
 				circumstanceFinding(
 					"table-rows-unreadable",

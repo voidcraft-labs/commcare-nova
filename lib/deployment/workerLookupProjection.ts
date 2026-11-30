@@ -44,8 +44,8 @@ import {
 } from "@/lib/preview/engine/restoreScope";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
+	fixtureIndexReads,
 	hasUnobservedFixtureShape,
-	indexSensitiveComparisons,
 	readInlineFixtureIndex,
 	readsUnobservedFixtureShape,
 } from "./lookupFixtureIndex";
@@ -400,7 +400,7 @@ export async function readWorkerLookupProjection(
 					: undefined;
 			const indexRefs = doc && {
 				refs: extractLookupReferenceTargets(doc),
-				comparisons: indexSensitiveComparisons(doc),
+				behavior: fixtureIndexReads(doc),
 			};
 			const groupScope =
 				includeGroups && !explicit && app
@@ -494,7 +494,8 @@ export async function readWorkerLookupProjection(
 			readsUnobservedFixtureShape(
 				definition,
 				initial.indexRefs.refs,
-				initial.indexRefs.comparisons,
+				initial.indexRefs.behavior,
+				rowsByTable.get(definition.id),
 			)
 		) {
 			const rows = rowsByTable.get(definition.id);

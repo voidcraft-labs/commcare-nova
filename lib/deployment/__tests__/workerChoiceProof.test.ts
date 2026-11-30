@@ -6,6 +6,7 @@ import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourc
 import { proseText } from "@/lib/domain";
 import { and, eq, formField, tableColumn } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
+import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -821,3 +822,184 @@ it.each([false, true])(
 		).toEqual(overlap ? [["duplicate", [1, 2]]] : []);
 	},
 );
+
+it.each(["web-apps", "android", null] as const)(
+	"checks only rows reached on the declared platform %s in a 1,001-row indexed table",
+	async (runsOnlyOn) => {
+		const { table, context, rows } = lookupAppFixture();
+		const [code, name, rank] = table.columns;
+		rank.index = "indexed";
+		const read = (column: typeof code): Expression => ({
+			kind: "term",
+			term: tableColumn(table.id, column.id),
+		});
+		const doc = buildDoc(
+			{
+				modules: [
+					{
+						name: "Villages",
+						forms: [
+							{
+								name: "Choose",
+								type: "survey",
+								fields: [
+									f({
+										kind: "single_select",
+										id: "village",
+										optionsSource: {
+											kind: "query",
+											rows: {
+												kind: "table-rows",
+												tableId: table.id,
+												where: [
+													{ kind: "term", term: { kind: "literal", value: 2 } },
+												],
+											},
+											rowValue: read(code),
+											rowLabel: read(name),
+										},
+									}),
+								],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				doc.appSettings.runsOnlyOn = runsOnlyOn ?? undefined;
+			},
+		);
+		const source = Array.from({ length: 1001 }, (_, i) => ({
+			...rows[0],
+			id: lookupRowIdSchema.parse(
+				`018f0000-0000-7000-8000-${i.toString(16).padStart(12, "0")}`,
+			),
+			values: {
+				[code.id]: i === 1 ? "" : i === 2 ? "bad code" : "ok",
+				[name.id]: "Village",
+				[rank.id]: ["west", "", "south"][i] ?? "z".repeat(2200),
+			},
+		}));
+		const findings = lookupSelectSourceRowFindings(doc, {
+			...context,
+			definitions: [table],
+			rowsByTable: new Map([[table.id, source]]),
+		});
+		const reopened = new Set<number>();
+		const proof = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				for (const row of source) yield { row };
+			},
+			{
+				workerBinding: "one full fixture",
+				rowCount: source.length,
+				reopenRow: async (p) => {
+					reopened.add(p);
+					return { row: source[p - 1] };
+				},
+			},
+		);
+		const expected =
+			runsOnlyOn === "web-apps" ? [3] : runsOnlyOn === "android" ? [2] : [2, 3];
+		expect(
+			findings.flatMap((e) => Number(e.details?.offendingRowPositions)).sort(),
+		).toEqual(expected);
+		expect(proof.issues.flatMap((e) => e.firstPositions).sort()).toEqual(
+			expected,
+		);
+		if (runsOnlyOn !== "android") expect(reopened.size).toBe(source.length);
+	},
+);
+
+it("asks for the actual index when only one possible covering field puts a blank in the second position", async () => {
+	const { table, rows, context } = lookupAppFixture();
+	const [code, name, district] = table.columns;
+	const project = (id: typeof code.id): Expression => ({
+		kind: "term",
+		term: tableColumn(table.id, id),
+	});
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Health",
+				forms: [
+					{
+						name: "Visit",
+						type: "survey",
+						fields: [
+							f({
+								kind: "single_select",
+								id: "village",
+								optionsSource: {
+									kind: "query",
+									rows: {
+										kind: "table-rows",
+										tableId: table.id,
+										where: [
+											{ kind: "term", term: { kind: "literal", value: 2 } },
+										],
+									},
+									rowLabel: project(name.id),
+									rowValue: project(code.id),
+								},
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const source = rows.map((row, i) => ({
+		row: {
+			...row,
+			values: {
+				[code.id]: ["A", "B", ""][i],
+				[name.id]: ["Alpha", "Beta", "Gamma"][i],
+				[district.id]: ["a", "c", "b"][i],
+			},
+		},
+	}));
+	for (const schema of ["plain", "all", "district", "unknown"]) {
+		for (const column of table.columns) {
+			delete column.index;
+			if (schema === "unknown") column.index = "unobserved";
+			else if (
+				schema === "all" ||
+				(schema === "district" && column.id === district.id)
+			)
+				column.index = "indexed";
+		}
+		const findings = lookupSelectSourceRowFindings(doc, {
+			...context,
+			definitions: [table],
+			rowsByTable: new Map([[table.id, source.map((s) => s.row)]]),
+		});
+		const checked = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "global fixture",
+				reopenRow: async (pos) => source[pos - 1],
+			},
+		);
+		expect(findings.map((e) => e.code)).toEqual(
+			schema === "unknown"
+				? ["LOOKUP_CHOICE_INDEX_UNOBSERVED"]
+				: schema === "district"
+					? ["LOOKUP_SELECT_SOURCE_VALUE_BLANK"]
+					: [],
+		);
+		expect(checked.issues.map((i) => i.kind)).toEqual(
+			schema === "unknown"
+				? ["index-unobserved"]
+				: schema === "district"
+					? ["blank"]
+					: [],
+		);
+	}
+});

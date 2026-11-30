@@ -794,17 +794,32 @@ export async function reReadManagedTablesForPublish(input: {
 		const reads = await mapWithConcurrency(
 			here,
 			LOOKUP_ROWS_READ_CONCURRENCY,
-			(stored) => readTable(creds, target.domain, list, stored),
+			async (stored) => {
+				const matches = list.filter((table) => table.tag === stored.tag);
+				const [table] = matches;
+				// A retained global reference carries no row inventory. Only its
+				// original target serves it; prepareExportBoundary reads its full
+				// worker fixture before the existing app can be updated.
+				if (
+					stored.sourceInventory &&
+					matches.length === 1 &&
+					table?.isGlobal &&
+					table.id === stored.remoteId &&
+					canonicalLookupTable(table, null).digest === stored.digest
+				)
+					return null;
+				return readTable(creds, target.domain, list, stored);
+			},
 		);
 		for (const [index, stored] of here.entries()) {
 			const read = reads[index];
-			if (read.kind === "failed") {
+			if (read?.kind === "failed") {
 				return { unreadable: read.failure, rows: stored.name };
 			}
 		}
 		for (const [index, stored] of here.entries()) {
 			const read = reads[index];
-			if (read.kind === "failed") continue;
+			if (!read || read.kind === "failed") continue;
 			const changes = await managedTableChanges(
 				stored,
 				read,

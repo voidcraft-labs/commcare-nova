@@ -3,8 +3,12 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import { simplifyForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression, Term } from "@/lib/domain/expression/types";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import {
+	walkExpression,
+	walkExpressionTerms,
+} from "@/lib/domain/expression/walk";
 import type { LookupRead } from "@/lib/domain/lookupRead";
+import { declaredPlatforms } from "@/lib/domain/platforms";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
@@ -12,6 +16,7 @@ import type {
 import { DataInstance } from "@/lib/preview/engine/dataInstance";
 import { formFieldTrees } from "@/lib/preview/engine/fieldTree";
 import { previewFormNodeProjection } from "@/lib/preview/engine/formExpressionRuntime";
+import { previewPlatformRules } from "@/lib/preview/platform";
 import { toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
@@ -25,6 +30,7 @@ import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
 } from "./choiceFixtureSelection";
+import { coveringFixtureColumn, fixtureUsesIdSpans } from "./fixtureIteration";
 import { lookupReadNodes, resolveLookupRead } from "./read";
 import { type LookupFixtureShape, withFixtureIndex } from "./row";
 
@@ -306,6 +312,53 @@ export function choicePopulation(
 	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
 }
 
+/** The column that orders the row sequence for each declared reader. A
+ * leading storage comparison replaces the ordinary iterator with a query.
+ * With an equality the matching records are tied on its index key. An
+ * Android ID-only query over one negative field still scans that index. */
+export function choiceTraversalColumns(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	count: number,
+	possibleCoveringField?: string,
+) {
+	const indexed = table.columns.filter((c) => c.index === "indexed");
+	if (!indexed.length) return [undefined];
+	const covering =
+		possibleCoveringField ??
+		coveringFixtureColumn(indexed.map((c) => c.wireName));
+	const predicates = carrier.source.filter
+		? [simplifyForEmission(carrier.source.filter)]
+		: carrier.predicates;
+	let batched = false;
+	let negative: string | null | undefined;
+	for (const p of predicates) {
+		if (
+			(p.kind !== "eq" && p.kind !== "neq") ||
+			p.left.kind !== "term" ||
+			p.left.term.kind !== "table-column"
+		)
+			break;
+		const left = p.left.term;
+		const column = indexed.find((c) => c.id === left.columnId);
+		if (!column) break;
+		batched = true;
+		negative =
+			p.kind === "neq" &&
+			(negative === undefined || negative === column.wireName)
+				? column.wireName
+				: null;
+	}
+	const orders = declaredPlatforms(doc).map((platform) => {
+		const strategy = previewPlatformRules(platform).fixtureIteration;
+		if (batched)
+			return strategy === "dense-id-spans" && negative ? negative : undefined;
+		return fixtureUsesIdSpans(strategy, count) ? undefined : covering;
+	});
+	return [...new Set(orders)];
+}
+
 /** A positional predicate has a separate sequence after each earlier
  * answer. Use the same structural form instance as Preview so path operands
  * keep their nodeset type under count, position, and compound expressions. */
@@ -481,13 +534,6 @@ export function choiceMemberships(
 	onRefusal: (position: number) => void,
 ): Map<number, ChoiceMembership> {
 	const members = new Map<number, ChoiceMembership>();
-	if (population.kind === "ordinal") {
-		for (let index = 0; index < rows.length; index++) {
-			const membership = ordinalMembership(population, index + 1);
-			if (membership) members.set(index, membership);
-		}
-		return members;
-	}
 	if (population.kind !== "filtered") return members;
 	const membershipFor = prepareChoiceMembership(population.conditions);
 	const bindings = population.conditions.map((condition) => ({
@@ -517,17 +563,59 @@ export function choiceMemberships(
 	return members;
 }
 
-/** Core's storage query consumes consecutive leading comparisons on indexed
- * fields. The first unindexed field ends the batch. For each choice owner
- * every possible schema therefore has a representative: plain, the complete
- * index, or an index missing the first field at which that batch stops.
- * The other owners do not need a Cartesian product of these assignments. */
+/** A boolean or nodeset predicate has no implicit numeric position. A
+ * nested position() can still distinguish two possible full-scan orders. */
+function mayReadRowPosition(carrier: LookupOptionsSourceCarrier) {
+	return carrier.predicates.some((p) => {
+		let explicit = false;
+		walkExpression(p, {
+			visitExpression(e) {
+				if (e.kind === "call" && e.fn === "position") explicit = true;
+			},
+		});
+		if (explicit) return true;
+		switch (p.kind) {
+			case "eq":
+			case "neq":
+			case "lt":
+			case "lte":
+			case "gt":
+			case "gte":
+			case "match-all":
+			case "match-none":
+			case "and":
+			case "or":
+			case "not":
+			case "match":
+			case "matches-pattern":
+			case "is-blank":
+			case "in":
+			case "between":
+			case "multi-select-contains":
+				return false;
+			case "term":
+				return p.term.kind === "literal" && typeof p.term.value === "number";
+			default:
+				return true;
+		}
+	});
+}
+
+/** Storage consumes consecutive leading indexed comparisons. One missing
+ * field represents every schema that stops the batch there. Where a
+ * predicate can see row positions, a full scan could also use any covering
+ * index in that schema. A difference requests the actual authenticated
+ * restore before assigning a finding to the app. */
+export interface ChoiceFixtureCandidate {
+	table: LookupTableDefinition;
+	coveringField?: string;
+}
 export function possibleChoiceFixtures(
 	table: LookupTableDefinition,
 	carriers: readonly LookupOptionsSourceCarrier[],
-): readonly LookupTableDefinition[] {
+): readonly ChoiceFixtureCandidate[] {
 	const unknown = table.columns.filter((c) => c.index === "unobserved");
-	if (!unknown.length) return [table];
+	if (!unknown.length) return [{ table }];
 	const known = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
@@ -568,5 +656,17 @@ export function possibleChoiceFixtures(
 			variants.push(withFixtureIndex(table, indexed));
 		}
 	}
-	return variants;
+	const readsPosition = carriers.some(mayReadRowPosition);
+	return variants.flatMap((table): ChoiceFixtureCandidate[] => {
+		const candidates: ChoiceFixtureCandidate[] = [{ table }];
+		if (readsPosition) {
+			const names = table.columns
+				.filter((c) => c.index === "indexed")
+				.map((c) => c.wireName);
+			const normal = coveringFixtureColumn(names);
+			for (const name of names)
+				if (name !== normal) candidates.push({ table, coveringField: name });
+		}
+		return candidates;
+	});
 }

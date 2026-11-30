@@ -5,9 +5,11 @@ import {
 	cleanLookupFixtureField,
 	lookupDeviceWitness,
 	readGlobalLookupRestoreWitness,
+	readLookupWorkerRestore,
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import { listHqLookupTables } from "@/lib/commcare/hq/lookupTables";
+import { lookupReadNodes, resolveLookupRead } from "@/lib/commcare/lookup/read";
 import {
 	withFixtureIndex,
 	workerFixtureAtoms,
@@ -32,7 +34,9 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import { bindWorkerFixtureRows } from "./workerLookupRows";
 
 export function hasUnobservedFixtureShape(table: LookupTableDefinition) {
 	return (
@@ -45,9 +49,11 @@ export function hasUnobservedFixtureShape(table: LookupTableDefinition) {
 /** A bare field compared with another row field or a calculated operand may
  * read a different context or require a string when storage serves the query.
  * Include non-choice reads, such as a form calculation looking up a case. */
-export function indexSensitiveComparisons(doc: BlueprintDoc) {
+export function fixtureIndexReads(doc: BlueprintDoc) {
+	const order = new Set<LookupTableId>();
 	const tables = new Set<LookupTableId>();
 	function inspect(tableId: LookupTableId, predicates: readonly Expression[]) {
+		order.add(tableId);
 		for (const step of predicates) {
 			if (
 				(step.kind !== "eq" && step.kind !== "neq") ||
@@ -96,7 +102,7 @@ export function indexSensitiveComparisons(doc: BlueprintDoc) {
 						if (expr.kind === "table-rows") inspect(expr.tableId, expr.where);
 					},
 				});
-	return tables;
+	return { comparisons: tables, order };
 }
 
 /** A read of an attribute or a varying set of occurrences can distinguish
@@ -104,10 +110,30 @@ export function indexSensitiveComparisons(doc: BlueprintDoc) {
 export function readsUnobservedFixtureShape(
 	table: LookupTableDefinition,
 	refs: LookupReferenceTargetSet,
-	comparisons: ReadonlySet<LookupTableId>,
+	reads: ReturnType<typeof fixtureIndexReads>,
+	rows?: readonly LookupFixtureRow[],
 ) {
 	if (!hasUnobservedFixtureShape(table)) return false;
-	if (comparisons.has(table.id)) return true;
+	if (reads.comparisons.has(table.id)) return true;
+	if (reads.order.has(table.id)) {
+		if (!rows) return true;
+		// A full scan can use any unobserved index. When every candidate is
+		// already ordered on this restore, proving its actual index adds
+		// nothing to a worker's row positions.
+		for (const column of table.columns) {
+			if (!column.index) continue;
+			const resolved = resolveLookupRead(table, column.id);
+			if (!resolved) continue;
+			let prior: Buffer | undefined;
+			for (const row of rows) {
+				const value =
+					lookupReadNodes(row, column.id, resolved).next().value?.text ?? "";
+				const key = Buffer.from(javaTrim(value));
+				if (prior && Buffer.compare(prior, key) > 0) return true;
+				prior = key;
+			}
+		}
+	}
 	const repeated = new Set(
 		table.columns.filter((c) => c.repeated).map((c) => c.id),
 	);
@@ -121,13 +147,9 @@ export function readsUnobservedFixtureShape(
 	);
 }
 
-/** A global table's restore is identical for every worker. Keep Project row
- * identities, and use the credential's own restore only to attest the same
- * ordered contents and missing index schema. */
-export async function readInlineFixtureIndex(
+async function globalFixtureSource(
 	actorUserId: string,
 	definition: LookupTableDefinition,
-	rows: readonly LookupFixtureRow[],
 ) {
 	const origin = definition.hq;
 	const unavailable = () =>
@@ -151,6 +173,34 @@ export async function readInlineFixtureIndex(
 		table.fields.some((name, i) => name !== definition.columns[i].wireName)
 	)
 		throw unavailable();
+	const check = async (tx: Transaction<AppDatabase>) => {
+		const current = await lockedConnection(tx, actorUserId);
+		if (
+			!current?.commcare_username ||
+			current.commcare_server !== origin.server ||
+			!current.approved_domains.some((d) => d.name === origin.domain) ||
+			hqConnectionDigest(
+				current.commcare_username,
+				current.connection_epoch,
+				current.commcare_server,
+				origin.domain,
+			) !== connection.connectionDigest
+		)
+			throw unavailable();
+	};
+	return { origin, connection, table, unavailable, check };
+}
+
+/** A global table's restore is identical for every worker. Keep Project row
+ * identities, and use the credential's own restore only to attest the same
+ * ordered contents and missing index schema. */
+export async function readInlineFixtureIndex(
+	actorUserId: string,
+	definition: LookupTableDefinition,
+	rows: readonly LookupFixtureRow[],
+) {
+	const { origin, connection, table, unavailable, check } =
+		await globalFixtureSource(actorUserId, definition);
 	const observed = await readGlobalLookupRestoreWitness(
 		connection.creds,
 		origin.domain,
@@ -187,24 +237,46 @@ export async function readInlineFixtureIndex(
 		(await verifyHqLookupDefinition(connection.creds, origin.domain, table))
 	)
 		throw unavailable();
-	const check = async (tx: Transaction<AppDatabase>) => {
-		const current = await lockedConnection(tx, actorUserId);
-		if (
-			!current?.commcare_username ||
-			current.commcare_server !== origin.server ||
-			!current.approved_domains.some((d) => d.name === origin.domain) ||
-			hqConnectionDigest(
-				current.commcare_username,
-				current.connection_epoch,
-				current.commcare_server,
-				origin.domain,
-			) !== connection.connectionDigest
-		)
-			throw unavailable();
-	};
+
 	return {
 		definition: withFixtureIndex(definition, new Set(observed.indexedFields)),
 		check,
 		connectionDigest: connection.connectionDigest,
+	};
+}
+
+/** A source reference can have a complete global device fixture even when HQ
+ * cannot list row IDs. Only the original HQ target can keep that reference. */
+export async function readGlobalSourceChoices(
+	actorUserId: string,
+	definition: LookupTableDefinition,
+) {
+	const { origin, connection, table, unavailable, check } =
+		await globalFixtureSource(actorUserId, definition);
+	const proof = await readLookupWorkerRestore(
+		connection.creds,
+		origin.domain,
+		table,
+		{ username: connection.creds.username },
+		{
+			binding: canonicalJsonDigest([
+				connection.connectionDigest,
+				definition.id,
+				definition.definitionRevision,
+				table.id,
+			]),
+		},
+	);
+	if (
+		"success" in proof ||
+		proof.read !== "full" ||
+		(await verifyHqLookupDefinition(connection.creds, origin.domain, table))
+	)
+		throw unavailable();
+	const indexed = withFixtureIndex(definition, new Set(proof.indexedFields));
+	return {
+		definition: indexed,
+		rows: bindWorkerFixtureRows(indexed, proof),
+		check,
 	};
 }

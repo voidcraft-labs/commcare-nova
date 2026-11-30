@@ -150,6 +150,17 @@ function serveLookup(
 	}
 }
 
+function retainedWorkerRestore(file: string) {
+	const { xml } = JSON.parse(
+		readFileSync(join(process.cwd(), "proof/hq-reads", file), "utf8"),
+	) as { xml: string };
+	return {
+		status: 200,
+		body: xml,
+		headers: { "Content-Type": "application/xml" },
+	};
+}
+
 function serveWorkerFixture(
 	peer: MockAgent,
 	key: ReadingKey,
@@ -160,14 +171,10 @@ function serveWorkerFixture(
 	const serve = answersFrom(peer, key.server);
 	serve(`${root}/api/lookup_table/v1/?limit=1000`, retained.lookupTables);
 	const tables = body(retained.lookupTables).objects as { id: string }[];
-	const restore = JSON.parse(
-		readFileSync(join(process.cwd(), "proof/hq-reads", restoreFile), "utf8"),
-	) as { xml: string };
-	serve(`${root}/phone/restore/?overwrite_cache=true`, {
-		status: 200,
-		body: restore.xml,
-		headers: { "Content-Type": "application/xml" },
-	});
+	serve(
+		`${root}/phone/restore/?overwrite_cache=true`,
+		retainedWorkerRestore(restoreFile),
+	);
 	peer
 		.get(COMMCARE_SERVERS[key.server].baseUrl)
 		.intercept({
@@ -819,14 +826,28 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 	);
 });
 
-it.each(["android", "web-apps"] as const)(
-	"imports a village code reused across districts, previews each district on %s and publishes to its original HQ app",
-	async (platform) => {
+it.each([
+	{ platform: "android", sourceKind: "district" },
+	{ platform: "web-apps", sourceKind: "district" },
+	{ platform: "android", sourceKind: "indexed" },
+])(
+	"imports the $sourceKind village question, submits signed $platform Preview and publishes the edit to its source HQ app",
+	async ({ platform, sourceKind }) => {
+		const indexed = sourceKind === "indexed";
+		const restoreFile = indexed
+			? "indexed-villages-restore.json"
+			: "filtered-villages-restore.json";
 		await seedSignedPreview();
 		const original = loadRetainedHqApp("hq-lookups");
 		const capture = JSON.parse(
 			readFileSync(
-				join(process.cwd(), "proof/hq-reads/filtered-villages.json"),
+				join(
+					process.cwd(),
+					"proof/hq-reads",
+					indexed
+						? "indexed-villages-hq-source.json"
+						: "filtered-villages.json",
+				),
 				"utf8",
 			),
 		) as Pick<
@@ -836,7 +857,13 @@ it.each(["android", "web-apps"] as const)(
 			| "currentVersion"
 			| "lookupTables"
 			| "fixtureRows"
-		>;
+			| "lookupDefinitions"
+		> & {
+			fixtureListErrors?: Record<
+				string,
+				{ exception: string; function: string }
+			>;
+		};
 		const web = platform === "web-apps";
 		const retained = {
 			...original,
@@ -869,6 +896,30 @@ it.each(["android", "web-apps"] as const)(
 				},
 				false,
 			);
+			if (indexed) {
+				expect(capture.fixtureListErrors).toEqual({
+					villages: {
+						exception: "IndexError",
+						function: "fields_without_attributes",
+					},
+				});
+				const table = (
+					body(retained.lookupTables).objects as { id: string; tag: string }[]
+				).find((t) => t.tag === "villages");
+				if (!table) throw new Error("The source did not list its villages.");
+				const serve = answersFrom(peer, key.server);
+				const root = `/a/${key.domain}`;
+				serve(`${root}/api/fixture/v1/?fixture_type_id=${table.id}`, {
+					status: 500,
+				});
+				const definition = capture.lookupDefinitions?.[table.id];
+				if (!definition) throw new Error("Missing native lookup definition.");
+				serve(`${root}/api/lookup_table/v1/${table.id}/`, definition);
+				serve(
+					`${root}/phone/restore/?overwrite_cache=true`,
+					retainedWorkerRestore(restoreFile),
+				);
+			}
 			const review = reviewOf(await readHqAppForReview(actor, key, options));
 			if (web)
 				expect(
@@ -883,6 +934,26 @@ it.each(["android", "web-apps"] as const)(
 			if (created.kind !== "created") throw new Error(JSON.stringify(created));
 			return { appId: created.receipt.appId, source };
 		});
+		if (indexed) {
+			const source = await h
+				.db()
+				.selectFrom("lookup_tables")
+				.select(["id", "hq_canonical"])
+				.where("project_id", "=", projectId)
+				.where("tag", "=", "villages")
+				.executeTakeFirstOrThrow();
+			expect(source.hq_canonical).toMatchObject({
+				source: { inventory: "unavailable", distribution: "global" },
+			});
+			expect(
+				await h
+					.db()
+					.selectFrom("lookup_rows")
+					.select("id")
+					.where("table_id", "=", source.id)
+					.execute(),
+			).toEqual([]);
+		}
 		const head = reloadHeadFor(appId, actorId);
 		const selected = Object.values((await head()).doc.fields).find(
 			(f) => f.id === "village",
@@ -925,7 +996,7 @@ it.each(["android", "web-apps"] as const)(
 			blueprintDigest: await blueprintRevisionDigest(doc),
 		};
 		await withHttpPeer(async (peer) => {
-			serveWorkerFixture(peer, key, retained, "filtered-villages-restore.json");
+			serveWorkerFixture(peer, key, retained, restoreFile);
 			const opened = await readFormOpeningAction(request, device);
 			if (opened.kind !== "opening" || !opened.projection.complete)
 				throw new Error(JSON.stringify(opened));
@@ -950,10 +1021,13 @@ it.each(["android", "web-apps"] as const)(
 						openingLookup: restoreOpeningLookup(opened.projection.lookup),
 					},
 				);
-				for (const [district, village] of [
-					["d1", "Mbeya"],
-					["d2", "Rusumo"],
-				]) {
+				const visits = indexed
+					? [["d1", "Rusumo", "v3"]]
+					: [
+							["d1", "Mbeya", "shared"],
+							["d2", "Rusumo", "shared"],
+						];
+				for (const [district, village, code] of visits) {
 					expect(
 						await controller.setValueAtAsync("/data/farmer_name", district),
 					).toBe(true);
@@ -961,8 +1035,8 @@ it.each(["android", "web-apps"] as const)(
 						controller.store
 							.getState()
 							[selected.uuid].choices?.map((c) => [c.label, c.value]),
-					).toEqual([[village, "shared"]]);
-					await controller.setValueAtAsync("/data/village", "shared");
+					).toEqual([[village, code]]);
+					await controller.setValueAtAsync("/data/village", code);
 				}
 				const ready = await controller.computeSubmissionMutationAsync(
 					{},
@@ -998,6 +1072,31 @@ it.each(["android", "web-apps"] as const)(
 				const tables = fixtureTables(retained);
 				peer.holdTables(tables);
 				peer.holdSource(source);
+				if (indexed) {
+					const root = `/a/${key.domain}`;
+					const actual = peer.answer.bind(peer);
+					vi.spyOn(peer, "answer").mockImplementation(async (request) => {
+						if (request.method === "GET") {
+							const read =
+								request.path === `${root}/phone/restore/?overwrite_cache=true`
+									? retainedWorkerRestore(restoreFile)
+									: request.path.startsWith(`${root}/api/lookup_table/v1/?`)
+										? retained.lookupTables
+										: Object.entries(capture.lookupDefinitions ?? {}).find(
+												([id]) =>
+													request.path === `${root}/api/lookup_table/v1/${id}/`,
+											)?.[1];
+							if (read)
+								return {
+									status: read.status,
+									contentType:
+										read.headers?.["Content-Type"] ?? "application/json",
+									body: read.body ?? "",
+								};
+						}
+						return actual(request);
+					});
+				}
 				const outcome = await publish(appId, origin);
 				if (!outcome.landed) throw new Error(JSON.stringify(outcome.refusal));
 				expect(outcome.hqAppAction).toBe("updated");
@@ -1026,9 +1125,11 @@ it.each(["android", "web-apps"] as const)(
 				if (!file || typeof file === "string")
 					throw new Error("The update has no app file.");
 				const published = JSON.parse(await file.text());
-				const updateFile = web
-					? "filtered-villages-web-update.json"
-					: "filtered-villages-update.json";
+				const updateFile = indexed
+					? "indexed-villages-update.json"
+					: web
+						? "filtered-villages-web-update.json"
+						: "filtered-villages-update.json";
 				expect(published).toEqual(
 					JSON.parse(
 						readFileSync(
@@ -1038,6 +1139,13 @@ it.each(["android", "web-apps"] as const)(
 					),
 				);
 				expect(received.tables).toEqual(tables);
+				expect(
+					peer.requests.filter(
+						(r) =>
+							r.method !== "GET" &&
+							/\/(?:fixtures|lookup_table(?:_item)?)\//.test(r.path),
+					),
+				).toEqual([]);
 				expect(peer.unexpected).toEqual([]);
 			},
 		);

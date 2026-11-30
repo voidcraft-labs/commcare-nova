@@ -2,6 +2,7 @@ import { ApiError } from "@/lib/apiError";
 import { withAppTx } from "@/lib/db/pg";
 import {
 	hasUnobservedFixtureShape,
+	readGlobalSourceChoices,
 	readInlineFixtureIndex,
 } from "@/lib/deployment/lookupFixtureIndex";
 import { requiresLookupProjection } from "@/lib/lookup/source";
@@ -278,6 +279,14 @@ export interface ExportBoundaryReads {
 		table: LookupTableDefinition,
 		rows: readonly LookupFixtureRow[],
 	) => Promise<LookupTableDefinition>;
+	/** Current rows delivered by an original HQ target whose global source inventory is unavailable. */
+	readonly globalSourceChoices?: (
+		scope: LookupScope,
+		table: LookupTableDefinition,
+	) => Promise<{
+		definition: LookupTableDefinition;
+		rows: readonly LookupFixtureRow[];
+	}>;
 	/** The Project's rows for the requested uploaded media ids. */
 	readonly mediaRows: (
 		ids: readonly MediaAssetId[],
@@ -296,6 +305,11 @@ export interface ExportBoundaryReads {
 }
 
 const PRODUCTION_READS: ExportBoundaryReads = {
+	globalSourceChoices: async (scope, table) => {
+		const verified = await readGlobalSourceChoices(scope.actorId, table);
+		await withAppTx(verified.check);
+		return { definition: verified.definition, rows: verified.rows };
+	},
 	lookupFixtureIndex: async (scope, table, rows) => {
 		const verified = await readInlineFixtureIndex(scope.actorId, table, rows);
 		await withAppTx(verified.check);
@@ -484,6 +498,25 @@ async function prepareWithRegistry(
 			: undefined;
 	let fixtureData = assignment?.snapshot ?? genericData;
 	const lookupTarget = input.lookupTarget;
+	if (input.mode === "hq-upload" && lookupTarget && reads.globalSourceChoices) {
+		const definitions = [...fixtureData.definitions];
+		const rowsByTable = new Map(fixtureData.rowsByTable);
+		for (const [i, table] of definitions.entries()) {
+			if (
+				table.hq?.managedBy !== "commcare-hq" ||
+				table.hq.server !== lookupTarget.server ||
+				table.hq.domain !== lookupTarget.domain ||
+				table.hq.source?.distribution !== "global" ||
+				table.hq.source.inventory !== "unavailable" ||
+				rowsByTable.has(table.id)
+			)
+				continue;
+			const observed = await reads.globalSourceChoices(scope, table);
+			definitions[i] = observed.definition;
+			rowsByTable.set(table.id, observed.rows);
+		}
+		fixtureData = { ...fixtureData, definitions, rowsByTable };
+	}
 	if (input.mode === "hq-upload" && lookupTarget && reads.lookupFixtureIndex) {
 		const candidates = fixtureData.definitions.filter(
 			(table) =>

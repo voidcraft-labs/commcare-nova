@@ -37,6 +37,7 @@ import type {
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
 import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
@@ -44,9 +45,12 @@ import {
 	type ChoiceMembership,
 	choiceMemberships,
 	choicePopulation,
+	choiceTraversalColumns,
 	fixtureMembershipTest,
+	ordinalMembership,
 	possibleChoiceFixtures,
 } from "./choiceReachability";
+import { orderedFixtureRows } from "./fixtureIteration";
 import {
 	lookupReadNodes,
 	type ResolvedLookupRead,
@@ -413,12 +417,26 @@ export function lookupSelectSourceRowFindings(
 			continue;
 		}
 		const [first, ...others] = possibleChoiceFixtures(table, [carrier]);
-		const findings = choiceFindingsForTable(doc, carrier, first, rows);
+		const findings = choiceFindingsForTable(
+			doc,
+			carrier,
+			first.table,
+			rows,
+			first.coveringField,
+		);
 		if (
 			others.some(
 				(other) =>
 					JSON.stringify(findings) !==
-					JSON.stringify(choiceFindingsForTable(doc, carrier, other, rows)),
+					JSON.stringify(
+						choiceFindingsForTable(
+							doc,
+							carrier,
+							other.table,
+							rows,
+							other.coveringField,
+						),
+					),
 			)
 		) {
 			errors.push(
@@ -442,6 +460,7 @@ function choiceFindingsForTable(
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
+	possibleCoveringField?: string,
 ): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
@@ -461,35 +480,68 @@ function choiceFindingsForTable(
 	const template = needsShape ? shape.template() : undefined;
 	const refused: RowOffence[] = [];
 	let memberships =
-		population.kind === "filtered" || population.kind === "ordinal"
+		population.kind === "filtered"
 			? choiceMemberships(population, table, rows, template, (i) =>
 					refused.push({ position: i + 1, rowId: rows[i].id }),
 				)
 			: undefined;
-	let positions: Iterable<number> | undefined;
-	if (memberships) positions = memberships.keys();
-	else if (population.kind === "none") positions = [];
-	else if (testRow) {
-		const selected = new Map<number, ChoiceMembership>();
+	let positions: Iterable<number> | undefined = memberships?.keys();
+	if (population.kind === "none") positions = [];
+	else if (population.kind === "ordinal" || testRow) {
+		const selected = new Map<number, string[]>();
+		const failed = new Set<number>();
 		const plain = table.columns.every((c) => c.index === undefined);
-		for (const [index, row] of rows.entries()) {
-			try {
-				const membership = testRow(
-					deviceLookupRowNode(
-						workerFixtureRow(fixture, row),
-						template,
-						plain,
-						indexed,
-					),
-				);
-				if (membership) selected.set(index, membership);
-			} catch (error) {
-				if (!fixtureFilterRefused(error)) throw error;
-				refused.push({ position: index + 1, rowId: row.id });
+		const original = rows.map((_, i) => i);
+		for (const [strategy, field] of choiceTraversalColumns(
+			doc,
+			carrier,
+			table,
+			rows.length,
+			possibleCoveringField,
+		).entries()) {
+			const column = field && table.columns.find((c) => c.wireName === field);
+			const resolved = column && resolveLookupRead(table, column.id);
+			const ordered =
+				column && resolved
+					? orderedFixtureRows(original, (i) =>
+							javaTrim(
+								lookupReadNodes(rows[i], column.id, resolved).next().value
+									?.text ?? "",
+							),
+						)
+					: original;
+			const test =
+				strategy === 0
+					? testRow
+					: fixtureMembershipTest(doc, carrier, table, population);
+			for (const [ordinal, i] of ordered.entries()) {
+				try {
+					const reached =
+						population.kind === "ordinal"
+							? ordinalMembership(population, ordinal + 1)
+							: test?.(
+									deviceLookupRowNode(
+										workerFixtureRow(fixture, rows[i]),
+										template,
+										plain,
+										indexed,
+									),
+								);
+					if (reached) {
+						const keys = selected.get(i) ?? [];
+						for (const key of reached) keys.push(`${strategy}:${key}`);
+						selected.set(i, keys);
+					}
+				} catch (error) {
+					if (!fixtureFilterRefused(error)) throw error;
+					failed.add(i);
+				}
 			}
 		}
+		for (const i of original)
+			if (failed.has(i)) refused.push({ position: i + 1, rowId: rows[i].id });
 		memberships = selected;
-		positions = selected.keys();
+		positions = original.filter((i) => selected.has(i));
 	}
 	if (refused.length) {
 		return [
