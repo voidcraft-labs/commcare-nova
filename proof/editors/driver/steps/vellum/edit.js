@@ -52,6 +52,23 @@
 		}
 		return { edited: true, way, value: added };
 	}
+	if (way === "question-type") {
+		const mug = core.form.getMugByPath(path);
+		if (!mug) return { edited: false, reason: `no question at ${path}` };
+		vellum.setCurrentMug(mug);
+		const $change = vellum
+			.getQuestionTypeChanger(mug)
+			.find(".change-question")
+			.filter((_, option) => $(option).data("qtype") === value);
+		if ($change.length !== 1)
+			return { edited: false, reason: `Vellum does not offer ${value} here` };
+		$change.trigger("click");
+		return {
+			edited: true,
+			way,
+			value: core.form.getMugByPath(path).__className,
+		};
+	}
 	if (way === "itemset-query" || way === "itemset-property") {
 		const select = core.form.getMugByPath(path);
 		if (!select) return { edited: false, reason: `no select at ${path}` };

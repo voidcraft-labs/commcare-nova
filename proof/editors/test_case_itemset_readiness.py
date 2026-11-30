@@ -118,7 +118,8 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         assert observed == {"choices": ["done", "pending"], "submitted": "ready-clinic"}
         write_evidence("cross-type-case-choice-order", observed)
 
-def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("multiple", [False, True], ids=["single", "multiple"])
+def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq, editor_driver, formplayer_runner, multiple):
     from proof.matrix.registry import named_change
 
     document = corpus_document("hq-lookups")
@@ -128,10 +129,16 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("choices_for_answer_across_case_types")(authoring, app_id)
+        if multiple:
+            changed = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "question-type", "path": "/data/district", "value": "MSelectDynamic",
+            })
+            assert not changed.question_errors(), changed.question_errors()
         reopened = ops.builder_save(authoring, app_id, 0, 0)
         assert not reopened.question_errors(), reopened.question_errors()
         itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
-            "//*[local-name()='select1' and @ref='/data/district']/*[local-name()='itemset']"
+            "//*[local-name()=$tag and @ref='/data/district']/*[local-name()='itemset']",
+            tag="select" if multiple else "select1",
         )
         assert itemset.get("nodeset") == "instance('casedb')/casedb/case[survey_ready = /data/farmer_name]"
         assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
@@ -144,7 +151,7 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
             session = screen["session_id"]
             answer, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/farmer_name")
             observed = {}
-            for text in ("yes", "no", "yes"):
+            for turn, text in enumerate(("yes", "no") if multiple else ("yes", "no", "yes")):
                 reply = web.answer(session, answer["ix"], text)
                 assert reply["status"] == "accepted", reply
                 # The answer response refreshes the whole form. The current endpoint returns only its current question.
@@ -153,10 +160,13 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
                 district, = districts
                 observed[text] = district["choices"]
                 assert observed[text] == (["Hill outpost", "North clinic"] if text == "yes" else ["Riverside clinic"])
+                if multiple and turn == 0:
+                    first = web.answer(session, district["ix"], "1 2")
+                    assert first["status"] == "accepted", first
             at = len(served.hq.submissions)
-            reply = web.submit(session, {answer["ix"]: "yes", district["ix"]: 2})
+            reply = web.submit(session, {answer["ix"]: text, district["ix"]: "1" if multiple else 2})
             assert reply.get("status") == "success", reply
             submitted, = served.hq.submissions[at:]
             saved = etree.fromstring(submitted.instance).findtext("{*}district")
-            assert saved == "code-ready-clinic"
-            write_evidence("queried-choice-service-code", {"choices": observed, "submitted": saved})
+            assert saved == ("code-waiting-clinic" if multiple else "code-ready-clinic")
+            write_evidence("queried-checkbox-replacement" if multiple else "queried-choice-service-code", {"choices": observed, "submitted": saved})
