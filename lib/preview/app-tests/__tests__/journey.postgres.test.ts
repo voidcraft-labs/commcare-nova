@@ -209,10 +209,28 @@ it.each([
 		VALUES (${scope.appId}, ${scope.projectId}, 'district-one', 'district', 'District', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
 			h.db(),
 		);
+		const route = identifier.split("/");
+		let sourceId = !advanced && menu === 1 ? "member" : "home";
 		await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
-		VALUES (${!advanced && menu === 1 ? "member" : "home"}, 'district-one', 'district', ${identifier}, 'child', 1), ('member', 'home', 'household', 'parent', 'child', 1)`.execute(
+			VALUES ('member', 'home', 'household', 'parent', 'child', 1)`.execute(
 			h.db(),
 		);
+		for (const [position, hop] of route.entries()) {
+			const final = position === route.length - 1;
+			const targetId = final ? "district-one" : `waypoint-${position}`;
+			const targetType = final ? "district" : "waypoint";
+			if (!final)
+				await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+				VALUES (${scope.appId}, ${scope.projectId}, ${targetId}, ${targetType}, 'Waypoint', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+					h.db(),
+				);
+			await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+				VALUES (${sourceId}, ${targetId}, ${targetType}, ${hop}, 'child', 1)`.execute(
+				h.db(),
+			);
+			sourceId = targetId;
+		}
+
 		if (aliases)
 			await sql`INSERT INTO ${edges}(case_id, ancestor_id, target_case_type, identifier, relationship, depth)
 		VALUES ('home', 'district-one', 'district', 'user', 'child', 1)`.execute(

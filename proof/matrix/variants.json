@@ -736,15 +736,7 @@
 	{
 		"id": "hq-advanced/first-load-write-through-an-unfixed-host",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/host~1last_member_visit",
@@ -753,7 +745,45 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-advanced/first-load-write-through-host-user-parent-host",
+		"base": "hq-advanced",
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/host~1user~1parent~1host~1last_member_visit",
+			"value": {
+				"question_path": "/data/visited_on",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/first-load-writes-through-worker-index",
@@ -784,15 +814,7 @@
 	{
 		"id": "hq-advanced/first-load-write-through-user-then-parent",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/load_update_cases/0/case_properties/user~1parent~1last_member_visit",
@@ -801,7 +823,19 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/1/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/form-condition-reading-the-case-on-the-first-menu",
@@ -22108,15 +22142,7 @@
 	{
 		"id": "hq-case-management/write-through-user-then-parent",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/update-key-whose-index-segments-include-user-each-parent-host-or",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Members",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/update_case/update/user~1parent~1status_note",
@@ -22125,7 +22151,19 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/whole-number-through-the-user-link",
@@ -22182,15 +22220,7 @@
 	{
 		"id": "hq-case-management/write-through-an-unfixed-host",
 		"base": "hq-case-management",
-		"entry": "forms-and-case-writes/index-path-through-a-case-type-the-app-does-not-fix",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 1,
-			"menuName": "Households",
-			"name": "Followup Form"
-		},
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/1/actions/update_case/update/host~1members",
@@ -22199,7 +22229,45 @@
 				"update_mode": "always",
 				"doc_type": "ConditionalCaseUpdate"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/write-through-parent-user-host-user",
+		"base": "hq-case-management",
+		"entry": "forms-and-case-writes/answer-through-an-ordered-case-link-path",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/forms/1/actions/update_case/update/parent~1user~1host~1user~1members",
+			"value": {
+				"question_path": "/data/members",
+				"update_mode": "always",
+				"doc_type": "ConditionalCaseUpdate"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [0, 1]
+					}
+				],
+				"pointer": "/caseOperations/0/writes/1/fromLinkedRecord",
+				"value": true
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/write-through-an-unknown-index",

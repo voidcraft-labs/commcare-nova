@@ -63,6 +63,7 @@ import {
 	caseWriteValueField,
 	deriveAuthoredCaseId,
 	isFacetWriteThroughIndex,
+	isLinkedRecordWritePath,
 	isParentUserWritePath,
 	prepareCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -2738,7 +2739,9 @@ async function resolveOperationProgram(
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
 			!requiredTypes &&
-			operation.writes?.some((write) => isParentUserWritePath(write.via))
+			operation.writes?.some(
+				(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
+			)
 		)
 			throw new CaptureSubmissionRejectedError(
 				"Reopen the form to load the records this case change follows.",
@@ -2807,17 +2810,15 @@ async function resolveOperationProgram(
 			let destinationCaseId = target.caseId;
 			let actualType = target.snapshotCaseType;
 			if (write.fromLinkedRecord) {
-				const step = write.via?.[0];
-				if (
-					!step ||
-					write.via?.length !== 1 ||
-					(step.identifier !== "parent" && step.identifier !== "user")
-				)
+				const via = write.via;
+				if (!isLinkedRecordWritePath(via))
 					throw new CaptureSubmissionRejectedError(
-						"This case change needs one named link.",
+						"This case change needs a path of named links.",
 					);
+				const path = via.map((step) => step.identifier).join("/");
+
 				const linked =
-					linkedTargets.get(step.identifier) ??
+					linkedTargets.get(path) ??
 					(await lockLinkedRecord(
 						trx,
 						host,
@@ -2825,11 +2826,11 @@ async function resolveOperationProgram(
 						operation.uuid,
 						writeIndex,
 						target.caseId,
-						step.identifier,
+						via,
 						opening,
 						currentAccess,
 					));
-				linkedTargets.set(step.identifier, linked);
+				linkedTargets.set(path, linked);
 				emptyBlocks.add(linked.caseId);
 				if (skipped) continue;
 				destinationCaseId = linked.caseId;
@@ -4101,8 +4102,38 @@ async function lockParentUserWrite(
 	return terminal;
 }
 
-/** CommCare submits the destination ID from its device snapshot. Lock and
- * authorize both signed endpoints under the current worker scope. */
+/** Follow the same ordered index IDs used to build the worker's submitted case block.
+ * Each record determines its own type. An edge's cached target type can be stale. */
+export function openingLinkedRoute(
+	opening: NonNullable<CaseOperationProgram["openingReads"]>,
+	appId: string,
+	origin: string,
+	via: CaseWriteVia,
+) {
+	const row = (id: string) =>
+		opening.cases.rows.find(
+			(item) => item.case_id === id && item.app_id === appId,
+		);
+	let current = row(origin);
+	if (!current) return { reason: "not-found-or-out-of-scope" as const };
+	const route = [current];
+	for (const step of via) {
+		const id = current.case_id;
+		const matches = opening.cases.indices.filter(
+			(edge) =>
+				edge.depth === 1 &&
+				edge.case_id === id &&
+				edge.identifier === step.identifier,
+		);
+		if (matches.length !== 1) return { reason: "missing-connection" as const };
+		current = row(matches[0].ancestor_id);
+		if (!current) return { reason: "not-found-or-out-of-scope" as const };
+		route.push(current);
+	}
+	return { route, destination: current };
+}
+
+/** Recheck every record on the signed route under the current worker scope. */
 async function lockLinkedRecord(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -4110,7 +4141,7 @@ async function lockLinkedRecord(
 	operationUuid: Uuid,
 	writeIndex: number,
 	origin: string,
-	identifier: string,
+	via: CaseWriteVia,
 	opening: CaseOperationProgram["openingReads"],
 	currentAccess: RestoreScopeQuery | undefined,
 ): Promise<{ caseId: string; caseType: string }> {
@@ -4131,39 +4162,28 @@ async function lockLinkedRecord(
 		throw new CaptureSubmissionRejectedError(
 			"Reopen the form to load its linked record.",
 		);
-	const signed = opening.cases.indices.filter(
-		(row) =>
-			row.depth === 1 &&
-			row.case_id === origin &&
-			row.identifier === identifier,
-	);
-	const [edge] = signed;
-	if (!edge || signed.length !== 1) return reject("missing-connection");
-	const signedRow = (id: string) =>
-		opening.cases.rows.find(
-			(row) => row.case_id === id && row.app_id === appId,
-		);
-	const start = signedRow(origin);
-	const destination = signedRow(edge.ancestor_id);
-	if (!start || !destination) return reject("not-found-or-out-of-scope");
-	if (RESERVED_CASE_OPERATION_TYPES.has(destination.case_type))
+	const signed = openingLinkedRoute(opening, appId, origin, via);
+	if (signed.reason) return reject(signed.reason);
+	if (RESERVED_CASE_OPERATION_TYPES.has(signed.destination.case_type))
 		return reject("case-type-mismatch");
 	const rows = await loadTargetRows(
 		trx,
 		host,
 		appId,
-		{ unheldIds: [origin, edge.ancestor_id], anyIds: [] },
+		{ unheldIds: signed.route.map((item) => item.case_id), anyIds: [] },
 		currentAccess,
 		opening.submittedCaseIds,
 	);
-	const current = rows.get(edge.ancestor_id);
-	if (!current || !rows.has(origin)) return reject("not-found-or-out-of-scope");
-	if (
-		rows.get(origin)?.caseType !== start.case_type ||
-		current.caseType !== destination.case_type
-	)
-		return reject("case-type-mismatch");
-	return current;
+	for (const item of signed.route) {
+		const current = rows.get(item.case_id);
+		if (!current) return reject("not-found-or-out-of-scope");
+		if (current.caseType !== item.case_type)
+			return reject("case-type-mismatch");
+	}
+	return {
+		caseId: signed.destination.case_id,
+		caseType: signed.destination.case_type,
+	};
 }
 
 async function ancestorCaseId(

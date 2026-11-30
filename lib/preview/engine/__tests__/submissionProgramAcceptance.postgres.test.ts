@@ -1038,19 +1038,41 @@ describe("engine → builder → executor acceptance", () => {
 				await sql`INSERT INTO cases(app_id,project_id,case_id,case_type,case_name,status,opened_on,modified_on,owner_id,properties) VALUES(${APP_ID},${PROJECT},${caseId},${type},${caseId},'open',now(),now(),${ACTOR},'{"contact":"keep"}'::jsonb)`.execute(
 					db,
 				);
+			const route = identifier.split("/");
+			const lastHop = route[route.length - 1];
+			let finalOrigin = origin;
+			for (const [position, hop] of route.slice(0, -1).entries()) {
+				const waypoint = `waypoint-${position}`;
+				await sql`INSERT INTO cases(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+					VALUES (${APP_ID}, ${PROJECT}, ${waypoint}, 'waypoint', 'Waypoint', 'open', now(), now(), ${ACTOR}, '{}')`.execute(
+					db,
+				);
+				await db
+					.insertInto("case_indices")
+					.values({
+						case_id: finalOrigin,
+						ancestor_id: waypoint,
+						target_case_type: "waypoint",
+						identifier: hop,
+						relationship: "child",
+						depth: 1,
+					})
+					.execute();
+				finalOrigin = waypoint;
+			}
 			const connect = async (caseId: string, caseType: string) => {
 				await db
 					.deleteFrom("case_indices")
-					.where("case_id", "=", origin)
-					.where("identifier", "=", identifier)
+					.where("case_id", "=", finalOrigin)
+					.where("identifier", "=", lastHop)
 					.execute();
 				await db
 					.insertInto("case_indices")
 					.values({
-						case_id: origin,
+						case_id: finalOrigin,
 						ancestor_id: caseId,
 						target_case_type: caseType,
-						identifier,
+						identifier: lastHop,
 						relationship: "child",
 						depth: 1,
 					})
@@ -1100,7 +1122,7 @@ describe("engine → builder → executor acceptance", () => {
 										relations: [
 											...(type.relations ?? []),
 											...types.map((targetType) => ({
-												identifier,
+												identifier: route[0],
 												targetType,
 											})),
 										],

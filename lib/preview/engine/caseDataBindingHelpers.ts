@@ -2946,8 +2946,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
-		const route = boundOperation.writes?.find((write) =>
-			isParentUserWritePath(write.via),
+		const route = boundOperation.writes?.find(
+			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
 		const parentUserCaseTypes =
 			route &&

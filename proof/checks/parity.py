@@ -653,6 +653,9 @@ def _declared_write_links(app):
 UNBOUND_WRITES = {name: f"forms-and-case-writes/answer-through-the-selected-records-{name}-link" for name in ("parent", "user")}
 
 
+ORDERED_LINK_WRITE = "forms-and-case-writes/answer-through-an-ordered-case-link-path"
+
+
 def _unbound_write_uses(use, wanted, by_id):
     at = use.at
     if not isinstance(at, manifest_usage.JsonAt) or not isinstance(at.value, dict):
@@ -675,10 +678,23 @@ def _unbound_write_uses(use, wanted, by_id):
         return
     edges = _declared_write_links(at.app)
     for key, update in at.value.items():
-        identifier, _, prop = key.partition("/")
-        entry = UNBOUND_WRITES.get(identifier)
-        if (entry in wanted and prop and "/" not in prop and prop not in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} and
-                isinstance(update, dict) and update.get("question_path") and len(edges.get((origin, identifier), ())) != 1):
+        *route, prop = key.split("/")
+        if (not route or any(hop not in {"parent", "host", "user"} for hop in route)
+                or prop in {"name", "owner_id", "external_id", "location_id", "hq_user_id"} or not prop
+                or not isinstance(update, dict) or not update.get("question_path")):
+            continue
+        current = origin
+        for hop in route:
+            targets = edges.get((current, hop), ())
+            if len(targets) != 1:
+                break
+            current, = targets
+        else:
+            if ("user" not in route or len(route) == 1 or
+                    (use.key == "schema:UpdateCaseAction.update" and route == ["parent", "user"])):
+                continue
+        entry = UNBOUND_WRITES.get(route[0], ORDERED_LINK_WRITE) if len(route) == 1 else ORDERED_LINK_WRITE
+        if entry in wanted:
             yield Decided(use, manifest_usage.HELD, (by_id[entry],), f"{use.where}/{pointer_token(key)}")
 
 
@@ -959,7 +975,7 @@ def _forms_variant_uses(found, held, entries):
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
         RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
-        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(),
+        PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
         PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
@@ -1053,7 +1069,7 @@ def _forms_variant_uses(found, held, entries):
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[HELD_AVAILABLE_CASES],))
-        if use.key in {"schema:UpdateCaseAction.update", "schema:LoadUpdateAction.case_properties"} and wanted.intersection(UNBOUND_WRITES.values()):
+        if use.key in {"schema:UpdateCaseAction.update", "schema:LoadUpdateAction.case_properties"} and wanted.intersection({*UNBOUND_WRITES.values(), ORDERED_LINK_WRITE}):
             yield from _unbound_write_uses(use, wanted, by_id)
         if FIRST_ADVANCED_PARENT_WRITE in wanted and use.key == "schema:LoadUpdateAction.case_properties":
             yield from _first_advanced_parent_write_uses(use, by_id[FIRST_ADVANCED_PARENT_WRITE])

@@ -365,10 +365,7 @@ becomes the case's external ID once the device next syncs. The worker's own
 record keeps its `hq_user_id` in step with the worker, so a form can't save it
 there.
 
-A basic follow-up that opens one case can save to a record linked through its
-parent when both links have a single declared case type and all three types
-are different. The `user` link is a connection between cases. Both linked
-cases need to exist to submit the form. An irrelevant question leaves the
+A follow-up can save an answer on a linked record. For example, it can follow the selected case’s `user` connection and then that record’s `parent` connection. The first manually chosen case in an advanced form can do this too. Each step uses the connection on the record the worker opened. The records along the path can have different types, and every connection must exist to submit the form. An irrelevant question leaves the
 property unchanged, and a visible blank answer clears it.
 Preview uses the link the worker opened. If someone points the link at another record while the form is open, the answer still goes to the original record. If the worker loses access to that record, the whole submission stops.
 When a linked record can belong to several case types, an app-wide property rename follows the link if all those types use the same new name. Nova shows which form needs attention if the names would differ.

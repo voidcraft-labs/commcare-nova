@@ -45,6 +45,7 @@ import {
 	fieldPreload,
 	formOfField,
 	isCaptureField,
+	isLinkedRecordWritePath,
 	moduleUuidOfForm,
 	type OwnCaseOperation,
 	ownCaseOperationId,
@@ -1042,19 +1043,15 @@ export function planFieldCaseWrite(
 			? operationIn(draft, original.operationUuid)
 			: undefined;
 		if (destination.fromLinkedRecord) {
-			const step = destination.via?.[0];
 			if (
-				destination.via?.length !== 1 ||
-				!step ||
-				(step.identifier !== "parent" && step.identifier !== "user") ||
-				step.throughCaseType !== undefined ||
+				!isLinkedRecordWritePath(destination.via) ||
 				(!linkedOperation &&
 					(!ctx.own || ctx.moduleCaseType !== destination.caseType))
 			)
 				return {
 					ok: false,
 					message:
-						"This save needs the selected record and its parent or user connection.",
+						"This save needs a path of parent, host or user connections from the selected record.",
 				};
 		}
 		const resolved = destination.fromLinkedRecord

@@ -385,7 +385,7 @@ function ReadOnlyRow({
 					</span>
 					<span className="mt-0.5 block break-all font-mono text-xs text-nova-text-muted">
 						{view.fromLinkedRecord
-							? `${view.via?.[0].identifier}/${view.property}`
+							? `${view.via?.map((step) => step.identifier).join("/")}/${view.property}`
 							: destinationRef(view.caseType, view.property)}
 					</span>
 				</span>
@@ -775,7 +775,7 @@ function DestinationRow({
 		view === undefined
 			? "Form answer only"
 			: view.fromLinkedRecord
-				? `${view.via?.[0].identifier}/${view.property}`
+				? `${view.via?.map((step) => step.identifier).join("/")}/${view.property}`
 				: destinationRef(view.caseType, view.property);
 	const guidance = model?.guidance;
 	const describedBy = [

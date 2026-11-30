@@ -818,7 +818,7 @@ export function CaseOperationDetailCanvas({
 									write.via === undefined
 										? undefined
 										: write.fromLinkedRecord
-											? `The record linked by ${write.via[0].identifier}`
+											? `The record linked by ${write.via.map((step) => step.identifier).join(", then ")}`
 											: viaDestinationLine(writeCaseType(write), write.via)
 								}
 								menu={writeMenu(writeIndex)}

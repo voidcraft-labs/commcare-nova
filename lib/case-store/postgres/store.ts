@@ -164,6 +164,7 @@ import {
 	applyLinkEffect,
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
+	openingLinkedRoute,
 	prepareSubmissionEnvelope,
 	type SubmissionEnvelopeHost,
 } from "./submissionEnvelope";
@@ -2937,31 +2938,31 @@ export class PostgresCaseStore implements CaseStore {
 	) {
 		const program = args.operations;
 		const required = new Set(submissionCaseTypes(args));
-		const identifiers = new Set(
-			program?.operations.flatMap(({ operation }) =>
-				(operation.writes ?? []).flatMap((write) =>
-					write.fromLinkedRecord && write.via ? [write.via[0].identifier] : [],
-				),
+		const paths = program?.operations.flatMap(({ operation }) =>
+			(operation.writes ?? []).flatMap((write) =>
+				write.fromLinkedRecord && write.via ? [write.via] : [],
 			),
 		);
-		if (!identifiers.size) {
+		if (!paths?.length || !program?.openingReads) {
 			await this.lockValidators(trx, args.appId, required);
 			return;
 		}
 		const origins = new Set([
-			...(program?.sessionCaseIds ?? []),
-			...(program?.entryDatums?.values() ?? []),
+			...(program.sessionCaseIds ?? []),
+			...(program.entryDatums?.values() ?? []),
 		]);
-		const destinations = new Set(
-			(program?.openingReads?.cases.indices ?? [])
-				.filter(
-					(edge) =>
-						edge.depth === 1 &&
-						origins.has(edge.case_id) &&
-						identifiers.has(edge.identifier),
-				)
-				.map((edge) => edge.target_case_type),
-		);
+		const destinations = new Set<string>();
+		for (const origin of origins) {
+			for (const via of paths) {
+				const signed = openingLinkedRoute(
+					program.openingReads,
+					args.appId,
+					origin,
+					via,
+				);
+				if (signed.destination) destinations.add(signed.destination.case_type);
+			}
+		}
 		for (const type of [...destinations].sort())
 			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
 				trx,

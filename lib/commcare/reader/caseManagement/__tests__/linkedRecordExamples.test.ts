@@ -28,7 +28,7 @@ it.each(linkedExamples)(
 			expect.objectContaining({
 				property,
 				fromLinkedRecord: true,
-				via: [{ identifier }],
+				via: identifier.split("/").map((step) => ({ identifier: step })),
 			}),
 		);
 		const [field, views] =
@@ -85,7 +85,7 @@ it.each(linkedExamples)(
 			expect.objectContaining({
 				property: "revised_note",
 				fromLinkedRecord: true,
-				via: [{ identifier }],
+				via: identifier.split("/").map((step) => ({ identifier: step })),
 			}),
 		);
 

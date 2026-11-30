@@ -67,6 +67,26 @@ export function linkedWritePropertyScope(
 	return { types: [...types], open };
 }
 
+/** The case management editors resolve each of these connection names on the selected record. */
+export function isCaseWriteConnection(identifier: string): boolean {
+	return (
+		identifier === "parent" || identifier === "host" || identifier === "user"
+	);
+}
+
+export function isLinkedRecordWritePath(
+	via: CaseWriteVia | undefined,
+): via is CaseWriteVia {
+	return (
+		!!via?.length &&
+		via.every(
+			(step) =>
+				isCaseWriteConnection(step.identifier) &&
+				step.throughCaseType === undefined,
+		)
+	);
+}
+
 /** The basic linked write whose native case block remains even when no answer is present. */
 export function isParentUserWritePath(
 	via: readonly RelationStep[] | undefined,
