@@ -399,3 +399,51 @@ def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, 
                     differences.append((label, expected, screen))
         write_evidence("fixture-filter-comparisons-" + ("indexed" if indexed else "plain"), observed)
         assert not differences, differences
+
+
+@pytest.mark.parametrize("index", ["none", "id", "alias"])
+def test_filter_on_a_repeated_lookup_field_uses_the_workers_delivery_index(
+    hq, editor_driver, formplayer_runner, index,
+):
+    from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("repeated-lookup-filter:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+        with authoring.step("table:repeated"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            table.fields.append(TypeField("alias", properties=["lang"]))
+            for column in table.fields:
+                column.is_indexed = column.field_name == index
+            table.save()
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                aliases = {"v1": ["west"], "v2": [], "v3": ["south", "east"]}[row.fields["id"][0].value]
+                row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
+                row.save()
+        controls = (
+            ("first", "[alias = 'south']", ["Rusumo"] if index == "alias" else "multiple"),
+            ("second", "[alias = 'east']", [] if index == "alias" else "multiple"),
+            ("compound", "[alias = 'east' and true()]", "multiple"),
+            ("missing", "[id != 'v3'][alias = '']", ["Mbeya"]),
+            ("ordinal", "[alias[2] = 'east']", ["Rusumo"]),
+        )
+        observed = {}
+        for label, predicate, _ in controls:
+            _replace_village_filter(authoring, app_id, predicate, label)
+            saved = ops.builder_save(authoring, app_id, 0, 0)
+            assert _state(saved.stored_source)["nodeset"].endswith(predicate)
+            screen = _worker(unit, app_id, formplayer_runner, document, label)
+            if screen_kind(screen) == "form":
+                q, = (q for q in _questions(screen["tree"]) if q.get("binding") == "/data/village")
+                observed[label] = q.get("choices") or []
+            else:
+                observed[label] = screen.get("exception", screen)
+        write_evidence("repeated-lookup-index-" + index, observed)
+        for label, _, expected in controls:
+            if isinstance(expected, str):
+                assert isinstance(observed[label], str) and expected in observed[label].lower(), observed
+            else:
+                assert observed[label] == expected, observed
