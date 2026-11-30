@@ -1,5 +1,5 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { LookupRead } from "@/lib/domain/lookupRead";
@@ -7,7 +7,9 @@ import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { toNumber } from "@/lib/preview/xpath/coerce";
 import { javaTrim } from "@/lib/preview/xpath/javaString";
+import { fixtureDeterminesChoices } from "./choiceFixtureSelection";
 import { lookupReadNodes, resolveLookupRead } from "./read";
 
 /** In an equality between a row value and a single answer, the answer a
@@ -25,6 +27,8 @@ export type ChoiceCondition =
 
 export type ChoicePopulation =
 	| { kind: "all" | "none" | "during-entry" }
+	| { kind: "fixture-filter"; predicates: Expression[] }
+	| { kind: "ordinal"; positions?: ReadonlySet<number> }
 	| { kind: "filtered"; conditions: readonly ChoiceCondition[] };
 
 export function choicePopulation(
@@ -39,6 +43,18 @@ export function choicePopulation(
 	const fieldFacts =
 		carrier.location.formUuid &&
 		formExpressionFacts(doc, carrier.location.formUuid)?.fields;
+	const externalResults = new Set<Uuid>();
+	for (const uuid of fieldFacts?.keys() ?? []) {
+		const field = doc.fields[uuid];
+		if (
+			!field ||
+			!("androidApp" in field) ||
+			field.androidApp?.kind !== "open-app"
+		)
+			continue;
+		for (const result of field.androidApp.receive)
+			externalResults.add(result.question);
+	}
 	const sharedRow = (term: Extract<Term, { kind: "field" }>) => {
 		const repeats = fieldFacts?.get(term.uuid)?.repeats;
 		if (!repeats) return false;
@@ -48,6 +64,45 @@ export function choicePopulation(
 		const at = fieldFacts?.get(carrier.owner.fieldUuid)?.repeats;
 		return repeats.every((id, depth) => id === at?.[depth]);
 	};
+	// A numeric response used as the predicate chooses one ordinal in the
+	// candidate sequence. No two rows can be on the screen together.
+	const [ordinal] = predicates;
+	if (
+		predicates.length === 1 &&
+		ordinal.kind === "call" &&
+		ordinal.fn === "number" &&
+		ordinal.args.length === 1
+	) {
+		const arg = ordinal.args[0];
+		if (
+			arg.kind === "term" &&
+			arg.term.kind === "field" &&
+			!arg.term.filters &&
+			!arg.term.role &&
+			sharedRow(arg.term)
+		) {
+			const field = doc.fields[arg.term.uuid];
+			if (
+				field?.kind === "single_select" &&
+				field.optionsSource.kind === "inline" &&
+				!field.default_value &&
+				!field.receiveFrom &&
+				!externalResults.has(field.uuid)
+			)
+				return {
+					kind: "ordinal",
+					positions: new Set(
+						field.optionsSource.options
+							.map((option) =>
+								Math.trunc(toNumber(option.value, "device-zone")),
+							)
+							.filter((n) => n > 0),
+					),
+				};
+			if (field?.kind === "single_select" || field?.kind === "text")
+				return { kind: "ordinal" };
+		}
+	}
 	const singleRead = (read: LookupRead) => {
 		const resolved = resolveLookupRead(table, read);
 		return (
@@ -59,39 +114,58 @@ export function choicePopulation(
 		);
 	};
 	const indexed = table.columns.some((column) => column.index === "indexed");
-	const blankPrefixAnswers = new Set<string>();
+	// An optional free-text prefix can be empty. The final conjunction for
+	// that entry evaluates the same column paths and contains every row a
+	// nonempty prefix can offer. Earlier predicates retain their own order.
+	// Substitution before a later positional predicate would change its ranks.
+	function widestPrefix(predicate: Expression): Expression {
+		if (predicate.kind === "and") {
+			const [first, ...rest] = predicate.clauses;
+			const clauses: [Expression, ...Expression[]] = [
+				widestPrefix(first),
+				...rest.map(widestPrefix),
+			];
+			return clauses.some((clause, i) => clause !== predicate.clauses[i])
+				? { ...predicate, clauses }
+				: predicate;
+		}
+		if (
+			predicate.kind !== "match" ||
+			predicate.mode !== "starts-with" ||
+			predicate.value.kind !== "term" ||
+			predicate.value.term.kind !== "field" ||
+			predicate.value.term.filters ||
+			predicate.value.term.role ||
+			!sharedRow(predicate.value.term)
+		)
+			return predicate;
+		const field = doc.fields[predicate.value.term.uuid];
+		if (
+			field?.kind !== "text" ||
+			field.receiveFrom ||
+			externalResults.has(field.uuid) ||
+			field.androidApp ||
+			field.relevant ||
+			field.default_value ||
+			field.required ||
+			field.validate
+		)
+			return predicate;
+		return {
+			...predicate,
+			value: { kind: "term", term: { kind: "literal", value: "" } },
+		};
+	}
+	const last = predicates[predicates.length - 1];
+	const widest = widestPrefix(last);
+	if (widest !== last) {
+		const candidate = [...predicates.slice(0, -1), widest];
+		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
+			return { kind: "fixture-filter", predicates: candidate };
+	}
 	const visit = (predicate: Expression): boolean => {
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
-		// starts-with(value, '') offers every scalar value. Where a free
-		// answer can be blank, this one entry witnesses the entire population.
-		if (
-			predicate.kind === "match" &&
-			predicate.mode === "starts-with" &&
-			predicate.property.kind === "term" &&
-			predicate.property.term.kind === "table-column" &&
-			predicate.property.term.tableId === source.tableId &&
-			singleRead(predicate.property.term.columnId) &&
-			predicate.value.kind === "term" &&
-			predicate.value.term.kind === "field" &&
-			!predicate.value.term.filters &&
-			!predicate.value.term.role
-		) {
-			const field = doc.fields[predicate.value.term.uuid];
-			if (
-				field?.kind !== "text" ||
-				field.receiveFrom ||
-				field.androidApp ||
-				field.relevant ||
-				!sharedRow(predicate.value.term) ||
-				field.default_value ||
-				field.required ||
-				field.validate
-			)
-				return false;
-			blankPrefixAnswers.add(field.uuid);
-			return true;
-		}
 		if (predicate.kind !== "eq" && predicate.kind !== "neq") return false;
 		for (const [column, other] of [
 			[predicate.left, predicate.right],
@@ -136,7 +210,8 @@ export function choicePopulation(
 						...(field.kind === "single_select" &&
 							field.optionsSource.kind === "inline" &&
 							!field.default_value &&
-							!field.receiveFrom && {
+							!field.receiveFrom &&
+							!externalResults.has(field.uuid) && {
 								allowed: [
 									"",
 									...field.optionsSource.options.map((option) => option.value),
@@ -161,14 +236,7 @@ export function choicePopulation(
 		return false;
 	};
 	if (predicates[0]?.kind === "match-none") return { kind: "none" };
-	if (
-		!predicates.every(visit) ||
-		conditions.some(
-			(condition) =>
-				condition.kind === "answer" && blankPrefixAnswers.has(condition.answer),
-		)
-	)
-		return { kind: "during-entry" };
+	if (!predicates.every(visit)) return { kind: "during-entry" };
 	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
 }
 
@@ -233,6 +301,8 @@ export function choiceGroupKeys(
 	population: ChoicePopulation,
 	table: LookupTableDefinition,
 ) {
+	if (population.kind === "ordinal")
+		return (membership: ChoiceMembership) => [...membership[0]];
 	const scalar = new Map<string, boolean>();
 	if (population.kind === "filtered") {
 		for (const condition of population.conditions) {
@@ -287,12 +357,28 @@ export function sameMembership(
 	);
 }
 
+export function ordinalMembership(
+	population: Extract<ChoicePopulation, { kind: "ordinal" }>,
+	position: number,
+): ChoiceMembership | undefined {
+	return !population.positions || population.positions.has(position)
+		? [new Set([String(position)])]
+		: undefined;
+}
+
 export function choiceMemberships(
 	population: ChoicePopulation,
 	table: LookupTableDefinition,
 	rows: readonly LookupFixtureRow[],
 ): Map<number, ChoiceMembership> {
 	const members = new Map<number, ChoiceMembership>();
+	if (population.kind === "ordinal") {
+		for (let index = 0; index < rows.length; index++) {
+			const membership = ordinalMembership(population, index + 1);
+			if (membership) members.set(index, membership);
+		}
+		return members;
+	}
 	if (population.kind !== "filtered") return members;
 	const membershipFor = prepareChoiceMembership(population.conditions);
 	const bindings = population.conditions.map((condition) => ({

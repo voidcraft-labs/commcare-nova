@@ -310,8 +310,23 @@ async function readRemoteWorkerTable(
 		return unavailable(definition.name);
 	if (await verifyHqLookupDefinition(creds, target.domain, table))
 		return unavailable(definition.name);
+	const names = new Set(proof.indexedFields);
+	if (
+		table.fields.length !== definition.columns.length ||
+		table.fields.some((name, i) => name !== definition.columns[i].wireName)
+	)
+		return unavailable(definition.name);
+	// The table API omits index flags. This definition belongs only to the
+	// authenticated reading whose restore declared this schema.
+	const projectedDefinition: LookupTableDefinition = {
+		...definition,
+		columns: definition.columns.map(({ index: _index, ...column }) =>
+			names.has(column.wireName) ? { ...column, index: "indexed" } : column,
+		),
+	};
 	return {
-		rows: bindWorkerFixtureRows(definition, proof),
+		definition: projectedDefinition,
+		rows: bindWorkerFixtureRows(projectedDefinition, proof),
 		selected,
 		digest: canonicalJsonDigest(initial),
 		principal: canonicalJsonDigest([
@@ -320,6 +335,7 @@ async function readRemoteWorkerTable(
 			initial.tableId,
 			proof.principal,
 			proof.workerId,
+			proof.indexedFields,
 			table,
 		]),
 	};
@@ -391,6 +407,7 @@ export async function readWorkerLookupProjection(
 		{ isolationLevel: "repeatable read" },
 	);
 	const rowsByTable = new Map(initial.snapshot.rowsByTable);
+	const definitions = [...initial.snapshot.definitions];
 	const principals = [
 		initial.authority.principal,
 		initial.explicit?.principal ?? null,
@@ -435,7 +452,7 @@ export async function readWorkerLookupProjection(
 		definition: LookupTableDefinition;
 		digest: string;
 	}[] = [];
-	for (const definition of initial.snapshot.definitions)
+	for (const [index, definition] of definitions.entries())
 		if (
 			requiresLookupProjection(definition.hq) ||
 			(access.target && definition.workerAccess === "assigned")
@@ -447,6 +464,7 @@ export async function readWorkerLookupProjection(
 					initial.remaining,
 				);
 			rowsByTable.set(definition.id, read.rows);
+			definitions[index] = read.definition;
 			principals.push(read.principal);
 			reads.push({ access: read.selected, definition, digest: read.digest });
 		}
@@ -471,6 +489,7 @@ export async function readWorkerLookupProjection(
 	await withAppTx(check);
 	const projected = {
 		...initial.snapshot,
+		definitions,
 		rowsByTable,
 		workerBinding: canonicalJsonDigest(principals),
 		...(groupScope && { groupScope }),

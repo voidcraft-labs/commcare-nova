@@ -349,6 +349,9 @@ export type LookupOptionsSourceOwner =
 export interface LookupOptionsSourceCarrier {
 	readonly owner: LookupOptionsSourceOwner;
 	readonly predicates: readonly Expression[];
+	readonly projections?: Partial<
+		Record<"value" | "label" | "sort", Expression>
+	>;
 	readonly source: LookupOptionsSource & { sortColumnId?: LookupRead };
 	readonly location: LookupReferenceValidationLocation;
 }
@@ -380,7 +383,19 @@ export function collectLookupOptionsSourceCarriers(
 		}
 		const source = choiceTableColumns(field.optionsSource);
 		if (!source) continue;
+		const query =
+			field.optionsSource.kind === "query" ? field.optionsSource : undefined;
+		const projections = query && {
+			...(query.rowLabel.kind === "filtered-nodes" && {
+				label: query.rowLabel,
+			}),
+			...(query.rowValue.kind === "filtered-nodes" && {
+				value: query.rowValue,
+			}),
+			...(query.rowSort?.kind === "filtered-nodes" && { sort: query.rowSort }),
+		};
 		carriers.push({
+			...(projections && Object.keys(projections).length && { projections }),
 			owner: { kind: "field", fieldUuid: field.uuid, fieldId: field.id },
 			predicates:
 				field.optionsSource.kind === "query" &&

@@ -43,6 +43,7 @@ import {
 	fixtureDeterminesChoices,
 	fixtureFilterRefused,
 } from "./choiceFixtureSelection";
+import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
 	type ChoiceMembership,
 	choiceGroupKeys,
@@ -135,11 +136,15 @@ export function lookupChoiceBaseFindings(args: {
 	readonly positions?: Iterable<number>;
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
 	readonly groupKeys?: (membership: ChoiceMembership) => string[];
+	readonly projections?: Partial<
+		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+	>;
 	readonly valueColumn: ResolvedLookupRead;
 	readonly labelColumn: ResolvedLookupRead;
 }): ValidationError[] {
 	const { source, location, owner, table, rows, valueColumn, labelColumn } =
 		args;
+	const invalidPaths: RowOffence[] = [];
 	const ambiguous: RowOffence[] = [];
 	const blankValues: RowOffence[] = [];
 	const whitespaceValues: RowOffence[] = [];
@@ -163,17 +168,33 @@ export function lookupChoiceBaseFindings(args: {
 			if (!nodes.next().done) return undefined;
 			return first.value.text;
 		};
-		const value = scalar(source.valueColumnId, valueColumn);
-		const label = scalar(source.labelColumnId, labelColumn);
-		const sort = source.sortColumnId;
-		const sortResolved =
-			sort === undefined ? undefined : resolveLookupRead(table, sort);
-		if (
-			value === undefined ||
-			label === undefined ||
-			(sort && sortResolved && scalar(sort, sortResolved) === undefined)
-		) {
-			ambiguous.push(offence);
+		const project = (
+			role: ChoiceRole,
+			read: typeof source.valueColumnId,
+			resolved: ResolvedLookupRead,
+		) => {
+			const selected = args.projections?.[role];
+			return selected ? selected(row) : scalar(read, resolved);
+		};
+		let value: string | undefined, label: string | undefined;
+		try {
+			value = project("value", source.valueColumnId, valueColumn);
+			label = project("label", source.labelColumnId, labelColumn);
+			const sort = source.sortColumnId;
+			const sortResolved = sort && resolveLookupRead(table, sort);
+			if (
+				value === undefined ||
+				label === undefined ||
+				(sort &&
+					sortResolved &&
+					project("sort", sort, sortResolved) === undefined)
+			) {
+				ambiguous.push(offence);
+				return;
+			}
+		} catch (error) {
+			if (!fixtureFilterRefused(error)) throw error;
+			invalidPaths.push(offence);
 			return;
 		}
 		if (value === "") {
@@ -238,6 +259,16 @@ export function lookupChoiceBaseFindings(args: {
 	};
 
 	const errors: ValidationError[] = [];
+	if (invalidPaths.length)
+		errors.push(
+			validationError(
+				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+				location.scope,
+				`${owner} reads a path that is unavailable in “${table.name}” on the device. You can review the choices and their source rows.`,
+				location,
+				{ ...baseDetails, ...offenceDetails(invalidPaths) },
+			),
+		);
 	if (ambiguous.length)
 		errors.push(
 			validationError(
@@ -400,13 +431,16 @@ export function lookupSelectSourceRowFindings(
 		if (valueColumn === undefined || labelColumn === undefined) continue;
 		const population = choicePopulation(doc, carrier, table);
 		const memberships =
-			population.kind === "filtered"
+			population.kind === "filtered" || population.kind === "ordinal"
 				? choiceMemberships(population, table, rows)
 				: undefined;
 		const testRow =
-			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
-				? fixtureChoiceFilter(doc, carrier, table)
-				: undefined;
+			population.kind === "fixture-filter"
+				? fixtureChoiceFilter(doc, carrier, table, population.predicates)
+				: population.kind === "during-entry" &&
+						fixtureDeterminesChoices(carrier)
+					? fixtureChoiceFilter(doc, carrier, table)
+					: undefined;
 		// If the filter also reads entry data, a clean whole fixture proves
 		// every subset. An unresolved filter cannot prove an empty selection.
 		let positions: Iterable<number> | undefined;
@@ -457,9 +491,43 @@ export function lookupSelectSourceRowFindings(
 			}
 			positions = selected;
 		}
+		const projections: Partial<
+			Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined>
+		> = {};
+		if (carrier.projections) {
+			const fixture = { ...table, rowElementName: table.tag };
+			const shape = new LookupFixtureShape(
+				table.columns.some((c) => c.index === "indexed"),
+			);
+			for (const row of rows) shape.observe(fixture, row);
+			const template = shape.template();
+			for (const role of ["label", "value", "sort"] as const) {
+				const expression = carrier.projections[role];
+				if (!expression) continue;
+				const projected = compileChoiceProjection(
+					doc,
+					carrier,
+					table,
+					role,
+					expression,
+				);
+				projections[role] = (row) => {
+					const atom = projected(
+						row,
+						deviceLookupRowNode(
+							workerFixtureRow(fixture, row),
+							template,
+							table.columns.every((c) => c.index === undefined),
+						),
+					);
+					return atom === "ambiguous" ? undefined : (atom?.text ?? "");
+				};
+			}
+		}
 		const findings = lookupChoiceBaseFindings({
 			source: carrier.source,
 			location: carrier.location,
+			projections,
 			owner: describeLookupOptionsSourceOwner(carrier.owner),
 			table,
 			rows,

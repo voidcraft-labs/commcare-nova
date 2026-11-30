@@ -7311,7 +7311,11 @@ export class FormEngine {
 				tableId: source.rows.tableId,
 				fieldUuid: field,
 			});
-		const columns = choiceTableColumns(source);
+		const columns = [source.rowValue, source.rowLabel, source.rowSort].some(
+			(read) => read?.kind === "filtered-nodes",
+		)
+			? undefined
+			: choiceTableColumns(source);
 		const tableId =
 			source.rows.kind === "table-rows" ? source.rows.tableId : undefined;
 		const checked = (choices: readonly LookupChoice[]) => {

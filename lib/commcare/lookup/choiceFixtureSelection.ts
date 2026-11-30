@@ -142,6 +142,7 @@ export function fixtureChoiceFilter(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
+	predicatesToCheck = carrier.predicates,
 ) {
 	const { source, owner } = carrier;
 	const select =
@@ -179,14 +180,14 @@ export function fixtureChoiceFilter(
 	const nodes: Expression = {
 		kind: "table-rows",
 		tableId: source.tableId,
-		where: [...carrier.predicates],
+		where: [...predicatesToCheck],
 	};
 	const wire = queried
 		? toWireNodes(nodes, {
 				...scope,
 				bindings: { lookup: { naming, instanceScope: scope.instanceScope } },
 			})
-		: lookupOptionsNodeset(source, scope);
+		: lookupOptionsNodeset({ ...source, filter: predicatesToCheck[0] }, scope);
 	if (wire.k !== "path") throw new Error("The choice list needs a row path.");
 	const predicates =
 		wire.steps

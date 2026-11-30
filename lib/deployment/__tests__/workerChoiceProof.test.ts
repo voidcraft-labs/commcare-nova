@@ -300,12 +300,18 @@ it("groups by province and district together, and ignores districts an earlier s
 	expect(reopens).toEqual([300]);
 });
 
-it.each([false, true])(
-	"checks a prefix over a sparse repeated column without opening unrelated large attributes (indexed %s)",
-	async (indexed) => {
+it.each([
+	{ indexed: false, dynamic: false },
+	{ indexed: true, dynamic: false },
+	{ indexed: false, dynamic: true },
+	{ indexed: true, dynamic: true },
+])(
+	"checks a prefix over a sparse repeated column without opening unrelated large attributes (indexed $indexed, dynamic $dynamic)",
+	async ({ indexed, dynamic }) => {
 		const { table, rows, context } = lookupAppFixture(false, true);
 		const [code, alias, district] = table.columns;
 		if (!indexed) delete alias.index;
+		const prefix = testUuid("restored-prefix");
 		const doc = buildDoc({
 			modules: [
 				{
@@ -315,6 +321,7 @@ it.each([false, true])(
 							name: "Choice",
 							type: "survey",
 							fields: [
+								f({ kind: "text", id: "prefix", uuid: prefix }),
 								f({
 									kind: "single_select",
 									id: "visit",
@@ -333,7 +340,9 @@ it.each([false, true])(
 													},
 													value: {
 														kind: "term",
-														term: { kind: "literal", value: "north" },
+														term: dynamic
+															? formField(prefix)
+															: { kind: "literal", value: "north" },
 													},
 												},
 											],
@@ -359,7 +368,11 @@ it.each([false, true])(
 				...row,
 				values: {
 					...row.values,
-					[code.id]: i === 0 ? "excluded code" : "shared",
+					[code.id]: dynamic
+						? String(i + 1)
+						: i === 0
+							? "excluded code"
+							: "shared",
 				},
 				occurrences: {
 					[alias.id]:
@@ -392,7 +405,9 @@ it.each([false, true])(
 		).toEqual(
 			indexed
 				? [["LOOKUP_CHOICE_FILTER_INVALID_PATH", "1,2,3"]]
-				: [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "2,3"]],
+				: dynamic
+					? []
+					: [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "2,3"]],
 		);
 		const streamed = await verifyWorkerChoices(
 			doc,
@@ -414,7 +429,193 @@ it.each([false, true])(
 		).toEqual(
 			indexed
 				? [["invalid-filter-path", 3, [1, 2, 3]]]
-				: [["duplicate", 2, [2, 3]]],
+				: dynamic
+					? []
+					: [["duplicate", 2, [2, 3]]],
 		);
+	},
+);
+
+it.each([false, true])(
+	"checks the reachable ordinals, including answers from another Android question (external %s)",
+	async (external) => {
+		const { table, context, rows } = lookupAppFixture();
+		const [code, name] = table.columns;
+		const index = testUuid("ordinal-answer");
+		const col = (column: typeof code) =>
+			({ kind: "term", term: tableColumn(table.id, column.id) }) as const;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Districts",
+					forms: [
+						{
+							type: "survey",
+							name: "Village",
+							fields: [
+								...(external
+									? [
+											f({
+												kind: "text",
+												id: "scan",
+												androidApp: {
+													kind: "open-app",
+													action: "org.example.Scan",
+													send: [],
+													receive: [{ name: "selected", question: index }],
+												},
+											}),
+										]
+									: []),
+								f({
+									kind: "single_select",
+									id: "row_number",
+									uuid: index,
+									optionsSource: {
+										kind: "inline",
+										options: ["2.5", "3", "outside"].map((value) => ({
+											value,
+											uuid: testUuid("index-" + value),
+											label: proseText(value),
+										})),
+									},
+								}),
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: {
+											kind: "table-rows",
+											tableId: table.id,
+											where: [
+												{
+													kind: "call",
+													fn: "number",
+													args: [{ kind: "term", term: formField(index) }],
+												},
+											],
+										},
+										rowValue: col(code),
+										rowLabel: col(name),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		for (const [last, expected] of [
+			["shared", []],
+			["bad code", [3]],
+		] as const) {
+			const entries = rows.map((row, i) => ({
+				row: {
+					...row,
+					values: { ...row.values, [code.id]: ["", "shared", last][i] },
+				},
+			}));
+			const findings = lookupSelectSourceRowFindings(doc, {
+				...context,
+				rowsByTable: new Map([[table.id, entries.map((e) => e.row)]]),
+			});
+			expect(
+				findings.flatMap(
+					(e) => e.details?.offendingRowPositions?.split(",").map(Number) ?? [],
+				),
+			).toEqual(external ? [1, ...expected] : expected);
+			const streamed = await verifyWorkerChoices(
+				doc,
+				table,
+				async function* () {
+					yield* entries;
+				},
+				{
+					workerBinding: "test-worker",
+					reopenRow: async (p) => entries[p - 1],
+				},
+			);
+			expect(streamed.issues.flatMap((e) => e.firstPositions)).toEqual(
+				external ? [1, ...expected] : expected,
+			);
+		}
+	},
+);
+
+it.each(["first", "empty"] as const)(
+	"checks the selected fixture occurrence when the saved-code projection is %s",
+	async (selection) => {
+		const { table, context, rows } = lookupAppFixture();
+		const [code, label] = table.columns;
+		const col = (column: typeof code) =>
+			({ kind: "term", term: tableColumn(table.id, column.id) }) as const;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Places",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "village",
+									optionsSource: {
+										kind: "query",
+										rows: { kind: "table-rows", tableId: table.id, where: [] },
+										rowValue: {
+											kind: "filtered-nodes",
+											of: col(code),
+											where: [
+												selection === "first"
+													? {
+															kind: "term",
+															term: { kind: "literal", value: 1 },
+														}
+													: { kind: "match-none" },
+											],
+										},
+										rowLabel: col(label),
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const duplicates = rows.map((row) => ({
+			row: { ...row, values: { ...row.values, [code.id]: "shared" } },
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, duplicates.map((e) => e.row)]]),
+		});
+		expect(
+			ordinary.map((e) => [e.code, e.details?.offendingRowPositions]),
+		).toEqual([
+			[
+				selection === "first"
+					? "LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE"
+					: "LOOKUP_SELECT_SOURCE_VALUE_BLANK",
+				"1,2,3",
+			],
+		]);
+		const streamed = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* duplicates;
+			},
+			{
+				workerBinding: "one worker",
+				reopenRow: async (position) => duplicates[position - 1],
+			},
+		);
+		expect(streamed.issues.map((i) => [i.kind, i.firstPositions])).toEqual([
+			[selection === "first" ? "duplicate" : "blank", [1, 2, 3]],
+		]);
 	},
 );

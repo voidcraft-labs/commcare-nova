@@ -7,12 +7,14 @@ import {
 	fixtureDeterminesChoices,
 	fixtureFilterRefused,
 } from "@/lib/commcare/lookup/choiceFixtureSelection";
+import { compileChoiceProjection } from "@/lib/commcare/lookup/choiceProjection";
 import {
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choiceGroupKeys,
 	choicePopulation,
 	offeredTogether,
+	ordinalMembership,
 	prepareChoiceMembership,
 	sameMembership,
 } from "@/lib/commcare/lookup/choiceReachability";
@@ -29,11 +31,9 @@ import {
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
 import type { FixtureAtomBytes } from "@/lib/commcare/lookup/streamFixture";
-import {
-	collectLookupOptionsSourceCarriers,
-	type LookupOptionsSourceCarrier,
-} from "@/lib/doc/lookupReferences";
+import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
+import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import { readColumnId, readMemberIds } from "@/lib/domain/lookupRead";
@@ -188,6 +188,9 @@ function prepareWorkerMembership(
 	population: ChoicePopulation,
 	table: LookupTableDefinition,
 ) {
+	if (population.kind === "ordinal")
+		return async (_row: WorkerChoiceRow, position: number) =>
+			ordinalMembership(population, position);
 	if (population.kind !== "filtered")
 		return async () => (population.kind === "none" ? undefined : []);
 	const membershipFor = prepareChoiceMembership(population.conditions, (text) =>
@@ -216,16 +219,15 @@ function prepareWorkerMembership(
 }
 /** Load only the data the predicates read. Code, label and order always use
  * their streaming readers. A positional query needs no cell bodies. */
-function streamedFixtureFilter(
-	doc: BlueprintDoc,
+function streamedFixtureNode(
 	table: LookupTableDefinition,
-	carrier: LookupOptionsSourceCarrier,
+	expressions: readonly Expression[],
 ) {
 	const bodies = new Set<string>(),
 		properties = new Set<string>();
 	const columns = new Set<string>(),
 		attributes = new Set<string>();
-	for (const predicate of carrier.predicates)
+	for (const predicate of expressions)
 		walkExpression(predicate, {
 			visitTerm(term) {
 				if (term.kind !== "table-column") return;
@@ -256,7 +258,7 @@ function streamedFixtureFilter(
 			})),
 		attributes: table.attributes?.filter((a) => attributes.has(a.id)),
 	};
-	const test = fixtureChoiceFilter(doc, carrier, table);
+
 	return async (
 		row: WorkerChoiceRow,
 		template: ReturnType<LookupFixtureShape["template"]> | undefined,
@@ -289,16 +291,14 @@ function streamedFixtureFilter(
 						: "",
 				attributes: await details(child.attributes),
 			});
-		return test(
-			deviceLookupRowNode(
-				{
-					name: atoms.name,
-					children,
-					attributes: await details(atoms.attributes),
-				},
-				template,
-				table.columns.every((c) => c.index === undefined),
-			),
+		return deviceLookupRowNode(
+			{
+				name: atoms.name,
+				children,
+				attributes: await details(atoms.attributes),
+			},
+			template,
+			table.columns.every((c) => c.index === undefined),
 		);
 	};
 }
@@ -355,10 +355,11 @@ export async function verifyWorkerChoices(
 		canonicalJsonDigest([
 			options.workerBinding,
 			table,
-			sources.map(({ owner, source, predicates }) => [
+			sources.map(({ owner, source, predicates, projections }) => [
 				owner,
 				source,
 				predicates,
+				projections ?? null,
 			]),
 		]),
 	);
@@ -389,9 +390,21 @@ export async function verifyWorkerChoices(
 		const population = choicePopulation(doc, carrier, table);
 		const groupKeys = choiceGroupKeys(population, table);
 		const workerMembership = prepareWorkerMembership(population, table);
+		const staticFilter =
+			population.kind === "fixture-filter"
+				? fixtureChoiceFilter(doc, carrier, table, population.predicates)
+				: population.kind === "during-entry" &&
+						fixtureDeterminesChoices(carrier)
+					? fixtureChoiceFilter(doc, carrier, table)
+					: undefined;
+		const filterNode =
+			staticFilter && streamedFixtureNode(table, carrier.predicates);
 		const fixtureFilter =
-			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
-				? streamedFixtureFilter(doc, table, carrier)
+			staticFilter && filterNode
+				? async (
+						row: WorkerChoiceRow,
+						template: ReturnType<LookupFixtureShape["template"]> | undefined,
+					) => staticFilter(await filterNode(row, template))
 				: undefined;
 		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
 		if (population.kind === "during-entry" && !fixtureFilter)
@@ -408,9 +421,24 @@ export async function verifyWorkerChoices(
 				issue(id, role, "unavailable", 0);
 				return [];
 			}
+			const expression = carrier.projections?.[role];
+			const projection =
+				expression &&
+				compileChoiceProjection(doc, carrier, table, role, expression);
+			const projectionNode =
+				expression && streamedFixtureNode(table, [expression]);
+			const choose =
+				projection && projectionNode
+					? async (
+							row: WorkerChoiceRow,
+							template: ReturnType<LookupFixtureShape["template"]> | undefined,
+						) => projection(row.row, await projectionNode(row, template))
+					: (row: WorkerChoiceRow) => selected(row, { read, resolved });
 			return [
 				{
 					owner: id,
+					choose,
+					projection,
 					role,
 					read,
 					resolved,
@@ -442,7 +470,9 @@ export async function verifyWorkerChoices(
 		);
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
-			selectors.some((selector) => selector.fixtureFilter) &&
+			selectors.some(
+				(selector) => selector.fixtureFilter || selector.projection,
+			) &&
 			table.columns.some((column) => column.repeated)
 		) {
 			const fixture = { ...table, rowElementName: table.tag };
@@ -467,7 +497,7 @@ export async function verifyWorkerChoices(
 							? (await selector.fixtureFilter(row, template))
 								? []
 								: undefined
-							: await selector.workerMembership(row);
+							: await selector.workerMembership(row, position);
 					} catch (error) {
 						if (!selector.fixtureFilter || !fixtureFilterRefused(error))
 							throw error;
@@ -485,7 +515,14 @@ export async function verifyWorkerChoices(
 				}
 				const membership = populations.get(selector.population);
 				if (!membership) continue;
-				const atom = await selected(row, selector);
+				let atom: FixtureAtom | "ambiguous" | undefined;
+				try {
+					atom = await selector.choose(row, template);
+				} catch (error) {
+					if (!selector.projection || !fixtureFilterRefused(error)) throw error;
+					issue(owner, role, "invalid-filter-path", position);
+					continue;
+				}
 				if (atom === "ambiguous") {
 					issue(owner, role, "ambiguous", position);
 					receipt.update("A");
@@ -526,7 +563,7 @@ export async function verifyWorkerChoices(
 						}
 						prior = Number(hit.position);
 						const earlier = await options.reopenRow(prior);
-						const representative = await selected(earlier, selector);
+						const representative = await selector.choose(earlier, template);
 						if (!representative || representative === "ambiguous")
 							throw new Error(
 								"The worker’s lookup rows changed during verification.",
@@ -538,7 +575,7 @@ export async function verifyWorkerChoices(
 						// A saved representative already passed its fixture predicates at its original position.
 						const previousMembership = selector.fixtureFilter
 							? []
-							: await selector.workerMembership(earlier);
+							: await selector.workerMembership(earlier, prior);
 						if (
 							!previousMembership ||
 							!offeredTogether(membership, previousMembership)

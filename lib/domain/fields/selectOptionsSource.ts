@@ -154,12 +154,15 @@ export function choiceTableColumns(
 	if (source.kind !== "query" || source.rows.kind !== "table-rows")
 		return undefined;
 	const { tableId } = source.rows;
-	const column = (read: Expression | undefined) =>
-		read?.kind === "term" &&
-		read.term.kind === "table-column" &&
-		read.term.tableId === tableId
+	const column = (expression: Expression | undefined) => {
+		let read = expression;
+		while (read?.kind === "filtered-nodes") read = read.of;
+		return read?.kind === "term" &&
+			read.term.kind === "table-column" &&
+			read.term.tableId === tableId
 			? read.term.columnId
 			: undefined;
+	};
 	const valueColumnId = column(source.rowValue);
 	const labelColumnId = column(source.rowLabel);
 	const sortColumnId = column(source.rowSort);
