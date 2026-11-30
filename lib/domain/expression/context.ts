@@ -42,7 +42,6 @@ import {
 import { formRouteBeforeCase } from "../menuScreens";
 import {
 	effectiveCaseSearchConfig,
-	isSearchAnswerInput,
 	moduleFormsReadSearch,
 	parentPathSearchRequestKey,
 	projectSearchOf,
@@ -477,16 +476,14 @@ export function untypedExpressionFacts(
 		moduleSearchInputs: new Map(
 			Object.values(doc.modules).map((module) => [
 				module.uuid,
-				(module.caseListConfig?.searchInputs ?? [])
-					.filter(isSearchAnswerInput)
-					.map((input) => ({
-						uuid: input.uuid,
-						name: input.name,
-						...(parentPathSearchRequestKey(input) !== undefined && {
-							matchingOnly: true as const,
-						}),
-						data_type: searchInputRuntimeValueType(input),
-					})),
+				(module.caseListConfig?.searchInputs ?? []).map((input) => ({
+					uuid: input.uuid,
+					name: input.name,
+					...(parentPathSearchRequestKey(input) !== undefined && {
+						matchingOnly: true as const,
+					}),
+					data_type: searchInputRuntimeValueType(input),
+				})),
 			]),
 		),
 		userPropertySlugs: userPropertySlugsByUuid(doc),
@@ -719,20 +716,18 @@ function buildFormFacts(
 		...new Set([structure.moduleUuid, ...supplied]),
 	].flatMap((uuid) => {
 		const owner = doc.modules[uuid];
-		return (owner?.caseListConfig?.searchInputs ?? [])
-			.filter(isSearchAnswerInput)
-			.map((input) => ({
-				uuid: input.uuid,
-				name: input.name,
-				...(parentPathSearchRequestKey(input) !== undefined && {
-					matchingOnly: true as const,
-				}),
-				data_type: searchInputRuntimeValueType(input),
-				...(uuid !== structure.moduleUuid && {
-					supplier: uuid,
-					supplierId: menuNames?.get(uuid),
-				}),
-			}));
+		return (owner?.caseListConfig?.searchInputs ?? []).map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			...(parentPathSearchRequestKey(input) !== undefined && {
+				matchingOnly: true as const,
+			}),
+			data_type: searchInputRuntimeValueType(input),
+			...(uuid !== structure.moduleUuid && {
+				supplier: uuid,
+				supplierId: menuNames?.get(uuid),
+			}),
+		}));
 	});
 	return {
 		...structure,
@@ -896,16 +891,16 @@ export function slotContext(
 			? undefined
 			: menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (module === undefined || moduleUuid === undefined) return undefined;
-	const searchInputs = (module.caseListConfig?.searchInputs ?? [])
-		.filter(isSearchAnswerInput)
-		.map((input) => ({
+	const searchInputs = (module.caseListConfig?.searchInputs ?? []).map(
+		(input) => ({
 			uuid: input.uuid,
 			name: input.name,
 			...(parentPathSearchRequestKey(input) !== undefined && {
 				matchingOnly: true as const,
 			}),
 			data_type: searchInputRuntimeValueType(input),
-		}));
+		}),
+	);
 	let profile: SlotProfile;
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
@@ -1594,7 +1589,8 @@ export function slotContext(
 					"search_input_required_when",
 					"search_input_validation_rule",
 				].includes(slot.slot) &&
-				(input.kind === "hidden" || input.kind === "address")
+				(input.kind === "hidden" ||
+					(input.kind === "address" && slot.slot !== "search_input_default"))
 			)
 				return undefined;
 			if (

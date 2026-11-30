@@ -72,6 +72,11 @@ function webSearchOpeningValues(
 	let edited: Map<string, string> | undefined;
 	for (const input of inputs) {
 		const value = starting.get(input.name);
+		if (input.kind === "address") {
+			if (value !== undefined)
+				(edited ??= new Map(starting)).delete(input.name);
+			continue;
+		}
 		if (
 			value === undefined ||
 			!value.includes(MULTI_SELECT_SEARCH_ANSWER_DELIMITER)
@@ -126,7 +131,15 @@ export function webSearchOpeningState(
 		widgetAnswers,
 		draft: webSearchOpeningValues(inputs, opened.draft),
 		resolveHidden: (automatic, draft = new Map()) => {
-			if (automatic) return opened.resolveHidden();
+			if (automatic) {
+				const manager = new Map(opened.resolveHidden());
+				for (const input of inputs) {
+					if (input.kind !== "address") continue;
+					const start = opened.defaults.get(input.name);
+					if (start !== undefined) manager.set(input.name, start);
+				}
+				return manager;
+			}
 			return new Map(
 				[...widgetAnswers(draft)].filter(
 					([key, value]) => hiddenWidgetKeys.has(key) && value !== "",
@@ -702,9 +715,11 @@ export function searchScreenOpeningCovered(
 	searchInputs: readonly SearchInputDef[],
 	environment: Pick<PreviewSearchEnvironment, "lookup">,
 	openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>,
+	searchAddressPicker = true,
 ): boolean {
 	const lookup = environment.lookup;
 	for (const input of searchInputs) {
+		if (input.kind === "address" && !searchAddressPicker) continue;
 		if (input.kind === "hidden") {
 			if (
 				input.value !== undefined &&

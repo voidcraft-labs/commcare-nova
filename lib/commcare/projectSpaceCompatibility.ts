@@ -197,15 +197,23 @@ export function advancedCaseSearchReasons(module: Module): string[] {
 			"A search includes the record named by a property of each match.",
 		);
 	}
-	if (inputs.some((input) => searchInputDefault(input) !== undefined)) {
+	if (
+		inputs.some(
+			(input) =>
+				input.kind !== "address" && searchInputDefault(input) !== undefined,
+		)
+	) {
 		reasons.push("A Search field starts with a suggested value.");
 	}
 	if (
 		inputs.some(
-			(input) => input.kind === "address" && input.savedDefault !== undefined,
+			(input) =>
+				input.kind === "address" && searchInputDefault(input) !== undefined,
 		)
 	) {
-		reasons.push("An address field keeps a value saved in CommCare HQ.");
+		reasons.push(
+			"An address field has a starting value for Search calculations.",
+		);
 	}
 	if (inputs.some((input) => input.kind === "hidden")) {
 		reasons.push(

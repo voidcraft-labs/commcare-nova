@@ -621,7 +621,6 @@ function refineSearchInputBoundary(
 		}
 		return;
 	}
-	if (input.kind === "address") return;
 	if (input.default !== undefined && expressionReadsCaseData(input.default)) {
 		ctx.addIssue({
 			code: "custom",
@@ -630,6 +629,7 @@ function refineSearchInputBoundary(
 				"A search input's starting value is evaluated before any case is selected, so it cannot read case properties or relationships. Use a fixed value, `today()`, or a current-user/session value — or leave `default` out to start the input empty.",
 		});
 	}
+	if (input.kind === "address") return;
 	if (
 		input.required?.when !== undefined &&
 		expressionReadsCaseData(
@@ -736,16 +736,18 @@ const startingRangeSchema = z
 	])
 	.describe(STARTING_RANGE_DESCRIPTION);
 
-const authoredAddressSearchInputSchema = addressSearchInputSchema.omit({
-	uuid: true,
-	group: true,
-	required: true,
-	validation: true,
-	default: true,
-	hidden: true,
-	addressReceiver: true,
-	savedDefault: true,
-});
+const authoredAddressSearchInputSchema = addressSearchInputSchema
+	.omit({
+		uuid: true,
+		group: true,
+		required: true,
+		validation: true,
+		default: true,
+		hidden: true,
+		addressReceiver: true,
+		savedDefault: true,
+	})
+	.extend({ default: valueExpressionInputSchema.optional() });
 
 export const searchInputDefInputSchema = z
 	.union([

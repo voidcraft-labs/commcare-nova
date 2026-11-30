@@ -133,6 +133,7 @@ export function useSearchInputRunState(args: {
 				args.searchInputs,
 				args.environment,
 				ranges.opened,
+				args.session.searchAddressPicker,
 			));
 
 	const read = useMemo(

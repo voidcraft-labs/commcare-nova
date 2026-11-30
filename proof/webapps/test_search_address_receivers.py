@@ -148,6 +148,8 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
         source = app.to_json()
         _geocoder_fields(source, "text")
         fields = source["modules"][0]["search_config"]["properties"]
+        picker_start = "concat('Visit ', 'site ', 'area')"
+        next(field for field in fields if field["name"] == "home")["default_value"] = picker_start
         supplier = next(field for field in fields if field["name"] == "village")
         receiver = ("home" if matched else "other") + "-region"
         supplier.update(hidden=True, exclude=True, receiver_expression=receiver, default_value="'Opening value'",
@@ -159,12 +161,15 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
             held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+            assert next(p for p in held.search_config.properties if p.name == "home").default_value == picker_start
             actual = next(p for p in held.search_config.properties if p.name == "village")
             assert actual.hidden and actual.exclude and actual.allow_blank_value and actual.receiver_expression == receiver
         assert rebuild_reviewed_receivers(project, {"village": receiver}) == {"village": receiver}
         saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
         final = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
+        picker = next(p for p in final.search_config.properties if p.name == "home")
+        assert picker.default_value == picker_start and picker.exclude
         field = next(p for p in final.search_config.properties if p.name == "village")
         assert field.hidden and field.exclude and field.allow_blank_value and field.receiver_expression == receiver
         with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:

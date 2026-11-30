@@ -902,20 +902,12 @@ export function readSearchPrompts(
 				if (isJsonObject(rule)) scan(rule.test, false);
 		}
 	}
-	const addressDefaults = readStoredAddressDefaults(
-		config,
-		prompts,
-		projectService,
-	);
+	const addressDefaults = readStoredAddressDefaults(prompts);
 	const sourceNames = new Set(
-		prompts
-			.filter((prompt) =>
-				canReadAddressPrompt(prompt, addressDefaults.has(prompt)),
-			)
-			.flatMap((prompt) => {
-				const name = prompt.peek("name");
-				return typeof name === "string" ? [name] : [];
-			}),
+		prompts.filter(canReadAddressPrompt).flatMap((prompt) => {
+			const name = prompt.peek("name");
+			return typeof name === "string" ? [name] : [];
+		}),
 	);
 	// A saved publisher can have a name Nova cannot hold. Its raw name
 	// still decides whether an otherwise inert receive topic can fire.
@@ -1013,38 +1005,15 @@ export function readSearchPrompts(
 	};
 }
 
-/** Core can seed the stored address in Formplayer. Keep it only on the
- * ordinary manual Search, where the worker submits no address answer. */
+/** Retain the representation already used by older imported apps when the
+ * spelling matches. Other values use the shared Search expression reader. */
 function readStoredAddressDefaults(
-	config: JsonCursor,
 	prompts: readonly JsonCursor[],
-	projectService: boolean,
 ): ReadonlyMap<JsonCursor, SavedSearchAddressDefault> {
 	const defaults = new Map<JsonCursor, SavedSearchAddressDefault>();
-	if (
-		projectService ||
-		config.peek("auto_launch") !== true ||
-		config.peek("default_search") === true ||
-		config.peek("inline_search") === true ||
-		config.peek("search_on_clear") === true
-	)
-		return defaults;
-	const receiverTopics = new Set<string>();
-	for (const prompt of prompts) {
-		const receiver = prompt.peek("receiver_expression");
-		if (typeof receiver === "string")
-			receiverTopics.add(receiver.split("-", 1)[0]);
-	}
 	for (const prompt of prompts) {
 		const stored = prompt.peek("default_value");
-		if (
-			typeof stored !== "string" ||
-			stored === "" ||
-			prompt.peek("exclude") === true ||
-			prompt.peek("group_key") ||
-			receiverTopics.has(String(prompt.peek("name"))) ||
-			!canReadAddressPrompt(prompt, true)
-		)
+		if (typeof stored !== "string" || !stored || !canReadAddressPrompt(prompt))
 			continue;
 		const parsed = readFormSyntax(stored);
 		if (!parsed.ok || !parsed.node) continue;
@@ -1082,10 +1051,7 @@ function storedAddressConcat(parts: readonly FormSyntax[]) {
 	}));
 }
 
-function canReadAddressPrompt(
-	prompt: JsonCursor,
-	withStoredDefault: boolean,
-): boolean {
+function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const required = prompt.peek("required");
 	const validations = prompt.peek("validations");
 	const itemset = prompt.peek("itemset");
@@ -1095,7 +1061,6 @@ function canReadAddressPrompt(
 		prompt.peek("is_group") !== true &&
 		prompt.peek("appearance") === "address" &&
 		!prompt.peek("input_") &&
-		(withStoredDefault || !prompt.peek("default_value")) &&
 		prompt.peek("hidden") !== true &&
 		prompt.peek("allow_blank_value") !== true &&
 		!prompt.peek("receiver_expression") &&
@@ -1338,10 +1303,7 @@ function readPrompt(
 		else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
 		else refuseWith("group_key", P.groupMissing);
 	}
-	const address = canReadAddressPrompt(
-		prompt,
-		storedAddressDefault !== undefined,
-	);
+	const address = canReadAddressPrompt(prompt);
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");
 	let addressReceiver: SearchAddressReceiver | undefined;
@@ -2248,6 +2210,9 @@ function readPrompt(
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
 			...(exclude && { excludeFromRequest: true }),
+			...(defaultIndex !== undefined && {
+				default: pendingPlaceholder("value"),
+			}),
 			...(storedAddressDefault !== undefined && {
 				savedDefault: storedAddressDefault,
 			}),

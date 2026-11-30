@@ -2687,14 +2687,14 @@
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A manual, ungrouped Search address picker with saved text and no connected fields",
+		"item": "An address picker with a saved starting value",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.default_value",
 			"parser:QueryPromptParser/prompt@default"
 		],
 		"valueClass": "stored-text-on-a-manual-address-picker",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: keeps one text literal, a join of two fixed nonblank text pieces, or a fixed prefix followed by the worker’s username, user ID, device ID, app version or clock drift. Web Apps opens the picker blank and leaves the address out of the request. Android leaves out the field and the value.",
+		"dispositionCell": "**HELD**: keeps earlier saved text and worker values across Search layouts. Other starting calculations use the Search expression slot. Web Apps evaluates the starting value in the opening Search instance, opens the picker blank and omits it from a manual request. Android skips the field.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

@@ -482,6 +482,8 @@ requires the matching root text input and Hidden Value. Empty literals, clock-ti
 instant-shaped literals, form conditions, other operand shapes, and record and Search
 expressions are outside that form calculation rule.
 
+An address prompt's starting expression enters the same typed slot as a text Search default. Existing saved text and worker-prefix spellings retain their original emission. Grouping, receivers, and the Search workflow are independent settings.
+
 A visible simple text Search prompt has the authenticated worker session
 when it computes a starting value. A direct greater-than comparison of the
 worker name and a nonblank, untyped text literal keeps its raw comparison

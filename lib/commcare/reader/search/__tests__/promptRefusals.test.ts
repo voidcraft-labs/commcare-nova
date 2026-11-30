@@ -399,35 +399,36 @@ it.each([
 );
 
 it.each([
-	"concat('Older ', 'street ', 'address')",
-	"concat('Old ','address')",
-	"concat('Old ', instance('commcaresession')/session/context/applanguage)",
+	[
+		"concat('Older ', 'street ', 'address')",
+		"concat('Older ', 'street ', 'address')",
+	],
+	["concat('Old ','address')", "concat('Old ', 'address')"],
+	[
+		"concat('Old ', instance('commcaresession')/session/context/applanguage)",
+		"concat('Old ', instance('commcaresession')/session/context/applanguage)",
+	],
 ])(
-	"keeps the refusal for an unverified saved address calculation %s",
-	async (wire) => {
-		expect(
-			await account((body) => addStoredAddressDefault(body, wire)),
-		).toContainEqual([
-			`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-			"search",
-			"village",
-		]);
+	"reads a calculated address default through its Search expression slot (%s)",
+	async (wire, published) => {
+		const { doc } = await documentOf((body) =>
+			addStoredAddressDefault(body, wire),
+		);
+		expect(promptsOf(exportedBody(doc)).at(-1)?.default_value).toBe(published);
 	},
 );
 
-it("refuses a Search condition that tries to read the stored address as an answer", async () => {
-	const findings = await account((body) => {
+it("preserves a Search condition that reads the picker’s manager value", async () => {
+	const { doc } = await documentOf((body) => {
 		addStoredAddressDefault(body);
 		const condition = promptsOf(body)[1].required as JsonObject;
 		const test = condition.test as string;
 		expect(test).toContain("'case_name'");
 		condition.test = test.replace("'case_name'", "'village'");
 	});
-	expect(findings).toContainEqual([
-		`${S}required-or-validation-test-outside-what-nova-types`,
-		"search",
-		String(promptsOf(exportedBody(PROMPTS))[1].name),
-	]);
+	expect(
+		(promptsOf(exportedBody(doc))[1].required as JsonObject).test,
+	).toContain("'village'");
 });
 
 it("reads a Search requirement that counts restored cases of a declared type", async () => {

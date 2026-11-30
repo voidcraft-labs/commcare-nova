@@ -46,6 +46,7 @@ import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "./caseSelectionLimits";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
 import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
 import { entryPointSchema } from "./entryPoints";
+import { concat, literal, sessionContext, term } from "./expression/builders";
 import type {
 	Expression,
 	RelationPath,
@@ -2237,11 +2238,10 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	excludeFromRequest: z.literal(true).optional(),
 	/** Imported setting preserved on export. It does not supply a Search answer. */
 	savedDefault: savedSearchAddressDefaultSchema.optional(),
-	// Match the optional slots read by shared prompt projections without
-	// allowing expressions or answer-entry settings on an address picker.
+	// The picker has a manager starting value but no worker answer of its own.
 	required: z.never().optional(),
 	validation: z.never().optional(),
-	default: z.never().optional(),
+	default: valueSchema.optional(),
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
@@ -2324,14 +2324,6 @@ export function isVisibleSearchInput(
 	return input.kind !== "hidden" && input.kind !== "address";
 }
 
-export type SearchAnswerInput = Exclude<SearchInputDef, { kind: "address" }>;
-
-export function isSearchAnswerInput(
-	input: SearchInputDef,
-): input is SearchAnswerInput {
-	return input.kind !== "address";
-}
-
 export function isSelectSearchInput(
 	input: SearchInputDef,
 ): input is SelectSearchInputDef {
@@ -2349,7 +2341,15 @@ export function visibleSearchInputs(
 export function searchInputDefault(
 	input: SearchInputDef,
 ): Expression | undefined {
-	return "default" in input ? input.default : undefined;
+	if (input.kind === "hidden") return undefined;
+	if (input.kind !== "address" || input.savedDefault === undefined)
+		return "default" in input ? input.default : undefined;
+	// Older documents hold one of the original fixed starting values.
+	const held = input.savedDefault;
+	if (typeof held === "string") return term(literal(held));
+	return Array.isArray(held)
+		? concat(term(literal(held[0])), term(literal(held[1])))
+		: concat(term(literal(held.prefix)), term(sessionContext(held.worker)));
 }
 
 /**
@@ -2358,9 +2358,9 @@ export function searchInputDefault(
  * input binds whatever text its expression printed.
  */
 export function searchInputRuntimeValueType(
-	input: SearchAnswerInput,
+	input: SearchInputDef,
 ): CasePropertyDataType {
-	return input.kind === "hidden"
+	return input.kind === "hidden" || input.kind === "address"
 		? "text"
 		: SEARCH_INPUT_RUNTIME_VALUE_TYPES[input.type];
 }

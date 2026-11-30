@@ -1169,7 +1169,7 @@ export const MODULE_REFERENCE_SLOTS = [
 		slot: "search_input_default",
 		path: "caseListConfig.searchInputs[].default",
 		kind: "expression",
-		searchInputKinds: ["simple", "advanced", "parameter"],
+		searchInputKinds: ["simple", "advanced", "parameter", "address"],
 		searchInputWidgetExceptions: [{ kind: "parameter", widget: "date-range" }],
 	},
 	{
