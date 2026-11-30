@@ -4,7 +4,7 @@ import {
 	pathInitializerStringArgument,
 } from "@/lib/commcare/xpath/functionCapabilities";
 import { parser } from "@/lib/commcare/xpath/parser";
-import { toBoolean, toNumber } from "./coerce";
+import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import {
 	applyXPathBinaryOperation,
@@ -741,6 +741,76 @@ function hasStructuralContext(ctx: EvalContext): boolean {
 	);
 }
 
+/** TreeUtilities.tryBatchChildFetch compares a leading attribute predicate on a
+ * plain fixture before evaluating the remaining predicates for each row.
+ * InferType is applied only to the stored attribute, never to the right side. */
+export function inferredAttributeMatches(
+	raw: string,
+	other: string,
+	context: EvalContext,
+) {
+	const number = raw === "" || /[^0-9.-]/.test(raw) ? Number.NaN : Number(raw);
+	return compareEqual(
+		Number.isNaN(number) ? raw : number,
+		other,
+		dayNumberEpochOf(context),
+	);
+}
+
+export function batchFixtureAttribute(
+	base: XPathNodeSet,
+	eligible: boolean,
+	predicate: SyntaxNode,
+	source: string,
+	context: EvalContext,
+): XPathNodeSet | undefined {
+	if (
+		!base.candidates[0]?.plainFixtureElement ||
+		!eligible ||
+		(predicate.type !== T.EqualsExpr && predicate.type !== T.NotEqualsExpr)
+	)
+		return;
+	const [left, right] = directExpressionChildren(predicate);
+	const name = left?.type === T.AttrSpecified && left.getChild(T.NameTest.id);
+	if (!name || !right) return;
+	const attr = source.slice(name.from, name.to);
+	// The batch reads a simple right-hand reference in the outer evaluation
+	// context. An invalid or multi-valued reference falls back to each row.
+	if (
+		right.type !== T.StringLiteral &&
+		right.type !== T.NameTest &&
+		!T.Children.has(right.type)
+	)
+		return;
+	let other: string;
+	try {
+		other = xpathToString(evalNode(right, source, context));
+	} catch {
+		return;
+	}
+	const parents = new Map<XPathNode, boolean>();
+	const selected: XPathNode[] = [];
+	for (const candidate of base.candidates) {
+		const parent = candidate.parent();
+		if (!parent) return;
+		let indexed = parents.get(parent);
+		if (indexed === undefined) {
+			indexed = Boolean(
+				parent.children(candidate.name)[0]?.attributes(attr).length,
+			);
+			parents.set(parent, indexed);
+		}
+		if (!indexed) return;
+		const raw = candidate.attributes(attr)[0]?.value() ?? "";
+		if (
+			inferredAttributeMatches(xpathToString(raw), other, context) ===
+			(predicate.type === T.EqualsExpr)
+		)
+			selected.push(candidate);
+	}
+	return new XPathNodeSet(selected, base.validity, base.schemaNodes, true);
+}
+
 function evalStructuralFilter(
 	node: SyntaxNode,
 	source: string,
@@ -756,6 +826,14 @@ function evalStructuralFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	const batch = batchFixtureAttribute(
+		base,
+		baseNode.type.name !== "Filtered" || base.batchedAttributePredicate,
+		predicate,
+		source,
+		ctx,
+	);
+	if (batch) return batch;
 	const selected: XPathNode[] = [];
 	for (let index = 0; index < base.candidates.length; index += 1) {
 		const candidate = base.candidates[index];

@@ -827,7 +827,9 @@ function tableChoicesUnusable(
 			);
 		findings.push(
 			circumstanceFinding(
-				"table-choices-unusable",
+				error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+					? "table-choice-filter-unverified"
+					: "table-choices-unusable",
 				{ kind: "lookup-table", tag: table.tag },
 				{ name: fieldName(table.tag, wireName) },
 			),

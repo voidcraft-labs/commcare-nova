@@ -41,6 +41,7 @@ import { type ValidationError, validationError } from "../validator/errors";
 import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
+	fixtureFilterRefused,
 } from "./choiceFixtureSelection";
 import {
 	type ChoiceMembership,
@@ -397,7 +398,7 @@ export function lookupSelectSourceRowFindings(
 		const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 		const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 		if (valueColumn === undefined || labelColumn === undefined) continue;
-		const population = choicePopulation(doc, carrier);
+		const population = choicePopulation(doc, carrier, table);
 		const memberships =
 			population.kind === "filtered"
 				? choiceMemberships(population, table, rows)
@@ -406,34 +407,79 @@ export function lookupSelectSourceRowFindings(
 			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
 				? fixtureChoiceFilter(doc, carrier, table)
 				: undefined;
-		let positions: Iterable<number> | undefined = [];
+		// If the filter also reads entry data, a clean whole fixture proves
+		// every subset. An unresolved filter cannot prove an empty selection.
+		let positions: Iterable<number> | undefined;
 		if (memberships) positions = memberships.keys();
-		else if (population.kind === "all") positions = undefined;
+		else if (population.kind === "none") positions = [];
 		else if (testRow) {
 			const fixture = { ...table, rowElementName: table.tag };
-			const shape = new LookupFixtureShape();
+			const shape = new LookupFixtureShape(
+				table.columns.some((c) => c.index === "indexed"),
+			);
 			for (const row of rows) shape.observe(fixture, row);
 			const template = shape.template();
-			positions = rows.flatMap((row, index) =>
-				testRow(deviceLookupRowNode(workerFixtureRow(fixture, row), template))
-					? [index]
-					: [],
-			);
+			const selected: number[] = [],
+				refused: RowOffence[] = [];
+			const plain = table.columns.every((c) => c.index === undefined);
+			for (const [index, row] of rows.entries()) {
+				try {
+					if (
+						testRow(
+							deviceLookupRowNode(
+								workerFixtureRow(fixture, row),
+								template,
+								plain,
+							),
+						)
+					)
+						selected.push(index);
+				} catch (error) {
+					if (!fixtureFilterRefused(error)) throw error;
+					refused.push({ position: index + 1, rowId: row.id });
+				}
+			}
+			if (refused.length) {
+				errors.push(
+					validationError(
+						"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+						carrier.location.scope,
+						`The filter on “${table.name}” reads a path that does not supply a single value on the device. You can review the filter and its source rows.`,
+						carrier.location,
+						{
+							tableId: table.id,
+							tableName: table.name,
+							...offenceDetails(refused),
+						},
+					),
+				);
+				continue;
+			}
+			positions = selected;
 		}
-		errors.push(
-			...lookupChoiceBaseFindings({
-				source: carrier.source,
-				location: carrier.location,
-				owner: describeLookupOptionsSourceOwner(carrier.owner),
-				table,
-				rows,
-				positions,
-				memberships,
-				groupKeys: choiceGroupKeys(population, table),
-				valueColumn,
-				labelColumn,
-			}),
-		);
+		const findings = lookupChoiceBaseFindings({
+			source: carrier.source,
+			location: carrier.location,
+			owner: describeLookupOptionsSourceOwner(carrier.owner),
+			table,
+			rows,
+			positions,
+			memberships,
+			groupKeys: choiceGroupKeys(population, table),
+			valueColumn,
+			labelColumn,
+		});
+		if (population.kind === "during-entry" && !testRow && findings.length) {
+			errors.push(
+				validationError(
+					"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+					carrier.location.scope,
+					`“${table.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`,
+					carrier.location,
+					{ ...findings[0].details, tableId: table.id },
+				),
+			);
+		} else errors.push(...findings);
 	}
 	return errors;
 }

@@ -2479,7 +2479,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} contain spaces or line breaks there. Saved values can't contain whitespace. ${selectSourceRowRemedy(e, "Tidy those rows", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE: (e) =>
-		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} repeats the same value in several rows. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
+		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its saved values, but ${det(e, "tableName", "the lookup table")} offers the same value in several rows a worker can see together. ${selectSourceRowRemedy(e, "Make the values unique", "another value column")}`,
 	LOOKUP_SELECT_SOURCE_LABEL_BLANK: (e) =>
 		`A lookup-powered choice list uses ${det(e, "columnLabel", "a column")} for its labels, but ${det(e, "offendingRowCount", "some")} row(s) in ${det(e, "tableName", "the lookup table")} leave it blank. ${selectSourceRowRemedy(e, "Fill in those rows", "another label column")}`,
 	LOOKUP_SELECT_SOURCE_EMPTY: (e) => {
@@ -2501,6 +2501,10 @@ const USER_MESSAGE_BY_CODE: Record<
 		const form = e.location.formName ? ` in ${q(e.location.formName)}` : "";
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
+		`The filter on “${det(e, "tableName", "this table")}” reads a path that does not supply a single value on the device. You can review the filter and its source rows.`,
+	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) =>
+		`Nova could not verify which rows in “${det(e, "tableName", "this table")}” a worker can see together. You can review the question’s filter and source rows.`,
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>
 		det(e, "separable", "") === "yes"
 			? `“${det(e, "tableName", "This table")}” needs a verified data source for this destination. You can prepare its table in the project space, or create a separate table on its page in Project data.`

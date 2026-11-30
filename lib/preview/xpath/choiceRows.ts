@@ -31,6 +31,7 @@ export function* projectChoices(
 		throw new Error("The choice query did not select rows.");
 	if (!nodes.validPath) throw invalidPathError(nodes);
 	const choices: { choice: LookupChoice; order: string }[] = [];
+	const codes = projection.lookupRows ? new Set<string>() : undefined;
 	for (const node of nodes.nodes) {
 		const row = {
 			...context,
@@ -40,6 +41,21 @@ export function* projectChoices(
 		};
 		const label = yield { source: projection.label, context: row };
 		const value = yield { source: projection.value, context: row };
+		if (codes) {
+			if (!label.trim())
+				throw new Error(
+					"A row offered by this question has a blank choice label.",
+				);
+			if (!value || /[\t\n\r ]/.test(value))
+				throw new Error(
+					"A row offered by this question has an empty choice code or a code containing whitespace.",
+				);
+			if (codes.has(value))
+				throw new Error(
+					"Two choices offered together by this question have the same code.",
+				);
+			codes.add(value);
+		}
 		const order =
 			projection.sort === undefined
 				? ""

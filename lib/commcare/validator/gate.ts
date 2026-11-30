@@ -629,6 +629,8 @@ export const VALIDITY_CLASS_BY_CODE = {
 	LOCATION_OWNER_EXPORT_NOT_ACTIVE: "soundness",
 	/* Row-dependent boundary findings: like MEDIA_EXPORT_TOO_LARGE they are
 	 * functions of external Project data, so they never gate a commit. */
+	LOOKUP_CHOICE_FILTER_INVALID_PATH: "environment",
+	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: "environment",
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: "environment",
 	LOOKUP_CELL_TEXT_UNREPRESENTABLE: "environment",
 	LOOKUP_CELL_TEXT_CHANGED_BY_HQ: "environment",

@@ -113,8 +113,14 @@ export function workerFixtureRow(table: FixtureTable, row: LookupFixtureRow) {
 export class LookupFixtureShape {
 	private readonly fields = new Map<string, Set<string>>();
 	private readonly attributes = new Set<string>();
+	private observed = false;
+	constructor(private readonly indexed = false) {}
 
 	observe(table: FixtureTable, row: LookupFixtureRow) {
+		// StorageInstanceTreeElement.getModelTemplate reads record 1.
+		// Plain fixtures search every sibling for a template path.
+		if (this.indexed && this.observed) return;
+		this.observed = true;
 		const atoms = workerFixtureAtoms(table, row);
 		for (const member of atoms.attributes) this.attributes.add(member.name);
 		for (const field of atoms.children) {
@@ -128,12 +134,17 @@ export class LookupFixtureShape {
 	}
 
 	template() {
+		const templateChildren = [...this.fields].map(([name, properties]) => ({
+			name,
+			attributeTemplates: [...properties],
+		}));
 		return {
+			indexed: this.indexed,
 			attributeTemplates: [...this.attributes],
-			templateChildren: [...this.fields].map(([name, properties]) => ({
-				name,
-				attributeTemplates: [...properties],
-			})),
+			templateChildren,
+			propertiesByColumn: new Map(
+				templateChildren.map((child) => [child.name, child.attributeTemplates]),
+			),
 		};
 	}
 }

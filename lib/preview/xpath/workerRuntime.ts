@@ -152,6 +152,8 @@ class WorkerXPathInstance implements XPathInstance {
 }
 
 class WorkerXPathNode implements XPathNode {
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
 	readonly instanceId: string | null;
 	readonly path: string;
 	readonly name: string;
@@ -176,6 +178,8 @@ class WorkerXPathNode implements XPathNode {
 		this.path = snapshot.path;
 		this.name = snapshot.name;
 		this.kind = snapshot.kind;
+		this.plainFixtureElement = snapshot.plainFixtureElement;
+		this.fixedFixtureTemplate = snapshot.fixedFixtureTemplate;
 		this.multiplicity = snapshot.multiplicity;
 		this.scalar = deserializeXPathWorkerValue(snapshot.value);
 		this.relevant = snapshot.relevant;
@@ -300,6 +304,10 @@ class WorkerXPathNode implements XPathNode {
 	}
 
 	hasChildTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.childTemplateNamesSet.size > 0
+				: this.childTemplateNamesSet.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.childTemplateNamesSet.size > 0
@@ -316,6 +324,10 @@ class WorkerXPathNode implements XPathNode {
 	}
 
 	hasAttributeTemplate(name?: string): boolean {
+		if (this.fixedFixtureTemplate)
+			return name === undefined || name === "*"
+				? this.attributeTemplateNamesSet.size > 0
+				: this.attributeTemplateNamesSet.has(name);
 		return (
 			(name === undefined || name === "*"
 				? this.attributeTemplateNamesSet.size > 0

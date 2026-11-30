@@ -58,16 +58,25 @@ export async function prepareArchiveTables(
 			]),
 			reopenRow: reader.reopenRow,
 		});
-		for (const issue of checked.issues)
+		for (const issue of checked.issues) {
+			const message =
+				issue.kind === "filter-unverified"
+					? `“${definition.name}” contains rows that need the question’s filter to supply usable choices. Nova could not verify which rows the worker can reach together.`
+					: `“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? ` at row ${issue.firstPositions.join(", ")}` : ""}. You can review those choices in Project data.`;
 			issues.push(
 				validationError(
-					"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
+					issue.kind === "invalid-filter-path"
+						? "LOOKUP_CHOICE_FILTER_INVALID_PATH"
+						: issue.kind === "filter-unverified"
+							? "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+							: "LOOKUP_WORKER_SOURCE_UNAVAILABLE",
 					"app",
-					`“${definition.name}” cannot supply the ${issue.role} for ${issue.owner}. ${issue.count} ${issue.kind} result(s)${issue.firstPositions.length ? " at row " + issue.firstPositions.join(", ") : ""}. You can review those choices in Project data.`,
+					message,
 					{},
 					{ tableId: definition.id, tableName: definition.name },
 				),
 			);
+		}
 		tables.set(definition.id, { definition, reader, count: size.rowCount });
 	}
 	return { tables, issues };

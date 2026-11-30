@@ -5,14 +5,15 @@ import { ApiError } from "@/lib/apiError";
 import {
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
+	fixtureFilterRefused,
 } from "@/lib/commcare/lookup/choiceFixtureSelection";
 import {
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choiceGroupKeys,
-	choiceMembership,
 	choicePopulation,
 	offeredTogether,
+	prepareChoiceMembership,
 	sameMembership,
 } from "@/lib/commcare/lookup/choiceReachability";
 import {
@@ -52,6 +53,8 @@ export interface WorkerChoiceRow {
 }
 type Role = "value" | "label" | "sort";
 type Issue =
+	| "filter-unverified"
+	| "invalid-filter-path"
 	| "unavailable"
 	| "empty-source"
 	| "blank"
@@ -181,28 +184,35 @@ async function comparedKey(
 	return end.digest("hex");
 }
 
-async function workerMembership(
+function prepareWorkerMembership(
 	population: ChoicePopulation,
-	row: WorkerChoiceRow,
 	table: LookupTableDefinition,
-): Promise<ChoiceMembership | undefined> {
-	if (population.kind === "all") return [];
-	if (population.kind !== "filtered") return undefined;
-	const values: string[][] = [];
-	for (const condition of population.conditions) {
-		const resolved = resolveLookupRead(table, condition.read);
-		if (!resolved) return undefined;
-		const keys: string[] = [];
-		for await (const atom of selectedAtoms(row, {
-			read: condition.read,
-			resolved,
-		}))
-			keys.push(await comparedKey(atom, row, condition.read));
-		values.push(keys);
-	}
-	return choiceMembership(population.conditions, values, (text) =>
+) {
+	if (population.kind !== "filtered")
+		return async () => (population.kind === "none" ? undefined : []);
+	const membershipFor = prepareChoiceMembership(population.conditions, (text) =>
 		createHash("sha256").update(text).digest("hex"),
 	);
+	const selectors = population.conditions.map((condition) => ({
+		read: condition.read,
+		resolved: resolveLookupRead(table, condition.read),
+	}));
+	return async (
+		row: WorkerChoiceRow,
+	): Promise<ChoiceMembership | undefined> => {
+		const values: string[][] = [];
+		for (const { read, resolved } of selectors) {
+			if (!resolved) return undefined;
+			const keys: string[] = [];
+			for await (const atom of selectedAtoms(row, {
+				read,
+				resolved,
+			}))
+				keys.push(await comparedKey(atom, row, read));
+			values.push(keys);
+		}
+		return membershipFor(values);
+	};
 }
 /** Load only the data the predicates read. Code, label and order always use
  * their streaming readers. A positional query needs no cell bodies. */
@@ -287,6 +297,7 @@ function streamedFixtureFilter(
 					attributes: await details(atoms.attributes),
 				},
 				template,
+				table.columns.every((c) => c.index === undefined),
 			),
 		);
 	};
@@ -352,7 +363,14 @@ export async function verifyWorkerChoices(
 		]),
 	);
 	const findings = new Map<string, Finding>();
+	const unverified = new Set<string>();
 	function issue(owner: string, role: Role, kind: Issue, position: number) {
+		if (
+			unverified.has(owner) &&
+			kind !== "empty-source" &&
+			kind !== "unavailable"
+		)
+			kind = "filter-unverified";
 		const key = JSON.stringify([owner, role, kind]);
 		const finding = findings.get(key) ?? {
 			owner,
@@ -368,13 +386,16 @@ export async function verifyWorkerChoices(
 	}
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
-		const population = choicePopulation(doc, carrier);
+		const population = choicePopulation(doc, carrier, table);
 		const groupKeys = choiceGroupKeys(population, table);
+		const workerMembership = prepareWorkerMembership(population, table);
 		const fixtureFilter =
 			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
 				? streamedFixtureFilter(doc, table, carrier)
 				: undefined;
 		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
+		if (population.kind === "during-entry" && !fixtureFilter)
+			unverified.add(id);
 		const reads = [
 			["value", source.valueColumnId],
 			["label", source.labelColumnId],
@@ -395,6 +416,7 @@ export async function verifyWorkerChoices(
 					resolved,
 					population,
 					fixtureFilter,
+					workerMembership,
 					groupKeys,
 				},
 			];
@@ -424,7 +446,9 @@ export async function verifyWorkerChoices(
 			table.columns.some((column) => column.repeated)
 		) {
 			const fixture = { ...table, rowElementName: table.tag };
-			const shape = new LookupFixtureShape();
+			const shape = new LookupFixtureShape(
+				table.columns.some((c) => c.index === "indexed"),
+			);
 			for await (const row of rows()) shape.observe(fixture, row.row);
 			template = shape.template();
 		}
@@ -437,11 +461,19 @@ export async function verifyWorkerChoices(
 			for (const selector of selectors) {
 				const { owner, role } = selector;
 				if (!populations.has(selector.population)) {
-					const membership = selector.fixtureFilter
-						? (await selector.fixtureFilter(row, template))
-							? []
-							: undefined
-						: await workerMembership(selector.population, row, table);
+					let membership: ChoiceMembership | undefined;
+					try {
+						membership = selector.fixtureFilter
+							? (await selector.fixtureFilter(row, template))
+								? []
+								: undefined
+							: await selector.workerMembership(row);
+					} catch (error) {
+						if (!selector.fixtureFilter || !fixtureFilterRefused(error))
+							throw error;
+						issue(owner, role, "invalid-filter-path", position);
+						receipt.update("invalid-filter-path");
+					}
 					populations.set(selector.population, membership);
 					receipt.update(
 						canonicalJsonDigest([
@@ -506,7 +538,7 @@ export async function verifyWorkerChoices(
 						// A saved representative already passed its fixture predicates at its original position.
 						const previousMembership = selector.fixtureFilter
 							? []
-							: await workerMembership(selector.population, earlier, table);
+							: await selector.workerMembership(earlier);
 						if (
 							!previousMembership ||
 							!offeredTogether(membership, previousMembership)

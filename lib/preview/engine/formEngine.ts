@@ -7312,15 +7312,19 @@ export class FormEngine {
 				fieldUuid: field,
 			});
 		const columns = choiceTableColumns(source);
+		const tableId =
+			source.rows.kind === "table-rows" ? source.rows.tableId : undefined;
 		const checked = (choices: readonly LookupChoice[]) => {
-			if (!columns || !data) return choices;
+			if (!tableId || !data) return choices;
 			const positions = choices.map((choice) => Number(choice.key));
-			const { rows } = checkedChoiceColumns(
-				columns,
-				data,
-				positions,
-				columns.sortColumnId,
-			);
+			const rows = columns
+				? checkedChoiceColumns(columns, data, positions, columns.sortColumnId)
+						.rows
+				: data.rowsByTable.get(tableId);
+			if (!rows)
+				throw new Error(
+					"The signed lookup snapshot is missing the table used by this question.",
+				);
 			return choices.map((choice, index) => ({
 				...choice,
 				key: rows[positions[index]].id,
@@ -7334,7 +7338,7 @@ export class FormEngine {
 				label,
 				value,
 				sort,
-				...(columns && { lookupRows: true as const }),
+				...(tableId && { lookupRows: true as const }),
 			} as const,
 		};
 	}

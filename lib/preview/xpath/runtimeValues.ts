@@ -8,6 +8,9 @@ export interface XPathNode {
 	readonly kind: "element" | "attribute";
 	/** Zero-based sibling multiplicity, matching JavaRosa TreeReference. */
 	readonly multiplicity: number;
+	/** True for an element in a plain XML fixture held in Core's TreeElement. */
+	readonly plainFixtureElement?: true;
+	readonly fixedFixtureTemplate?: true;
 	value(): XPathValue;
 	parent(): XPathNode | undefined;
 	children(name?: string): readonly XPathNode[];
@@ -58,6 +61,7 @@ export class XPathNodeSet {
 		candidates: readonly XPathNode[],
 		validity: XPathPathValidity | boolean = true,
 		schemaNodes: readonly XPathNode[] = candidates,
+		readonly batchedAttributePredicate = false,
 	) {
 		this.candidates = candidates;
 		this.nodes = candidates.filter((node) => node.isRelevant());

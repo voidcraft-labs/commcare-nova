@@ -58,6 +58,7 @@ it("checks a worker’s own base rows and catches exact duplicate answers across
 				issue.count === 2 &&
 				issue.firstPositions.join() === "1,3",
 		),
+		JSON.stringify(both.issues),
 	).toBe(true);
 	expect((await check([all[0], all[1]])).issues).toEqual([]);
 	expect((await check([all[2]])).issues).toEqual([]);
@@ -298,3 +299,122 @@ it("groups by province and district together, and ignores districts an earlier s
 	).toEqual([["duplicate", 2, [300, 503]]]);
 	expect(reopens).toEqual([300]);
 });
+
+it.each([false, true])(
+	"checks a prefix over a sparse repeated column without opening unrelated large attributes (indexed %s)",
+	async (indexed) => {
+		const { table, rows, context } = lookupAppFixture(false, true);
+		const [code, alias, district] = table.columns;
+		if (!indexed) delete alias.index;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Choice",
+							type: "survey",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "visit",
+									optionsSource: {
+										kind: "query",
+										rows: {
+											kind: "table-rows",
+											tableId: table.id,
+											where: [
+												{
+													kind: "match",
+													mode: "starts-with",
+													property: {
+														kind: "term",
+														term: tableColumn(table.id, alias.id),
+													},
+													value: {
+														kind: "term",
+														term: { kind: "literal", value: "north" },
+													},
+												},
+											],
+										},
+										rowValue: {
+											kind: "term",
+											term: tableColumn(table.id, code.id),
+										},
+										rowLabel: {
+											kind: "term",
+											term: tableColumn(table.id, district.id),
+										},
+									},
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const source = rows.map((row, i) => ({
+			row: {
+				...row,
+				values: {
+					...row.values,
+					[code.id]: i === 0 ? "excluded code" : "shared",
+				},
+				occurrences: {
+					[alias.id]:
+						i === 0
+							? []
+							: [
+									{
+										properties:
+											row.occurrences?.[alias.id]?.[0]?.properties ?? {},
+										text: "north",
+									},
+								],
+				},
+			},
+			read: (atom: Parameters<NonNullable<WorkerChoiceRow["read"]>>[0]) => {
+				if (atom.slot.kind === "property")
+					throw new Error("Opened an unrelated large occurrence attribute");
+				return undefined;
+			},
+		}));
+		const ordinary = lookupSelectSourceRowFindings(doc, {
+			...context,
+			rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+		});
+		expect(
+			ordinary.map((finding) => [
+				finding.code,
+				finding.details?.offendingRowPositions,
+			]),
+		).toEqual(
+			indexed
+				? [["LOOKUP_CHOICE_FILTER_INVALID_PATH", "1,2,3"]]
+				: [["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "2,3"]],
+		);
+		const streamed = await verifyWorkerChoices(
+			doc,
+			table,
+			async function* () {
+				yield* source;
+			},
+			{
+				workerBinding: "restored worker",
+				reopenRow: async (p) => source[p - 1],
+			},
+		);
+		expect(
+			streamed.issues.map((issue) => [
+				issue.kind,
+				issue.count,
+				issue.firstPositions,
+			]),
+		).toEqual(
+			indexed
+				? [["invalid-filter-path", 3, [1, 2, 3]]]
+				: [["duplicate", 2, [2, 3]]],
+		);
+	},
+);

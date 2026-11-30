@@ -528,6 +528,8 @@ export type ValidationErrorCode =
 	// What each carrier can hold: fixture bytes a downloadable app embeds,
 	// rows CommCare HQ's importer takes in one workbook, and the sheet name
 	// its importer keeps for its own list of tables.
+	| "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+	| "LOOKUP_CHOICE_FILTER_INVALID_PATH"
 	| "LOOKUP_WORKER_SOURCE_UNAVAILABLE"
 	| "LOOKUP_FIXTURE_EXPORT_TOO_LARGE"
 	| "LOOKUP_HQ_PUSH_TOO_LARGE"

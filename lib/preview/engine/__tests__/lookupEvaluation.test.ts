@@ -22,12 +22,16 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
-import { lookupRowIdSchema } from "@/lib/domain/lookupIds";
+import {
+	lookupMemberIdSchema,
+	lookupRowIdSchema,
+} from "@/lib/domain/lookupIds";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { evaluateRuntimeAsync } from "@/lib/preview/xpath/asyncEvaluator";
 import { evaluateRuntime } from "@/lib/preview/xpath/evaluator";
 import { XPathNodeSet } from "@/lib/preview/xpath/runtimeValues";
 import {
@@ -422,4 +426,43 @@ describe("evaluateLookupChoices", () => {
 			/not declared on lookup table/,
 		);
 	});
+});
+
+it("compares leading plain fixture attributes with Core’s numeric inference until a scalar predicate intervenes", async () => {
+	const area = lookupMemberIdSchema.parse(
+		"018f0000-0000-7000-8000-0000000000d1",
+	);
+	const rows = ROWS.map((row, i) => ({
+		...row,
+		attributes: { [area]: ["01", "1", "3"][i] },
+	}));
+	const fixture = previewLookupData({
+		projectRevision: "1",
+		rowsByTable: new Map([[TABLE, rows]]),
+		definitions: [
+			{
+				...DEFINITION,
+				attributes: [{ id: area, wireName: "area", label: "Area" }],
+			},
+		],
+	});
+	const instances = lookupXPathInstances(fixture);
+	const context = {
+		contextPath: "",
+		position: undefined,
+		getValue: () => undefined,
+		resolveXPathInstance: (id: string) => instances.get(id),
+	};
+	for (const [predicates, expected] of [
+		["[@area = '1']", 2],
+		["[@area = '01'][@area != '1']", 0],
+		["[@area = '1' and true()]", 1],
+		["[true()][@area = '1']", 1],
+		["['1' = @area]", 1],
+		["[@area != '3']", 2],
+	] as const) {
+		const expression = `count(instance('clinics')/clinics_list/clinics${predicates})`;
+		expect(evaluateRuntime(expression, context)).toBe(expected);
+		expect(await evaluateRuntimeAsync(expression, context, {})).toBe(expected);
+	}
 });

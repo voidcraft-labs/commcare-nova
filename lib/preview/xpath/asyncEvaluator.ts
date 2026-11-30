@@ -3,6 +3,7 @@ import { toBoolean, toNumber, xpathToString } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
 import {
 	applyStructuralStep,
+	batchFixtureAttribute,
 	contextualizeAbsolutePathSelection,
 	directExpressionChildren,
 	evaluateSyntaxNode,
@@ -369,6 +370,14 @@ async function evaluateAsyncFilter(
 			"Unsupported standalone XPath filter expression in JavaRosa.",
 		);
 	}
+	const batch = batchFixtureAttribute(
+		base,
+		baseNode.type.name !== "Filtered" || base.batchedAttributePredicate,
+		predicate,
+		source,
+		context,
+	);
+	if (batch) return batch;
 	const selected = [];
 	for (let index = 0; index < base.candidates.length; index += 1) {
 		const candidate = base.candidates[index];

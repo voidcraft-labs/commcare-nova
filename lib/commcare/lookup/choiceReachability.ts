@@ -1,6 +1,7 @@
 import type { LookupOptionsSourceCarrier } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
-import type { Expression } from "@/lib/domain/expression/types";
+import { formExpressionFacts } from "@/lib/domain/expression/context";
+import type { Expression, Term } from "@/lib/domain/expression/types";
 import type { LookupRead } from "@/lib/domain/lookupRead";
 import type {
 	LookupFixtureRow,
@@ -29,14 +30,68 @@ export type ChoicePopulation =
 export function choicePopulation(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
 ): ChoicePopulation {
 	const { source } = carrier;
 	const predicates = carrier.predicates;
 	if (!predicates.length) return { kind: "all" };
 	const conditions: ChoiceCondition[] = [];
+	const fieldFacts =
+		carrier.location.formUuid &&
+		formExpressionFacts(doc, carrier.location.formUuid)?.fields;
+	const sharedRow = (term: Extract<Term, { kind: "field" }>) => {
+		const repeats = fieldFacts?.get(term.uuid)?.repeats;
+		if (!repeats) return false;
+		if (!repeats.length) return true;
+		if (carrier.owner.kind !== "field" || term.spelling === "absolute")
+			return false;
+		const at = fieldFacts?.get(carrier.owner.fieldUuid)?.repeats;
+		return repeats.every((id, depth) => id === at?.[depth]);
+	};
+	const singleRead = (read: LookupRead) => {
+		const resolved = resolveLookupRead(table, read);
+		return (
+			resolved !== undefined &&
+			(!resolved.column?.repeated ||
+				(typeof read !== "string" &&
+					"columnId" in read &&
+					read.occurrence !== undefined))
+		);
+	};
+	const indexed = table.columns.some((column) => column.index === "indexed");
+	const blankPrefixAnswers = new Set<string>();
 	const visit = (predicate: Expression): boolean => {
 		if (predicate.kind === "match-all") return true;
 		if (predicate.kind === "and") return predicate.clauses.every(visit);
+		// starts-with(value, '') offers every scalar value. Where a free
+		// answer can be blank, this one entry witnesses the entire population.
+		if (
+			predicate.kind === "match" &&
+			predicate.mode === "starts-with" &&
+			predicate.property.kind === "term" &&
+			predicate.property.term.kind === "table-column" &&
+			predicate.property.term.tableId === source.tableId &&
+			singleRead(predicate.property.term.columnId) &&
+			predicate.value.kind === "term" &&
+			predicate.value.term.kind === "field" &&
+			!predicate.value.term.filters &&
+			!predicate.value.term.role
+		) {
+			const field = doc.fields[predicate.value.term.uuid];
+			if (
+				field?.kind !== "text" ||
+				field.receiveFrom ||
+				field.androidApp ||
+				field.relevant ||
+				!sharedRow(predicate.value.term) ||
+				field.default_value ||
+				field.required ||
+				field.validate
+			)
+				return false;
+			blankPrefixAnswers.add(field.uuid);
+			return true;
+		}
 		if (predicate.kind !== "eq" && predicate.kind !== "neq") return false;
 		for (const [column, other] of [
 			[predicate.left, predicate.right],
@@ -49,6 +104,15 @@ export function choicePopulation(
 				other.kind !== "term"
 			)
 				continue;
+			// Repeated reads use the device's scalar cardinality rule. A leading
+			// row-attribute predicate can use Core's numeric type inference.
+			if (
+				!singleRead(column.term.columnId) ||
+				(!indexed &&
+					typeof column.term.columnId !== "string" &&
+					"attributeId" in column.term.columnId)
+			)
+				return false;
 			const read = column.term.columnId,
 				term = other.term;
 			if (term.kind === "literal" && typeof term.value === "string") {
@@ -63,13 +127,16 @@ export function choicePopulation(
 			if (predicate.kind !== "eq") continue;
 			if (term.kind === "field" && !term.filters && !term.role) {
 				const field = doc.fields[term.uuid];
+				if (!sharedRow(term)) return false;
 				if (field?.kind === "text" || field?.kind === "single_select") {
 					conditions.push({
 						kind: "answer",
 						read,
 						answer: term.uuid,
 						...(field.kind === "single_select" &&
-							field.optionsSource.kind === "inline" && {
+							field.optionsSource.kind === "inline" &&
+							!field.default_value &&
+							!field.receiveFrom && {
 								allowed: [
 									"",
 									...field.optionsSource.options.map((option) => option.value),
@@ -93,8 +160,15 @@ export function choicePopulation(
 		}
 		return false;
 	};
-	if (predicates.some((p) => p.kind === "match-none")) return { kind: "none" };
-	if (!predicates.every(visit)) return { kind: "during-entry" };
+	if (predicates[0]?.kind === "match-none") return { kind: "none" };
+	if (
+		!predicates.every(visit) ||
+		conditions.some(
+			(condition) =>
+				condition.kind === "answer" && blankPrefixAnswers.has(condition.answer),
+		)
+	)
+		return { kind: "during-entry" };
 	return conditions.length ? { kind: "filtered", conditions } : { kind: "all" };
 }
 
@@ -112,32 +186,43 @@ export function choiceComparisonText(read: LookupRead, text: string): string {
  * intersect. A repeated cell can make a row reachable for more than one
  * value of that answer. */
 export type ChoiceMembership = readonly ReadonlySet<string>[];
-export function choiceMembership(
+export function prepareChoiceMembership(
 	conditions: readonly ChoiceCondition[],
-	values: readonly (readonly string[])[],
 	literal: (text: string) => string = (text) => text,
-): ChoiceMembership | undefined {
-	const answers = new Map<string, Set<string>>();
-	for (const [i, condition] of conditions.entries()) {
-		let candidates = values[i];
-		if (condition.kind === "answer" && condition.allowed) {
-			const domain = new Set(condition.allowed.map(literal));
-			candidates = candidates.filter((candidate) => domain.has(candidate));
+) {
+	const allowed = conditions.map((condition) =>
+		condition.kind === "answer" && condition.allowed
+			? new Set(condition.allowed.map(literal))
+			: undefined,
+	);
+	const expected = conditions.map((condition) =>
+		condition.kind === "literal" ? literal(condition.text) : undefined,
+	);
+	return (
+		values: readonly (readonly string[])[],
+	): ChoiceMembership | undefined => {
+		const answers = new Map<string, Set<string>>();
+		for (const [i, condition] of conditions.entries()) {
+			let candidates = values[i];
+			const domain = allowed[i];
+			if (domain) {
+				candidates = candidates.filter((candidate) => domain.has(candidate));
+			}
+			if (condition.kind === "literal") {
+				const text = expected[i];
+				if (!candidates.some((value) => (value === text) === condition.equal))
+					return undefined;
+			} else {
+				const prior = answers.get(condition.answer);
+				const allowed = new Set(
+					prior ? candidates.filter((value) => prior.has(value)) : candidates,
+				);
+				if (!allowed.size) return undefined;
+				answers.set(condition.answer, allowed);
+			}
 		}
-		if (condition.kind === "literal") {
-			const expected = literal(condition.text);
-			if (!candidates.some((value) => (value === expected) === condition.equal))
-				return undefined;
-		} else {
-			const prior = answers.get(condition.answer);
-			const allowed = new Set(
-				prior ? candidates.filter((value) => prior.has(value)) : candidates,
-			);
-			if (!allowed.size) return undefined;
-			answers.set(condition.answer, allowed);
-		}
-	}
-	return [...answers.values()];
+		return [...answers.values()];
+	};
 }
 
 /** Rows can share a choice list only if all single-valued answer bindings
@@ -209,6 +294,7 @@ export function choiceMemberships(
 ): Map<number, ChoiceMembership> {
 	const members = new Map<number, ChoiceMembership>();
 	if (population.kind !== "filtered") return members;
+	const membershipFor = prepareChoiceMembership(population.conditions);
 	const bindings = population.conditions.map((condition) => ({
 		condition,
 		resolved: resolveLookupRead(table, condition.read),
@@ -221,7 +307,7 @@ export function choiceMemberships(
 						choiceComparisonText(condition.read, atom.text),
 					),
 		);
-		const membership = choiceMembership(population.conditions, values);
+		const membership = membershipFor(values);
 		if (membership) members.set(position, membership);
 	}
 	return members;

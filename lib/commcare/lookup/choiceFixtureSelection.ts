@@ -11,11 +11,19 @@ import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
-	evaluateRuntime,
+	batchFixtureAttribute,
+	directExpressionChildren,
+	evaluateSyntaxNode,
+	parseAdmittedXPath,
 	xpathPredicateContext,
 	xpathPredicateMatches,
 } from "@/lib/preview/xpath/evaluator";
-import type { XPathNode } from "@/lib/preview/xpath/runtimeValues";
+import {
+	XPathInvalidPathError,
+	type XPathNode,
+	XPathNodeSet,
+	XPathNodesetCardinalityError,
+} from "@/lib/preview/xpath/runtimeValues";
 
 import { lookupOptionsNodeset } from "../lookupOptions";
 
@@ -123,6 +131,13 @@ export function fixtureDeterminesChoices(
 	return local;
 }
 
+export function fixtureFilterRefused(error: unknown) {
+	return (
+		error instanceof XPathInvalidPathError ||
+		error instanceof XPathNodesetCardinalityError
+	);
+}
+
 export function fixtureChoiceFilter(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -179,17 +194,38 @@ export function fixtureChoiceFilter(
 			?.predicates.map(
 				(predicate) => serializeWire(predicate, { target: "preview" }).text,
 			) ?? [];
-	const reached = predicates.map(() => 0);
+	const steps = predicates.map((source) => {
+		const [predicate] = directExpressionChildren(
+			parseAdmittedXPath(source).topNode,
+		);
+		if (!predicate) throw new Error("The lookup row predicate is empty.");
+		return { source, predicate, reached: 0 };
+	});
 	// One counter per predicate. position() counts candidates left by all
 	// preceding predicates, independently of page and transport boundaries.
-	return (row: XPathNode) =>
-		predicates.every((source, i) => {
-			const index = reached[i]++;
+	return (row: XPathNode) => {
+		let eligible = true;
+		return steps.every((step) => {
+			const { source, predicate } = step;
+			const index = step.reached++;
 			const context = xpathPredicateContext(
 				{ contextPath: "", position: undefined, getValue: () => undefined },
 				row,
 				index,
 			);
-			return xpathPredicateMatches(evaluateRuntime(source, context), index);
+			const batch = batchFixtureAttribute(
+				new XPathNodeSet([row]),
+				eligible,
+				predicate,
+				source,
+				context,
+			);
+			if (batch) return batch.size !== 0;
+			eligible = false;
+			return xpathPredicateMatches(
+				evaluateSyntaxNode(predicate, source, context),
+				index,
+			);
 		});
+	};
 }
