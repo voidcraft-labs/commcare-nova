@@ -147,8 +147,10 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
             for text in ("yes", "no", "yes"):
                 reply = web.answer(session, answer["ix"], text)
                 assert reply["status"] == "accepted", reply
-                current = web.form_request("current", session)
-                district, = (q for q in _questions(current["tree"]) if q.get("binding") == "/data/district")
+                # The answer response refreshes the whole form. The current endpoint returns only its current question.
+                districts = [q for q in _questions(reply["tree"]) if q.get("binding") == "/data/district"]
+                assert len(districts) == 1, reply
+                district, = districts
                 observed[text] = district["choices"]
                 assert observed[text] == (["Hill outpost", "North clinic"] if text == "yes" else ["Riverside clinic"])
             at = len(served.hq.submissions)
