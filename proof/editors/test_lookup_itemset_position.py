@@ -467,6 +467,7 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
             assert _identity(unit, app_id) == original
             changed = _reads(unit, app_id, zero_occurrence_tables=("villages",))
             write_evidence("indexed-villages-season-label", changed)
+            write_evidence("indexed-villages-season-restore", {"xml": _signed_lookup_restore(unit)})
             with formplayer.serve(unit, document, app_id, runner=formplayer_runner, label="later-season") as served:
                 archive = observe.release_archive(served)
                 answer, submissions = _app(
