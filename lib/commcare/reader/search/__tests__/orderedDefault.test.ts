@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { plainColumn } from "@/lib/domain/modules";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import {
-	codes,
 	emittedApp,
 	listOf,
 	readLists,
@@ -95,9 +94,18 @@ it.each([
 	numericDefault.replace("number('m')", "number(concat('m', 'x'))"),
 	`if(${username} < 'm', 'north', 'south')`,
 	`if(${username} > '12:00', 'north', 'south')`,
-])("keeps the existing refusal for %s", async (expression) => {
-	const reading = await readDefault(expression);
-	expect(codes(reading)).toEqual([
-		"case-search/default-value-outside-valueexpression",
-	]);
-});
+	`if('009' <= string-length(${username}), 'north', 'south')`,
+	`if('012' >= '12', 'north', 'south')`,
+])(
+	"keeps a worker's numeric comparison when HQ reopens %s",
+	async (expression) => {
+		const reading = await readDefault(expression);
+		expect(reading.findings).toEqual([]);
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("Expected the assembled Search default");
+		const app = await emittedApp(doc);
+		expect(app.modules[0]?.search_config.properties).toMatchObject([
+			{ default_value: expression },
+		]);
+	},
+);

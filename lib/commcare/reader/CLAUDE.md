@@ -1180,3 +1180,5 @@ while keeping it closed. The order gate still rejects overlapping writes that
 change meaning when HQ sorts creates before other blocks.
 
 An ordinary answer through a single unqualified `parent` or `user` on a Basic follow-up or the first manual Advanced load can leave its destination type open. Retain the literal identifier, property and operation placement with `fromLinkedRecord`. The answer never declares a property on the starting case type. The four original Step 7 variants exercise import, export, signed Preview and a native HQ editor save.
+
+A Vellum save can add `vellum:jr__constraintMsg` and successively nested `vellum__` attributes to a validation message. The form builder reads the actual JavaRosa attribute using `lookForNamespaced`. The reader evaluates that message and accounts for the editor-only copies, including after further HQ edits.

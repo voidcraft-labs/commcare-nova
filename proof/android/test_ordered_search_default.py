@@ -9,6 +9,8 @@ from proof.matrix.search_ordered_default import (
     COERCED,
     LITERAL,
     USERNAME,
+    NUMERIC_ORDER,
+    NONNUMERIC_ORDER,
     ordered_default_database,
     ordered_default_variant,
     query_scope,
@@ -31,6 +33,8 @@ def test_installed_search_uses_the_retained_ordered_default(android_documents, h
         ("worker-id", ordered_default_variant("userid").change["value"]["default_value"], "south"),
         ("device-id", ordered_default_variant("deviceid").change["value"]["default_value"], "south"),
         ("number-conversion", COERCED, "south"),
+        ("numeric-order", NUMERIC_ORDER, "north"),
+        ("nonnumeric-order", NONNUMERIC_ORDER, "south"),
         ("context-value", USERNAME, "proof-worker"),
     )
     command = "search_command.m0"

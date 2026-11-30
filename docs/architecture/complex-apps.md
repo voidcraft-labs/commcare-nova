@@ -1014,6 +1014,18 @@ operation.
 
 `content/docs/case-changes.mdx` is the user-facing guide.
 
+A numeric case property can contain text from an earlier type or a restored case.
+A direct copy keeps the selected leaf's lexical value. For a conditional calculation
+this depends on the branch that ran, including when the form saves the calculation
+through an untyped Hidden Value. A new numeric answer still passes the destination's
+numeric checks. The signed submission reads the saved case from the opening projection.
+The Postgres journey in `lib/deployment/__tests__/sharedLookupJourney.postgres.test.ts`
+and the Vellum and Formplayer journey in `proof/editors/test_retype_retained_value.py`
+share HQ-authored sources, the multipart updates sent to their original app, and the
+source returned after a later HQ editor save. Each exercises the copied values
+`007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
+proof observes each submitted transaction, the retyped case and its unchanged neighbors.
+
 ### Case identity storage
 
 The whole case-identity family — `cases.case_id`, `cases.parent_case_id`,

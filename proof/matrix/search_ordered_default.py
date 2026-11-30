@@ -16,6 +16,10 @@ LITERAL = "'south'"
 COERCED = f"if(number({USERNAME}) > number('m'), 'north', 'south')"
 SOUTH = "ordered-default-south"
 NORTH = "ordered-default-north"
+NUMERIC_ORDER = (f"if('012' >= string-length({USERNAME}) and '9' < '12' and "
+                 "'12' <= '012' and '12' > '9', 'north', 'south')")
+NONNUMERIC_ORDER = (f"if({USERNAME} < 'm' or {USERNAME} > '12:00' or "
+                    "number(concat('x', '2')) >= 2, 'north', 'south')")
 
 
 def ordered_default_variant(field="username"):

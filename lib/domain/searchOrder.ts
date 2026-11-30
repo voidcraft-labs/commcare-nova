@@ -4,6 +4,7 @@ import {
 	type SearchFilter,
 	type SearchRequestOrder,
 	searchInputRequestKey,
+	searchInputSendsAnswer,
 } from "./modules";
 
 export function moduleAllowsSearchIndexFallback(module: Module): boolean {
@@ -11,12 +12,14 @@ export function moduleAllowsSearchIndexFallback(module: Module): boolean {
 	return (
 		isOrdinaryCaseSearchConfig(search) &&
 		!search.projectSearch &&
-		!(module.caseListConfig?.searchInputs ?? []).some((input) =>
-			[
-				"commcare_sort",
-				"x_commcare_endpoint_id",
-				"x_commcare_data_registry",
-			].includes(searchInputRequestKey(input)),
+		!(module.caseListConfig?.searchInputs ?? []).some(
+			(input) =>
+				searchInputSendsAnswer(input) &&
+				[
+					"commcare_sort",
+					"x_commcare_endpoint_id",
+					"x_commcare_data_registry",
+				].includes(searchInputRequestKey(input)),
 		)
 	);
 }
