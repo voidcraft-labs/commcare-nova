@@ -348,7 +348,6 @@ export type LookupOptionsSourceOwner =
 /** One persisted lookup-backed choice list with its extraction-time provenance. */
 export interface LookupOptionsSourceCarrier {
 	readonly owner: LookupOptionsSourceOwner;
-	readonly singleAddressReceiver?: true;
 	readonly androidSpinner?: true;
 	readonly predicates: readonly Expression[];
 	readonly projections?: Partial<
@@ -426,13 +425,6 @@ export function collectLookupOptionsSourceCarriers(
 				...(doc.appSettings.runsOnlyOn !== "web-apps" &&
 					input.kind !== "hidden" &&
 					input.type === "select" && { androidSpinner: true as const }),
-				...(doc.appSettings.runsOnlyOn !== "android" &&
-					input.kind !== "hidden" &&
-					input.kind !== "address" &&
-					input.type === "select" &&
-					input.addressReceiver?.kind === "address" && {
-						singleAddressReceiver: true as const,
-					}),
 				predicates: options.filter ? [options.filter] : [],
 				location: searchInputOptionsLocation(module, input),
 			});

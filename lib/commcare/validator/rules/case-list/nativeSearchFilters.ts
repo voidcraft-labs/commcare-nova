@@ -11,7 +11,6 @@ import { LOCATION_NOT_IN_SEARCH_MESSAGE } from "@/lib/domain/expression/typeChec
 import {
 	isOrdinaryCaseSearchConfig,
 	parentPathSearchRequestKey,
-	parentPathSearchSettingsFit,
 	projectSpaceMatchingFits,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
@@ -194,7 +193,8 @@ export function nativeSearchFilters(
 	const dedicatedProperty =
 		effectiveCaseSearchConfig(mod)?.relatedRecordIdProperty;
 	if (dedicatedProperty) checkRelatedId(dedicatedProperty);
-	for (const [index, filter] of filters.entries()) {
+    const relatedFields = filters.filter(row => "target" in row ? row.target.kind === "related-id-property" : row.kind === "related-record-id");
+    for (const [index, filter] of filters.entries()) {
 		const reject = (message: string, details: Record<string, string>) =>
 			errors.push(
 				validationError(
@@ -205,6 +205,8 @@ export function nativeSearchFilters(
 					{ index: String(index), filterUuid: filter.uuid, ...details },
 				),
 			);
+        if (relatedFields.includes(filter) && (dedicatedProperty || relatedFields.length > 1))
+            reject("Choose one property that holds the related record ID.", {reason:"related-record-id"});
 		if (!("target" in filter)) {
 			if (
 				filter.kind === "request-record-type" &&
@@ -215,20 +217,7 @@ export function nativeSearchFilters(
 				});
 			}
 			if (filter.kind === "related-record-id") checkRelatedId(filter.property);
-			if (
-				filter.kind === "related-record-id" &&
-				(effectiveCaseSearchConfig(mod)?.relatedRecordIdProperty ||
-					filters.some(
-						(other) =>
-							other !== filter &&
-							"kind" in other &&
-							other.kind === "related-record-id",
-					))
-			) {
-				reject("Choose one property that holds the related record ID.", {
-					reason: "related-record-id",
-				});
-			}
+
 			continue;
 		}
 		const key = searchFilterKey(filter.target);
@@ -265,24 +254,6 @@ export function nativeSearchFilters(
 	}
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
 		if (input.kind !== "simple" || input.matching !== "project-space") continue;
-		const parent = parentPathSearchRequestKey(input);
-		if (parent !== undefined) {
-			if (!parentPathSearchSettingsFit(input))
-				errors.push(
-					validationError(
-						"CASE_SEARCH_FILTER_INVALID",
-						"module",
-						`Search field "${input.name}" needs a label and no starting value, checks or address filling to match a parent property.`,
-						{ moduleUuid, moduleName: mod.name },
-						{
-							inputUuid: input.uuid,
-							reason: "parent-prompt-settings",
-							key: parent,
-						},
-					),
-				);
-			continue;
-		}
 		if (projectSpaceMatchingFits(input)) continue;
 		errors.push(
 			validationError(

@@ -44442,12 +44442,6 @@
 		"id": "hq-search/default-filter-sorting-by-a-session-value",
 		"base": "hq-search",
 		"entry": "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case",
-		"standing": "never",
-		"place": {
-			"kind": "search",
-			"menu": 1,
-			"name": "Active clients"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/search_config/default_properties/-",
@@ -44456,7 +44450,21 @@
 				"doc_type": "DefaultCaseSearchProperty",
 				"defaultValue": "instance('commcaresession')/session/context/username"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchFilters/0/target",
+				"value": {
+					"kind": "result-order"
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-search/default-filter-sorting-results",
@@ -50373,33 +50381,63 @@
 		"id": "hq-search/address-fills-a-single-choice-by-position",
 		"base": "hq-search",
 		"entry": "case-search/address-receiver-single-choice-lookup-position",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
 		"change": {
 			"op": "named",
 			"name": "address_picker_and_single_choice"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/6/addressReceiver/parts",
+				"value": [
+					"region"
+				]
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/6/type",
+				"value": "select"
+			}
+		]
 	},
 	{
 		"id": "hq-search/address-fills-a-single-choice-with-positional-values",
 		"base": "hq-search",
-		"entry": "case-search/address-picker-receiver-on-a-search-screen",
+		"entry": "case-search/address-receiver-single-choice-lookup-position",
 		"change": {
 			"op": "named",
 			"name": "address_picker_positional_choice_values"
 		},
 		"holds": [
 			{
-				"key": ["module", { "$menu": 0 }],
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
 				"pointer": "/caseListConfig/searchInputs/6/addressReceiver/parts",
-				"value": ["region"]
+				"value": [
+					"region"
+				]
 			},
 			{
-				"key": ["module", { "$menu": 0 }],
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
 				"pointer": "/caseListConfig/searchInputs/6/type",
 				"value": "select"
 			}
@@ -50440,30 +50478,36 @@
 		"id": "hq-search/address-choice-shares-its-receiver-with-text",
 		"base": "hq-search",
 		"entry": "case-search/address-receiver-shared-with-a-choice-field",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
 		"change": {
 			"op": "named",
-			"name": "address_picker_and_two_receivers"
+			"name": "address_picker_and_shared_choice"
 		},
-		"second": {
-			"entry": "case-search/address-receiver-shared-with-a-choice-field",
-			"standing": "fix-in-hq",
-			"place": {
-				"kind": "search",
-				"menu": 0,
-				"name": "Clients"
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/2/addressReceiver/parts",
+				"value": [
+					"region"
+				]
 			},
-			"change": {
-				"op": "set-json",
-				"pointer": "/modules/0/search_config/properties/2/receiver_expression",
-				"value": "home-region"
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/6/addressReceiver/parts",
+				"value": [
+					"region"
+				]
 			}
-		}
+		]
 	},
 	{
 		"id": "hq-search/address-receiver-without-a-component",

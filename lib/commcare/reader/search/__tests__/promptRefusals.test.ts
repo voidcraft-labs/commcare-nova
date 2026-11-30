@@ -1139,14 +1139,16 @@ describe("a plain native parent Search field", () => {
 	const village = { name: "parent/village", label: { en: "Village" } };
 
 	it.each([
-		["parent/village", 1],
-		["parent/parent/village", 2],
-		["parent/parent/parent/village", 3],
-		["parent/parent/parent/parent/village", 4],
-		[`${"parent/".repeat(9)}village`, 9],
+		"parent/village",
+		"parent/parent/village",
+		"parent/parent/parent/village",
+		"parent/parent/parent/parent/village",
+		`${"parent/".repeat(9)}village`,
+		"host/parent/village",
+		"host/caregiver/village",
 	] as const)(
 		"holds %s independently of a safe, unoccupied authoring name",
-		async (key, hops) => {
+		async (key) => {
 			const alias = key.replaceAll("/", "_");
 			const { doc } = await documentOf((body) => {
 				promptsOf(body).push(
@@ -1166,7 +1168,10 @@ describe("a plain native parent Search field", () => {
 				property: "village",
 				via: {
 					kind: "ancestor",
-					via: Array.from({ length: hops }, () => ({ identifier: "parent" })),
+					via: key
+						.split("/")
+						.slice(0, -1)
+						.map((identifier) => ({ identifier })),
 				},
 			});
 			const renamed = produce(doc, (draft) => {
@@ -1220,6 +1225,19 @@ describe("a plain native parent Search field", () => {
 			).toMatchObject({ uuid: parent?.uuid, name: "related_village" });
 		},
 	);
+
+	it("keeps the starting value and blank option on a named ancestor Search", async () => {
+		const saved = {
+			...village,
+			name: "host/caregiver/village",
+			default_value: "'Starting village'",
+			allow_blank_value: true,
+		};
+		const { doc } = await documentOf((body) => {
+			promptsOf(body).push(saved);
+		});
+		expect(promptsOf(exportedBody(doc)).at(-1)).toMatchObject(saved);
+	});
 
 	it("refuses a dependent formula while retaining the parent match", async () => {
 		const { doc } = await documentOf((body) => {
@@ -1287,24 +1305,24 @@ describe("a plain native parent Search field", () => {
 		},
 	);
 
-	it.each([
-		["parent/village", "daterange"],
-		["host/parent/village", undefined],
-	])("refuses an unproved field %s with widget %s", async (key, widget) => {
-		expect(
-			await account((body) => {
-				promptsOf(body).push({
-					...village,
-					name: key,
-					...(widget === undefined ? {} : { input_: widget }),
-				});
-			}),
-		).toContainEqual([
-			`${S}prompt-key-outside-nova-s-name-grammar`,
-			"search",
-			key,
-		]);
-	});
+	it.each([["parent/village", "daterange"]])(
+		"refuses an unproved field %s with widget %s",
+		async (key, widget) => {
+			expect(
+				await account((body) => {
+					promptsOf(body).push({
+						...village,
+						name: key,
+						...(widget === undefined ? {} : { input_: widget }),
+					});
+				}),
+			).toContainEqual([
+				`${S}prompt-key-outside-nova-s-name-grammar`,
+				"search",
+				key,
+			]);
+		},
+	);
 });
 
 describe("a Search field Nova cannot hold", () => {
@@ -1540,7 +1558,7 @@ describe("a Search field Nova cannot hold", () => {
 			prompt.itemset = TABLE;
 		};
 
-		it("refuses each source field sharing a receive selector with a lookup choice", async () => {
+		it("binds both fields sharing an address subscription that includes a lookup choice", async () => {
 			const body = exportedBody(PROMPTS);
 			overTable(body);
 			promptsOf(body)[0].input_ = "select";
@@ -1555,25 +1573,14 @@ describe("a Search field Nova cannot hold", () => {
 				},
 			});
 			expect(outcome.defects).toEqual([]);
-			if (outcome.kind !== "account") throw new Error("Expected a refusal.");
-			expect(
-				outcome.findings.map(({ code, standing, detail }) => [
-					code,
-					standing,
-					detail.name,
-				]),
-			).toEqual([
-				[
-					`${S}address-receiver-shared-with-a-choice-field`,
-					"fix-in-hq",
-					"case_name",
-				],
-				[
-					`${S}address-receiver-shared-with-a-choice-field`,
-					"fix-in-hq",
-					promptsOf(body)[2].name,
-				],
-			]);
+            if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome.findings));
+            const doc = outcome.draft.doc;
+            const fields = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs ?? [];
+            const home = fields.find(f => f.name === "home");
+            expect(home?.kind).toBe("address");
+            for (const prompt of promptsOf(body).slice(1,3)) {
+                expect(fields.find(f => f.name === prompt.name)).toMatchObject({addressReceiver:{kind:"address",source:home?.uuid,parts:["region"]}});
+            }
 		});
 
 		it.each(["", "address"])(

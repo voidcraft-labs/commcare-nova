@@ -151,73 +151,84 @@ export function webSearchChoices(
 	);
 }
 
-/** A pick or clear updates only the fields linked by identity to this picker.
- * Android has no picker, and saved unmatched topics have no source identity. */
+type AddressTarget = {
+    readonly name: string;
+    readonly kind: "text" | "hidden" | "select" | "multi-select";
+    readonly options: readonly LookupChoice[];
+};
+
+/** Web Apps collects all controls with the same receive attribute. Text
+ * controls receive the component directly. Among selects, the first widget
+ * decides how to update the group, and matching labels span every widget. */
+function fillAddressTargets(next: Map<string,string>, targets: AddressTarget[], received: string | undefined) {
+    let values: readonly string[];
+    if (targets.some(t => t.kind === "text" || t.kind === "hidden")) {
+        values = [received ?? ""];
+    } else {
+        const matches = targets.flatMap(target => target.options.flatMap((choice, index) =>
+            choice.label.trim() === received ? [{value: choice.value, position: target.kind === "select" ? index : index - 1}] : []));
+        // A single-select's leading empty option is also included in the
+        // label match and has position -1.
+        if (received === "") {
+            for (const t of targets) if (t.kind === "select") matches.push({value:"",position:-1});
+        }
+        const first = targets[0];
+        if (first.kind === "multi-select") {
+            const selected = splitMultiSelectSearchAnswer(next.get(first.name) ?? "");
+            if (matches.length !== 1 || selected.includes(matches[0].value)) return;
+            values = [...selected, matches[0].value];
+        } else {
+            values = [String(matches.length === 1 ? matches[0].position : -1)];
+        }
+    }
+    const wanted = new Set(values);
+    for (const target of targets) {
+        let answer: string;
+        if (target.kind === "text" || target.kind === "hidden") answer = values[0] ?? "";
+        else {
+            const available = target.options.filter(choice => wanted.has(choice.value));
+            answer = target.kind === "select" ? available[0]?.value ?? "" :
+                joinMultiSelectSearchAnswer(available.map(choice => choice.value));
+        }
+        if (answer || target.kind === "hidden") next.set(target.name,answer);
+        else next.delete(target.name);
+    }
+}
+
+/** A pick or clear updates the fields linked by identity to this picker. */
 export function applySearchAddressMessage(
-	previous: SearchInputValues,
-	inputs: readonly SearchInputDef[],
-	source: Uuid,
-	message: QuestionMessage,
-	choices: ReadonlyMap<string, readonly LookupChoice[] | undefined> | undefined,
-	rules: Pick<PreviewPlatformRules, "searchAddressPicker">,
+    previous: SearchInputValues,
+    inputs: readonly SearchInputDef[],
+    source: Uuid,
+    message: QuestionMessage,
+    choices: ReadonlyMap<string, readonly LookupChoice[] | undefined> | undefined,
+    rules: Pick<PreviewPlatformRules, "searchAddressPicker">,
 ): SearchInputValues {
-	if (!rules.searchAddressPicker) return previous;
-	const next = new Map(previous);
-	for (const input of inputs) {
-		if (input.kind === "address") continue;
-		const receiver = input.addressReceiver;
-		if (receiver?.kind === "address-clear" && receiver.source === source) {
-			if (input.kind === "hidden") next.set(input.name, "");
-			else next.delete(input.name);
-			continue;
-		}
-		if (receiver?.kind !== "address" || receiver.source !== source) continue;
-		const part = receiver.parts.find((key) => message?.[key] !== undefined);
-		const received = part === undefined ? undefined : message?.[part];
-		if (
-			input.kind !== "hidden" &&
-			(input.type === "select" || input.type === "multi-select")
-		) {
-			const options = webSearchChoices(choices?.get(input.uuid) ?? []);
-			const matches = options.filter(
-				(choice) => choice.label.trim() === received,
-			);
-			if (input.type === "select") {
-				// query.js assigns the matching option's zero-based position as
-				// a value. Its leading blank option has position -1, which is
-				// also the value assigned when a label is missing or ambiguous.
-				const position =
-					matches.length === 1 && received !== ""
-						? options.indexOf(matches[0])
-						: -1;
-				const key = String(position);
-				if (options.some((choice) => choice.value === key))
-					next.set(input.name, key);
-				else next.delete(input.name);
-			} else if (matches.length === 1) {
-				const selected = new Set(
-					splitMultiSelectSearchAnswer(next.get(input.name) ?? ""),
-				);
-				if (!selected.has(matches[0].value)) {
-					selected.add(matches[0].value);
-					next.set(
-						input.name,
-						joinMultiSelectSearchAnswer(
-							options
-								.filter((choice) => selected.has(choice.value))
-								.map((choice) => choice.value),
-						),
-					);
-				}
-			}
-			continue;
-		}
-		if (input.kind !== "hidden" && input.type !== "text") continue;
-		if (received || input.kind === "hidden")
-			next.set(input.name, received ?? "");
-		else next.delete(input.name);
-	}
-	return next;
+    if (!rules.searchAddressPicker) return previous;
+    const next = new Map(previous);
+    const groups = new Map<string,{targets:AddressTarget[];received:string|undefined}>();
+    for (const input of inputs) {
+        if (input.kind === "address") continue;
+        const receiver = input.addressReceiver;
+        if (receiver?.kind === "address-clear" && receiver.source === source) {
+            if (input.kind === "hidden") next.set(input.name, "");
+            else next.delete(input.name);
+            continue;
+        }
+        if (receiver?.kind !== "address" || receiver.source !== source) continue;
+        const kind = input.kind === "hidden" ? "hidden" : input.type;
+        if (kind !== "hidden" && kind !== "text" && kind !== "select" && kind !== "multi-select") continue;
+        const key = receiver.parts.join("||");
+        let group = groups.get(key);
+        if (!group) {
+            const part = receiver.parts.find(key => message?.[key] !== undefined);
+            group = {targets:[], received: part === undefined ? undefined : message?.[part]};
+            groups.set(key, group);
+        }
+        group.targets.push({name: input.name, kind, options:webSearchChoices(choices?.get(input.uuid) ?? [])});
+    }
+    for (const {targets,received} of groups.values()) fillAddressTargets(next,targets,received);
+    return next;
 }
 
 /** Draft commands own search answers independently of their React adapter. */

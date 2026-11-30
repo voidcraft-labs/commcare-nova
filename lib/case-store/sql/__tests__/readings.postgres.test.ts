@@ -161,7 +161,9 @@ test("a case selected by ID exposes literal children and metadata attributes on 
 					kind: "cases",
 					source: "casedb",
 					where: [
-						eq(term({ kind: "prop", property: "case_id" }), literal(PARENT)),
+						eq(term({ kind: "prop", property: "case_id" }), name === "score" ? {
+                            kind:"concat",parts:[literal(PARENT.slice(0,-1)), literal(PARENT.slice(-1))],
+                        } : literal(PARENT)),
 					],
 				},
 				value: {

@@ -1032,19 +1032,19 @@ class _Unit:
 
         unit = self.unit
         with ops("reads:project-data", b"project-data"):
-            listed = operations.lookup_tables_read(unit, credential)
-            tables = json.loads(listed.body).get("objects", []) if listed.status == 200 else []
-            rows_read = {table["tag"]: operations.fixture_rows_read(unit, table["id"], credential) for table in tables}
-            # The detail reads of a table a plain row list cannot carry, as retain.py makes them of a base.
+            listed, pages, tables = operations.lookup_pages(unit, credential)
+            rows_read = {}
             details = {"lookupDefinitions": {}, "fixtureDetails": {}}
             for table in tables:
-                listed_rows = rows_read[table["tag"]]
-                rows = json.loads(listed_rows.body).get("objects", []) if listed_rows.status == 200 else []
+                first, later, rows = operations.lookup_pages(unit, credential, table["id"])
+                rows_read[table["tag"]] = first
+                pages.update(later)
                 for kind, resource, remote_id in operations.lookup_detail_targets(table, rows):
                     answer = operations.lookup_detail_read(unit, resource, remote_id, credential)
                     details[f"{kind}s"][remote_id] = kept(answer)
             data = {
                 "lookupTables": kept(listed),
+                **({"lookupPages": {key: kept(answer) for key, answer in pages.items()}} if pages else {}),
                 "fixtureRows": {tag: kept(answer) for tag, answer in rows_read.items()},
                 **{kind: found for kind, found in details.items() if found},
                 "locationTypes": kept(operations.location_types_read(unit, credential)),

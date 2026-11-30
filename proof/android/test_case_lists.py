@@ -754,19 +754,22 @@ def test_saved_address_default_stays_out_of_an_installed_android_search(
     assert len(submitted) == 1 and submitted[0]["status"] == 200, searches
 
 
-@pytest.mark.parametrize(("pairs", "widget", "expected"), [
-    ((("0", "Plain"), ("1", "Upper valley")), "select1", "0"),
-    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None),
-    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "omitted"),
-    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared"),
-], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate"])
+@pytest.mark.parametrize(("pairs", "widget", "expected", "isolated"), [
+    ((("0", "Plain"), ("1", "Upper valley")), "select1", "0", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select", "omitted", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", False),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "select1", None, True),
+    ((("shared", "Plain"), ("shared", "Upper valley")), "checkbox", "shared", True),
+], ids=["positional", "single-duplicate", "multiple-duplicate", "checkbox-duplicate", "isolated-single", "isolated-checkbox"])
 def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
-    android_documents, hq, android_walk_evidence, pairs, widget, expected,
+    android_documents, editor_driver, hq, android_walk_evidence, pairs, widget, expected, isolated,
 ):
+    from proof.editors import pages
     from proof.android import observe
     from proof.observe import casedata, services
     from proof.observe.record import Blobs
-    from proof.observe.search_address import enable_address_search, save_search_prompts, set_district_choices
+    from proof.observe.search_address import enable_address_search, save_search_prompts, saved_receiver_source, set_district_choices
     from proof.webapps import hq as webapps_hq
 
     document = android_documents["hq-search"]
@@ -777,8 +780,22 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
         district = next(f for f in fields if f["name"] == "district")
         district.update(input_=widget, receiver_expression="home-region")
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        if isolated:
+            from proof.hq import operations
+            with project.unit.operation("isolated-search", widget.encode()), project.unit.app_save():
+                app = operations.held_app(project.unit, project.app_id)
+                for module in list(app.modules[1:])[::-1]:
+                    app.delete_module(module.unique_id)
+                search = app.modules[0].search_config
+                search.properties = [field for field in search.properties if field.name == "district"]
+                search.default_properties = []
+                app.save()
         set_district_choices(project, pairs)
-        save_search_prompts(project, add_address)
+        menu = save_search_prompts(project, add_address)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        with saved_receiver_source(project) as (_, _, source):
+            assert source["source"]["status"] == 200 and source["projectData"]["fixtureRows"]["districts"]["status"] == 200
         with project.released(services.formplayer(), database=casedata.document_case_database(document)) as served:
             blobs = Blobs()
             command = "search_command.m0"
@@ -787,7 +804,7 @@ def test_installed_address_receiver_offers_the_saved_values_for_manual_choice(
             answer = blobs.get_json(record["answer"])
             assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
             walk = answer["walks"][command]
-            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"])})
+            android_walk_evidence({"walk": walk, "requests": blobs.get_json(record["hq"]), "source": source})
             if expected is None:
                 stack = (walk.get("raised") or {}).get("stack", "")
                 assert "InvalidPromptValueException" in stack and "Can't set multiple values to Spinner" in stack, walk

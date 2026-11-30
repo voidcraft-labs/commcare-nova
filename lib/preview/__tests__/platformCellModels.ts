@@ -1123,7 +1123,13 @@ export const PLATFORM_MODEL_CHECKS = {
 	/* Android reads no `hidden`: it draws a hidden value, with or without a
 	 * starting value, and a field Web Apps does not draw, as ordinary fields;
 	 * Web Apps draws none of them (`SearchInputForm` reads the same rule). */
-	"search-address-picker-android": () => {
+    "search-single-address-android": () => {
+        const source = {kind:"address", type:"address", uuid:testUuid("home"), name:"home",label:"Home"} as const;
+        const receiver = {...simpleSearchInputDef(testUuid("district"),"district","District","select","district"), addressReceiver:{kind:"address",source:source.uuid,parts:["region"] as "region"[]}} as const;
+        expect(drawnSearchInputs([source,receiver],ANDROID)).toEqual([receiver]);
+        expect(searchInputAnswerKeys([source,receiver])).toEqual(new Set(["district"]));
+    },
+    "search-address-picker-android": () => {
 		const source = {
 			kind: "address",
 			type: "address",

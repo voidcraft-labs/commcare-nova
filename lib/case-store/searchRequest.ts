@@ -58,7 +58,7 @@ export interface CaseSearchParameter {
 	readonly field: string;
 	readonly target: Exclude<
 		SearchFilterTarget,
-		{ kind: "include-related-records" }
+		{ kind: "include-related-records" | "result-order" | "requested-type" | "related-id-property" }
 	>;
 	readonly key: string;
 	readonly readsAnswers?: boolean;

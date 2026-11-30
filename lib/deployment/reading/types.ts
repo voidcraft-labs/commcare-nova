@@ -162,6 +162,7 @@ export interface ReadingReview {
 		readonly features: readonly PlatformFeatureId[];
 		readonly lookupTables?: readonly string[];
 		readonly workerAccessTables?: readonly string[];
+		readonly searchFindings?: readonly Finding[];
 		/** A referenced file does not play there. */
 		readonly media: boolean;
 	}[];
