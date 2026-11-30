@@ -24,10 +24,11 @@ export function restoredCaseValue(
 	key: string,
 	stored: JsonValue | Date | undefined,
 ) {
+	if (key === "case_id") return row.case_id;
+	if (key === "case-id")
+		return Object.hasOwn(row.properties, key) ? row.case_id : undefined;
 	let value = stored;
-	if (key === "case-id") {
-		value = Object.hasOwn(row.properties, key) ? row.case_id : undefined;
-	} else if (key === "owner_id" || key === "userid") {
+	if (key === "owner_id" || key === "userid") {
 		value = Object.hasOwn(row.properties, "userid")
 			? row.properties.userid
 			: row.owner_id || row.modified_by || undefined;

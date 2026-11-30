@@ -3046,7 +3046,12 @@ async function resolveOperationProgram(
 								? stored.location_id
 								: stored.properties[write.property]);
 				const before = storedText(
-					stored && restoredCaseValue(stored, write.property, storedValue),
+					// HQ compares the update element's child name, including
+					// owner_id. Only @owner_id reads the restored case owner.
+					stored &&
+						(write.property === "owner_id"
+							? storedValue
+							: restoredCaseValue(stored, write.property, storedValue)),
 				);
 
 				const source = caseWriteValueField(write.value);

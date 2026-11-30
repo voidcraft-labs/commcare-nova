@@ -83,7 +83,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
+import { coreSortNumber, JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -976,6 +976,7 @@ function compileSelfViaPropertyRef(args: {
 	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
 		sourceAlias: anchorAlias,
+		viewerTimeZone: ctx.bindings.viewerTimeZone,
 		reading: ctx.reading,
 		property,
 		dataType,
@@ -1073,6 +1074,7 @@ function compileNonSelfViaPropertyRef(args: {
 					)
 				: jsonbColumnRead({
 						sourceAlias: leafAlias,
+						viewerTimeZone: ctx.bindings.viewerTimeZone,
 						reading: ctx.reading,
 						property,
 						dataType,
@@ -1116,6 +1118,7 @@ function compileNonSelfViaPropertyRef(args: {
 function jsonbColumnRead(args: {
 	sourceAlias: string;
 	reading: CaseReading;
+	viewerTimeZone?: string;
 	property: string;
 	dataType: CasePropertyDataType;
 	read?: PropertyRead;
@@ -1129,6 +1132,44 @@ function jsonbColumnRead(args: {
 			args.reading,
 			storedJsonbText(propertiesRef, property, dataType === "multi_select"),
 		);
+	// Core's dynamic case-id leaf resolves to the opaque ID, irrespective
+	// of the declared type of the property that put the leaf on the case.
+	if (
+		args.reading === "casedb" &&
+		(property === "case-id" || property === "userid")
+	) {
+		const text = casePropertyText(
+			sourceAlias,
+			property,
+			args.reading,
+			storedJsonbText(propertiesRef, property, true),
+		);
+		if (dataType === "int" || dataType === "decimal") {
+			const [number] = coreSortNumber(text, "decimal", args.viewerTimeZone);
+			return sql`nullif(${number}, 'NaN'::double precision)`;
+		}
+		if (dataType === "multi_select")
+			return sql`to_jsonb(string_to_array(${text}, ' '))`;
+		if (dataType === "datetime") return compileStoredInstant(text);
+		if (dataType === "date" || dataType === "time") {
+			const pattern =
+				dataType === "date"
+					? "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+					: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?$";
+			return eb
+				.case()
+				.when(
+					eb.and([
+						eb(text, "~", eb.val(pattern)),
+						eb.fn<boolean>("pg_input_is_valid", [text, eb.val(dataType)]),
+					]),
+				)
+				.then(eb.cast(text, dataType))
+				.else(eb.val(null))
+				.end();
+		}
+		return text;
+	}
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
 	const readOperator = JSONB_READ_OPERATOR_FOR_DATA_TYPE[dataType];
 	// Type-erased: the runtime alias prefix can't be enumerated
@@ -1228,11 +1269,13 @@ function casePropertyText(
 	reading: CaseReading,
 	raw: AliasableExpression<unknown>,
 ): AliasableExpression<unknown> {
+	if (reading === "results" && property === "owner_id")
+		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
 	if (reading !== "casedb") return raw;
 	const properties = scalarColumnRef(alias, "properties");
 	let value = raw;
 	if (property === "case-id") {
-		value = sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
+		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
 	} else if (property === "owner_id" || property === "userid") {
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${storedJsonbText(alias + ".properties", "userid", true)}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;

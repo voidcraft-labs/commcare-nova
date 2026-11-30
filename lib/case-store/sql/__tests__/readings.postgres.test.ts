@@ -3,7 +3,11 @@
 // decide a result the other should.
 import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { type CaseType, calculatedColumn } from "@/lib/domain";
+import {
+	type CasePropertyDataType,
+	type CaseType,
+	calculatedColumn,
+} from "@/lib/domain";
 import {
 	ancestorPath,
 	arith,
@@ -128,6 +132,65 @@ async function seed(db: ExpressionCompileContext["db"]) {
 		)
 		.execute();
 }
+
+test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
+	db,
+}) => {
+	const caseId = " record-7 ";
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				case_id: caseId,
+				app_id: APP,
+				project_id: PROJECT,
+				case_type: "visit",
+				owner_id: null,
+				modified_by: "former",
+				properties: JSON.stringify({ "case-id": 7, userid: " device-owner " }),
+			}),
+		)
+		.execute();
+	const read = async (
+		reading: CaseReading,
+		field: string,
+		dataType: CasePropertyDataType = "text",
+	) => {
+		const ctx = context(db, "UTC", reading);
+		const value = compileExpression(term(prop("visit", field)), {
+			...ctx,
+			caseTypeSchemas: new Map([
+				[
+					"visit",
+					{
+						name: "visit",
+						properties: [
+							{ name: "case-id", label: proseText("ID"), data_type: dataType },
+						],
+					},
+				],
+			]),
+		});
+		const row = await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(value.as("value"))
+			.executeTakeFirstOrThrow();
+		return row.value;
+	};
+	expect(await read("casedb", "case-id")).toBe(caseId);
+	expect(await read("results", "case-id")).toBe("7");
+	for (const type of ["int", "decimal", "date", "time", "datetime"] as const)
+		expect(await read("casedb", "case-id", type)).toBeNull();
+	expect(await read("casedb", "case-id", "multi_select")).toEqual([
+		"",
+		"record-7",
+		"",
+	]);
+	expect(await read("casedb", "owner_id")).toBe("device-owner");
+	expect(await read("results", "owner_id")).toBe("former");
+	expect(await read("search", "owner_id")).toBeNull();
+});
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
