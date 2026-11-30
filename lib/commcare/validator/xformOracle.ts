@@ -486,10 +486,8 @@ function checkControls(
 			const itemsets = directChildElementsNamed(ctrl, "itemset");
 
 			// Itemset structural contract (parseItemset): `nodeset` must be
-			// present and parse as a path (predicates allowed in the nodeset
-			// only), `<label ref>` and `<value ref>` are required, and the
-			// value ref is a predicate-free path. Lookup-backed selects are
-			// the one Nova producer of this shape.
+			// present and parse as a path. Label and value refs are required.
+			// ItemSetParsingUtils.setValue takes a path with optional predicates.
 			for (const itemset of itemsets) {
 				const nodeset = itemset.attribs.nodeset;
 				const problems: string[] = [];
@@ -509,10 +507,8 @@ function checkControls(
 				}
 				if (valueRef === undefined || valueRef === "") {
 					problems.push("is missing its <value ref>");
-				} else if (!isPathExpression(valueRef) || valueRef.includes("[")) {
-					problems.push(
-						`has a <value ref> that is not a predicate-free path ("${valueRef}")`,
-					);
+				} else if (!isPathExpression(valueRef)) {
+					problems.push(`has a <value ref> that is not a path ("${valueRef}")`);
 				}
 				for (const problem of problems) {
 					errors.push(

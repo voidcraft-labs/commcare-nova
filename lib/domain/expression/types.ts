@@ -397,6 +397,25 @@ export const searchResultFieldSchema = z.strictObject({
 	name: z.string().regex(XML_ELEMENT_NAME_PATTERN),
 });
 export type SearchResultField = z.infer<typeof searchResultFieldSchema>;
+/** A named property of an untyped row in the worker's restore. The device
+ * supplies this name across record types, including types absent from the app. */
+const restoredPropertySchema = z
+	.strictObject({
+		kind: z.literal("restored-property"),
+		name: readCasePropertyNameSchema,
+		attribute: z.literal(true).optional(),
+	})
+	.refine(
+		(term) =>
+			!term.attribute ||
+			["external_id", "state", "category"].includes(term.name),
+		{
+			message: "Choose an attribute carried on a restored record.",
+		},
+	);
+const choiceRowNodeSchema = z.strictObject({
+	kind: z.literal("choice-row-node"),
+});
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),
 });
@@ -464,6 +483,8 @@ export type Term =
 	| Literal
 	| Choice
 	| CaseTypeTerm
+	| z.infer<typeof choiceRowNodeSchema>
+	| z.infer<typeof restoredPropertySchema>
 	| SearchResultField
 	| CaseRowTypeTerm
 	| CaseIndexTerm
@@ -488,6 +509,8 @@ export const termSchema: z.ZodType<Term> = z.union([
 	literalSchema,
 	choiceSchema,
 	caseTypeTermSchema,
+	choiceRowNodeSchema,
+	restoredPropertySchema,
 	searchResultFieldSchema,
 	caseRowTypeTermSchema,
 	caseIndexTermSchema,
@@ -812,6 +835,8 @@ const TERM_KINDS = new Set<string>([
 	"literal",
 	"choice",
 	"case-type",
+	"choice-row-node",
+	"restored-property",
 	"search-result-field",
 	"case-row-type",
 	"case-index",
@@ -1140,6 +1165,7 @@ const instanceSchemas = [
 			(v) =>
 				[
 					"prop",
+					"restored-property",
 					"search-result-field",
 					"case-row-type",
 					"case-index",
@@ -1199,6 +1225,10 @@ export type FieldExpressionSlotRef =
 				| "repeat_count"
 				| "ids_query"
 				| "lookup_options_source"
+				| "choice_rows"
+				| "choice_row_label"
+				| "choice_row_value"
+				| "choice_row_sort"
 				| "assessment_user_score"
 				| "deliver_entity_id"
 				| "deliver_entity_name"
@@ -1374,6 +1404,15 @@ export type ProseSlotRef =
 			readonly member: { readonly optionUuid: Uuid };
 	  };
 export type SlotContextRef = ExpressionSlotRef | ProseSlotRef;
+
+export function isQueriedChoiceSlot(slot: SlotContextRef["slot"]): boolean {
+	return (
+		slot === "choice_rows" ||
+		slot === "choice_row_label" ||
+		slot === "choice_row_value" ||
+		slot === "choice_row_sort"
+	);
+}
 
 const PROSE_SLOT_NAMES: ReadonlySet<string> = new Set<ProseSlotRef["slot"]>([
 	"label",

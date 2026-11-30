@@ -1,3 +1,5 @@
+import type { LookupChoice } from "../engine/types";
+import type { ChoiceProjection } from "./choiceRows";
 import type { DayNumberEpoch } from "./coreDays";
 import type { XPathInitializationContext } from "./initializationContext";
 import type { XPathFormText } from "./types";
@@ -10,7 +12,7 @@ import type { XPathFormText } from "./types";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 9 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 10 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -117,7 +119,10 @@ export interface XPathRuntimeRequest {
 	/** Scalar is the ordinary XPath contract. Query-bound repeats need each
 	 * selected node's lexical value so Preview can seed the same per-iteration
 	 * `@id` values as JavaRosa without cloning nodes or paths back. */
-	readonly resultMode?: "scalar" | "nodeset-values-or-scalar";
+	readonly resultMode?:
+		| "scalar"
+		| "nodeset-values-or-scalar"
+		| ChoiceProjection;
 }
 
 interface XPathWorkerMessageIdentity {
@@ -198,6 +203,7 @@ export interface XPathRuntimeSuccess {
 	readonly profile: XPathWorkerProfile;
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
+	readonly choices?: readonly LookupChoice[];
 }
 
 /**
@@ -224,6 +230,7 @@ export interface XPathWorkerEvaluateSuccess extends XPathWorkerMessageIdentity {
 	readonly ok: true;
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
+	readonly choices?: readonly LookupChoice[];
 }
 
 export interface XPathWorkerEvaluateFailure extends XPathWorkerMessageIdentity {

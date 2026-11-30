@@ -20,6 +20,7 @@ import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
 import { LookupValuePicker } from "@/components/builder/shared/LookupValuePicker";
 import { PredicateWorkbench } from "@/components/builder/shared/PredicateWorkbench";
+import { XPathField } from "@/components/builder/XPathField";
 import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
 import { Label } from "@/components/shadcn/label";
@@ -37,13 +38,20 @@ import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotConte
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
 import { useUserProperties } from "@/lib/doc/hooks/useUserCollections";
 import {
+	useExpressionEditorContext,
+	useExpressionProjection,
+	useParseFormExpression,
+} from "@/lib/doc/hooks/useXPathSlots";
+import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
 	availableCasesOptionsSourceSchema,
+	type CommitOutcome,
 	type InlineOptionsSource,
 	type LookupOptionsSource,
 	type LookupTableId,
 	type MultiSelectField,
+	type QueriedOptionsSource,
 	type SelectOptionsSource,
 	type SingleSelectField,
 } from "@/lib/domain";
@@ -203,6 +211,7 @@ export function OptionsSourceEditor<
 						<SelectValue>
 							{(selected) => {
 								if (selected === INLINE) return "Options in this question";
+								if (selected === "query") return "Query worker data";
 								if (selected === "cases")
 									return "Cases available to the worker";
 								if (selected === "available-cases")
@@ -224,6 +233,7 @@ export function OptionsSourceEditor<
 					<SelectContent>
 						<SelectItem value={INLINE}>Options in this question</SelectItem>
 						<SelectItem value="cases">Cases available to the worker</SelectItem>
+						<SelectItem value="query">Query worker data</SelectItem>
 						{field.kind === "single_select" ? (
 							<SelectItem value="available-cases">
 								All available cases
@@ -340,6 +350,34 @@ export function OptionsSourceEditor<
 						setRejection(null);
 					}}
 				/>
+			) : active.kind === "query" ? (
+				<div className="space-y-2">
+					{(["rows", "rowLabel", "rowValue", "rowSort"] as const).map(
+						(part) => (
+							<ChoiceQueryExpression
+								key={part}
+								field={field}
+								canEdit={canEdit}
+								source={active}
+								part={part}
+								save={(next) => {
+									setDraft(next);
+									return { ok: true };
+								}}
+							/>
+						),
+					)}
+					{draft?.kind === "query" && (
+						<div className="flex gap-2">
+							<Button variant="ghost" onClick={() => setDraft(null)}>
+								Cancel
+							</Button>
+							<Button disabled={!canEdit} onClick={() => commit(active)}>
+								Use these choices
+							</Button>
+						</div>
+					)}
+				</div>
 			) : active.kind === "available-cases" ? (
 				<div className="space-y-3">
 					<p className="text-sm text-nova-text-secondary">
@@ -607,6 +645,57 @@ export function OptionsSourceEditor<
 			)}
 
 			<RejectionInline message={rejection} />
+		</div>
+	);
+}
+
+const QUERY_PARTS = {
+	rows: ["choice_rows", "Choice rows"],
+	rowLabel: ["choice_row_label", "Choice label"],
+	rowValue: ["choice_row_value", "Saved value"],
+	rowSort: ["choice_row_sort", "Sort value (optional)"],
+} as const;
+
+function ChoiceQueryExpression({
+	field,
+	source,
+	canEdit,
+	part,
+	save,
+}: {
+	field: SingleSelectField | MultiSelectField;
+	source: QueriedOptionsSource;
+	canEdit: boolean;
+	part: keyof typeof QUERY_PARTS;
+	save: (next: QueriedOptionsSource) => CommitOutcome;
+}) {
+	const [slotName, label] = QUERY_PARTS[part];
+	const slot = { entity: "field", uuid: field.uuid, slot: slotName } as const;
+	const candidate = {
+		entity: "field",
+		value: { ...field, optionsSource: source },
+	} as const;
+	const projection = useExpressionProjection(source[part], slot, candidate);
+	const parse = useParseFormExpression(slot, candidate);
+	const context = useExpressionEditorContext(slot, candidate);
+	return (
+		<div>
+			<span>{label}</span>
+			<XPathField
+				value={projection.text}
+				getEditorContext={context}
+				onSave={
+					!canEdit
+						? undefined
+						: (text) => {
+								if (!text.trim() && part === "rowSort") {
+									const { rowSort: _sort, ...rest } = source;
+									return save(rest);
+								}
+								return save({ ...source, [part]: parse(text) });
+							}
+				}
+			/>
 		</div>
 	);
 }

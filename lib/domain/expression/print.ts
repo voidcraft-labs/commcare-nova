@@ -481,6 +481,12 @@ function printWith(
 			case "case-type":
 				literal(term.caseType, path);
 				break;
+			case "choice-row-node":
+				emit(".");
+				break;
+			case "restored-property":
+				emit((term.attribute ? "@" : "") + term.name);
+				break;
 			case "search-result-field":
 				emit(term.name);
 				break;

@@ -1,6 +1,7 @@
 import { moduleUuidOfForm } from "@/lib/domain";
 import { androidAppInputMember } from "@/lib/domain/fields/androidApp";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
+import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
 import type { CompletedFormSearch } from "./xpathInstances";
 /**
  * FormEngine — reactive form engine backed by a Zustand store.
@@ -37,6 +38,7 @@ import {
 import { formSharingPlan } from "@/lib/commcare/casePlacementPlan";
 import { emitCasePropertyWirePath } from "@/lib/commcare/casePropertyWire";
 import { lookupOptionsNodeset } from "@/lib/commcare/lookupOptions";
+import { queriedChoicePaths } from "@/lib/commcare/queriedChoices";
 import { fieldBindType } from "@/lib/commcare/xform/bindType";
 import {
 	activityWireContent,
@@ -70,6 +72,7 @@ import type {
 	LanguageTag,
 	LookupOptionsSource,
 	ProseAtomPart,
+	QueriedOptionsSource,
 	Uuid,
 } from "@/lib/domain";
 import {
@@ -100,6 +103,8 @@ import type {
 	ProseSlotRef,
 } from "@/lib/domain/expression/types";
 import { fieldHasWorkerControl } from "@/lib/domain/fieldForm";
+import { choiceSourceExpressions } from "@/lib/domain/fields";
+import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import type { FormBehaviorRole } from "@/lib/domain/forms";
 import { resolveAppLanguage } from "@/lib/domain/localization";
@@ -185,6 +190,7 @@ import {
 	type PreviewDataRefusalReason,
 	WORKER_INFORMATION_REFUSAL,
 } from "./dataRefusal";
+import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import {
 	controlValuePath,
 	type FieldTreeNode,
@@ -214,6 +220,8 @@ import {
 	resolveLabelAsync,
 } from "./labelRefs";
 import {
+	checkedChoiceColumns,
+	expressionLookupsCovered,
 	formLogicLookupsCovered,
 	lookupChoicesFromNodeset,
 	lookupOptionsSourceCovered,
@@ -518,6 +526,13 @@ export type FormEngineAsyncResultMode = "scalar" | "nodeset-values-or-scalar";
 /** The controller-owned browser runtime seam. FormEngine owns evaluation
  * order and immutable snapshots; the controller owns entry/revision fences. */
 export interface FormEngineAsyncEvaluator {
+	(
+		source: string,
+		path: string,
+		resultMode: ChoiceProjection,
+		stateOverrides?: Readonly<EngineStoreState>,
+	): Promise<readonly LookupChoice[]>;
+
 	(
 		source: string,
 		path: string,
@@ -5060,16 +5075,24 @@ export class FormEngine {
 						break;
 					}
 					const next =
-						field.optionsSource.kind === "lookup"
-							? this.computeLookupChoices(
+						field.optionsSource.kind === "query"
+							? await this.computeQueriedChoicesAsync(
 									field.optionsSource,
-									this.createEvalContext(path, updates),
-								)
-							: await this.computeCaseChoicesAsync(
-									field.optionsSource,
+									field.uuid,
 									path,
+									updates,
 									evaluateAsync,
-								);
+								)
+							: field.optionsSource.kind === "lookup"
+								? this.computeLookupChoices(
+										field.optionsSource,
+										this.createEvalContext(path, updates),
+									)
+								: await this.computeCaseChoicesAsync(
+										field.optionsSource,
+										path,
+										evaluateAsync,
+									);
 					if (next === undefined) break;
 					if (!lookupChoicesEqual(next, choices)) {
 						choices = next;
@@ -5409,9 +5432,11 @@ export class FormEngine {
 						f.optionsSource.kind !== "inline"
 					) {
 						const next =
-							f.optionsSource.kind === "lookup"
-								? this.computeLookupChoices(f.optionsSource, ctx)
-								: this.computeCaseChoices(f.optionsSource, ctx);
+							f.optionsSource.kind === "query"
+								? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
+								: f.optionsSource.kind === "lookup"
+									? this.computeLookupChoices(f.optionsSource, ctx)
+									: this.computeCaseChoices(f.optionsSource, ctx);
 						/* `undefined` is the typed loading state: no snapshot captured
 						 * yet (the cold-load race before the builder session's fetch
 						 * settles). The renderer shows loading, and the controller's
@@ -7038,9 +7063,9 @@ export class FormEngine {
 				if (
 					(f.kind === "single_select" || f.kind === "multi_select") &&
 					(f.optionsSource.kind === "lookup" ||
-						(f.optionsSource.kind === "cases" &&
-							f.optionsSource.filter !== undefined &&
-							!predicateLookupsCovered(f.optionsSource.filter, undefined)))
+						choiceSourceExpressions(f.optionsSource).some(
+							(expression) => !expressionLookupsCovered(expression, undefined),
+						))
 				) {
 					found = true;
 					return;
@@ -7080,8 +7105,9 @@ export class FormEngine {
 							data,
 							f.optionsSource.sortColumnId,
 						)) ||
-						(f.optionsSource.kind === "cases" &&
-							!this.caseChoiceDataCovered(f.optionsSource)))
+						choiceSourceExpressions(f.optionsSource).some(
+							(expression) => !expressionLookupsCovered(expression, data),
+						))
 				) {
 					covered = false;
 					return;
@@ -7258,6 +7284,69 @@ export class FormEngine {
 		)
 			throw new Error("Case choices did not produce a nodeset.");
 		return this.caseChoicesForIds(source, result.values);
+	}
+
+	private queriedChoices(source: QueriedOptionsSource, field: Uuid) {
+		const data = this.lookupData ?? undefined;
+		if (
+			choiceSourceExpressions(source).some(
+				(expression) =>
+					!expressionLookupsCovered(expression, data) ||
+					(!this.hasCaseSnapshot &&
+						expressionReadsCaseDatabase(expression, this.printDoc)),
+			)
+		)
+			return undefined;
+		const { rows, label, value, sort } = queriedChoicePaths(
+			source,
+			field,
+			this.expressions.lower,
+		);
+		if (
+			source.rows.kind === "table-rows" &&
+			data?.rowsByTable.get(source.rows.tableId)?.length === 0
+		)
+			throw new PreviewDataRefusal({
+				kind: "empty-choice-table",
+				tableId: source.rows.tableId,
+				fieldUuid: field,
+			});
+		const columns = choiceTableColumns(source);
+		if (columns && data)
+			checkedChoiceColumns(columns, data, columns.sortColumnId);
+		return {
+			rows,
+			projection: { kind: "choice-rows", label, value, sort } as const,
+		};
+	}
+
+	private computeQueriedChoices(
+		source: QueriedOptionsSource,
+		field: Uuid,
+		ctx: EvalContext,
+	) {
+		const query = this.queriedChoices(source, field);
+		if (!query) return undefined;
+		const nodes = evaluateRuntime(query.rows, ctx);
+		const reads = projectChoices(nodes, ctx, query.projection);
+		let step = reads.next();
+		while (!step.done)
+			step = reads.next(
+				xpathToString(evaluateRuntime(step.value.source, step.value.context)),
+			);
+		return step.value;
+	}
+
+	private async computeQueriedChoicesAsync(
+		source: QueriedOptionsSource,
+		field: Uuid,
+		path: string,
+		updates: Readonly<EngineStoreState>,
+		evaluate: FormEngineAsyncEvaluator,
+	) {
+		const query = this.queriedChoices(source, field);
+		if (!query) return undefined;
+		return evaluate(query.rows, path, query.projection, updates);
 	}
 
 	private computeLookupChoices(

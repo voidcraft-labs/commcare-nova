@@ -14,6 +14,7 @@ import {
 	type FieldSpelling,
 	type FormNodeRef,
 	type FormStepFilter,
+	isQueriedChoiceSlot,
 	isTerm,
 	SESSION_CONTEXT_FIELDS,
 	type Term,
@@ -297,6 +298,16 @@ function rowValue(
 			tail.length === 0
 		)
 			return { kind: "search-result-field", name: named.name };
+		if (
+			named.attribute &&
+			row.root === "casedb" &&
+			!tail.length &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			(named.name === "external_id" ||
+				named.name === "category" ||
+				named.name === "state")
+		)
+			return { kind: "restored-property", name: named.name, attribute: true };
 		if (named.attribute && !CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name))
 			refuse(
 				"case-row-attribute",
@@ -328,6 +339,8 @@ function rowValue(
 				: named.name;
 		let caseType = row.caseType;
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
+			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
+				return { kind: "restored-property", name: property };
 			const declares = (type: string) =>
 				context.facts.caseTypes.some(
 					(candidate) =>
@@ -1125,6 +1138,28 @@ function bindFormNodePath(
 		);
 	const first = path.steps[0];
 	const row = activeRowScope(context);
+	if (
+		path.root === undefined &&
+		context.slot.slot !== "choice_rows" &&
+		isQueriedChoiceSlot(context.slot.slot)
+	) {
+		if (
+			first?.node.kind === "self" &&
+			path.steps.length === 1 &&
+			first.where.length === 0
+		)
+			return binder.term({ kind: "choice-row-node" }, whole);
+		if (
+			!row &&
+			context.contextNode === undefined &&
+			first?.node.kind !== "hashtag"
+		)
+			refuse(
+				"row-step-after-value",
+				whole,
+				"Use the selected value itself here.",
+			);
+	}
 	if (
 		path.root === undefined &&
 		first?.node.kind !== "hashtag" &&

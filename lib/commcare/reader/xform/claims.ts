@@ -926,6 +926,20 @@ export const X = {
 		Q("itemset-label-jr-itext-field"),
 		"xform:select1/itemset/label@ref",
 	),
+	queriedChoices: {
+		select1: under("take", Q("queried-worker-choice-rows"), {
+			rows: "xform:select1/itemset",
+			label: "xform:select1/itemset/label",
+			value: "xform:select1/itemset/value",
+			sort: "xform:select1/itemset/sort",
+		}),
+		select: under("take", Q("queried-worker-choice-rows"), {
+			rows: "xform:select/itemset",
+			label: "xform:select/itemset/label",
+			value: "xform:select/itemset/value",
+			sort: "xform:select/itemset/sort",
+		}),
+	},
 	caseChoices: under(
 		"take",
 		Q("itemset-over-casedb-in-nova-s-case-choices-shape"),

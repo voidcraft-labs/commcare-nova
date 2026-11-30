@@ -78,6 +78,7 @@ from proof.checks.manifest_value_classes import (
     large_maximum_on_android_only_app,
     HQ_CASE_RESERVED_WORDS,
     case_itemset_survey_readiness,
+    queried_case_choice_value,
     case_search_closed_case_names,
     case_search_later_restored_position,
     default_filter_index_fallback,
@@ -552,6 +553,7 @@ CHILD_REGISTRATION = (
 ADVANCED_REGISTRATION = "menus-and-case-lists/case-list-form-on-an-advanced-module-or-naming-an-advanced-form"
 ITEMSET_FILTER = "questions/itemset-filter-outside-predicate"
 ITEMSET_PREDICATE = "questions/itemset-filter-lifting-into-predicate"
+QUERIED_CHOICES = "questions/queried-worker-choice-rows"
 HELD_AVAILABLE_CASES = "questions/itemset-over-casedb-in-nova-s-case-choices-shape"
 ITEMSET_NODESETS = frozenset({"xform:select1/itemset@nodeset", "xform:select/itemset@nodeset"})
 BASIC_WORKER_TEXT_OVERLAP = "questions/a-basic-worker-text-write-after-an-authored-update"
@@ -954,7 +956,7 @@ def _forms_variant_uses(found, held, entries):
     """Source facts retained variants can decide without the full corpus's runtime observations."""
     wanted = {
         AUTOMATIC_MULTI, LOCATION_WRITE, HYPHEN_TAG, EXTENDED_OPEN_INDEX, UNICODE_OPEN_INDEX, SHADOW_LOAD, SUPPLY_POINT,
-        RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES,
+        RETYPE_OLD_EDITOR_LABEL, BASIC_OWN_TEXT_OVERLAP, BASIC_WORKER_TEXT_OVERLAP, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK, ITEMSET_FILTER, ITEMSET_PREDICATE, HELD_AVAILABLE_CASES, QUERIED_CHOICES,
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(),
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
@@ -1037,6 +1039,9 @@ def _forms_variant_uses(found, held, entries):
                 yield Decided(use, manifest_usage.HELD, (by_id[ITEMSET_PREDICATE],))
             elif shape == "other-number" and ITEMSET_FILTER in wanted:
                 yield Decided(use, manifest_usage.HELD_NEW, (by_id[ITEMSET_FILTER],))
+        if (QUERIED_CHOICES in wanted and use.key.startswith(("xform:select/itemset", "xform:select1/itemset"))
+                and queried_case_choice_value(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[QUERIED_CHOICES],))
         if (HELD_AVAILABLE_CASES in wanted and use.key == "xform:select1/itemset"
                 and case_itemset_survey_readiness(use)):
             yield Decided(use, manifest_usage.HELD, (by_id[HELD_AVAILABLE_CASES],))

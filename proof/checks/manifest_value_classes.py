@@ -12585,6 +12585,33 @@ def itemset_literal_row_index(use):
     return "ordinal" if numeric[2] is not None else "other-number"
 
 
+def queried_case_choice_value(use):
+    """A restored case supplies a choice whose stored value differs from its case id."""
+    from proof.checks.xpath_tree import tree
+
+    form, node = _form_element(use)
+    if form is None:
+        return False
+    itemset = node if _local(node) == "itemset" else node.getparent()
+    if itemset is None or _local(itemset) != "itemset":
+        return False
+    rows = tree(itemset.get("nodeset") or "")
+    if not rows or rows[0] != "path":
+        return False
+    _, _, instance, steps = rows
+    if not instance or instance[:2] != ("call", "instance") or len(instance[2]) != 1:
+        return False
+    argument, = instance[2]
+    if argument[0] != "str" or dict(form.declared_instances).get(argument[1]) != "jr://instance/casedb":
+        return False
+    if [step[1:3] for step in steps] != [("child", "casedb"), ("child", "case")]:
+        return False
+    fields = {_local(child): tree(child.get("ref") or "") for child in _children(itemset)}
+    return (set(fields) in ({"label", "value"}, {"label", "value", "sort"})
+            and all(path and path[0] == "path" for path in fields.values())
+            and fields["value"] != tree("@case_id"))
+
+
 def case_itemset_survey_readiness(use):
     """The retained all-type case itemset with a row-local property filter."""
     form, itemset = _form_element(use)

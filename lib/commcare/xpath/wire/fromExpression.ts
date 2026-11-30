@@ -45,6 +45,7 @@ import {
 	type Expression,
 	type ItextUnit,
 	isExpression,
+	isQueriedChoiceSlot,
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
@@ -196,6 +197,15 @@ export function sessionContextPath(field: SessionContextField): WirePath {
 /** Lower admitted domain expressions once. Serializers own every lexical choice. */
 export function toWire(expr: Expression, ctx: WireBuildContext): WireExpr {
 	const { normalized, context } = prepareWire(expr, ctx);
+	// Core parses each itemset expression with XPathReference.getPathExpr.
+	if (isQueriedChoiceSlot(ctx.types.slot.slot)) {
+		const path = emitExpression(normalized, context, "nodes");
+		if (path.k !== "path")
+			throw new Error(
+				"A choice source and each value read from it must identify nodes.",
+			);
+		return path;
+	}
 	return emitExpression(normalized, context);
 }
 /** `toWire` for a consumer that reads the expression as a node-set: a
@@ -460,6 +470,10 @@ function rowLeafSteps(input: Term, ctx: Context): readonly WireStep[] {
 					"A projected property cannot traverse another relation.",
 				);
 			return [casePropertyStep(input.property)];
+		case "choice-row-node":
+			return [w.self()];
+		case "restored-property":
+			return [input.attribute ? w.attr(input.name) : w.step(input.name)];
 		case "search-result-field":
 			return [w.step(input.name)];
 		case "case-row-type":
@@ -546,6 +560,12 @@ function term(input: Term, ctx: Context): WireExpr {
 
 		case "case-type":
 			return w.str(input.caseType);
+		case "choice-row-node":
+			return w.context([w.self()]);
+		case "restored-property":
+			return w.context([
+				input.attribute ? w.attr(input.name) : w.step(input.name),
+			]);
 		case "search-result-field":
 			return w.context([w.step(input.name)]);
 		case "case-row-type":

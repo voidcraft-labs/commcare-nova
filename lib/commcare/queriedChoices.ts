@@ -1,0 +1,97 @@
+import type { QueriedOptionsSource, Uuid } from "@/lib/domain";
+import type {
+	Expression,
+	FieldExpressionSlotRef,
+} from "@/lib/domain/expression/types";
+import { w } from "./xpath/wire/builders";
+import type { WireExpr, WirePath, WireStep } from "./xpath/wire/tree";
+
+/** Lower each expression in the context the device uses for it. */
+export function queriedChoicePaths<T>(
+	source: QueriedOptionsSource,
+	uuid: Uuid,
+	lower: (expression: Expression, ref: FieldExpressionSlotRef) => T,
+) {
+	const ref = (
+		slot:
+			| "choice_rows"
+			| "choice_row_label"
+			| "choice_row_value"
+			| "choice_row_sort",
+	) => ({ entity: "field", uuid, slot }) as const;
+	return {
+		rows: lower(source.rows, ref("choice_rows")),
+		label: lower(source.rowLabel, ref("choice_row_label")),
+		value: lower(source.rowValue, ref("choice_row_value")),
+		sort: source.rowSort && lower(source.rowSort, ref("choice_row_sort")),
+	};
+}
+
+/** Core forms an absolute TreeReference for each itemset binding. Predicates
+ * filter the selected nodes at runtime and are absent from the ancestry
+ * comparison. The comparison uses step names and multiplicities. */
+function absoluteReference(
+	path: WireExpr,
+	context: readonly WireStep[],
+): WireStep[] | undefined {
+	if (path.k !== "path") return undefined;
+	let reference: WireStep[];
+	let mayAscend = false;
+	switch (path.root.k) {
+		case "form":
+			reference = [w.step(path.root.name ?? "data")];
+			break;
+		case "instance":
+			reference = [];
+			break;
+		case "context":
+		case "current":
+			mayAscend = true;
+			reference = [...context];
+			break;
+		default:
+			return undefined;
+	}
+	for (const step of path.steps) {
+		if (step.axis === "self") continue;
+		if (step.axis === "parent") {
+			if (!mayAscend || !reference.pop()) return undefined;
+			continue;
+		}
+		mayAscend = false;
+		reference.push(step);
+	}
+	return reference;
+}
+
+export function choiceBindingProblem(
+	paths: ReturnType<typeof queriedChoicePaths<WireExpr>>,
+	question: WirePath,
+): string | undefined {
+	const parent = absoluteReference(question, []);
+	const rows = parent && absoluteReference(paths.rows, parent);
+	if (!rows)
+		return "The choice source needs a path to the rows available to this question.";
+	for (const part of ["label", "value", "sort"] as const) {
+		const path = paths[part];
+		if (!path) continue;
+		const ref = absoluteReference(path, rows);
+		if (!ref)
+			return `The choice ${part} needs a path that CommCare can resolve from each row.`;
+		// verifyItemsetBindings checks the label and the stored value. A sort
+		// key can also come from elsewhere in the worker's data.
+		if (
+			part !== "sort" &&
+			!rows.every((step, index) => {
+				const child = ref[index];
+				return (
+					child !== undefined &&
+					step.name === child.name &&
+					(step.axis !== "attribute" || child.axis === "attribute")
+				);
+			})
+		)
+			return `The choice ${part} must come from the selected row itself or one of its descendants.`;
+	}
+	return undefined;
+}

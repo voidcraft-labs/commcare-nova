@@ -4,8 +4,12 @@ import {
 	caseTypeNameSchema,
 	conditionSchema,
 	type Expression,
+	formLogicSchema,
 } from "../expression/types";
-import { lookupOptionsSourceSchema } from "../lookupCarriers";
+import {
+	type LookupOptionsSource,
+	lookupOptionsSourceSchema,
+} from "../lookupCarriers";
 import { CASE_NODE_ATTRIBUTE_PROPERTIES } from "../standardCaseProperties";
 import { type SelectOption, selectOptionSchema } from "./base";
 
@@ -105,11 +109,23 @@ export type DeviceCaseOptionsSource =
 	| CaseOptionsSource
 	| AvailableCasesOptionsSource;
 
+/** A worker's choice rows and the expressions read in each candidate row.
+ * The source query carries the instance and its project identities. */
+export const queriedOptionsSourceSchema = z.strictObject({
+	kind: z.literal("query"),
+	rows: formLogicSchema,
+	rowLabel: formLogicSchema,
+	rowValue: formLogicSchema,
+	rowSort: formLogicSchema.optional(),
+});
+export type QueriedOptionsSource = z.infer<typeof queriedOptionsSourceSchema>;
+
 export const selectOptionsSourceSchema = z.discriminatedUnion("kind", [
 	inlineOptionsSourceSchema,
 	lookupOptionsSourceSchema,
 	caseOptionsSourceSchema,
 	availableCasesOptionsSourceSchema,
+	queriedOptionsSourceSchema,
 ]);
 
 export type InlineOptionsSource = z.infer<typeof inlineOptionsSourceSchema>;
@@ -127,6 +143,47 @@ export function isDeviceCaseOptionsSource(
 	source: SelectOptionsSource,
 ): source is DeviceCaseOptionsSource {
 	return source.kind === "cases" || source.kind === "available-cases";
+}
+
+/** The Project columns supplying a question's displayed and stored choices.
+ * Row selection is evaluated independently, including for a queried source. */
+export function choiceTableColumns(
+	source: SelectOptionsSource,
+): LookupOptionsSource | undefined {
+	if (source.kind === "lookup") return source;
+	if (source.kind !== "query" || source.rows.kind !== "table-rows")
+		return undefined;
+	const { tableId } = source.rows;
+	const column = (read: Expression | undefined) =>
+		read?.kind === "term" &&
+		read.term.kind === "table-column" &&
+		read.term.tableId === tableId
+			? read.term.columnId
+			: undefined;
+	const valueColumnId = column(source.rowValue);
+	const labelColumnId = column(source.rowLabel);
+	const sortColumnId = column(source.rowSort);
+	if (!valueColumnId || !labelColumnId) return undefined;
+	return {
+		kind: "lookup",
+		tableId,
+		valueColumnId,
+		labelColumnId,
+		...(sortColumnId && { sortColumnId }),
+	};
+}
+
+export function choiceSourceExpressions(
+	source: SelectOptionsSource,
+): readonly Expression[] {
+	if (source.kind === "query") {
+		const { rows, rowLabel, rowValue, rowSort } = source;
+		return rowSort === undefined
+			? [rows, rowLabel, rowValue]
+			: [rows, rowLabel, rowValue, rowSort];
+	}
+	const filter = optionsSourceFilter(source);
+	return filter === undefined ? [] : [filter];
 }
 
 export function optionsSourceFilter(

@@ -378,6 +378,11 @@ export function compileTerm(
 	switch (term.kind) {
 		case "case-type":
 			return eb.val(term.caseType);
+		case "choice-row-node":
+		case "restored-property":
+			throw new Error(
+				"A property read across restored record types needs a device row.",
+			);
 		case "search-result-field":
 			throw new Error(
 				"A project-space result field requires a search run in its project space.",

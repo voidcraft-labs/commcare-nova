@@ -84,7 +84,12 @@ import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
 import { expressionRowScope } from "./typeChecker";
-import { datumRefKey, type FormNodeRef, type SlotContextRef } from "./types";
+import {
+	datumRefKey,
+	type FormNodeRef,
+	isQueriedChoiceSlot,
+	type SlotContextRef,
+} from "./types";
 
 export type LookupTypeIndex = ReadonlyMap<
 	LookupTableId,
@@ -896,6 +901,43 @@ export function slotContext(
 						: { kind: "value" },
 			{ searchInputs: form.searchInputs },
 		);
+		if (isQueriedChoiceSlot(slot.slot)) {
+			if (field.choices?.kind !== "query") return undefined;
+			profile = slotProfile(
+				"form",
+				"form",
+				["XF", "PV"],
+				slot.slot === "choice_rows"
+					? { kind: "value", many: true }
+					: { kind: "value" },
+				{ searchInputs: form.searchInputs },
+			);
+			if (slot.slot !== "choice_rows") {
+				const base = slotContext(
+					doc,
+					{ entity: "field", uuid: slot.uuid, slot: "choice_rows" },
+					lookupTables,
+					options,
+				);
+				const source = form.expressionAt({
+					entity: "field",
+					uuid: slot.uuid,
+					slot: "choice_rows",
+				});
+				if (!source || !base) return undefined;
+				// A projection selects the leaf, whose context is its own node.
+				const row =
+					source.kind === "project"
+						? undefined
+						: expressionRowScope(source, base);
+				rows = row ? [row] : [];
+				const term = source.kind === "term" ? source.term : undefined;
+				if (term?.kind === "field")
+					sourceNode = { kind: "field", uuid: term.uuid };
+				else if (term?.kind === "form-node") sourceNode = term.node;
+				else sourceNode = undefined;
+			}
+		}
 		if (slot.slot === "lookup_options_source") {
 			const choices = field.choices;
 			if (choices?.kind !== "lookup" && choices?.kind !== "cases")

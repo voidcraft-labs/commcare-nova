@@ -2317,6 +2317,9 @@ const USER_MESSAGE_BY_CODE: Record<
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using an answer that comes later in the form. Move the source question earlier or remove that dependency.`,
 	LOOKUP_SELECT_FILTER_FIELD_REPEAT_SCOPE: (e) =>
 		`${q(fieldName(e))} in ${q(formName(e))} filters its choices using a repeated answer from a different repetition context. Use a root answer or an earlier answer from the current or an enclosing repeat.`,
+	QUERY_CHOICE_BINDING_INVALID: (e) =>
+		e.details?.guidance ??
+		"You can choose the row source and the values it supplies for each choice.",
 	CASE_SELECT_SOURCE_INVALID: (e) => {
 		if (e.details?.part === "single-select")
 			return `${q(fieldName(e))} can offer all available cases when it lets workers choose one answer. You can change it to single select or choose a different source.`;

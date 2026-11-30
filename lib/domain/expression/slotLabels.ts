@@ -26,6 +26,14 @@ export function expressionSlotLabel(slot: SlotContextRef["slot"]): string {
 			return "case query";
 		case "android_app_input":
 			return "value sent to the Android app";
+		case "choice_rows":
+			return "choice rows";
+		case "choice_row_label":
+			return "choice label";
+		case "choice_row_value":
+			return "saved choice value";
+		case "choice_row_sort":
+			return "choice order";
 		case "lookup_options_source":
 			return "choice filter";
 		case "form_selection_source":

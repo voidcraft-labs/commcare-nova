@@ -9,10 +9,10 @@ import {
 import { formReads } from "@/lib/commcare/xpath/wire/formReads";
 import {
 	type BlueprintDoc,
+	choiceSourceExpressions,
 	FIELD_PROSE_SLOTS,
 	type Field,
 	fieldProseTemplate,
-	optionsSourceFilter,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -1004,10 +1004,9 @@ export class TriggerDag {
 			field.optionsSource.kind !== "inline"
 		) {
 			expressions.push({ type: "choices", expr: "" });
-			const filter = optionsSourceFilter(field.optionsSource);
-			if (filter !== undefined)
+			for (const expression of choiceSourceExpressions(field.optionsSource))
 				for (const dependency of formReadPaths(
-					filter,
+					expression,
 					runtime.projection,
 					runtime.readPath,
 				))

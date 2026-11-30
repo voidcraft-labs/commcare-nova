@@ -95,7 +95,14 @@ export function SelectMultiField({
 		const next = new Set(selected);
 		if (next.has(optValue)) next.delete(optValue);
 		else next.add(optValue);
-		onChange([...next].join(" "));
+		// Both checkbox widgets submit checked entries from the current list in
+		// display order. A value absent after a filter change cannot be checked.
+		onChange(
+			options
+				.filter((option) => next.has(option.value))
+				.map((option) => option.value)
+				.join(" "),
+		);
 	};
 
 	if (dynamicChoices && state.choices === undefined) {

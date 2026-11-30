@@ -170,3 +170,27 @@ def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq,
             saved = etree.fromstring(submitted.instance).findtext("{*}district")
             assert saved == ("code-waiting-clinic" if multiple else "code-ready-clinic")
             write_evidence("queried-checkbox-replacement" if multiple else "queried-choice-service-code", {"choices": observed, "submitted": saved})
+
+
+@pytest.mark.parametrize("prop", ["labelRef", "sortRef"])
+def test_restored_case_choice_cannot_read_a_custom_property_as_an_attribute(hq, editor_driver, formplayer_runner, prop):
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-attribute:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("itemset_filters_available_cases_by_survey_readiness")(authoring, app_id)
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": prop, "value": "@survey_phase",
+        })
+        assert not saved.question_errors(), saved.question_errors()
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert 'ref="@survey_phase"' in reopened.stored_source
+        with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
+                              label=f"custom-attribute-{prop}", database=_database()) as served, served.run(prop):
+            screen = _opened(apps.web(formplayer_runner, served))
+            assert screen_kind(screen) != "form" and "survey_phase" in str(screen), screen
+            write_evidence(f"unavailable-choice-attribute-{prop}", screen)

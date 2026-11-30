@@ -844,7 +844,6 @@ describe("a select's choices", () => {
 			"[number(&apos;not a number&apos;)]",
 			"[(-2)]",
 			"[last() - 1]",
-			"[district_name != &apos;&apos;][2]",
 		])(
 			"keeps the different numeric filter %s outside the held shape",
 			async (predicate) => {
@@ -853,6 +852,29 @@ describe("a select's choices", () => {
 				expect(outcome.defects).toEqual([]);
 			},
 		);
+
+		it("keeps an ordinal applied after a row filter as two ordered predicates", async () => {
+			const outcome = await read(
+				rowPredicate("[district_name != &apos;&apos;][2]"),
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected the two-stage row query");
+			expect(Object.values(outcome.draft.doc.fields)).toContainEqual(
+				expect.objectContaining({
+					optionsSource: expect.objectContaining({
+						kind: "query",
+						rows: expect.objectContaining({
+							kind: "table-rows",
+							where: [
+								expect.objectContaining({ kind: "neq" }),
+								{ kind: "term", term: { kind: "literal", value: 2 } },
+							],
+						}),
+					}),
+				}),
+			);
+		});
 
 		it("reads a choice from the canonical fixture id HQ's build declares implicitly", async () => {
 			const outcome = await read((xml) =>
@@ -1142,6 +1164,216 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		};
 	}
 
+	it("reads label and value relative to a row in the form itself", async () => {
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Directory",
+					forms: [
+						{
+							name: "Choose a service",
+							type: "survey",
+							fields: [
+								f({
+									kind: "group",
+									id: "service",
+									label: "Service",
+									children: [f({ kind: "text", id: "code", label: "Code" })],
+								}),
+								f({
+									kind: "single_select",
+									id: "chosen",
+									label: "Choose",
+									optionsSource: { kind: "available-cases" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const raw = exportedBody(doc, {
+			xml: (xml) =>
+				xml
+					.replace(
+						/nodeset="instance\(&apos;casedb&apos;\)\/casedb\/case"/,
+						'nodeset="/data/service"',
+					)
+					.replace('<instance src="jr://instance/casedb" id="casedb"/>', "")
+					.replace('<label ref="case_name"/>', '<label ref="code"/>')
+					.replace('<value ref="@case_id"/>', '<value ref="code"/>'),
+		});
+		const outcome = readHqApp(await inputFor(raw));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("Expected imported choice");
+		const fields = Object.values(outcome.draft.doc.fields);
+		const code = fields.find((field) => field.id === "code");
+		expect(code).toBeDefined();
+		expect(fields.find((field) => field.id === "chosen")).toMatchObject({
+			optionsSource: {
+				kind: "query",
+				rowLabel: { term: { kind: "field", uuid: code?.uuid } },
+				rowValue: { term: { kind: "field", uuid: code?.uuid } },
+			},
+		});
+	});
+
+	it.each(["select1", "select"])(
+		"reads a %s query filtered by a form answer with independently stored, displayed and sorted values",
+		async (control) => {
+			const doc = buildDoc({
+				modules: [
+					{
+						name: "Service directory",
+						forms: [
+							{
+								name: "Choose services",
+								type: "survey",
+								fields: [
+									f({ kind: "text", id: "readiness", label: "Readiness" }),
+									f({
+										kind: "single_select",
+										id: "service",
+										label: "Service",
+										optionsSource: { kind: "available-cases" },
+									}),
+								],
+							},
+						],
+					},
+				],
+			});
+			const raw = exportedBody(doc, {
+				xml: (xml) =>
+					xml
+						.replace("<select1 ", "<" + control + " ")
+						.replace("</select1>", "</" + control + ">")
+						.replace(
+							'/casedb/case"',
+							'/casedb/case[survey_ready = /data/readiness]"',
+						)
+						.replace(
+							'<value ref="@case_id"/>',
+							'<value ref="service_code"/><sort ref="priority"/>',
+						),
+			});
+			const outcome = readHqApp(await inputFor(raw));
+			expect(outcome.defects).toEqual([]);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected the queried choice list");
+			const service = Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "service",
+			);
+			const readiness = Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "readiness",
+			);
+			expect(service).toMatchObject({
+				kind: control === "select1" ? "single_select" : "multi_select",
+				optionsSource: {
+					kind: "query",
+					rows: {
+						kind: "cases",
+						where: [
+							{
+								kind: "eq",
+								left: {
+									term: { kind: "restored-property", name: "survey_ready" },
+								},
+								right: { term: { kind: "field", uuid: readiness?.uuid } },
+							},
+						],
+					},
+					rowValue: {
+						term: { kind: "restored-property", name: "service_code" },
+					},
+					rowSort: { term: { kind: "restored-property", name: "priority" } },
+				},
+			});
+		},
+	);
+
+	it.each([
+		["instance('casedb')/casedb/case/service_code", "casedb"],
+		["instance('commcaresession')/session/context/userid", "session"],
+	])(
+		"preserves the selected leaf itself as label and saved value for %s",
+		async (rows, id) => {
+			const { outcome } = await questionFindings(undefined, {
+				allCases: true,
+				xml: (xml) =>
+					xml
+						.replace(
+							/nodeset="instance\(&apos;casedb&apos;\)\/casedb\/case"/,
+							'nodeset="' + rows.replaceAll("'", "&apos;") + '"',
+						)
+						.replace('<label ref="case_name"/>', '<label ref="."/>')
+						.replace('<value ref="@case_id"/>', '<value ref="."/>')
+						.replace(
+							'<instance src="jr://instance/casedb" id="casedb"/>',
+							id === "session"
+								? ""
+								: '<instance src="jr://instance/casedb" id="casedb"/>',
+						),
+			});
+			expect(outcome.defects).toEqual([]);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected an imported choice list.");
+			expect(
+				Object.values(outcome.draft.doc.fields).find((f) => f.id === "clinic"),
+			).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rowLabel: { kind: "term", term: { kind: "choice-row-node" } },
+					rowValue: { kind: "term", term: { kind: "choice-row-node" } },
+				},
+			});
+		},
+	);
+
+	it("exports and reads a cross-type choice with distinct label and saved properties", async () => {
+		const source = {
+			kind: "query",
+			rows: { kind: "cases", source: "casedb", where: [] },
+			rowLabel: { kind: "term", term: { kind: "prop", property: "case_name" } },
+			rowValue: { kind: "term", term: { kind: "prop", property: "owner_id" } },
+		} as const;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Directory",
+					forms: [
+						{
+							type: "survey",
+							name: "Find a service",
+							fields: [
+								f({
+									kind: "single_select",
+									id: "service",
+									label: "Service",
+									optionsSource: source,
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const exported = exportedBody(doc);
+		expect(JSON.stringify(exported)).toContain("@owner_id");
+		const outcome = readHqApp(await inputFor(exported));
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("Could not read choice query");
+		expect(
+			Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "service",
+			),
+		).toMatchObject({ optionsSource: source });
+	});
+
 	it("holds the itemset Nova writes with no filter, its nodeset claimed", async () => {
 		const { atQuestion, outcome } = await questionFindings(undefined);
 		expect(atQuestion).toEqual([]);
@@ -1221,8 +1453,8 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		});
 	});
 
-	it("retains the placed finding for an unknown status filter", async () => {
-		const { atQuestion } = await questionFindings(undefined, {
+	it("preserves a filter for a status having no matching restored cases", async () => {
+		const { atQuestion, outcome } = await questionFindings(undefined, {
 			allCases: true,
 			status: "open",
 			xml: (xml) =>
@@ -1231,9 +1463,27 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 					"@status = &apos;pending&apos;",
 				),
 		});
-		expect(atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
-		]);
+		expect(atQuestion).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("Expected a query on saved status");
+		expect(Object.values(outcome.draft.doc.fields)).toContainEqual(
+			expect.objectContaining({
+				optionsSource: expect.objectContaining({
+					kind: "query",
+					rows: expect.objectContaining({
+						where: [
+							expect.objectContaining({
+								kind: "eq",
+								right: {
+									kind: "term",
+									term: { kind: "literal", value: "pending" },
+								},
+							}),
+						],
+					}),
+				}),
+			}),
+		);
 	});
 
 	it("preserves independent label and sort properties across restored case types", async () => {
@@ -1262,15 +1512,28 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		});
 	});
 
-	it("refuses the raw unfiltered source when the control saves several values", async () => {
-		const { atQuestion } = await questionFindings(undefined, {
+	it("holds all restored case identities in a checkbox question", async () => {
+		const { atQuestion, outcome } = await questionFindings(undefined, {
 			allCases: true,
 			xml: (xml) =>
 				xml.replace("<select1 ", "<select ").replace("</select1>", "</select>"),
 		});
-		expect(atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
-		]);
+		expect(atQuestion).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("Expected imported checkbox choices");
+		expect(Object.values(outcome.draft.doc.fields)).toContainEqual(
+			expect.objectContaining({
+				kind: "multi_select",
+				optionsSource: expect.objectContaining({
+					kind: "query",
+					rows: { kind: "cases", source: "casedb", where: [] },
+					rowValue: {
+						kind: "term",
+						term: { kind: "prop", property: "case_id" },
+					},
+				}),
+			}),
+		);
 	});
 
 	it("holds the itemset Nova writes with a filter", async () => {
@@ -1295,7 +1558,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			},
 		});
 		expect(attribute.atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
+			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} ref`,
 		]);
 	});
 
@@ -1321,7 +1584,7 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 			xml: (xml) => xml.replace(sort, '<sort ref="@region"/>'),
 		});
 		expect(refused.atQuestion).toEqual([
-			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
+			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} ref`,
 		]);
 	});
 

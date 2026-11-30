@@ -1833,6 +1833,22 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	},
 	repeat_count: REPEAT_COUNT,
 	ids_query: IDS_QUERY,
+	choice_rows: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_label: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_value: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
+	choice_row_sort: fixed(
+		"questions/queried-worker-choice-rows",
+		"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+	),
 	lookup_options_source: fixed(
 		C["itemset-filter-lifting-into-predicate"].entry,
 		C["itemset-filter-outside-predicate"].entry,

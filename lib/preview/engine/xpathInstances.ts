@@ -446,6 +446,15 @@ function caseElement(
 			value: jsonXPathValue(value, propertyTypes.get(name)),
 		}),
 	);
+	// Core's Case.getCategory and getState use these legacy property names
+	// when a restore has no value for the corresponding modern property.
+	const metadata = (name: string, legacy: string) => {
+		const key = row.properties[name] == null ? legacy : name;
+		const value = row.properties[key];
+		return value == null
+			? {}
+			: { [name]: jsonXPathValue(value, propertyTypes.get(key)) };
+	};
 	return {
 		name: "case",
 		// casedb properties and case-index identifiers are dynamic XML names.
@@ -458,9 +467,8 @@ function caseElement(
 			owner_id: row.owner_id ?? "",
 			status: row.status ?? "open",
 			...(row.external_id === null ? {} : { external_id: row.external_id }),
-			// Core also carries category/state as separate case metadata. Nova's
-			// case row has no corresponding persisted values, so their template
-			// attributes remain valid while live rows honestly leave them absent.
+			...metadata("category", "patient_type"),
+			...metadata("state", "current_status"),
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [

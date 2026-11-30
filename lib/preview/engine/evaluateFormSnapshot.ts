@@ -394,6 +394,7 @@ async function runFormSnapshot(
 				code: result.error.code,
 				...(result.error.reason ? { reason: result.error.reason } : {}),
 			});
+		if (result.choices !== undefined) return result.choices;
 		return result.nodesetValues === undefined
 			? deserializeXPathWorkerValue(result.value)
 			: { kind: "nodeset-values", values: result.nodesetValues };

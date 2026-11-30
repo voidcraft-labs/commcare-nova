@@ -14,6 +14,7 @@ import {
 
 import type { Element } from "domhandler";
 import { isTag } from "domhandler";
+import type { Expression } from "@/lib/domain/expression/types";
 import {
 	type AvailableCasesOptionsSource,
 	availableCasePropertyMatchSchema,
@@ -217,6 +218,21 @@ function instanceChain(node: FormSyntax):
 	return id === undefined ? undefined : { id: id.value, steps, predicates };
 }
 
+/** The root instance of a path, including paths which select descendants
+ * of a filtered row. The expression binder decides what each step reads. */
+function rootInstance(node: FormSyntax): string | undefined {
+	switch (node.kind) {
+		case "group":
+			return rootInstance(node.value);
+		case "filter":
+			return rootInstance(node.base);
+		case "child":
+			return node.left && rootInstance(node.left);
+		default:
+			return literalInstanceId(node)?.value;
+	}
+}
+
 function ungroupSyntax(node: FormSyntax): FormSyntax {
 	while (node.kind === "group") node = node.value;
 	return node;
@@ -374,12 +390,80 @@ function readItemset(
 	const labelRef = plain(label, "ref") ?? "";
 	const valueRef = value === undefined ? "" : (plain(value, "ref") ?? "");
 	const sortRef = sort === undefined ? undefined : (plain(sort, "ref") ?? "");
-	if (chain === undefined || value === undefined) return other();
+	const id = read.ok && read.node ? rootInstance(read.node) : undefined;
+	if (value === undefined) return other();
 
 	// A lookup table: instance(id)/<tag>_list/<tag>, with at most one predicate.
-	const tag = chain.steps[1];
-	const bound = instanceForRead(chain.id, input.instanceSources);
+	const tag = chain?.steps[1];
+	const bound =
+		id === undefined ? undefined : instanceForRead(id, input.instanceSources);
+	const readQuery = () => {
+		let rows: Expression;
+		if (bound?.kind === "native" && bound.id === "casedb") {
+			rows = { kind: "cases", source: "casedb", where: [] };
+		} else if (bound?.kind === "table") {
+			const table = input.lookup.table(bound.tag);
+			if (!table) {
+				cursor.handOffSubtree(itemset, "lookup-table-read", bound.tag);
+				input.unreadTable({ tag: bound.tag, place });
+				return undefined;
+			}
+			rows = { kind: "table-rows", tableId: table.tableId, where: [] };
+		} else if (bound?.kind === "native" && bound.id === "locations") {
+			rows = { kind: "locations", where: [] };
+		} else if (bound?.kind === "native" && bound.id === "groups") {
+			rows = { kind: "worker-groups", where: [] };
+		} else if (
+			id === undefined ||
+			bound?.kind === "selected" ||
+			(bound?.kind === "native" &&
+				(bound.id === "commcaresession" ||
+					bound.id === "search-input" ||
+					bound.id.startsWith("search-input:") ||
+					bound.id === "results" ||
+					bound.id.startsWith("results:")))
+		) {
+			// A provisional session leaf. Binding the actual source resolves its
+			// supplier against the complete form and deployment identities.
+			rows = {
+				kind: "term",
+				term: { kind: "session-context", field: "userid" },
+			};
+		} else return other();
+		// Stage the row source before binding the projections. All three required
+		// members need a path while the next stage builds the provisional form.
+		field.field.optionsSource = {
+			kind: "query",
+			rows,
+			rowLabel: rows,
+			rowValue: rows,
+		};
+		const parts = [
+			["choice_rows", itemset, "nodeset", nodeset, "rows"],
+			["choice_row_label", label, "ref", labelRef, "label"],
+			["choice_row_value", value, "ref", valueRef, "value"],
+			...(sort === undefined
+				? []
+				: ([["choice_row_sort", sort, "ref", sortRef ?? "", "sort"]] as const)),
+		] as const;
+		const claim = X.queriedChoices[select];
+		for (const [slot, element, attribute, text, child] of parts) {
+			cursor.take({ element }, claim[child]).value;
+			field.expressions.push({
+				slot,
+				at: { element, attribute },
+				text,
+				key: `xform:${select}/itemset${child === "rows" ? "" : `/${child}`}@${attribute}`,
+				mode: { target: "xform", constraint: false },
+			});
+		}
+		if (id !== undefined) input.carrierRead(id);
+		return undefined;
+	};
+
 	if (
+		id !== undefined &&
+		chain !== undefined &&
 		tag !== undefined &&
 		bound?.kind === "table" &&
 		bound.tag === tag &&
@@ -476,7 +560,7 @@ function readItemset(
 		}
 		const predicate = chain.predicates[0];
 		if (predicate !== undefined && positionOfNumber(predicate)) {
-			input.carrierRead(chain.id);
+			input.carrierRead(id);
 			cursor.refuseSubtreeAt(
 				itemset,
 				{ element: itemset, attribute: "nodeset" },
@@ -500,7 +584,7 @@ function readItemset(
 			"instance-scheme:item-list",
 			place,
 		);
-		input.carrierRead(chain.id);
+		input.carrierRead(id);
 		if (predicate === undefined)
 			cursor.take(
 				{ element: itemset, attribute: "nodeset" },
@@ -560,6 +644,7 @@ function readItemset(
 
 	// The worker's cases, in the shape Nova writes (`caseOptions.ts::caseOptionsNodeset`).
 	if (
+		chain !== undefined &&
 		runtime.ok &&
 		bound?.kind === "native" &&
 		bound.id === "casedb" &&
@@ -576,23 +661,24 @@ function readItemset(
 				: (singleName(sortRef) ?? singleAttribute(sortRef));
 		if (
 			labelProperty === undefined ||
+			!sameTree(labelRef, w.context([casePropertyStep(labelProperty)])) ||
 			(sortRef !== undefined &&
 				(sortProperty === undefined ||
 					!sameTree(sortRef, w.context([casePropertyStep(sortProperty)]))))
 		)
-			return other();
+			return readQuery();
 		const available = availableCaseFilters(chain.predicates);
 		if (
 			available !== undefined &&
 			sameTree(nodeset, availableCasesNodeset(available))
 		) {
-			if (select !== "select1") return other();
+			if (select !== "select1") return readQuery();
 			const source = availableCasesOptionsSourceSchema.safeParse({
 				...available,
 				...(labelProperty !== "case_name" && { labelProperty }),
 				...(sortProperty !== undefined && { sortProperty }),
 			});
-			if (!source.success) return other();
+			if (!source.success) return readQuery();
 			field.field.optionsSource = source.data;
 			return {
 				itemset,
@@ -608,7 +694,7 @@ function readItemset(
 		}
 		const first = chain.predicates[0];
 		const caseType = first && caseTypeTest(first);
-		if (caseType === undefined) return other();
+		if (caseType === undefined) return readQuery();
 		const filter = chain.predicates[1];
 		if (filter !== undefined)
 			field.expressions.push({
@@ -639,7 +725,7 @@ function readItemset(
 			filtered: filter !== undefined,
 		};
 	}
-	return other();
+	return readQuery();
 }
 
 function availableCaseTextEquality(predicate: FormSyntax) {

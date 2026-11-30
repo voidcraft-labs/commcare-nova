@@ -1,3 +1,4 @@
+import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import {
 	type LookupRead,
 	readColumnId,
@@ -376,10 +377,11 @@ export function collectLookupOptionsSourceCarriers(
 		if (field.kind !== "single_select" && field.kind !== "multi_select") {
 			continue;
 		}
-		if (field.optionsSource.kind !== "lookup") continue;
+		const source = choiceTableColumns(field.optionsSource);
+		if (!source) continue;
 		carriers.push({
 			owner: { kind: "field", fieldUuid: field.uuid, fieldId: field.id },
-			source: field.optionsSource,
+			source,
 			location: fieldLocation(doc, field, parents),
 		});
 	}

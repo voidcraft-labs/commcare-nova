@@ -3271,6 +3271,57 @@
 		"gates": ["privilege/lookup_tables"]
 	},
 	{
+		"id": "questions/queried-worker-choice-rows",
+		"area": "questions",
+		"section": "Question types",
+		"item": "A queried choice list over identified worker data with separate row, label, value and optional sort paths",
+		"surfaceKeys": [
+			"mug:SelectDynamic",
+			"mug:MSelectDynamic",
+			"mug:Itemset",
+			"vellum-plugin:itemset",
+			"jr-control:select1",
+			"jr-control:select",
+			"vellum-feature:advanced_itemsets",
+			"vellum-feature:lookup_tables",
+			"xform:select/itemset",
+			"xform:select/itemset@nodeset",
+			"xform:select1/itemset",
+			"xform:select1/itemset@nodeset",
+			"xform:select1/itemset/label",
+			"xform:select1/itemset/label@ref",
+			"xform:select1/itemset/value",
+			"xform:select1/itemset/value@ref",
+			"xform:select1/itemset/sort",
+			"xform:select1/itemset/sort@ref",
+			"xform:select/itemset/label",
+			"xform:select/itemset/label@ref",
+			"xform:select/itemset/value",
+			"xform:select/itemset/value@ref",
+			"xform:select/itemset/sort",
+			"xform:select/itemset/sort@ref"
+		],
+		"valueClass": "queried-choice-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: typed choice rows and row-relative projections",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
+		},
+		"emission": {
+			"cell": "`<itemset nodeset=\u2026>`; add-on `advanced_itemsets`; privilege `lookup_tables` (Vellum marks any itemset an error without it, `itemset.js`)",
+			"markers": []
+		},
+		"gates": ["privilege/lookup_tables"]
+	},
+	{
 		"id": "questions/itemset-copy",
 		"area": "questions",
 		"section": "Question types",

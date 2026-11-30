@@ -195,6 +195,10 @@ export function queryPrinter(context: QueryPrintContext) {
 			}
 			case "case-type":
 				return quote(value.caseType);
+			case "choice-row-node":
+				return ".";
+			case "restored-property":
+				return (value.attribute ? "@" : "") + value.name;
 			case "search-result-field":
 				return call("result-field", quote(value.name));
 			case "case-row-type":

@@ -277,6 +277,8 @@ export function expressionChildren(
 		case "literal":
 		case "choice":
 		case "case-type":
+		case "choice-row-node":
+		case "restored-property":
 		case "search-result-field":
 		case "case-row-type":
 		case "case-index":

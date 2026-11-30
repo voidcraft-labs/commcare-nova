@@ -1,4 +1,6 @@
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { type LookupWireNaming, lookupWireNaming } from "../lookup/naming";
+import { validateQueriedChoiceSources } from "./rules/queriedChoiceSource";
 /**
  * Validation runner — single entry point for structured blueprint validation.
  *
@@ -306,6 +308,11 @@ export function* structuralValidationSteps(
 	let walked = 0;
 	const scope = options?.scope;
 	const lookupTables = lookupTypeIndex(lookupContext);
+	let queryNaming: LookupWireNaming | undefined;
+	const naming = () =>
+		(queryNaming ??= lookupWireNaming(
+			lookupContext.kind === "available" ? lookupContext.definitions : [],
+		));
 
 	// App rules always run — see SCOPE_EXEMPT_CODES for why.
 	for (const rule of APP_RULES) {
@@ -334,6 +341,7 @@ export function* structuralValidationSteps(
 			walked += 1;
 			errors.push(
 				...runFormRules(doc, formUuid, moduleUuid, entryPlan, lookupTables),
+				...validateQueriedChoiceSources(doc, formUuid, moduleUuid, naming),
 			);
 			const order = doc.fieldOrder[formUuid] ?? [];
 			if (order.length > 0) {

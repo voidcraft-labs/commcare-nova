@@ -1,5 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import { restoredCasePosition } from "./types";
+import { isQueriedChoiceSlot, restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -818,6 +818,20 @@ export function checkExpression(
 		...csqlFindings(expression, ctx),
 	];
 	const slot = ctx.slot;
+	if (isQueriedChoiceSlot(slot.slot)) {
+		const selectingRows = slot.slot === "choice_rows";
+		if (outcome.type && typeof outcome.type.data !== "object") {
+			errors.push(
+				refusal(
+					"incompatible-values",
+					selectingRows
+						? "Choose a collection of records, table rows, places or worker groups for these choices."
+						: "Choose a path to the value on each row.",
+					"choice-path-required",
+				),
+			);
+		}
+	}
 	if (
 		slot.slot === "case_list_filter" &&
 		readsRestoredCaseTypeQuery(expression) &&
@@ -3895,6 +3909,26 @@ function inferTerm(
 						?.properties.find((field) => field.name === term.name)
 				: undefined;
 			return nodes(declared?.data_type ?? "text", "string");
+		}
+		case "choice-row-node":
+			return "slot" in ctx &&
+				ctx.slot.slot !== "choice_rows" &&
+				isQueriedChoiceSlot(ctx.slot.slot)
+				? nodes("text", "string")
+				: fail("row-scope", "This expression reads one choice row.");
+		case "restored-property": {
+			const row = activeRowScope(ctx);
+			return row?.kind === "case" &&
+				"root" in row &&
+				row.root === "casedb" &&
+				(term.attribute || !row.caseType) &&
+				"slot" in ctx &&
+				isQueriedChoiceSlot(ctx.slot.slot)
+				? nodes("text", "string")
+				: fail(
+						"row-scope",
+						"This property reads a restored record across record types.",
+					);
 		}
 		case "case-row-type":
 			return activeRowScope(ctx)?.kind === "case"

@@ -1,4 +1,5 @@
 import { lookupChoiceBaseFindings } from "@/lib/commcare/lookup/selectSourceRows";
+import { isQueriedChoiceSlot } from "@/lib/domain/expression/types";
 
 // lib/preview/engine/lookupEvaluation.ts
 //
@@ -220,7 +221,10 @@ export function formLogicLookupExpressions(
 				)
 			: []),
 	]
-		.filter(({ ref }) => ref.slot !== "lookup_options_source")
+		.filter(
+			({ ref }) =>
+				ref.slot !== "lookup_options_source" && !isQueriedChoiceSlot(ref.slot),
+		)
 		.map(({ expression }) => expression);
 }
 
@@ -304,30 +308,16 @@ const choiceBaseBySnapshot = new WeakMap<
 	PreviewLookupData,
 	Map<string, string | null>
 >();
-export function lookupChoicesFromNodeset(
+export function checkedChoiceColumns(
 	source: LookupOptionsSource,
 	data: PreviewLookupData,
-	nodeset: XPathRuntimeValue,
 	sortColumnId?: LookupRead,
-): readonly LookupChoice[] {
-	if (!isXPathNodeSet(nodeset))
-		throw new Error(
-			"A lookup choice list's itemset did not select rows. Preview evaluates the nodeset the form writes, which always names the table's rows.",
-		);
+) {
 	const { table, rows } = requireTable(
 		data,
 		source.tableId,
 		"lookupChoicesFromNodeset",
 	);
-	/* A table with no rows has no row step on a device (a plain
-	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid
-	 * path and Core's `ItemSetUtils.populateDynamicChoices` refuses the
-	 * question rather than offering no choices. */
-	if (!nodeset.validPath)
-		throw new PreviewDataRefusal({
-			kind: "empty-choice-table",
-			tableId: table.id,
-		});
 	const valueColumn = requireColumn(
 		table,
 		source.valueColumnId,
@@ -367,6 +357,30 @@ export function lookupChoicesFromNodeset(
 	}
 	const issue = checks.get(key);
 	if (issue) throw new Error(issue);
+	return { table, rows, valueColumn, labelColumn, sortColumn };
+}
+
+export function lookupChoicesFromNodeset(
+	source: LookupOptionsSource,
+	data: PreviewLookupData,
+	nodeset: XPathRuntimeValue,
+	sortColumnId?: LookupRead,
+): readonly LookupChoice[] {
+	if (!isXPathNodeSet(nodeset))
+		throw new Error(
+			"A lookup choice list's itemset did not select rows. Preview evaluates the nodeset the form writes, which always names the table's rows.",
+		);
+	const { table, rows, valueColumn, labelColumn, sortColumn } =
+		checkedChoiceColumns(source, data, sortColumnId);
+	/* A table with no rows has no row step on a device (a plain
+	 * `TreeElement`, no templates), so the itemset's nodeset is an invalid
+	 * path and Core's `ItemSetUtils.populateDynamicChoices` refuses the
+	 * question rather than offering no choices. */
+	if (!nodeset.validPath)
+		throw new PreviewDataRefusal({
+			kind: "empty-choice-table",
+			tableId: table.id,
+		});
 	const choices: {
 		readonly choice: LookupChoice;
 		readonly sortText: string;

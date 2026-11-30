@@ -3,11 +3,13 @@
  * browser worker cannot share those main-realm modules, so pulling the barrel
  * here duplicates hundreds of kilobytes that evaluation never reaches. */
 import { parser } from "@/lib/commcare/xpath/parser";
+import type { LookupChoice } from "../engine/types";
 import {
 	ASYNC_XPATH_FUNCTIONS,
 	evaluateAsync,
 	evaluateRuntimeAsync,
 } from "./asyncEvaluator";
+import { projectChoices } from "./choiceRows";
 import { xpathToString } from "./coerce";
 import { initializationContextNode } from "./initializationContext";
 import { javaRosaSleep } from "./javaRosaSleep";
@@ -84,8 +86,23 @@ interface XPathWorkerNodesetValues {
 	readonly values: readonly string[];
 }
 
+interface WorkerChoices {
+	readonly kind: "choice-rows";
+	readonly choices: readonly LookupChoice[];
+}
+type WorkerValue = XPathValue | XPathWorkerNodesetValues | WorkerChoices;
+
+function isWorkerChoices(value: WorkerValue): value is WorkerChoices {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"kind" in value &&
+		value.kind === "choice-rows"
+	);
+}
+
 function isWorkerNodesetValues(
-	value: XPathValue | XPathWorkerNodesetValues,
+	value: WorkerValue,
 ): value is XPathWorkerNodesetValues {
 	return (
 		"kind" in Object(value) &&
@@ -96,10 +113,7 @@ function isWorkerNodesetValues(
 export type XPathWorkerEvaluator = (
 	request: XPathWorkerEvaluateRequest,
 	tools: XPathWorkerEvaluationTools,
-) =>
-	| XPathValue
-	| XPathWorkerNodesetValues
-	| Promise<XPathValue | XPathWorkerNodesetValues>;
+) => WorkerValue | Promise<WorkerValue>;
 
 export interface XPathWorkerDispatcher {
 	handleMessage(message: XPathWorkerRequest): void;
@@ -403,7 +417,7 @@ export async function evaluateXPathWorkerRequest(
 	request: XPathWorkerEvaluateRequest,
 	tools: XPathWorkerEvaluationTools,
 	worldCache?: XPathWorkerEvaluationWorldCache,
-): Promise<XPathValue | XPathWorkerNodesetValues> {
+): Promise<WorkerValue> {
 	let phase: XPathRuntimeFailureReason["phase"] = "world";
 	try {
 		const requestedWorldKey = request.instances.worldKey;
@@ -509,6 +523,21 @@ export async function evaluateXPathWorkerRequest(
 				resolveNode(request.instances.originalContextNode),
 		};
 		phase = "evaluation";
+		if (typeof request.resultMode === "object") {
+			const nodes = await evaluateRuntimeAsync(request.source, context, tools);
+			const reads = projectChoices(nodes, context, request.resultMode);
+			let step = reads.next();
+			while (!step.done) {
+				tools.signal.throwIfAborted();
+				const value = await evaluateRuntimeAsync(
+					step.value.source,
+					step.value.context,
+					tools,
+				);
+				step = reads.next(xpathToString(value));
+			}
+			return { kind: "choice-rows", choices: step.value };
+		}
 		if (request.resultMode === "nodeset-values-or-scalar") {
 			const value = await evaluateRuntimeAsync(request.source, context, tools);
 			return isXPathNodeSet(value)
@@ -660,9 +689,11 @@ export function createXPathWorkerDispatcher(args: {
 						revision: request.revision,
 						profile: request.profile,
 						ok: true,
-						value: isWorkerNodesetValues(value)
-							? ""
-							: serializeXPathWorkerValue(value),
+						...(isWorkerChoices(value) ? { choices: value.choices } : {}),
+						value:
+							isWorkerChoices(value) || isWorkerNodesetValues(value)
+								? ""
+								: serializeXPathWorkerValue(value),
 						...(isWorkerNodesetValues(value)
 							? { nodesetValues: value.values }
 							: {}),

@@ -26441,6 +26441,117 @@
 		]
 	},
 	{
+		"id": "hq-lookups/choices-for-answer-across-case-types",
+		"base": "hq-lookups",
+		"entry": "questions/queried-worker-choice-rows",
+		"change": {
+			"op": "named",
+			"name": "choices_for_answer_across_case_types"
+		},
+		"holds": [
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/kind",
+				"value": "query"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rows/kind",
+				"value": "cases"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rows/where/0/kind",
+				"value": "eq"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rows/where/0/left/term",
+				"value": {
+					"kind": "restored-property",
+					"name": "survey_ready"
+				}
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rows/where/0/right/term/kind",
+				"value": "field"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rowLabel/term",
+				"value": {
+					"kind": "prop",
+					"property": "case_name"
+				}
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rowValue/term",
+				"value": {
+					"kind": "restored-property",
+					"name": "service_code"
+				}
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["district"]
+				],
+				"pointer": "/optionsSource/rowSort/term",
+				"value": {
+					"kind": "restored-property",
+					"name": "survey_phase"
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-lookups/cross-type-case-choice-columns",
 		"base": "hq-lookups",
 		"entry": "questions/itemset-over-casedb-in-nova-s-case-choices-shape",

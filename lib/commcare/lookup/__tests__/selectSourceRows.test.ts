@@ -9,6 +9,7 @@ import {
 	type BlueprintDoc,
 	blueprintDocSchema,
 	type LookupOptionsSource,
+	type SelectOptionsSource,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { matchNone } from "@/lib/domain/expression";
@@ -41,7 +42,7 @@ const SOURCE: LookupOptionsSource = {
 	labelColumnId: LABEL_COL,
 };
 
-function carrierDoc(source: LookupOptionsSource = SOURCE): BlueprintDoc {
+function carrierDoc(source: SelectOptionsSource = SOURCE): BlueprintDoc {
 	return buildDoc({
 		appName: "Lookup survey",
 		modules: [
@@ -172,6 +173,37 @@ function findings(
 		).toBe(true);
 	return lookupSelectSourceRowFindings(doc, snapshot(definition, rows));
 }
+
+it("checks the same worker-facing values for queried and direct Project columns", () => {
+	const column = (columnId: LookupColumnId) =>
+		({
+			kind: "term",
+			term: { kind: "table-column", tableId: TABLE, columnId },
+		}) as const;
+	const query = carrierDoc({
+		kind: "query",
+		rows: { kind: "table-rows", tableId: TABLE, where: [] },
+		rowLabel: column(LABEL_COL),
+		rowValue: column(VALUE_COL),
+	});
+	for (const rows of [
+		[],
+		[
+			row(vals({ [VALUE_COL]: "same key" })),
+			row(vals({ [VALUE_COL]: "same key", [LABEL_COL]: "Second" })),
+		],
+	]) {
+		const data = snapshot(table(), rows);
+		const findings = (doc: BlueprintDoc) =>
+			lookupSelectSourceRowFindings(doc, data).map(({ code, details }) => [
+				code,
+				details,
+			]);
+		const direct = findings(carrierDoc());
+		expect(direct.length).toBeGreaterThan(0);
+		expect(findings(query)).toEqual(direct);
+	}
+});
 
 describe("lookupSelectSourceRowFindings — blank values", () => {
 	it("flags a missing key and a stored empty text as blank values", () => {
