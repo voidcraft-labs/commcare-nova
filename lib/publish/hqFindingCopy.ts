@@ -949,6 +949,11 @@ export const CIRCUMSTANCE_COPY: Readonly<
 		body: "CommCare HQ listed the lookup table {name} and then couldn't send its rows. A row that holds a field with no value is one cause Nova knows of.",
 		next: "You can open the table in CommCare HQ and fill in or remove that row, then check again.",
 	},
+	"table-value-too-long": {
+		title: "CommCare cannot load a lookup value this long",
+		body: "A value in {name} exceeds CommCare’s storage limit on a worker’s device.",
+		next: "You can shorten it in CommCare HQ, then check again.",
+	},
 	"table-cell-unrepresentable": {
 		title: "A lookup table holds a character CommCare can't carry",
 		body: "The lookup table {name} in {space} holds a character CommCare can't carry in a value.",

@@ -1,4 +1,5 @@
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { validationError } from "../validator/errors";
 import { lookupTableManagedInDomain } from "./xmlText";
 
@@ -26,6 +27,13 @@ export function lookupRuntimeStringTooLong(value: string): boolean {
 	);
 }
 
+export function lookupRuntimeSlotTooLong(
+	text: string,
+	attribute: boolean,
+): boolean {
+	return lookupRuntimeStringTooLong(attribute ? text : javaTrim(text));
+}
+
 export const LOOKUP_RUNTIME_STRING_LIMIT_LINE =
 	"CommCare cannot load a lookup value this long. You can shorten the value in Project data.";
 
@@ -37,7 +45,10 @@ export class LookupRuntimeValueLimit extends Error {
 	}
 }
 
-export function lookupRuntimeValueFinding(table: LookupTableDefinition) {
+export function lookupRuntimeValueFinding(
+	table: LookupTableDefinition,
+	target?: Record<string, string>,
+) {
 	const managedInDomain = lookupTableManagedInDomain(table);
 	return validationError(
 		"LOOKUP_CELL_TEXT_UNREPRESENTABLE",
@@ -52,6 +63,7 @@ export function lookupRuntimeValueFinding(table: LookupTableDefinition) {
 			tableId: table.id,
 			tableName: table.name,
 			problem: "runtime-value-length",
+			...target,
 			...(managedInDomain !== undefined && { managedInDomain }),
 		},
 	);

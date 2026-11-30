@@ -67,7 +67,7 @@ it("checks the last choice in a 90,000-row source whose row IDs HQ cannot list",
 	const rows = Array.from(
 		{ length: 90_000 },
 		(_, i) =>
-			`<villages><code>v${i === 89_999 ? 0 : i}</code><label>Village</label></villages>`,
+			`<villages><code>v${i === 89_999 ? 0 : i}</code><label>${i === 0 ? "Village" + " ".repeat(65_535) : "Village"}</label></villages>`,
 	).join("");
 	const xml = `<OpenRosaResponse xmlns="http://openrosa.org/http/response"><message nature="ota_restore_success">OK</message>
 	<fixture id="item-list:villages" user_id="sample-user"><villages_list>${rows}</villages_list></fixture>
@@ -98,7 +98,16 @@ it("checks the last choice in a 90,000-row source whose row IDs HQ cannot list",
 				scratch,
 			);
 			if ("success" in fixture) throw new Error(JSON.stringify(fixture));
-			await fixture.verify(doc);
+			let yielded = false;
+			const tick = setImmediate(() => {
+				yielded = true;
+			});
+			try {
+				await fixture.verify(doc);
+				expect(yielded).toBe(true);
+			} finally {
+				clearImmediate(tick);
+			}
 			expect(fixture.findings(doc)).toMatchObject([
 				{
 					code: "LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",

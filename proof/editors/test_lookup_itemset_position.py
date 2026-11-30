@@ -329,13 +329,26 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
                 assert result == {"choices": [village], "submitted": "shared"}, result
                 write_evidence(f"filtered-villages-{label}-{answer}", result)
 
+        # The inventory preserves padding. Core parses element text before
+        # evaluating the itemset predicate and choosing the saved code.
+        from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+        with authoring.step("table:pad-element-code"):
+            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+                if row.fields["id"][0].value == "shared":
+                    row.fields["id"][0].value = "  shared  "
+                    row.save()
+        result = _village_choices(unit, app_id, formplayer_runner, document, "padded-code", earlier="D2", submit=True)
+        assert result == {"choices": ["Rusumo"], "submitted": "shared"}
+        write_evidence("filtered-villages-padded-code", result)
+
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize("source", ["district", "indexed"])
 def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner, source):
     import json
     from pathlib import Path
-    from proof.editors.test_service_visit_journey import _identity
+    from proof.editors.test_service_visit_journey import _identity, _reads
     from proof.hq.conftest import nova_shaped_upload
     from proof.android import observe
     from proof.android.test_form_reads import FORM, _app, _completed_walk
@@ -382,6 +395,18 @@ def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driv
                 xml = etree.fromstring(instance)
                 assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, code)
         write_evidence(f"{capture_name}-published", {"identities": original, "districts": observed})
+        if source == "indexed":
+            label = "Farmer name recorded in HQ"
+            save = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "builder-model", "path": "/data/farmer_name", "label": label,
+            })
+            assert not save.question_errors() and label in save.stored_source
+            assert _identity(unit, app_id) == original
+            later = _reads(unit, app_id, zero_occurrence_tables=("villages",))
+            write_evidence("indexed-villages-later", {
+                key: later[key] for key in ("application", "source", "currentVersion")
+            })
+
 
 
 @pytest.mark.parametrize("indexed", [False, True], ids=["plain", "indexed"])

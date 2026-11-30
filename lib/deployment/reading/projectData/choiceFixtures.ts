@@ -36,7 +36,12 @@ export async function readChoiceFixtures(
 			.map((e) => e.details?.tableId),
 	);
 	for (const table of snapshot.definitions)
-		if (needsFixtureIndexWitness(table)) needed.add(table.id);
+		if (
+			needsFixtureIndexWitness(table) ||
+			(table.hq?.source?.distribution === "global" &&
+				table.hq.source.inventory === "unavailable")
+		)
+			needed.add(table.id);
 	if (!needed.size) return { data };
 	const indices = new Map<string, ReadonlySet<string>>();
 	const fixtures = new Map<string, GlobalChoiceFixture>();

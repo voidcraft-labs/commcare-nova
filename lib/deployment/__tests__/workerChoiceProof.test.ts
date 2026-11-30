@@ -67,6 +67,11 @@ it("checks a worker’s own base rows and catches exact duplicate answers across
 	expect(
 		(await check([])).issues.every((issue) => issue.kind === "empty-source"),
 	).toBe(true);
+	expect(
+		(await check([entry(0, " padded ", 1)])).issues.some(
+			(i) => i.kind === "whitespace",
+		),
+	).toBe(true);
 	const dirty = await check([entry(0, "a\tb", 1)]);
 	expect(dirty.issues.some((issue) => issue.kind === "whitespace")).toBe(true);
 });
@@ -82,7 +87,7 @@ it("checks codes within every reachable province in ordinary and streamed fixtur
 			...r,
 			values: {
 				...r.values,
-				[value.id]: "shared",
+				[value.id]: index === 0 ? "\t shared  " : "shared",
 				[province.id]: index === 0 ? " p1 " : sharedProvince ? "p1" : "p2",
 			},
 		}));
@@ -93,7 +98,8 @@ it("checks codes within every reachable province in ordinary and streamed fixtur
 		const source: WorkerChoiceRow[] = at.map((row) => ({
 			row,
 			read: (atom) =>
-				atom.slot.kind === "cell" && atom.slot.columnId === province.id
+				atom.slot.kind === "cell" &&
+				(atom.slot.columnId === province.id || atom.slot.columnId === value.id)
 					? (async function* () {
 							const bytes = Buffer.from(atom.text);
 							for (const byte of bytes) yield Buffer.from([byte]);

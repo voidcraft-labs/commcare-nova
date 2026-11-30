@@ -846,9 +846,11 @@ function tableChoicesUnusable(
 			);
 		findings.push(
 			circumstanceFinding(
-				error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
-					? "table-choice-filter-unverified"
-					: "table-choices-unusable",
+				error.details?.problem === "runtime-value-length"
+					? "table-value-too-long"
+					: error.code === "LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED"
+						? "table-choice-filter-unverified"
+						: "table-choices-unusable",
 				{ kind: "lookup-table", tag: table.tag },
 				{ name: fieldName(table.tag, wireName) },
 			),

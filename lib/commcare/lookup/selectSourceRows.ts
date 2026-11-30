@@ -9,7 +9,7 @@
  *   (`U+0009`, `U+000A`, `U+000D`, `U+0020`) — a select value is an XML
  *   token, and a multi-select answer joins tokens with spaces;
  * - duplicate values after scalar lexicalization, by exact code-point
- *   equality — no trim, case folding, or Unicode normalization; and
+ *   equality of restored text (element edges trimmed, attributes intact); and
  * - a missing label or one whose lexicalized value trims to empty. The check
  *   never alters the emitted label; duplicate labels stay valid; and
  * - a table with no rows at all. CommCare checks an itemset's path before it
@@ -52,6 +52,7 @@ import {
 } from "./choiceReachability";
 import { orderedFixtureRows } from "./fixtureIteration";
 import {
+	deviceAtomText,
 	lookupReadNodes,
 	type ResolvedLookupRead,
 	resolveLookupRead,
@@ -164,7 +165,7 @@ export function lookupChoiceBaseFindings(args: {
 			const first = nodes.next();
 			if (first.done) return "";
 			if (!nodes.next().done) return undefined;
-			return first.value.text;
+			return deviceAtomText(first.value);
 		};
 		const project = (
 			role: ChoiceRole,
@@ -391,23 +392,26 @@ export function lookupSelectSourceRowFindings(
 		snapshot.definitions.map((table) => [table.id, table]),
 	);
 	const errors: ValidationError[] = [];
-	const reportedSources = new Set<string>();
+	const verifiedTables = new Set<string>();
+	for (const table of snapshot.definitions) {
+		const observed = verifiedSources?.get(table.id);
+		if (
+			observed &&
+			!snapshot.rowsByTable.has(table.id) &&
+			table.hq?.managedBy === "commcare-hq" &&
+			table.hq.source?.distribution === "global" &&
+			table.hq.source.inventory === "unavailable"
+		) {
+			errors.push(...observed);
+			verifiedTables.add(table.id);
+		}
+	}
 	for (const carrier of collectLookupOptionsSourceCarriers(doc)) {
 		const table = tablesById.get(carrier.source.tableId);
 		if (table === undefined) continue;
 		const rows = snapshot.rowsByTable.get(carrier.source.tableId);
 		if (rows === undefined) {
-			const observed = verifiedSources?.get(table.id);
-			if (
-				observed &&
-				table.hq?.managedBy === "commcare-hq" &&
-				table.hq.source?.distribution === "global" &&
-				table.hq.source.inventory === "unavailable"
-			) {
-				if (!reportedSources.has(table.id)) errors.push(...observed);
-				reportedSources.add(table.id);
-				continue;
-			}
+			if (verifiedTables.has(table.id)) continue;
 			errors.push(
 				validationError(
 					"LOOKUP_WORKER_SOURCE_UNAVAILABLE",
@@ -593,7 +597,11 @@ function choiceFindingsForTable(
 						indexed,
 					),
 				);
-				return atom === "ambiguous" ? undefined : (atom?.text ?? "");
+				return atom === "ambiguous"
+					? undefined
+					: atom
+						? deviceAtomText(atom)
+						: "";
 			};
 		}
 	}

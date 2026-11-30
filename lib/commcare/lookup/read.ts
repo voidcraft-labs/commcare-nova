@@ -5,11 +5,19 @@ import type {
 	LookupMember,
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { w } from "../xpath/wire/builders";
 import type { WireStep } from "../xpath/wire/tree";
 import { lookupFixtureCellText } from "./cellText";
 import type { LookupTableWireNaming } from "./naming";
 import type { FixtureAtom } from "./row";
+
+/** Core's TreeElementParser trims fixture element text and preserves attributes. */
+export function deviceAtomText(atom: FixtureAtom): string {
+	return atom.slot.kind === "attribute" || atom.slot.kind === "property"
+		? atom.text
+		: javaTrim(atom.text);
+}
 
 export interface ResolvedLookupRead {
 	readonly label: string;
@@ -149,7 +157,7 @@ export function lookupReadText(
 		throw new Error(
 			`“${resolved.label}” matches several values in one row. You can choose a position or a detail that identifies one value.`,
 		);
-	return first.value.text;
+	return deviceAtomText(first.value);
 }
 
 export function lookupReadSteps(

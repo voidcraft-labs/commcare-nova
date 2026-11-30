@@ -327,14 +327,18 @@ describe("lookupSelectSourceRowFindings — duplicate values", () => {
 		expect(errors).toEqual([]);
 	});
 
-	it("does not fold a trailing-space value into its trimmed twin", () => {
+	it("reports the duplicate token a worker sees after Core trims the element", () => {
 		const errors = findings(table(), [
-			row(vals({ [VALUE_COL]: "x ", [LABEL_COL]: "L1" })), // whitespace, not a value
+			row(vals({ [VALUE_COL]: "x ", [LABEL_COL]: "L1" })),
 			row(vals({ [VALUE_COL]: "x", [LABEL_COL]: "L2" })),
 		]);
 		expect(errors.map((e) => e.code)).toEqual([
-			"LOOKUP_SELECT_SOURCE_VALUE_WHITESPACE",
+			"LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE",
 		]);
+		expect(errors[0].details).toMatchObject({
+			firstDuplicateValue: "x",
+			offendingRowPositions: "1,2",
+		});
 	});
 
 	it("keeps duplicate labels valid when their values are distinct", () => {

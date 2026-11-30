@@ -43,7 +43,6 @@ import type { ProjectAccess } from "@/lib/db/appAccess";
 import { loadAssetsByIds, type MediaAssetRecord } from "@/lib/db/mediaAssets";
 import type { DestinationOwnerAccess } from "@/lib/deployment/destinationRowOwners";
 import {
-	collectLookupOptionsSourceCarriers,
 	extractLookupReferenceTargets,
 	type LookupReferenceExtractorRegistry,
 	type LookupReferenceTargetSet,
@@ -503,16 +502,11 @@ async function prepareWithRegistry(
 	const lookupTarget = input.lookupTarget;
 	const verifiedSources = new Map<LookupTableId, readonly ValidationError[]>();
 	if (input.mode === "hq-upload" && lookupTarget && reads.globalSourceChoices) {
-		const choices = new Set(
-			collectLookupOptionsSourceCarriers(input.doc).map(
-				(c) => c.source.tableId,
-			),
-		);
 		const definitions = [...fixtureData.definitions];
 		const rowsByTable = fixtureData.rowsByTable;
 		for (const [i, table] of definitions.entries()) {
 			if (
-				(!choices.has(table.id) && !needsFixtureIndexWitness(table)) ||
+				!lookupTargets.tableIds.includes(table.id) ||
 				table.hq?.managedBy !== "commcare-hq" ||
 				table.hq.server !== lookupTarget.server ||
 				table.hq.domain !== lookupTarget.domain ||

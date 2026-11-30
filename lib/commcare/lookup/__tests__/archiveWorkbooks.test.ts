@@ -93,7 +93,10 @@ it("emits complete text-only workbook sheets and a suite fixture read by indepen
 });
 
 it("keeps the native string limit separate from aggregate fixture and workbook limits", async () => {
-	const accepted = data("valid", "s".repeat(65_535));
+	const accepted = data(
+		"valid",
+		" ".repeat(65_535) + "s".repeat(65_535) + " ".repeat(65_535),
+	);
 	// This cell fits Excel, but its Java modified UTF-8 representation does not.
 	const refused = data("too_long", "🌱".repeat(10_923));
 	const naming = lookupWireNaming([accepted.definition, refused.definition]);

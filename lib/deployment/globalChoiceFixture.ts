@@ -1,6 +1,7 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
 import type { CommCareCredentials } from "@/lib/commcare/hq/http";
 import {
 	readGlobalLookupRestoreWitness,
@@ -8,9 +9,10 @@ import {
 } from "@/lib/commcare/hq/lookupRestore";
 import { verifyHqLookupDefinition } from "@/lib/commcare/hq/lookupSource";
 import type { HqLookupTable } from "@/lib/commcare/hq/lookupTables";
+import { lookupLexicalSlots } from "@/lib/commcare/lookup/lexicalSlots";
 import { withFixtureIndex } from "@/lib/commcare/lookup/row";
 import {
-	lookupRuntimeStringTooLong,
+	lookupRuntimeSlotTooLong,
 	lookupRuntimeValueFinding,
 } from "@/lib/commcare/lookup/runtimeStrings";
 import type { ValidationError } from "@/lib/commcare/validator/errors";
@@ -56,21 +58,29 @@ export async function observeGlobalChoiceFixture(
 			iv.writeDoubleBE(position, 4);
 			return iv;
 		};
-		let count = 0,
-			oversized = false;
+		const slots = [...lookupLexicalSlots(definition)];
+		const bind = workerFixtureRowBinder(definition);
+		let count = 0;
+		let oversized: Record<string, string> | undefined;
 		const seen = await readGlobalLookupRestoreWitness(creds, domain, table, {
 			binding,
 			cancel,
 			stageRow(row) {
 				count++;
-				if (!oversized)
-					oversized =
-						Object.values(row.attributes).some(lookupRuntimeStringTooLong) ||
-						row.fields.some(
-							(f) =>
-								lookupRuntimeStringTooLong(f.text) ||
-								Object.values(f.properties).some(lookupRuntimeStringTooLong),
-						);
+				if (!oversized) {
+					const bound = bind(row);
+					oversized = slots.find((slot) => {
+						for (const text of slot.values(bound))
+							if (
+								lookupRuntimeSlotTooLong(
+									text,
+									slot.target.memberId !== undefined,
+								)
+							)
+								return true;
+						return false;
+					})?.target;
+				}
 				const cipher = createCipheriv("aes-256-gcm", key, nonce(count));
 				const encrypted = cipher.update(JSON.stringify(row), "utf8");
 				write.run(
@@ -84,7 +94,6 @@ export async function observeGlobalChoiceFixture(
 		if (change) return change;
 		const indexedFields = new Set(seen.indexedFields);
 		const indexed = withFixtureIndex(definition, indexedFields);
-		const bind = workerFixtureRowBinder(indexed);
 		const digest = canonicalJsonDigest([
 			binding,
 			seen.workerId,
@@ -92,7 +101,9 @@ export async function observeGlobalChoiceFixture(
 			seen.indexedFields,
 		]);
 		const proofs = new Map<string, readonly ValidationError[]>();
+		let reads = 0;
 		async function reopenRow(position: number) {
+			if (++reads % 256 === 0) await setImmediate();
 			cancel?.throwIfAborted();
 			const payload = read.get(position)?.payload;
 			if (!(payload instanceof Uint8Array))
@@ -122,7 +133,7 @@ export async function observeGlobalChoiceFixture(
 				const id = docKey(doc);
 				if (proofs.has(id)) return;
 				if (oversized) {
-					proofs.set(id, [lookupRuntimeValueFinding(indexed)]);
+					proofs.set(id, [lookupRuntimeValueFinding(indexed, oversized)]);
 					return;
 				}
 				const checked = await verifyWorkerChoices(

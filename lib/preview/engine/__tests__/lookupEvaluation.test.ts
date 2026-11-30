@@ -337,7 +337,7 @@ describe("evaluateLookupChoices", () => {
 		// ItemSetUtils.buildSelectChoice reads the label off that tree.
 		const padded = [
 			row("018f0000-0000-7000-8000-0000000000b1", {
-				code: "z9",
+				code: "  z9\t",
 				clinic_name: " Zeta Clinic\t",
 			}),
 			row("018f0000-0000-7000-8000-0000000000b2", {
@@ -354,6 +354,7 @@ describe("evaluateLookupChoices", () => {
 			}),
 			COL_NAME,
 		);
+		expect(choices.map(({ value }) => value)).toEqual(["a1", "z9"]);
 		// Untrimmed, " Zeta Clinic" would sort before "Alpha Clinic".
 		expect(choices.map(({ label }) => label)).toEqual([
 			"Alpha Clinic",

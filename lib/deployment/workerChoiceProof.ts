@@ -322,6 +322,21 @@ function streamedFixtureNode(
 		);
 	};
 }
+/** The caller compares only codes already checked for interior whitespace. At a
+ * transfer boundary a valid element token can therefore discard padding from
+ * each end of the chunk. Attributes keep every byte. */
+function tokenPart(atom: FixtureAtom, bytes: Uint8Array) {
+	let start = 0,
+		end = bytes.length;
+	if (atom.slot.kind === "cell" || atom.slot.kind === "occurrence") {
+		while (start < end && bytes[start] <= 32) start++;
+		while (end > start && bytes[end - 1] <= 32) end--;
+	}
+	return bytes.subarray(start, end);
+}
+async function* checkedTokenBytes(atom: FixtureAtom, row: WorkerChoiceRow) {
+	for await (const part of body(atom, row)) yield tokenPart(atom, part);
+}
 async function lexical(
 	atom: FixtureAtom,
 	row: WorkerChoiceRow,
@@ -332,15 +347,24 @@ async function lexical(
 	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 	let bytes = 0,
 		allBlank = true,
-		hasSpace = false;
+		hasSpace = false,
+		pendingPadding = false;
 	const scan = (text: string) => {
 		if (text.trim() !== "") allBlank = false;
-		if (/[\t\n\r ]/.test(text)) hasSpace = true;
 	};
 	for await (const part of body(atom, row)) {
-		bytes += part.byteLength;
+		const token = tokenPart(atom, part);
+		if (token.length) {
+			if (bytes && (pendingPadding || token.byteOffset > part.byteOffset))
+				hasSpace = true;
+			if (token.some((b) => b === 9 || b === 10 || b === 13 || b === 32))
+				hasSpace = true;
+			pendingPadding =
+				token.byteOffset + token.length < part.byteOffset + part.length;
+			bytes += token.length;
+			key.update(token);
+		} else if (part.length && bytes) pendingPadding = true;
 		hash.update(part);
-		key.update(part);
 		scan(decoder.decode(part, { stream: true }));
 	}
 	scan(decoder.decode());
@@ -786,8 +810,8 @@ async function checkWorkerChoicePass(
 								);
 							if (
 								!(await sameBytes(
-									body(atom, row),
-									body(representative, earlier),
+									checkedTokenBytes(atom, row),
+									checkedTokenBytes(representative, earlier),
 								))
 							)
 								continue;

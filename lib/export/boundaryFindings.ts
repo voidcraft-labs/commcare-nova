@@ -33,7 +33,7 @@ import {
 } from "@/lib/commcare/lookup/naming";
 import { embeddedFixtureDefinition } from "@/lib/commcare/lookup/row";
 import {
-	lookupRuntimeStringTooLong,
+	lookupRuntimeSlotTooLong,
 	lookupRuntimeValueFinding,
 } from "@/lib/commcare/lookup/runtimeStrings";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
@@ -309,16 +309,16 @@ export function exportCarrierFindings(
 				);
 	const sentDefinitions = mode === "hq-json" ? referenced : mainDefinitions;
 	const carried = referenced.filter(
-		(table) =>
-			(mode !== "hq-upload" || !leftOutIds.has(table.id)) &&
-			!fixtureData.streamedTables?.has(table.id),
+		(table) => !fixtureData.streamedTables?.has(table.id),
 	);
 	const runtimeFindings = carried.flatMap((table) => {
 		const rows = fixtureData.rowsByTable.get(table.id) ?? [];
 		const columns = [...lookupLexicalSlots(table)];
 		return rows.some((row) =>
 			columns.some((column) =>
-				Array.from(column.values(row)).some(lookupRuntimeStringTooLong),
+				Array.from(column.values(row)).some((text) =>
+					lookupRuntimeSlotTooLong(text, column.target.memberId !== undefined),
+				),
 			),
 		)
 			? [lookupRuntimeValueFinding(table)]
