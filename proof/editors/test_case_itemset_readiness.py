@@ -118,32 +118,37 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
         assert observed == {"choices": ["done", "pending"], "submitted": "ready-clinic"}
         write_evidence("cross-type-case-choice-order", observed)
 
+def _reopen_queried_choice(unit, app_id, document, editor_driver, multiple):
+    from proof.matrix.registry import named_change
+
+    authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+    named_change("choices_for_answer_across_case_types")(authoring, app_id)
+    if multiple:
+        changed = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "question-type", "path": "/data/district", "value": "MSelectDynamic",
+        })
+        assert not changed.question_errors(), changed.question_errors()
+    reopened = ops.builder_save(authoring, app_id, 0, 0)
+    assert not reopened.question_errors(), reopened.question_errors()
+    itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
+        "//*[local-name()=$tag and @ref='/data/district']/*[local-name()='itemset']",
+        tag="select" if multiple else "select1",
+    )
+    assert itemset.get("nodeset") == "instance('casedb')/casedb/case[survey_ready = /data/farmer_name]"
+    assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
+        ("label", "case_name"), ("value", "service_code"), ("sort", "survey_phase")
+    ]
+
+
 @pytest.mark.parametrize("multiple", [False, True], ids=["single", "multiple"])
 def test_vellum_queried_choices_follow_an_answer_and_submit_the_service_code(hq, editor_driver, formplayer_runner, multiple):
-    from proof.matrix.registry import named_change
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
         with unit.operation("case-itemset:source", b"hq-lookups"):
             app_id, refusal, _ = publish.create_authored(unit, document)
             assert refusal is None
-        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
-        named_change("choices_for_answer_across_case_types")(authoring, app_id)
-        if multiple:
-            changed = ops.builder_save(authoring, app_id, 0, 0, edit={
-                "way": "question-type", "path": "/data/district", "value": "MSelectDynamic",
-            })
-            assert not changed.question_errors(), changed.question_errors()
-        reopened = ops.builder_save(authoring, app_id, 0, 0)
-        assert not reopened.question_errors(), reopened.question_errors()
-        itemset, = etree.fromstring(reopened.stored_source.encode()).xpath(
-            "//*[local-name()=$tag and @ref='/data/district']/*[local-name()='itemset']",
-            tag="select" if multiple else "select1",
-        )
-        assert itemset.get("nodeset") == "instance('casedb')/casedb/case[survey_ready = /data/farmer_name]"
-        assert [(etree.QName(child).localname, child.get("ref")) for child in itemset] == [
-            ("label", "case_name"), ("value", "service_code"), ("sort", "survey_phase")
-        ]
+        _reopen_queried_choice(unit, app_id, document, editor_driver, multiple)
         with formplayer.serve(unit, document, app_id, runner=formplayer_runner,
                               label="queried-choices", database=_database()) as served, served.run("queried-choices"):
             web = apps.web(formplayer_runner, served)
