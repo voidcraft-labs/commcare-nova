@@ -400,20 +400,13 @@ export const searchResultFieldSchema = z.strictObject({
 export type SearchResultField = z.infer<typeof searchResultFieldSchema>;
 /** A named property of an untyped row in the worker's restore. The device
  * supplies this name across record types, including types absent from the app. */
-const restoredPropertySchema = z
-	.strictObject({
-		kind: z.literal("restored-property"),
-		name: z.string().regex(XML_NCNAME_PATTERN),
-		attribute: z.literal(true).optional(),
-	})
-	.refine(
-		(term) =>
-			!term.attribute ||
-			["external_id", "state", "category"].includes(term.name),
-		{
-			message: "Choose an attribute carried on a restored record.",
-		},
-	);
+const restoredPropertySchema = z.strictObject({
+	kind: z.literal("restored-property"),
+	name: z.string().regex(XML_NCNAME_PATTERN),
+	attribute: z.literal(true).optional(),
+});
+export const restoredCaseAttribute = (name: string) =>
+	["external_id", "state", "category"].includes(name);
 const linkDetailSchema = z.enum(["record-type", "relationship"]);
 /** The links on one restored case. An unnamed read selects every link carried
  * on the device, including links to record types the app does not manage. */
@@ -763,6 +756,11 @@ export type InstanceArm =
 	| { kind: "locations"; where: Expression[] }
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
+	| {
+			kind: "filtered-nodes";
+			of: Expression;
+			where: [Expression, ...Expression[]];
+	  }
 	| { kind: "project"; of: Expression; value: Term };
 export type Expression = ConditionArm | ValueArm | InstanceArm;
 export type ExpressionOfKind<K extends Expression["kind"]> = Expression & {
@@ -824,6 +822,7 @@ const VALUE_KINDS = new Set<string>([
 	"value-list",
 ]);
 const INSTANCE_KINDS = new Set<string>([
+	"filtered-nodes",
 	"cases",
 	"table-rows",
 	"locations",
@@ -1134,6 +1133,7 @@ const valueSchemas = [
 	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
 ] as const;
 const instanceSchemas = [
+	z.strictObject({ kind: z.literal("filtered-nodes"), of: E, where: manyE }),
 	z
 		.strictObject({
 			kind: z.literal("cases"),

@@ -3,6 +3,7 @@ import {
 	bindLookupRead,
 	lookupReadNames,
 	lookupReadPath,
+	recognizedChoiceRef,
 } from "../../lookup/readPath";
 /**
  * A select's choices: its inline `item`s, or one `itemset` over a lookup table (ordered by
@@ -511,6 +512,12 @@ function readItemset(
 			valueName === undefined ||
 			(sort !== undefined && sortName === undefined)
 		) {
+			if (
+				[labelRef, valueRef, ...(sortRef ? [sortRef] : [])].every((ref) =>
+					recognizedChoiceRef(ref, table),
+				)
+			)
+				return readQuery();
 			cursor.refuseSubtreeAt(
 				itemset,
 				labelName === undefined

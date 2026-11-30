@@ -1,6 +1,7 @@
 import {
 	activeRowScope,
 	type CaseRowScope,
+	choiceRowsAlwaysEmpty,
 	choiceRowsAreLinks,
 	type ExpressionContext,
 	pushRowScope,
@@ -17,6 +18,7 @@ import {
 	type FormStepFilter,
 	isQueriedChoiceSlot,
 	isTerm,
+	restoredCaseAttribute,
 	SESSION_CONTEXT_FIELDS,
 	type Term,
 } from "@/lib/domain/expression/types";
@@ -304,9 +306,9 @@ function rowValue(
 			row.root === "casedb" &&
 			!tail.length &&
 			isQueriedChoiceSlot(context.slot.slot) &&
-			(named.name === "external_id" ||
-				named.name === "category" ||
-				named.name === "state")
+			(restoredCaseAttribute(named.name) ||
+				(!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
+					choiceRowsAlwaysEmpty(context)))
 		)
 			return { kind: "restored-property", name: named.name, attribute: true };
 		if (named.attribute && !CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name))
@@ -376,6 +378,18 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
+		if (
+			!named.attribute &&
+			row.root === "casedb" &&
+			isQueriedChoiceSlot(context.slot.slot) &&
+			caseType !== undefined &&
+			!isStandardCaseListProperty(property) &&
+			!context.facts.caseTypes
+				.find((type) => type.name === caseType)
+				?.properties.some((field) => field.name === property)
+		) {
+			return { kind: "restored-property", name: property };
+		}
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
 			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
 				return { kind: "restored-property", name: property };
@@ -480,6 +494,53 @@ function rowValue(
 		"row-step-after-value",
 		whole,
 		"This path needs a property from its row.",
+	);
+}
+
+/** Prefer an existing lookup read when it can represent the whole path,
+ * including the selected occurrence or its detail. Other predicates run
+ * at the named leaf and retain their original order and numeric semantics. */
+function projectedExpression(
+	binder: FormPathBinder,
+	steps: readonly Step[],
+	context: ExpressionContext,
+	whole: FormSyntax,
+	of?: Expression,
+): Expression {
+	const term = (parts: readonly Step[], spelling: FormSyntax) => {
+		const value = rowValue(binder, parts, context, spelling);
+		return of
+			? binder.remember(
+					{
+						kind: "project",
+						of,
+						value: binder.remember(value, {
+							from: parts[0].node.from,
+							to: spelling.to,
+						}),
+					},
+					whole,
+				)
+			: binder.term(value, spelling);
+	};
+	const last = steps.at(-1);
+	if (!isQueriedChoiceSlot(context.slot.slot) || !last?.where.length)
+		return term(steps, whole);
+	if (activeRowScope(context)?.kind === "table") {
+		try {
+			return term(steps, whole);
+		} catch (error) {
+			if (!(error instanceof FormParseRefusal)) throw error;
+		}
+	}
+	const selected = { ...context, rows: [], contextNode: undefined };
+	const [first, ...rest] = last.where.map((predicate) =>
+		binder.bind(predicate, selected),
+	);
+	const base = term([...steps.slice(0, -1), { ...last, where: [] }], last.node);
+	return binder.remember(
+		{ kind: "filtered-nodes", of: base, where: [first, ...rest] },
+		whole,
 	);
 }
 
@@ -993,16 +1054,7 @@ function instancePath(
 					steps[consumed - 1].node.to),
 	});
 	if (projected.length === 0) return base;
-	const value = binder.remember(
-		rowValue(
-			binder,
-			projected,
-			rowContext,
-			projected.length === 1 ? projected[0].node : whole,
-		),
-		{ from: projected[0].node.from, to: whole.to },
-	);
-	return binder.remember({ kind: "project", of: base, value }, whole);
+	return projectedExpression(binder, projected, rowContext, whole, base);
 }
 
 export function bindFormPath(
@@ -1225,7 +1277,7 @@ function bindFormNodePath(
 		row !== undefined &&
 		row.kind !== "repeat"
 	)
-		return binder.term(rowValue(binder, path.steps, context, whole), whole);
+		return projectedExpression(binder, path.steps, context, whole);
 	const form = context.form;
 	const projection = binder.projection;
 	if (form === undefined || projection === undefined)

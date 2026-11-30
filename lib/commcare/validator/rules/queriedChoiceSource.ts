@@ -1,10 +1,12 @@
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
 import type { LookupWireNaming } from "../../lookup/naming";
+import { recognizedChoiceRef } from "../../lookup/readPath";
 import { choiceBindingProblem, queriedChoicePaths } from "../../queriedChoices";
 import { rethrowWorkStop } from "../../workMeter";
 import { formEmission } from "../../xform/documentFormEmission";
 import type { FormExpressionEmission } from "../../xform/formExpressions";
+import { serializeWire } from "../../xpath/wire/serialize";
 import { type ValidationError, validationError } from "../errors";
 
 /** Checks the paths CommCare will bind before an edit can commit. */
@@ -33,10 +35,40 @@ export function validateQueriedChoiceSources(
 			});
 			if (!question)
 				throw new Error("The choice question has no path in its form.");
-			problem = choiceBindingProblem(
-				queriedChoicePaths(field.optionsSource, fieldUuid, emission.lower),
-				question.toWire(),
+			const paths = queriedChoicePaths(
+				field.optionsSource,
+				fieldUuid,
+				emission.lower,
 			);
+			problem = choiceBindingProblem(paths, question.toWire());
+			if (!problem && field.optionsSource.rows.kind === "table-rows") {
+				const table = naming().maybeTableFor(field.optionsSource.rows.tableId);
+				if (table) {
+					const { rowLabel, rowValue, rowSort } = field.optionsSource;
+					for (const [part, expression, projection] of [
+						["label", rowLabel, paths.label],
+						["value", rowValue, paths.value],
+						["sort", rowSort, paths.sort],
+					] as const) {
+						if (expression?.kind !== "filtered-nodes" || !projection) continue;
+						const ref = serializeWire(projection, {
+							target: "xform",
+							constraint: false,
+						}).text;
+						if (
+							!recognizedChoiceRef(ref, {
+								column: (name) =>
+									table.columns.find((c) => c.wireName === name)?.id,
+								attribute: (name) =>
+									table.attributes?.find((a) => a.wireName === name)?.id,
+							})
+						) {
+							problem = `CommCare HQ's form editor cannot find the choice ${part} in this table.`;
+							break;
+						}
+					}
+				}
+			}
 		} catch (error) {
 			rethrowWorkStop(error);
 			if (!(error instanceof Error)) throw error;

@@ -1241,6 +1241,30 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				w.step("value"),
 			]);
 		}
+		case "filtered-nodes": {
+			const base = emitExpression(expr.of, ctx, "nodes");
+			const step = base.k === "path" ? base.steps.at(-1) : undefined;
+			if (base.k !== "path" || !step)
+				throw new Error("A choice filter needs a named path step.");
+			const selected = {
+				...ctx,
+				types: { ...ctx.types, rows: [], contextNode: undefined },
+				anchor: { kind: "unaddressable" } as const,
+			};
+			return {
+				...base,
+				steps: [
+					...base.steps.slice(0, -1),
+					{
+						...step,
+						predicates: [
+							...step.predicates,
+							...expr.where.map((p) => emitExpression(p, selected)),
+						],
+					},
+				],
+			};
+		}
 		case "project": {
 			const base = emitExpression(expr.of, ctx, "nodes");
 			if (base.k !== "path")

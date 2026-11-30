@@ -82,6 +82,7 @@ import {
 import { inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
+import { simplifyForEmission } from "./simplify";
 import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
 import { expressionRowScope } from "./typeChecker";
 import {
@@ -128,6 +129,40 @@ export interface SearchInputDecl {
 	readonly uuid: Uuid;
 	readonly name: string;
 	readonly data_type?: CasePropertyDataType;
+}
+/** Whether the question can evaluate any of its three projection paths.
+ * A row ruled out by a predicate never supplies a label, code or sort key. */
+export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
+	if (
+		ctx.slot.entity !== "field" ||
+		ctx.slot.slot === "choice_rows" ||
+		!isQueriedChoiceSlot(ctx.slot.slot)
+	)
+		return false;
+	const source = ctx.form?.expressionAt({
+		entity: "field",
+		uuid: ctx.slot.uuid,
+		slot: "choice_rows",
+	});
+	if (
+		source?.kind !== "cases" &&
+		source?.kind !== "locations" &&
+		source?.kind !== "table-rows" &&
+		source?.kind !== "worker-groups" &&
+		source?.kind !== "filtered-nodes"
+	)
+		return false;
+	return source.where.some((p) => {
+		const simplified = simplifyForEmission(p);
+		return (
+			simplified.kind === "match-none" ||
+			(simplified.kind === "term" &&
+				simplified.term.kind === "literal" &&
+				(simplified.term.value === false ||
+					(typeof simplified.term.value === "number" &&
+						simplified.term.value < 1)))
+		);
+	});
 }
 /** The selected node retains link metadata only when it comes from a case index. */
 export function choiceRowsAreLinks(ctx: ExpressionContext): boolean {

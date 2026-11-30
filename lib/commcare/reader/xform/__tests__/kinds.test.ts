@@ -1686,6 +1686,57 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		});
 	});
 
+	it("keeps a projection that never runs because the worker has no matching rows", async () => {
+		const { outcome } = await questionFindings(undefined, {
+			allCases: true,
+			xml: (xml) =>
+				xml
+					.replace('/casedb/case"', '/casedb/case[false()]"')
+					.replace('<label ref="case_name"/>', '<label ref="@survey_phase"/>'),
+		});
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			Object.values(outcome.draft.doc.fields).find((f) => f.id === "clinic"),
+		).toMatchObject({
+			optionsSource: {
+				rowLabel: {
+					kind: "term",
+					term: {
+						kind: "restored-property",
+						name: "survey_phase",
+						attribute: true,
+					},
+				},
+			},
+		});
+	});
+
+	it("preserves calculated predicates on the value, label and sort paths of a case question", async () => {
+		const { outcome } = await questionFindings(undefined, {
+			xml: (xml) =>
+				xml
+					.replace('<label ref="case_name"/>', '<label ref="case_name[1]"/>')
+					.replace(
+						'<value ref="@case_id"/>',
+						'<value ref="region[position() = 1]"/><sort ref="case_name[1]"/>',
+					),
+		});
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const field = Object.values(outcome.draft.doc.fields).find(
+			(f) => f.id === "clinic",
+		);
+		expect(field).toMatchObject({
+			optionsSource: {
+				kind: "query",
+				rowLabel: { kind: "filtered-nodes" },
+				rowValue: { kind: "filtered-nodes" },
+				rowSort: { kind: "filtered-nodes" },
+			},
+		});
+	});
+
 	it.each(["@case_id", "@owner_id"])(
 		"keeps a typed case ordinal whichever identity the question saves (%s)",
 		async (ref) => {

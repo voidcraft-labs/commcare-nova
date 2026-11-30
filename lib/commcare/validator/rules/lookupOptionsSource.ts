@@ -21,8 +21,11 @@ import {
 
 /** HQ's form editor validates each of these references against the table
  * definition independently of the expression that selects the rows. */
-function queryReadProblem(read: Expression | undefined) {
+function queryReadProblem(
+	read: Expression | undefined,
+): ReturnType<typeof questionChoiceReadProblem> {
 	if (!read) return undefined;
+	if (read.kind === "filtered-nodes") return queryReadProblem(read.of);
 	return read.kind === "term" && read.term.kind === "table-column"
 		? questionChoiceReadProblem(read.term.columnId)
 		: "column-reference";

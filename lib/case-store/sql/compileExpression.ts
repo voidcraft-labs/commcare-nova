@@ -281,6 +281,10 @@ export function compileExpression(
 				}),
 			);
 		}
+		case "filtered-nodes":
+			throw new Error(
+				"A form choice path reached the server record query compiler.",
+			);
 		case "value-list":
 			throw new Error(
 				compilerBugMessage({

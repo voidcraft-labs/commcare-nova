@@ -554,7 +554,14 @@ function printWith(
 	function predicates(
 		node: Extract<
 			Expression,
-			{ kind: "cases" | "table-rows" | "locations" | "worker-groups" }
+			{
+				kind:
+					| "cases"
+					| "table-rows"
+					| "locations"
+					| "worker-groups"
+					| "filtered-nodes";
+			}
 		>,
 		path: CheckPath,
 		ctx: FormPrintContext,
@@ -806,6 +813,10 @@ function printWith(
 				}
 				break;
 			}
+			case "filtered-nodes":
+				child(node, "of", node.of, path, ctx);
+				predicates(node, path, ctx);
+				break;
 			case "project":
 				child(node, "of", node.of, path, ctx);
 				emit("/");

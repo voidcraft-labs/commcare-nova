@@ -36,7 +36,6 @@ function absoluteReference(
 ): WireStep[] | undefined {
 	if (path.k !== "path") return undefined;
 	let reference: WireStep[];
-	let mayAscend = false;
 	switch (path.root.k) {
 		case "form":
 			reference = [w.step(path.root.name ?? "data")];
@@ -46,7 +45,6 @@ function absoluteReference(
 			break;
 		case "context":
 		case "current":
-			mayAscend = true;
 			reference = [...context];
 			break;
 		default:
@@ -54,11 +52,9 @@ function absoluteReference(
 	}
 	for (const step of path.steps) {
 		if (step.axis === "self") continue;
-		if (step.axis === "parent") {
-			if (!mayAscend || !reference.pop()) return undefined;
-			continue;
-		}
-		mayAscend = false;
+		// TreeReference.parent rejects every positive refLevel against an
+		// absolute parent, even if later steps would re-enter that parent.
+		if (step.axis === "parent") return undefined;
 		reference.push(step);
 	}
 	return reference;

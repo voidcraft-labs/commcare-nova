@@ -1,5 +1,9 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import { isQueriedChoiceSlot, restoredCasePosition } from "./types";
+import {
+	isQueriedChoiceSlot,
+	restoredCaseAttribute,
+	restoredCasePosition,
+} from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -40,6 +44,7 @@ import { selectAnswerTokens } from "./choiceValue";
 import { readChosenCaseProperty } from "./chosenCase";
 import {
 	activeRowScope,
+	choiceRowsAlwaysEmpty,
 	choiceRowsAreLinks,
 	type ExpressionContext,
 	type FormExpressionFacts,
@@ -665,6 +670,7 @@ function childUse(
 		case "table-rows":
 		case "worker-groups":
 		case "locations":
+		case "filtered-nodes":
 		case "project":
 		case "value-list":
 			return "many";
@@ -2467,6 +2473,12 @@ export function expressionChildContext(
 	child: ExpressionChild,
 	ctx: TypingContext,
 ): TypingContext {
+	if (
+		parent.kind === "filtered-nodes" &&
+		child.role.kind === "item" &&
+		"profile" in ctx
+	)
+		return { ...ctx, rows: [], contextNode: undefined };
 	if (child.role.kind === "form-step-filter" && "profile" in ctx)
 		return withFormContextNode(ctx, child.role.step);
 	if (
@@ -3095,6 +3107,33 @@ function inferNode(
 					? "one"
 					: "many",
 			);
+		}
+		case "filtered-nodes": {
+			const base = read(expression.of, ["filtered-nodes", "of"]);
+			if (
+				!("profile" in ctx) ||
+				ctx.ruleSet !== "form" ||
+				!isQueriedChoiceSlot(ctx.slot.slot)
+			) {
+				errors.push({
+					path: [],
+					code: "arm-unavailable",
+					message: "This row filter belongs to a choice query in a form.",
+				});
+				return undefined;
+			}
+			if (base && typeof base.held !== "object") {
+				errors.push({
+					path: ["filtered-nodes", "of"],
+					code: "arm-unavailable",
+					message: "A choice filter needs a path to one or more values.",
+				});
+				return undefined;
+			}
+			const scoped = { ...ctx, rows: [], contextNode: undefined };
+			for (const [index, predicate] of expression.where.entries())
+				inferAt(predicate, scoped, errors, ["filtered-nodes", "where", index]);
+			return base;
 		}
 		case "project": {
 			const chosen =
@@ -3929,6 +3968,16 @@ function inferTerm(
 				? nodes("text", "string")
 				: fail("row-scope", "This expression reads one choice row.");
 		case "restored-property": {
+			if (
+				term.attribute &&
+				!restoredCaseAttribute(term.name) &&
+				(!("slot" in ctx) || !choiceRowsAlwaysEmpty(ctx))
+			) {
+				return fail(
+					"row-scope",
+					`The worker's record has no @${term.name} attribute for this choice. You can read the property without @.`,
+				);
+			}
 			const row = activeRowScope(ctx);
 			return row?.kind === "case" &&
 				"root" in row &&
