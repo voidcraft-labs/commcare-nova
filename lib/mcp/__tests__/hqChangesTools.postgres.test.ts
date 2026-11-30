@@ -238,18 +238,13 @@ function renamed(name = RENAMED): RetainedHqAnswer {
 	return changedAnswer(fixtureSource(), (body) => ({ ...body, name }));
 }
 
-/** One read of the app as a review makes it, and the table reads where the source changed. */
-function serveRead(
-	peer: MockAgent,
-	source: RetainedHqAnswer,
-	options: { readonly tables: boolean; readonly times?: number },
-): void {
-	const times = options.times ?? 1;
+/** One read of the app as a review makes it, including its independently managed table. */
+function serveRead(peer: MockAgent, source: RetainedHqAnswer, times = 1): void {
 	const resource = fixtureResource(source);
 	serveAnswer(peer, FIXTURE_PATHS.application, resource, times);
 	serveAnswer(peer, FIXTURE_PATHS.source, source, times);
 	serveAnswer(peer, FIXTURE_PATHS.version, counterOf(resource), times);
-	if (options.tables) serveFixtureTables(peer, times);
+	serveFixtureTables(peer, times);
 }
 
 /** Every path the peer was asked for, in order. */
@@ -319,7 +314,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 			["menuicon"],
 		);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, source, { tables: true, times: 2 });
+			serveRead(peer, source, 2);
 			peer
 				.get(FIXTURE_HOST)
 				.intercept({ path: FIXTURE_PATHS.media("menuicon"), method: "GET" })
@@ -380,7 +375,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 			},
 		}));
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, source, { tables: true, times: 4 });
+			serveRead(peer, source, 4);
 			const onlyImport = SCOPES.filter((s) => s !== "nova.hq.write");
 			const listed = await withTools(
 				(client) => readChanges(client, appId),
@@ -442,8 +437,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		const appId = await broughtIn();
 		const before = await head(appId);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
-			serveRead(peer, renamed(), { tables: false });
+			serveRead(peer, renamed(), 3);
 			await withTools(async (client) => {
 				/* `domain` left out: the member's key reaches one project space. */
 				const listed = await readChanges(client, appId);
@@ -558,8 +552,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 			xml.split("</h:head>").join("</h:head>\n  "),
 		);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, saved, { tables: true, times: 2 });
-			serveRead(peer, saved, { tables: false });
+			serveRead(peer, saved, 3);
 			await withTools(async (client) => {
 				const listed = await call(client, "read_hq_changes", { app_id: appId });
 				expect(listed.body).toMatchObject({
@@ -621,7 +614,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		const appId = await broughtIn();
 		const before = await head(appId);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), 2);
 			await withTools(async (client) => {
 				const listed = await readChanges(client, appId);
 				expect(listed.nova_changes).toEqual([]);
@@ -652,7 +645,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		const appId = await broughtIn();
 		const before = await head(appId);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), 2);
 			await withTools(async (client) => {
 				const listed = await readChanges(client, appId);
 				expect(listed.owner_rules).toEqual([]);
@@ -682,7 +675,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		await editName(appId, "Survey, renamed in Nova");
 		const edited = await head(appId);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 3 });
+			serveRead(peer, renamed(), 3);
 			await withTools(async (client) => {
 				const listed = await readChanges(client, appId);
 				expect(listed.nova_changes).toEqual(["The app's name"]);
@@ -871,7 +864,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		}));
 		await withHttpPeer(async (peer) =>
 			withTools(async (client) => {
-				serveRead(peer, renamed(), { tables: true });
+				serveRead(peer, renamed());
 				const earlier = await readChanges(client, appId);
 				const args = {
 					app_id: appId,
@@ -890,7 +883,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 					requires_review?: true;
 					next_page: string | null;
 				};
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				const nested = await call(client, "bring_in_hq_changes", args);
 				expect(nested.isError).toBe(false);
 				expect(nested.body).toMatchObject({
@@ -901,7 +894,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 				let review = nested.body.now as Changes;
 				if (!review.next_page)
 					throw new Error("The first page did not name its continuation.");
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				const attempt = await call(client, "bring_in_hq_changes", {
 					...args,
 					review_digest: review.next_page.split(":")[1],
@@ -913,7 +906,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 				await sql`UPDATE auth_organization SET name = ${"New field team"} WHERE id = ${PROJECT}`.execute(
 					h.db(),
 				);
-				serveRead(peer, source, { tables: true });
+				serveRead(peer, source);
 				const restart = await call(client, "read_hq_changes", {
 					app_id: appId,
 					page: review.next_page,
@@ -940,7 +933,7 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 					expect(review.review_digest).toBeNull();
 					expect(seen.has(review.next_page)).toBe(false);
 					seen.add(review.next_page);
-					serveRead(peer, source, { tables: true });
+					serveRead(peer, source);
 					const reply = await call(client, "read_hq_changes", {
 						app_id: appId,
 						page: review.next_page,
@@ -977,12 +970,10 @@ describe("read_hq_changes and bring_in_hq_changes", () => {
 		const appId = await broughtIn();
 		const before = await head(appId);
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true });
+			serveRead(peer, renamed());
 			await withTools(async (client) => {
 				const listed = await readChanges(client, appId);
-				serveRead(peer, renamed("Survey, renamed again in CommCare HQ"), {
-					tables: true,
-				});
+				serveRead(peer, renamed("Survey, renamed again in CommCare HQ"));
 				const { isError, body } = await call(client, "bring_in_hq_changes", {
 					app_id: appId,
 					reading_id: listed.reading_id,
@@ -1105,7 +1096,7 @@ describe("what a call is handed", () => {
 	it("sends a notification for each stage of the read and of the bring-in, the read with the call's signal and the bring-in with none", async () => {
 		const appId = await broughtIn();
 		await withHttpPeer(async (peer) => {
-			serveRead(peer, renamed(), { tables: true, times: 2 });
+			serveRead(peer, renamed(), 2);
 			await withTools(async (client) => {
 				const tags = async (name: string, args: Json) => {
 					const messages: string[] = [];
