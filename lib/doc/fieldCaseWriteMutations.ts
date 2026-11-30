@@ -48,6 +48,7 @@ import {
 	isLinkedRecordWritePath,
 	moduleUuidOfForm,
 	type OwnCaseOperation,
+	operationCaseType,
 	ownCaseOperationId,
 	sameCaseWriteKey,
 	startingValueMisfit,
@@ -56,8 +57,13 @@ import {
 	valueKindPhrase,
 	writerOffersPreload,
 } from "@/lib/domain";
+import {
+	chainLoadOfTarget,
+	formCaseSelections,
+} from "@/lib/domain/advancedEntryDatums";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { caseOperationMultiplicityScopes } from "./caseOperationOrder";
+import { formCasePlacementView } from "./casePlacements";
 import { deepEqual } from "./deepEqual";
 import { entryCaseCreationsLeftBy } from "./entryCaseCreationCascade";
 import { descendantFieldUuids } from "./fieldWalk";
@@ -261,6 +267,28 @@ export interface CaseWriteFormContext {
 	/** Each multiplicity scope's position in the order the wire meets them
 	 *  (`caseOperationMultiplicityScopes`), the form root first. */
 	readonly scopeRank: ReadonlyMap<Uuid | undefined, number>;
+}
+
+/** A linked answer starts at the case chosen at entry. Case Management can
+ * keep the write on the own action or on the first manual advanced load. */
+export function linkedAnswerOperation(doc: BlueprintDoc, formUuid: Uuid) {
+	const form = doc.forms[formUuid];
+	if (!form) return undefined;
+	const placement = formCasePlacementView(doc, formUuid);
+	const first = formCaseSelections(doc, formUuid)[0];
+	return form.caseOperations?.find((operation) => {
+		const kept = placement.operations.find(
+			(row) => row.operationUuid === operation.uuid,
+		)?.entry.placement;
+		if (operation.action === "own")
+			return form.type === "followup" && kept?.kind === "basic";
+		return (
+			operation.action === "update" &&
+			kept?.kind === "advanced" &&
+			first?.source.kind === "choose" &&
+			chainLoadOfTarget(doc, formUuid, operation.target) === 0
+		);
+	});
 }
 
 export function caseWriteFormContext(
@@ -1039,15 +1067,18 @@ export function planFieldCaseWrite(
 				(view) =>
 					view.fromLinkedRecord && view.caseType === destination.caseType,
 			);
+		const linkedSource = destination.fromLinkedRecord
+			? linkedAnswerOperation(doc, ctx.formUuid)
+			: undefined;
 		const linkedOperation = original
 			? operationIn(draft, original.operationUuid)
-			: undefined;
+			: linkedSource &&
+					operationCaseType(doc, ctx.formUuid, linkedSource) ===
+						destination.caseType
+				? operationIn(draft, linkedSource.uuid)
+				: undefined;
 		if (destination.fromLinkedRecord) {
-			if (
-				!isLinkedRecordWritePath(destination.via) ||
-				(!linkedOperation &&
-					(!ctx.own || ctx.moduleCaseType !== destination.caseType))
-			)
+			if (!isLinkedRecordWritePath(destination.via) || !linkedOperation)
 				return {
 					ok: false,
 					message:

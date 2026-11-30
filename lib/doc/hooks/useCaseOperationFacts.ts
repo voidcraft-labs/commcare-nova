@@ -15,7 +15,9 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
+	operationCaseType,
 } from "@/lib/domain";
+import { linkedAnswerOperation } from "../fieldCaseWriteMutations";
 import type { Uuid } from "../types";
 import { useBlueprintDoc, useBlueprintDocShallow } from "./useBlueprintDoc";
 
@@ -100,5 +102,16 @@ export function useOperationLabelInputs(formUuid: Uuid | undefined) {
 			fieldParent: form === undefined ? NO_FIELD_PARENT : state.fieldParent,
 			userProperties: form === undefined ? undefined : state.userProperties,
 		};
+	});
+}
+
+/** The case whose connections a new answer write can follow in this form. */
+export function useLinkedAnswerOrigin(
+	formUuid: Uuid | undefined,
+): string | undefined {
+	return useBlueprintDoc((doc) => {
+		if (!formUuid) return undefined;
+		const source = linkedAnswerOperation(doc, formUuid);
+		return source && operationCaseType(doc, formUuid, source);
 	});
 }
