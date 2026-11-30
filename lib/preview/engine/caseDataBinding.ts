@@ -1756,7 +1756,7 @@ export async function loadCaseDataAction(
 				environment === undefined
 					? caseTypes && caseTypes.length > 0
 						? new Map(caseTypes.map((entry) => [entry.name, entry]))
-						: undefined
+						: context.blueprint && buildCaseTypeMap(context.blueprint)
 					: buildCaseTypeMap(environment.doc),
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }

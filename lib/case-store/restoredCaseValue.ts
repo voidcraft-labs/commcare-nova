@@ -1,13 +1,49 @@
-import type { CasePropertyDataType } from "@/lib/domain";
+import type { CasePropertyDataType, CaseType } from "@/lib/domain";
 import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import type { JsonValue } from "./sql/database";
-import type { CaseRow } from "./store";
+import type { CaseRow, DeviceCaseDatabase } from "./store";
 
 type RestoredRow = Pick<
 	CaseRow,
-	"case_id" | "owner_id" | "modified_by" | "properties"
+	"case_id" | "owner_id" | "modified_by" | "properties" | "decimalProperties"
 >;
+
+/** Carry the stored types needed to spell numeric JSON values when the row
+ * leaves its snapshot, for example as a case-list choice or a form preload. */
+export function withDeviceDecimals<
+	T extends { readonly properties: CaseRow["properties"] },
+>(
+	row: T,
+	fields: Iterable<string>,
+): T & { readonly decimalProperties?: readonly string[] } {
+	const names = Array.from(fields).filter(
+		(name) => typeof row.properties[name] === "number",
+	);
+	return names.length ? { ...row, decimalProperties: names } : row;
+}
+
+export function schemaDecimalFields(type: CaseType | undefined): string[] {
+	return (
+		type?.properties
+			.filter((field) => field.data_type === "decimal")
+			.map((field) => field.name) ?? []
+	);
+}
+
+export function withSnapshotDecimals<
+	T extends Pick<CaseRow, "case_type" | "properties">,
+>(rows: readonly T[], types: DeviceCaseDatabase["propertyTypes"]): T[] {
+	const byType = new Map(
+		Object.entries(types ?? {}).map(([type, fields]) => [
+			type,
+			Object.keys(fields).filter((name) => fields[name] === "decimal"),
+		]),
+	);
+	return rows.map((row) =>
+		withDeviceDecimals(row, byType.get(row.case_type) ?? []),
+	);
+}
 
 /** Core looks up the dynamic case-id key in its ID slot. The owner's
  * attribute and userid child share one entry, set by create or update. */
@@ -34,7 +70,10 @@ export function restoredCaseValue(
 		value = Object.hasOwn(row.properties, "userid")
 			? row.properties.userid
 			: row.owner_id || row.modified_by || undefined;
+		key = "userid";
 	}
+	if (typeof value === "number" && row.decimalProperties?.includes(key))
+		return openJdk17DoubleToString(value);
 	return typeof value === "string"
 		? normalizeCaseScalarTextValue(value)
 		: value;

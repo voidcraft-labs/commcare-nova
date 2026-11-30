@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
@@ -57,12 +58,15 @@ export function restoreOpeningCases(
 ): CaseDatabaseSnapshot {
 	return {
 		...snapshot,
-		rows: snapshot.rows.map((row) => ({
-			...row,
-			opened_on: row.opened_on === null ? null : new Date(row.opened_on),
-			modified_on: row.modified_on === null ? null : new Date(row.modified_on),
-			closed_on: row.closed_on === null ? null : new Date(row.closed_on),
-		})),
+		rows: withSnapshotDecimals(snapshot.rows, snapshot.propertyTypes).map(
+			(row) => ({
+				...row,
+				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
+				modified_on:
+					row.modified_on === null ? null : new Date(row.modified_on),
+				closed_on: row.closed_on === null ? null : new Date(row.closed_on),
+			}),
+		),
 	};
 }
 
