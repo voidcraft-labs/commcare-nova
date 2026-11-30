@@ -259,41 +259,63 @@ def test_calculated_lookup_predicates_select_by_their_runtime_value(hq, editor_d
     write_evidence("calculated-fixture-predicates", observed)
 
 
-@pytest.mark.reader("android")
+def _district_source(unit, document, editor_driver):
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+
+    with unit.operation("filtered-lookup-codes:source", b"hq-lookups"):
+        app_id, refusal, _ = publish.create_authored(unit, document)
+        assert refusal is None
+    authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
+    with authoring.step("table:common-local-code"):
+        table = LookupTable.objects.get(domain=unit.domain, tag="villages")
+        for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
+            if row.fields["id"][0].value in ("v2", "v3"):
+                row.fields["id"][0].value = "shared"
+                row.save()
+    _replace_village_filter(authoring, app_id, "[district = /data/farmer_name][id = 'shared']", "filter-by-district")
+    reopened = ops.builder_save(authoring, app_id, 0, 0)
+    assert not reopened.question_errors(), reopened.question_errors()
+    return app_id, authoring
+
+
 def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_district(
     hq, editor_driver, formplayer_runner,
 ):
-    from corehq.apps.fixtures.models import LookupTable, LookupTableRow
+    from proof.editors.test_service_visit_journey import _reads
+    from proof.matrix.bases import _pages
+    from proof.hq.seams import also_granted
+    from corehq import privileges
 
     document = corpus_document("hq-lookups")
     with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
-        with unit.operation("filtered-lookup-codes:source", b"hq-lookups"):
-            app_id, refusal, _ = publish.create_authored(unit, document)
-            assert refusal is None
-        authoring = Authoring(unit, {}, base=document.id, operation=unit.operation, driver=editor_driver)
-        with authoring.step("table:common-local-code"):
-            table = LookupTable.objects.get(domain=unit.domain, tag="villages")
-            for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
-                if row.fields["id"][0].value in ("v2", "v3"):
-                    row.fields["id"][0].value = "shared"
-                    row.save()
-        _replace_village_filter(authoring, app_id, "[district = /data/farmer_name][id = 'shared']", "filter-by-district")
-        reopened = ops.builder_save(authoring, app_id, 0, 0)
-        assert not reopened.question_errors(), reopened.question_errors()
+        app_id, authoring = _district_source(unit, document, editor_driver)
         observed = {}
         for district, name in (("d1", "Mbeya"), ("d2", "Rusumo")):
             result = _village_choices(unit, app_id, formplayer_runner, document, district, earlier=district, submit=True)
             assert result == {"choices": [name], "submitted": "shared"}, result
             observed[district] = result
-        import json
-        from pathlib import Path
-        from proof.editors.test_service_visit_journey import _identity, _reads
-        from proof.hq.conftest import nova_shaped_upload
-        from proof.android import observe
-        from proof.android.test_form_reads import FORM, _app, _completed_walk
+        write_evidence("filtered-villages-hq-source", _reads(unit, app_id))
+        write_evidence("filtered-lookup-duplicate-code", observed)
+        with also_granted(privileges.CLOUDCARE):
+            _pages.turn_web_apps_on(authoring, app_id)
+            web_reads = _reads(unit, app_id)
+            assert operations.held_app(unit, app_id).cloudcare_enabled
+            write_evidence("filtered-villages-web-hq-source", web_reads)
 
-        source = _reads(unit, app_id)
-        write_evidence("filtered-villages-hq-source", source)
+
+@pytest.mark.reader("android")
+def test_edited_district_survey_runs_on_its_original_android_app(hq, editor_driver, formplayer_runner):
+    import json
+    from pathlib import Path
+    from proof.editors.test_service_visit_journey import _identity
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.android import observe
+    from proof.android.test_form_reads import FORM, _app, _completed_walk
+
+    document = corpus_document("hq-lookups")
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        app_id, authoring = _district_source(unit, document, editor_driver)
+        observed = {}
         directory = Path(__file__).resolve().parents[1] / "hq-reads"
         captured = json.loads((directory / "filtered-villages.json").read_text())
         original = _identity(unit, app_id)
@@ -317,15 +339,15 @@ def test_a_worker_can_choose_between_filtered_rows_that_reuse_a_code_in_another_
                 village, = (q for screen in form["screens"] for q in screen["questions"]
                             if q["reference"] == "/data/village[1]")
                 assert [(c["label"], c["value"]) for c in village["control"]["choices"]] == [(name, "shared")]
+                observed[district] = village["control"]["choices"]
                 instance, = submissions
                 xml = etree.fromstring(instance)
                 assert (xml.findtext("{*}farmer_name"), xml.findtext("{*}village")) == (district, "shared")
         write_evidence("filtered-villages-published", {"identities": original, "districts": observed})
-    write_evidence("filtered-lookup-duplicate-code", observed)
 
 
-
-def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, formplayer_runner):
+@pytest.mark.parametrize("indexed", [False, True], ids=["plain", "indexed"])
+def test_fixture_filters_compare_scalar_nodes_and_attributes(hq, editor_driver, formplayer_runner, indexed):
     from corehq.apps.fixtures.models import Field, LookupTable, LookupTableRow, TypeField
 
     document = corpus_document("hq-lookups")
@@ -339,8 +361,8 @@ def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, edito
             table.item_attributes = ["area"]
             table.fields.append(TypeField("alias", properties=["lang"]))
             for column in table.fields:
-                column.is_indexed = False
-            assert not table.is_indexed
+                column.is_indexed = indexed and column.field_name == "id"
+            assert table.is_indexed == indexed
             table.save()
             for row in LookupTableRow.objects.filter(domain=unit.domain, table=table):
                 key = row.fields["id"][0].value
@@ -349,7 +371,7 @@ def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, edito
                 row.fields["alias"] = [Field(value=s, properties={"lang": "en"}) for s in aliases]
                 row.save()
         controls = (
-            ("direct-attr", "[@area = '1']", ["Kalama", "Mbeya"]),
+            ("direct-attr", "[@area = '1']", ["Mbeya"] if indexed else ["Kalama", "Mbeya"]),
             ("compound-attr", "[@area = '1' and true()]", ["Mbeya"]),
             ("empty-element", "[id != 'v3'][alias = '']", ["Kalama"]),
             ("scalar-prefix", "[id != 'v3'][starts-with(alias, 'nor')]", ["Mbeya"]),
@@ -371,5 +393,5 @@ def test_unindexed_fixture_filters_compare_scalar_nodes_and_attributes(hq, edito
                 observed[label] = screen
                 if expected is not None or "multiple" not in str(screen).lower():
                     differences.append((label, expected, screen))
-        write_evidence("fixture-filter-comparisons", observed)
+        write_evidence("fixture-filter-comparisons-" + ("indexed" if indexed else "plain"), observed)
         assert not differences, differences
