@@ -850,15 +850,19 @@ it.each([
 	{ platform: "web-apps", sourceKind: "district" },
 	{ platform: "android", sourceKind: "indexed" },
 	{ platform: "android", sourceKind: "dense" },
+	{ platform: "android", sourceKind: "answer-dependent" },
 ])(
 	"imports the $sourceKind village question, submits signed $platform Preview and publishes the edit to its source HQ app",
 	{ timeout: 60_000 },
 	async ({ platform, sourceKind }) => {
 		const dense = sourceKind === "dense";
-		const indexed = sourceKind !== "district";
-		const restoreFile = indexed
-			? "indexed-villages-restore.json"
-			: "filtered-villages-restore.json";
+		const projected = sourceKind === "answer-dependent";
+		const sparse = sourceKind !== "district";
+		const restoreFile = projected
+			? "answer-dependent-villages-restore.json"
+			: sparse
+				? "indexed-villages-restore.json"
+				: "filtered-villages-restore.json";
 		const restore = retainedWorkerRestore(restoreFile);
 		if (dense) {
 			const extra = Array.from(
@@ -877,9 +881,11 @@ it.each([
 				join(
 					process.cwd(),
 					"proof/hq-reads/worker-choice-journeys",
-					indexed
-						? "indexed-villages-hq-source.json"
-						: "filtered-villages.json",
+					projected
+						? "answer-dependent-villages-hq-source.json"
+						: sparse
+							? "indexed-villages-hq-source.json"
+							: "filtered-villages.json",
 				),
 				"utf8",
 			),
@@ -941,7 +947,7 @@ it.each([
 				},
 				false,
 			);
-			if (indexed) {
+			if (sparse) {
 				expect(capture.fixtureListErrors).toEqual({
 					villages: {
 						exception: "IndexError",
@@ -1000,7 +1006,7 @@ it.each([
 			if (created.kind !== "created") throw new Error(JSON.stringify(created));
 			return { appId: created.receipt.appId, source };
 		});
-		if (indexed) {
+		if (sparse) {
 			const source = await h
 				.db()
 				.selectFrom("lookup_tables")
@@ -1092,14 +1098,19 @@ it.each([
 							openingLookup: restoreOpeningLookup(opened.projection.lookup),
 						},
 					);
-					const visits = dense
-						? [["d1", "Mbeya", "v2"]]
-						: indexed
-							? [["d1", "Rusumo", "v3"]]
-							: [
-									["d1", "Mbeya", "shared"],
-									["d2", "Rusumo", "shared"],
-								];
+					const visits = projected
+						? [
+								["en", "south", "v3"],
+								["fr", "east", "v3"],
+							]
+						: dense
+							? [["d1", "Mbeya", "v2"]]
+							: sparse
+								? [["d1", "Rusumo", "v3"]]
+								: [
+										["d1", "Mbeya", "shared"],
+										["d2", "Rusumo", "shared"],
+									];
 					for (const [district, village, code] of visits) {
 						expect(
 							await controller.setValueAtAsync("/data/farmer_name", district),
@@ -1165,7 +1176,7 @@ it.each([
 				const tables = fixtureTables(retained);
 				peer.holdTables(tables);
 				peer.holdSource(source);
-				if (indexed) {
+				if (sparse) {
 					const root = `/a/${key.domain}`;
 					const actual = peer.answer.bind(peer);
 					vi.spyOn(peer, "answer").mockImplementation(async (request) => {
@@ -1218,11 +1229,13 @@ it.each([
 				if (!file || typeof file === "string")
 					throw new Error("The update has no app file.");
 				const published = JSON.parse(await file.text());
-				const updateFile = indexed
-					? "indexed-villages-update.json"
-					: web
-						? "filtered-villages-web-update.json"
-						: "filtered-villages-update.json";
+				const updateFile = projected
+					? "answer-dependent-villages-update.json"
+					: sparse
+						? "indexed-villages-update.json"
+						: web
+							? "filtered-villages-web-update.json"
+							: "filtered-villages-update.json";
 				expect(published).toEqual(
 					JSON.parse(
 						readFileSync(
@@ -1246,8 +1259,8 @@ it.each([
 				expect(peer.unexpected).toEqual([]);
 			},
 		);
-		if (indexed) {
-			if (!dense) {
+		if (sparse) {
+			if (!dense && !projected) {
 				// The Project previously took over its existing districts table. Its
 				// rows now exceed the inline archive read during a later HQ edit.
 				const { id, hq_canonical } = await h
@@ -1349,7 +1362,7 @@ it.each([
 							},
 							options,
 						);
-					if (!dense && stage === "original") {
+					if (!dense && !projected && stage === "original") {
 						const before = await head();
 						await expect(
 							applyWith({
@@ -1367,7 +1380,12 @@ it.each([
 				});
 				return later;
 			}
-			await applyLater("indexed-villages-later.json");
+			const changed = await applyLater(
+				projected
+					? "answer-dependent-villages-later.json"
+					: "indexed-villages-later.json",
+			);
+			if (projected) await runPreview(changed, restore);
 			const brought = (await head()).doc;
 			expect(brought.fields[selected.uuid]).toEqual(doc.fields[selected.uuid]);
 			expect(
@@ -1377,7 +1395,7 @@ it.each([
 					parts: [{ kind: "text", text: "Farmer name recorded in HQ" }],
 				},
 			});
-			if (!dense) {
+			if (!dense && !projected) {
 				const seasons = h
 					.db()
 					.selectFrom("lookup_tables")
