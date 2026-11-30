@@ -26,15 +26,10 @@ describe("storageValueFromEvaluation", () => {
 		);
 	});
 
-	it("tags an offset-less pg time for storage, keeping explicit offsets", () => {
-		// The wire's time answer is a wall clock with three fractional
-		// digits and no zone (`TimeData::uncast`); the `Z` is the tag the
-		// strict `format: "time"` schema requires on top of it.
-		expect(storageValueFromEvaluation("05:12:11", "time")).toBe(
-			"05:12:11.000Z",
-		);
+	it("saves a Time answer as Core’s untyped case update spells its wall clock", () => {
+		expect(storageValueFromEvaluation("05:12:11", "time")).toBe("05:12:11.000");
 		expect(storageValueFromEvaluation("05:12:11+02:00", "time")).toBe(
-			"05:12:11.000+02:00",
+			"05:12:11.000",
 		);
 	});
 

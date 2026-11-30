@@ -403,3 +403,11 @@ the lifecycle field and verifies every rule and the new metageneration.
 The preceding capture and pending-upload rules stay in effect. For rollback
 use `--action restore` with the verified post-update metageneration. A change
 by another operator requires a fresh inspection.
+
+### Submitted case property values
+
+The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. Existing rows retain their original spelling, including explicitly zoned imports and clocks with the old Nova storage tag. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.
+
+Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint before approval and again during the drained cutover. Record the old and new declaration counts, tagged clocks, and values requiring the new reader. Preserve a database checkpoint and its matching application revision. The Kysely migration replaces exact prior declarations and keeps case rows intact. Verify that the old declaration count reaches zero and the tagged clock count agrees with the drained scan before reopening writes. Verify a skipped update, a present blank, and a newly answered Time question through signed Preview and case search.
+
+The previous decoder requires its original declaration shapes. Use the migration’s reverse path only while the scan reports zero values requiring the new reader. Otherwise recover forward or restore the matching checkpoint with writes drained. A historical tagged clock does not identify which writer produced it. Use the original submission when recovering its intended spelling.

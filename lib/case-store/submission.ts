@@ -158,8 +158,6 @@ export interface EnvelopeCaseOperation {
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
 	readonly basicOwnNameDay?: true;
-	/** A present Case Management text leaf or participating label saves its empty value. */
-	readonly emptyTextWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */

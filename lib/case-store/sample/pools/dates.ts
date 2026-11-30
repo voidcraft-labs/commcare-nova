@@ -7,7 +7,7 @@
 // Wire shapes match `lib/domain/expression/jsonSchema.ts`'s
 // `format: date | time | date-time` arms.
 
-import { storageTimeValue } from "@/lib/domain/temporalValues";
+import { paddedTimeOfDay } from "@/lib/domain/temporalValues";
 import type { SeededPrng } from "../prng";
 
 export type DateRangeKind = "dob" | "registration" | "recent-event";
@@ -64,18 +64,13 @@ export function composeDateRangeGenerators(
 	const formatIsoDate = (date: Date): string => date.toISOString().slice(0, 10);
 	const formatIsoDatetime = (date: Date): string => date.toISOString();
 
-	/**
-	 * Working-hours range 08:00-18:00, handed to `storageTimeValue` for the
-	 * `Z` storage tag rather than spelling one here — a generated row has to
-	 * be indistinguishable from a row a person entered, and this generator
-	 * predating the shared module is exactly how the two would drift.
-	 */
+	/** Working hours written in the same clock format as a submitted Time answer. */
 	const pickWorkingHoursTime = (): string => {
 		const minuteOfDay = Math.floor(prng.pickFloat() * 600) + 480; // 480 minutes = 08:00; +600 = 18:00
 		const hours = Math.floor(minuteOfDay / 60);
 		const minutes = minuteOfDay % 60;
 		const seconds = Math.floor(prng.pickFloat() * 60);
-		return storageTimeValue(
+		return paddedTimeOfDay(
 			`${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`,
 		);
 	};

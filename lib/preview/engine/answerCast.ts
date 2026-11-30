@@ -22,10 +22,7 @@
 import type { FieldBindType } from "@/lib/commcare/xform/bindType";
 import type { FieldKind, Uuid } from "@/lib/domain";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
-import {
-	instantDatetimeValue,
-	storageTimeValue,
-} from "@/lib/domain/temporalValues";
+import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import {
 	javaOffsetMsOnDay,
 	javaZoneNameInstant,
@@ -345,16 +342,14 @@ export function castAnswerText(
 				? REFUSED
 				: { ok: true, text: parsed.toISOString() };
 		}
-		case "time":
-			// `DateUtils.parseTime(s, true)` parses into a fresh `DateFields`,
-			// whose date is 1970-01-01, exactly as `parseDateTime` parses the
-			// time after that date. Core then holds the clock converted into the
-			// device's zone; Nova's stored times carry a `Z` storage tag rather
-			// than a zone, so holding the converted clock would move a saved time
-			// by the viewer's offset on every save. The written clock is held.
-			return XPathDate.parse(`1970-01-01T${text}`) === null
+		case "time": {
+			// TimeData.cast parses on January 1, 1970. Its untyped leaf
+			// contains the wall clock in the device's zone.
+			const parsed = XPathDate.parse(`1970-01-01T${text}`);
+			return parsed === null
 				? REFUSED
-				: { ok: true, text: storageTimeValue(text) };
+				: { ok: true, text: wallTimeText(parsed) };
+		}
 		case "datetime": {
 			const parsed = XPathDate.parse(text);
 			return parsed === null

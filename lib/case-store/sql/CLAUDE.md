@@ -198,25 +198,16 @@ dates have different spellings.
 HQ's exact `terms` on the text a case holds (`compileTerm.ts::compileStoredText`:
 `properties->>'p'` uncast, a system anchor its column, a multi-select its
 choices joined by spaces), each item bound as the text the device sends and
-none dropped; a `''` item matches the property absent or empty, and `!=` is
+none dropped. A `''` item matches a present empty property. `!=` is
 the two-valued negation (`compilePredicate.ts::compileValueListEquality`). A Decimal written by a form is read with the text of the case update's
 untyped bind. Core writes a whole seven as `7`, a fraction as its Java text,
 and values within a billionth of a Java long as that long. Postgres computes
 this text from the stored binary64 value. A numeric property carrying a
 string across a retype keeps that string, including leading zeros. Search
 compares each offered term exactly. `007`, `7` and `7.0` can select different cases.
-A time is stored as its wall clock with the `Z` storage tag. Nova still
-compares readable time terms as typed clocks. HQ compares exact spellings.
-A blank item is the other: HQ reads a list with a terms query and never as
-its missing-property check (`es/case_search.py::case_property_query` takes
-the `case_property_missing` branch only for a bare `''`), so it finds a case
-whose property a device wrote blank and not one that never held the property.
-Nova stores both as the key's absence, so a `''` item, fixed or a runtime
-value that is blank, finds both, the same blank `= ''` reads everywhere in
-Nova. A Search field's condition authors lists in the builder, the record
-dialect and MCP, so an authored search meets both divergences; a list item
-that is the field's own answer, read inside its `when-input-present`, is never
-blank. A
+A time term compares the full stored spelling, including precision and offset.
+An empty term in a list only finds a present empty property. A bare blank Search
+input follows the separate missing-property rule in HQ. A
 `within-distance` whose radius or unit is a value (a browse list's filter can
 hold one; a CSQL slot's fold makes both literal) compiles as a `CASE` over the
 nine units' meter factors (`lib/domain/expression/distance.ts::METERS_PER_DISTANCE_UNIT`),

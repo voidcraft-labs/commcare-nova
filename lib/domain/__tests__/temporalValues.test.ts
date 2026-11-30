@@ -12,7 +12,6 @@ import {
 	isReadableTemporalValue,
 	paddedTimeOfDay,
 	storageDatetimeValue,
-	storageTimeValue,
 	storedWallClock,
 	wireTimeOfDay,
 	zoneDesignatorForWallTime,
@@ -45,21 +44,19 @@ describe("wireTimeOfDay", () => {
 	});
 });
 
-describe("storageTimeValue", () => {
-	it("tags a wall clock with Z so the strict time schema accepts it", () => {
-		expect(storageTimeValue("14:30")).toBe("14:30:00.000Z");
+describe("paddedTimeOfDay", () => {
+	it("keeps the submitted wall clock bare", () => {
+		expect(paddedTimeOfDay("14:30")).toBe("14:30:00.000");
 	});
 
 	it("never overrides an offset the value already carried", () => {
-		expect(storageTimeValue("14:30:00-05:00")).toBe("14:30:00.000-05:00");
+		expect(paddedTimeOfDay("14:30:00-05:00")).toBe("14:30:00.000-05:00");
 	});
 
 	it("is idempotent — an already-stored time survives a second pass", () => {
-		// The form instance holds the stored spelling, so every followup
-		// submission re-tags a value that was already tagged. A
-		// non-idempotent tag would drift the property on each round trip.
-		const once = storageTimeValue("14:30");
-		expect(storageTimeValue(once)).toBe(once);
+		// Revisiting a stored clock keeps the displayed time unchanged.
+		const once = paddedTimeOfDay("14:30");
+		expect(paddedTimeOfDay(once)).toBe(once);
 	});
 
 	it("leaves text that is not a time alone instead of mangling it", () => {
@@ -68,8 +65,21 @@ describe("storageTimeValue", () => {
 		// the end reads this one's `-15` as an offset and emits
 		// `2026-01-15-15`; the cast still fails either way, but the failure
 		// reason is quoted back to a person and has to be the real value.
-		expect(storageTimeValue("2026-01-15")).toBe("2026-01-15");
-		expect(storageTimeValue("half past two")).toBe("half past two");
+		expect(paddedTimeOfDay("2026-01-15")).toBe("2026-01-15");
+		expect(paddedTimeOfDay("half past two")).toBe("half past two");
+	});
+	it("pads without inventing a zone, and keeps one it was given", () => {
+		// The shape a datetime's clock half takes while its date is missing:
+		// a `Z` added here would later be mistaken for the whole answer's
+		// real offset, and dropping the designator would throw away the zone
+		// an existing answer was entered in.
+		expect(paddedTimeOfDay("14:30")).toBe("14:30:00.000");
+		expect(paddedTimeOfDay("09:15:00.000-04:00")).toBe("09:15:00.000-04:00");
+		expect(paddedTimeOfDay("08:45:00Z")).toBe("08:45:00.000Z");
+	});
+
+	it("returns unreadable text untouched", () => {
+		expect(paddedTimeOfDay("2:3")).toBe("2:3");
 	});
 });
 
@@ -168,9 +178,9 @@ describe("range checking", () => {
 	// it out — produces `99:00:00.000Z`: canonical-LOOKING text that no
 	// validator accepts and no error message can explain.
 	it("refuses an impossible clock rather than padding it into shape", () => {
-		expect(storageTimeValue("99:00")).toBe("99:00");
-		expect(storageTimeValue("14:75")).toBe("14:75");
-		expect(storageTimeValue("14:30:99")).toBe("14:30:99");
+		expect(paddedTimeOfDay("99:00")).toBe("99:00");
+		expect(paddedTimeOfDay("14:75")).toBe("14:75");
+		expect(paddedTimeOfDay("14:30:99")).toBe("14:30:99");
 	});
 
 	it("refuses an impossible calendar month or day", () => {
@@ -188,16 +198,16 @@ describe("zone designator spelling", () => {
 	// ajv-formats reads `format: "time"` / `"date-time"` against — admits
 	// neither, and both arrive from imported data.
 	it("rewrites an ISO-only offset spelling to the RFC 3339 one", () => {
-		expect(storageTimeValue("14:30-05")).toBe("14:30:00.000-05:00");
-		expect(storageTimeValue("14:30+0530")).toBe("14:30:00.000+05:30");
+		expect(paddedTimeOfDay("14:30-05")).toBe("14:30:00.000-05:00");
+		expect(paddedTimeOfDay("14:30+0530")).toBe("14:30:00.000+05:30");
 		expect(storageDatetimeValue("2026-01-15T14:30-05", "UTC")).toBe(
 			"2026-01-15T14:30:00.000-05:00",
 		);
 	});
 
 	it("leaves an already-canonical designator alone", () => {
-		expect(storageTimeValue("14:30:00.000Z")).toBe("14:30:00.000Z");
-		expect(storageTimeValue("14:30:00.000-05:00")).toBe("14:30:00.000-05:00");
+		expect(paddedTimeOfDay("14:30:00.000Z")).toBe("14:30:00.000Z");
+		expect(paddedTimeOfDay("14:30:00.000-05:00")).toBe("14:30:00.000-05:00");
 	});
 });
 
@@ -267,22 +277,6 @@ describe("storedWallClock", () => {
 		expect(storedWallClock("2:3")).toBeNull();
 		expect(storedWallClock("2:30 PM")).toBeNull();
 		expect(storedWallClock("")).toBeNull();
-	});
-});
-
-describe("paddedTimeOfDay", () => {
-	it("pads without inventing a zone, and keeps one it was given", () => {
-		// The shape a datetime's clock half takes while its date is missing:
-		// a `Z` added here would later be mistaken for the whole answer's
-		// real offset, and dropping the designator would throw away the zone
-		// an existing answer was entered in.
-		expect(paddedTimeOfDay("14:30")).toBe("14:30:00.000");
-		expect(paddedTimeOfDay("09:15:00.000-04:00")).toBe("09:15:00.000-04:00");
-		expect(paddedTimeOfDay("08:45:00Z")).toBe("08:45:00.000Z");
-	});
-
-	it("returns unreadable text untouched", () => {
-		expect(paddedTimeOfDay("2:3")).toBe("2:3");
 	});
 });
 

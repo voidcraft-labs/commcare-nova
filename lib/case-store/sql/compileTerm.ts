@@ -1141,7 +1141,7 @@ function jsonbColumnRead(args: {
 		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
-	if (dataType === "date")
+	if (dataType === "date" || dataType === "time")
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
 }
@@ -1213,7 +1213,7 @@ export function storedJsonbText(
 		.case()
 		.when(eb(eb.fn("jsonb_typeof", [json]), "=", eb.val("array")))
 		.then(
-			sql<string>`(select string_agg(choice, ' ' order by ordinality) from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))`,
+			sql<string>`(select coalesce(string_agg(choice, ' ' order by ordinality), '') from jsonb_array_elements_text(${json}) with ordinality as listed(choice, ordinality))`,
 		)
 		.else(text)
 		.end();

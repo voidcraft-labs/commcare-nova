@@ -2811,12 +2811,11 @@ describe("blank writes", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it("a blank-evaluated typed write clears the stored key instead of failing", async () => {
+	it("an emitted blank replaces the previous number with empty text", async () => {
 		const store = makeStore();
 		// `age` holds a value; `prior_age` is absent, so the int→int
 		// write below evaluates SQL NULL — the device's calculate writes
-		// `''` and commits; Nova's typed storage projects that blank as
-		// key-absent, clearing the previous value.
+		// an empty leaf, which HQ stores as empty text.
 		await seedSessionPatient(store, { notes: "original", age: 30 });
 
 		await submit(store, {
@@ -2840,10 +2839,10 @@ describe("blank writes", () => {
 
 		const row = await patientRow(store, SESSION_CASE_ID);
 		expect(row?.properties).toMatchObject({ notes: "still here" });
-		expect(row?.properties).not.toHaveProperty("age");
+		expect(row?.properties).toHaveProperty("age", "");
 	});
 
-	it("a blank write on a fresh create never mints the key", async () => {
+	it("an emitted blank on a fresh create introduces the property", async () => {
 		const store = makeStore();
 
 		await submit(store, {
@@ -2872,7 +2871,7 @@ describe("blank writes", () => {
 			caseType: "visit",
 		});
 		expect(visits).toHaveLength(1);
-		expect(visits[0]?.properties).not.toHaveProperty("outcome");
+		expect(visits[0]?.properties).toHaveProperty("outcome", "");
 	});
 
 	it("a create's write saved only when changed saves a given answer and nothing for a blank one", async () => {
@@ -6804,7 +6803,7 @@ describe("location_id and hq_user_id", () => {
 // plausible failure: the scalar refused at storage, or stored as one string a
 // several-choice read takes apart differently.
 describe("a single choice saved to a list of choices", () => {
-	it("stores the choice as a one-element list and a blank one as nothing", async () => {
+	it("stores the choice as a one-element list and an emitted blank as an empty list", async () => {
 		const store = makeStore();
 		await seedSessionPatient(store, { notes: "original", meds: ["old"] });
 		await submit(store, {
@@ -6836,7 +6835,7 @@ describe("a single choice saved to a list of choices", () => {
 		});
 		expect(
 			(await patientRow(store, SESSION_CASE_ID))?.properties,
-		).not.toHaveProperty("meds");
+		).toHaveProperty("meds", []);
 	});
 });
 

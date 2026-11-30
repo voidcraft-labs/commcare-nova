@@ -35,7 +35,6 @@ import "server-only";
 
 import { workerDistanceValueId } from "@/lib/domain";
 import {
-	caseWriteLabelSavesEmpty,
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
@@ -103,10 +102,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
-} from "@/lib/commcare/placement";
+import { basicOwnTextOverlap } from "@/lib/commcare/placement";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -2829,8 +2825,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const ownOpenCondition = ownCase?.openCondition;
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
-	const workerOverlap =
-		entryUuid === formUuid ? basicWorkerTextOverlap(doc, formUuid) : undefined;
+
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -2969,30 +2964,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 			const { name: _name, ...otherEffects } = operation;
 			operation = otherEffects;
 		}
-		const emptyTextWrites = new Set<number>();
-		if (workerOverlap?.managed === operation.uuid) {
-			const index = operation.writes?.findIndex(
-				(write) => write.property === workerOverlap.property,
-			);
-			if (index !== undefined && index >= 0) emptyTextWrites.add(index);
-		}
-		if (operation.action === "own" && form.type === "followup") {
-			for (const [index, write] of (operation.writes ?? []).entries()) {
-				const answer = caseWriteValueField(write.value);
-				const field =
-					answer === undefined ? undefined : doc.fields[answer.field];
-				if (
-					(overlap?.own === operation.uuid &&
-						overlap.property === write.property) ||
-					(write.via === undefined &&
-						answer?.link === false &&
-						field?.kind === "label" &&
-						caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))
-				) {
-					emptyTextWrites.add(index);
-				}
-			}
-		}
 		const guardConditions = [...(guards.get(operation.uuid) ?? [])]
 			.map((uuid) => operationsByUuid.get(uuid)?.condition)
 			.filter((condition): condition is Expression => condition !== undefined);
@@ -3028,7 +2999,6 @@ export function buildCaseOperationProgramFromDoc(args: {
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
-			...(emptyTextWrites.size > 0 && { emptyTextWrites }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
