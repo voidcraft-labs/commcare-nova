@@ -1666,6 +1666,41 @@ export function firstMenuSharedCase(
 	);
 }
 
+/** Can the ordinary selected-case slot of this form receive the physical
+ * selection already made at Home? Web Apps only replays its destination
+ * frame. Android also reuses a root datum after Back into another command. */
+export function firstMenuSuppliesForm(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	formUuid: Uuid,
+	supplier: Uuid,
+	keepsHome: boolean,
+): boolean {
+	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const selected = selectedCaseDatumId(doc, ctx, moduleUuid, formUuid);
+	if (!selected) return false;
+	const entry = entryFrameDatums(doc, ctx, moduleUuid, formUuid).find(
+		(datum) => datum.id === selected && datum.requiresSelection && !datum.query,
+	);
+	if (!entry) return false;
+	const roots = keepsHome
+		? commonPrefixById(rootFrameDatumLists(doc, ctx))
+		: beforeFirstCommand(formFrameChildren(doc, ctx, moduleUuid, formUuid));
+	return roots.some((root) =>
+		root.id === entry.id && root.requiresSelection && !root.query &&
+		root.selectionSourceModuleUuid === supplier && root.maximum === entry.maximum
+	);
+}
+
+function beforeFirstCommand(children: readonly FrameChild[]): FrameDatum[] {
+	const roots: FrameDatum[] = [];
+	for (const child of children) {
+		if (child.type === "command") break;
+		roots.push(child.datum);
+	}
+	return roots;
+}
+
 /** HQ's `id_strings.menu_id`: the root menu's id. */
 export const ROOT_MENU_ID = "root";
 

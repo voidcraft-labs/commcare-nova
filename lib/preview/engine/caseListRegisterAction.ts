@@ -33,7 +33,7 @@ import type {
 	PreviewMenuCaseSelection,
 } from "@/lib/session/types";
 import { previewPlatformRules } from "../platform";
-import { type FrameLanding, screenOfFrame } from "./frameLanding";
+import { carriedFirstMenuSelection, type FrameLanding, screenOfFrame } from "./frameLanding";
 
 /** The Register action a case list offers, as the list draws it. */
 export interface PreviewRegisterAction {
@@ -374,7 +374,7 @@ export function selectionsAfterRegistrationReturn(
 		const selected = next[root.moduleUuid];
 		if (selected)
 			for (const recipient of root.destinationConsumers)
-				next[recipient] = selected;
+				next[recipient] = carriedFirstMenuSelection(selected, root.moduleUuid);
 	}
 	return next;
 }

@@ -1416,7 +1416,7 @@ write("first-menu-previous", previousOnFirstMenu(), ROLES);
 write("first-menu-static", submenuOnFirstMenu(false), ROLES);
 write("first-menu-registration", submenuOnFirstMenu(true), ROLES);
 write("first-menu-link", linkedFirstMenu(false), ROLES);
-write("step-back-control", linkedFirstMenu(true), NONE);
+write("step-back-control", admitted("cross-type first-menu command", linkedFirstMenu(true)), ROLES);
 write("two-registrations-control", twoRegistrationsControl(), NONE);
 
 /** A survey menu of one form with one question. */

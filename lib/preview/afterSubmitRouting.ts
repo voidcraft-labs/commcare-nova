@@ -1,3 +1,4 @@
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import {
 	CASE_LOADING_FORM_TYPES,
 	caseSelectionCanFlowBetweenModules,
@@ -668,7 +669,7 @@ export function previewMenuSelectionsAfterTargetCases(
 						],
 		};
 		for (const recipient of selected.destinationConsumers ?? [])
-			next[recipient] = next[selected.moduleUuid];
+			next[recipient] = carriedFirstMenuSelection(next[selected.moduleUuid], selected.moduleUuid);
 	}
 	for (const collection of collections) {
 		const staleModuleUuids = dependentMenuSelectionUuids(

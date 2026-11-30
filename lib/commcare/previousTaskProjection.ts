@@ -236,7 +236,7 @@ interface HomeSelectionConsumers {
 
 /** Android keeps the physical selections before the first command across
  * Back to Home. Web Apps rebuilds only the chosen destination. A datum
- * shared with a different case type or multiplicity cannot be carried. */
+ * is matched by its ID, including when the next list offers another type. */
 export function homeSelectionConsumers(
 	doc: BlueprintDoc,
 	context: FormLinkProjectionContext,
@@ -265,10 +265,7 @@ export function homeSelectionConsumers(
 			for (const choice of choices) {
 				if (!choice.requiresSelection || choice.query || choice.id !== root.id)
 					continue;
-				if (
-					choice.caseType !== root.caseType ||
-					choice.maximum !== root.maximum
-				)
+				if (choice.maximum !== root.maximum)
 					conflict = true;
 				else if (
 					choice.selectionSourceModuleUuid &&

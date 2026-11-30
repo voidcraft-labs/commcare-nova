@@ -3307,8 +3307,9 @@ async function loadSelectedCaseAnchors(
 		}
 		if (
 			(ordinary.kind === "followup" || ordinary.kind === "close") &&
-			row.caseType !== ordinary.caseType &&
-			!ordinary.additionalCaseTypes?.includes(row.caseType)
+			(ordinary.firstMenuRecords
+				? ordinary.firstMenuRecords.get(caseId) !== row.caseType
+				: row.caseType !== ordinary.caseType && !ordinary.additionalCaseTypes?.includes(row.caseType))
 		) {
 			rejectSelection({
 				kind: "selection",

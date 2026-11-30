@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	hydratePersistedBlueprint,
@@ -88,6 +89,7 @@ const requestSchema = z.strictObject({
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
 	bound: z.array(z.string().min(1)).optional(),
+	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
 	previous: signedOpeningSchema.optional(),
@@ -210,6 +212,7 @@ async function readOpening(
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
+		if (args.firstMenuSupplier && (args.previous || !args.bound?.length || args.boundedFlatClose || profile || doc.forms[args.form]?.caseSelections !== undefined)) return reopen;
 		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
 			if (
 				!profile ||
@@ -509,8 +512,9 @@ async function readOpening(
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const chain: Uuid[] = [];
-		const seen = new Set<Uuid>([args.module]);
-		let parent = doc.modules[args.module]?.parentCaseModuleUuid;
+		const selectingMenu = args.firstMenuSupplier ?? prior.firstMenuSupplier ?? args.module;
+		const seen = new Set<Uuid>([selectingMenu]);
+		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {
 			seen.add(parent);
 			chain.unshift(parent);
@@ -542,9 +546,12 @@ async function readOpening(
 			return reopen;
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
-			const parent = doc.modules[args.module].parentCaseModuleUuid;
+			if (args.firstMenuSupplier && (!isCaseForm || !firstMenuSuppliesForm(
+				doc, args.module, args.form, args.firstMenuSupplier, platformRules.poppedEntrySelections === "session",
+			))) return unavailable;
+			const parent = doc.modules[selectingMenu].parentCaseModuleUuid;
 			const under = parent
-				? parentCaseConstraint(doc, args.module, menuSelections[parent])
+				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
@@ -554,7 +561,7 @@ async function readOpening(
 				(isCaseForm && parent && !under)
 			)
 				return reopen;
-			if (!(await available(args.module, bound, under, false, undefined, true)))
+			if (!(await available(selectingMenu, bound, under, false, undefined, true)))
 				return unavailable;
 		} else if (args.bound) return reopen;
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
@@ -664,6 +671,7 @@ async function readOpening(
 		const activity = actions?.activity;
 		const projection: FormOpeningProjection = {
 			...prior,
+			...(args.firstMenuSupplier && { firstMenuSupplier: args.firstMenuSupplier }),
 			choices,
 			carried: [...carried.values()],
 			...(Object.keys(parentChoices).length && { parentChoices }),

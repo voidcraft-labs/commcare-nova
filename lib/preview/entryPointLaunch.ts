@@ -1,3 +1,4 @@
+import { carriedFirstMenuSelection } from "./engine/frameLanding";
 import { entryPointRequirements } from "@/lib/doc/entryPointProjection";
 import {
 	type BlueprintDoc,
@@ -170,10 +171,10 @@ export function prepareEntryPointLaunch(args: {
 			}),
 		};
 		for (const recipient of requirement.destinationConsumers ?? [])
-			menuSelections[recipient] = menuSelections[requirement.moduleUuid];
+			menuSelections[recipient] = carriedFirstMenuSelection(menuSelections[requirement.moduleUuid], requirement.moduleUuid);
 		for (const recipient of requirement.firstMenuConsumers ?? []) {
 			if (args.rules.poppedEntrySelections === "session")
-				firstMenuSelections[recipient] = menuSelections[requirement.moduleUuid];
+				firstMenuSelections[recipient] = recipient === requirement.moduleUuid ? menuSelections[requirement.moduleUuid] : carriedFirstMenuSelection(menuSelections[requirement.moduleUuid], requirement.moduleUuid);
 		}
 	}
 	for (const requirement of required) {
