@@ -106,3 +106,34 @@ export function workerFixtureRow(table: FixtureTable, row: LookupFixtureRow) {
 		})),
 	};
 }
+
+/** Core checks a fixture path against every row in the worker's restore,
+ * even when evaluating a relative predicate on one sparse row. Record
+ * only element and attribute names that actually occur in this fixture. */
+export class LookupFixtureShape {
+	private readonly fields = new Map<string, Set<string>>();
+	private readonly attributes = new Set<string>();
+
+	observe(table: FixtureTable, row: LookupFixtureRow) {
+		const atoms = workerFixtureAtoms(table, row);
+		for (const member of atoms.attributes) this.attributes.add(member.name);
+		for (const field of atoms.children) {
+			let properties = this.fields.get(field.name);
+			if (!properties) {
+				properties = new Set();
+				this.fields.set(field.name, properties);
+			}
+			for (const property of field.attributes) properties.add(property.name);
+		}
+	}
+
+	template() {
+		return {
+			attributeTemplates: [...this.attributes],
+			templateChildren: [...this.fields].map(([name, properties]) => ({
+				name,
+				attributeTemplates: [...properties],
+			})),
+		};
+	}
+}

@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import { lookupSelectSourceRowFindings } from "@/lib/commcare/lookup/selectSourceRows";
+import { proseText } from "@/lib/domain";
+import { and, eq, formField, tableColumn } from "@/lib/domain/expression";
 import {
 	verifyWorkerChoices,
 	type WorkerChoiceRow,
@@ -34,9 +38,9 @@ it("checks a worker’s own base rows and catches exact duplicate answers across
 		return verifyWorkerChoices(
 			doc,
 			table,
-			(async function* () {
+			async function* () {
 				yield* source;
-			})(),
+			},
 			{
 				workerBinding: "one named worker at this source",
 				reopenRow: async (position) => source[position - 1],
@@ -96,9 +100,9 @@ it("checks codes within every reachable province in ordinary and streamed fixtur
 		const streamed = await verifyWorkerChoices(
 			doc,
 			table,
-			(async function* () {
+			async function* () {
 				yield* source;
-			})(),
+			},
 			{
 				workerBinding: "worker with both districts",
 				reopenRow: async (pos) => source[pos - 1],
@@ -181,9 +185,9 @@ it("uses each predicate's current candidate positions in ordinary and streamed l
 		const verified = await verifyWorkerChoices(
 			edited,
 			table,
-			(async function* () {
+			async function* () {
 				yield* source;
-			})(),
+			},
 			{ workerBinding: "whole fixture", reopenRow: async (p) => source[p - 1] },
 		);
 		expect(
@@ -192,4 +196,105 @@ it("uses each predicate's current candidate positions in ordinary and streamed l
 			),
 		).toHaveLength(expected);
 	}
+});
+
+it("groups by province and district together, and ignores districts an earlier select cannot offer", async () => {
+	const { table, rows, context } = lookupAppFixture();
+	const [code, district, province] = table.columns;
+	const provinceQuestion = testUuid("province-choice");
+	const districtQuestion = testUuid("district-answer");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						name: "Village",
+						type: "survey",
+						fields: [
+							f({
+								kind: "single_select",
+								id: "province",
+								uuid: provinceQuestion,
+								optionsSource: {
+									kind: "inline",
+									options: [
+										{
+											uuid: testUuid("north-choice"),
+											label: proseText("North"),
+											value: "north",
+										},
+									],
+								},
+							}),
+							f({ kind: "text", id: "district", uuid: districtQuestion }),
+							f({
+								kind: "single_select",
+								id: "village",
+								optionsSource: {
+									kind: "lookup",
+									tableId: table.id,
+									valueColumnId: code.id,
+									labelColumnId: district.id,
+									filter: and(
+										eq(
+											tableColumn(table.id, province.id),
+											formField(provinceQuestion),
+										),
+										eq(
+											tableColumn(table.id, district.id),
+											formField(districtQuestion),
+										),
+									),
+								},
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+	const source = Array.from({ length: 503 }, (_, i) => ({
+		row: {
+			...rows[0],
+			values: {
+				[code.id]: "common",
+				[province.id]: i < 500 || i === 502 ? "north" : "retired",
+				[district.id]: i < 500 ? String(i) : "299",
+			},
+		},
+	}));
+	const ordinary = lookupSelectSourceRowFindings(doc, {
+		...context,
+		rowsByTable: new Map([[table.id, source.map((r) => r.row)]]),
+	});
+	expect(
+		ordinary.map((finding) => [
+			finding.code,
+			finding.details?.offendingRowPositions,
+		]),
+	).toEqual([["LOOKUP_SELECT_SOURCE_VALUE_DUPLICATE", "300,503"]]);
+	const reopens: number[] = [];
+	const streamed = await verifyWorkerChoices(
+		doc,
+		table,
+		async function* () {
+			yield* source;
+		},
+		{
+			workerBinding: "all workers",
+			reopenRow: async (pos) => {
+				reopens.push(pos);
+				return source[pos - 1];
+			},
+		},
+	);
+	expect(
+		streamed.issues.map((issue) => [
+			issue.kind,
+			issue.count,
+			issue.firstPositions,
+		]),
+	).toEqual([["duplicate", 2, [300, 503]]]);
+	expect(reopens).toEqual([300]);
 });

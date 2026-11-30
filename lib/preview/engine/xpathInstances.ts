@@ -1,5 +1,8 @@
 import type { CaseIndexRow } from "@/lib/case-store";
-import { workerFixtureRow } from "@/lib/commcare/lookup/row";
+import {
+	LookupFixtureShape,
+	workerFixtureRow,
+} from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
 import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
 import { inlineSearchInstance } from "@/lib/commcare/suite/case-search/types";
@@ -605,11 +608,16 @@ export function commcareSessionXPathInstance(
  * `String.trim` trims it, so a cell HQ serves as ` 007 ` reads `007`. */
 function deviceFixtureRow(
 	row: ReturnType<typeof workerFixtureRow>,
-): ReturnType<typeof workerFixtureRow> {
+	template?: ReturnType<LookupFixtureShape["template"]>,
+): ElementSpec {
 	return {
 		...row,
+		...template,
 		children: row.children.map((child) => ({
 			...child,
+			attributeTemplates: template?.templateChildren.find(
+				(entry) => entry.name === child.name,
+			)?.attributeTemplates,
 			value: javaTrim(child.value),
 		})),
 	};
@@ -617,8 +625,11 @@ function deviceFixtureRow(
 
 /** The row context for a fixture-only predicate. Sibling positions are
  * supplied by the ordered filter evaluating the worker's fixture. */
-export function deviceLookupRowNode(row: ReturnType<typeof workerFixtureRow>) {
-	return new StaticXPathInstance("lookup", deviceFixtureRow(row))
+export function deviceLookupRowNode(
+	row: ReturnType<typeof workerFixtureRow>,
+	template?: ReturnType<LookupFixtureShape["template"]>,
+) {
+	return new StaticXPathInstance("lookup", deviceFixtureRow(row, template))
 		.root()
 		.children()[0];
 }
@@ -640,12 +651,16 @@ export function lookupXPathInstances(
 		data.naming.tables.flatMap((table) => {
 			const rows = data.rowsByTable.get(table.tableId);
 			if (rows === undefined) return [];
+			const shape = new LookupFixtureShape();
+			for (const row of rows) shape.observe(table, row);
+			const template = shape.template();
+			const children = rows.map((row) =>
+				deviceFixtureRow(workerFixtureRow(table, row), template),
+			);
 			const create = (instanceId: string) =>
 				new StaticXPathInstance(instanceId, {
 					name: table.listElementName,
-					children: rows.map((row) =>
-						deviceFixtureRow(workerFixtureRow(table, row)),
-					),
+					children,
 				});
 			return [
 				[table.xformInstanceId, create(table.xformInstanceId)] as const,

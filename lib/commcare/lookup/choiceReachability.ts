@@ -14,7 +14,12 @@ import { lookupReadNodes, resolveLookupRead } from "./read";
  * Keep repeated predicates in order; ordinal predicates use the positions
  * left by their predecessors and cannot be treated as independent tests. */
 export type ChoiceCondition =
-	| { kind: "answer"; read: LookupRead; answer: string }
+	| {
+			kind: "answer";
+			read: LookupRead;
+			answer: string;
+			allowed?: readonly string[];
+	  }
 	| { kind: "literal"; read: LookupRead; text: string; equal: boolean };
 
 export type ChoicePopulation =
@@ -59,7 +64,18 @@ export function choicePopulation(
 			if (term.kind === "field" && !term.filters && !term.role) {
 				const field = doc.fields[term.uuid];
 				if (field?.kind === "text" || field?.kind === "single_select") {
-					conditions.push({ kind: "answer", read, answer: term.uuid });
+					conditions.push({
+						kind: "answer",
+						read,
+						answer: term.uuid,
+						...(field.kind === "single_select" &&
+							field.optionsSource.kind === "inline" && {
+								allowed: [
+									"",
+									...field.optionsSource.options.map((option) => option.value),
+								],
+							}),
+					});
 					return true;
 				}
 			}
@@ -103,7 +119,11 @@ export function choiceMembership(
 ): ChoiceMembership | undefined {
 	const answers = new Map<string, Set<string>>();
 	for (const [i, condition] of conditions.entries()) {
-		const candidates = values[i];
+		let candidates = values[i];
+		if (condition.kind === "answer" && condition.allowed) {
+			const domain = new Set(condition.allowed.map(literal));
+			candidates = candidates.filter((candidate) => domain.has(candidate));
+		}
 		if (condition.kind === "literal") {
 			const expected = literal(condition.text);
 			if (!candidates.some((value) => (value === expected) === condition.equal))
@@ -118,6 +138,45 @@ export function choiceMembership(
 		}
 	}
 	return [...answers.values()];
+}
+
+/** Rows can share a choice list only if all single-valued answer bindings
+ * match at once. Use a composite key so common province codes do not cause
+ * re-reads of every district in that province. A repeated binding which
+ * shares no value also separates rows, without taking a Cartesian product. */
+export function choiceGroupKeys(
+	population: ChoicePopulation,
+	table: LookupTableDefinition,
+) {
+	const scalar = new Map<string, boolean>();
+	if (population.kind === "filtered") {
+		for (const condition of population.conditions) {
+			if (condition.kind !== "answer") continue;
+			const { read, answer } = condition;
+			const single =
+				!resolveLookupRead(table, read)?.column?.repeated ||
+				(typeof read !== "string" &&
+					"columnId" in read &&
+					read.occurrence !== undefined);
+			scalar.set(answer, single || scalar.get(answer) === true);
+		}
+	}
+	const bindings = [...scalar.values()];
+	const multiple = bindings.indexOf(false);
+	return (membership: ChoiceMembership): string[] => {
+		const tuple: string[] = [];
+		for (const [index, single] of bindings.entries()) {
+			if (single) {
+				const [value] = membership[index];
+				tuple.push(value);
+			}
+		}
+		return multiple === -1
+			? [JSON.stringify(tuple)]
+			: [...membership[multiple]].map((member) =>
+					JSON.stringify([...tuple, member]),
+				);
+	};
 }
 
 /** Two rows can be offered together if every answer has at least one

@@ -49,7 +49,7 @@ export async function prepareArchiveTables(
 					}
 				: authority;
 		const reader = archiveTableReader(actor, definition.id, size.rowCount);
-		const checked = await verifyWorkerChoices(doc, definition, reader.rows(), {
+		const checked = await verifyWorkerChoices(doc, definition, reader.rows, {
 			workerBinding: canonicalJsonDigest([
 				"all-workers",
 				authority.projectId,

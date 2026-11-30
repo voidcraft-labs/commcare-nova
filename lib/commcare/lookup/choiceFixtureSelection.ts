@@ -44,6 +44,7 @@ const fixtureOperators = new Set<Expression["kind"]>([
 	"is-blank",
 	"between",
 	"in",
+	"match",
 	"matches-pattern",
 	"multi-select-contains",
 	"call",

@@ -44,6 +44,7 @@ import {
 } from "./choiceFixtureSelection";
 import {
 	type ChoiceMembership,
+	choiceGroupKeys,
 	choiceMemberships,
 	choicePopulation,
 	offeredTogether,
@@ -54,7 +55,7 @@ import {
 	type ResolvedLookupRead,
 	resolveLookupRead,
 } from "./read";
-import { workerFixtureRow } from "./row";
+import { LookupFixtureShape, workerFixtureRow } from "./row";
 import { lookupTableManagedInDomain } from "./xmlText";
 
 const XML_WHITESPACE = /[\t\n\r ]/;
@@ -132,6 +133,7 @@ export function lookupChoiceBaseFindings(args: {
 	/** Zero-based fixture positions that the question offers together. */
 	readonly positions?: Iterable<number>;
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
+	readonly groupKeys?: (membership: ChoiceMembership) => string[];
 	readonly valueColumn: ResolvedLookupRead;
 	readonly labelColumn: ResolvedLookupRead;
 }): ValidationError[] {
@@ -193,7 +195,7 @@ export function lookupChoiceBaseFindings(args: {
 	const duplicateValues: string[] = [];
 	for (const [value, offences] of positionsByValue) {
 		if (offences.length < 2) continue;
-		if (!args.memberships) {
+		if (!args.memberships || !args.groupKeys) {
 			duplicateValues.push(value);
 			for (const offence of offences) duplicateOffences.push(offence);
 			continue;
@@ -203,7 +205,7 @@ export function lookupChoiceBaseFindings(args: {
 		for (const offence of offences) {
 			const membership = args.memberships.get(offence.position - 1);
 			if (!membership) continue;
-			for (const key of membership[0] ?? [""]) {
+			for (const key of args.groupKeys(membership)) {
 				const bucket = representatives.get(key) ?? [];
 				let represented = false;
 				for (const prior of bucket) {
@@ -404,24 +406,20 @@ export function lookupSelectSourceRowFindings(
 			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
 				? fixtureChoiceFilter(doc, carrier, table)
 				: undefined;
-		const positions = memberships
-			? memberships.keys()
-			: population.kind === "all"
-				? undefined
-				: testRow
-					? rows.flatMap((row, i) =>
-							testRow(
-								deviceLookupRowNode(
-									workerFixtureRow(
-										{ ...table, rowElementName: table.tag },
-										row,
-									),
-								),
-							)
-								? [i]
-								: [],
-						)
-					: [];
+		let positions: Iterable<number> | undefined = [];
+		if (memberships) positions = memberships.keys();
+		else if (population.kind === "all") positions = undefined;
+		else if (testRow) {
+			const fixture = { ...table, rowElementName: table.tag };
+			const shape = new LookupFixtureShape();
+			for (const row of rows) shape.observe(fixture, row);
+			const template = shape.template();
+			positions = rows.flatMap((row, index) =>
+				testRow(deviceLookupRowNode(workerFixtureRow(fixture, row), template))
+					? [index]
+					: [],
+			);
+		}
 		errors.push(
 			...lookupChoiceBaseFindings({
 				source: carrier.source,
@@ -431,6 +429,7 @@ export function lookupSelectSourceRowFindings(
 				rows,
 				positions,
 				memberships,
+				groupKeys: choiceGroupKeys(population, table),
 				valueColumn,
 				labelColumn,
 			}),

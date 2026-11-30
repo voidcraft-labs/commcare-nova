@@ -9,6 +9,7 @@ import {
 import {
 	type ChoiceMembership,
 	type ChoicePopulation,
+	choiceGroupKeys,
 	choiceMembership,
 	choicePopulation,
 	offeredTogether,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/commcare/lookup/read";
 import {
 	type FixtureAtom,
+	LookupFixtureShape,
 	workerFixtureAtoms,
 } from "@/lib/commcare/lookup/row";
 import type { FixtureAtomBytes } from "@/lib/commcare/lookup/streamFixture";
@@ -33,7 +35,7 @@ import {
 import type { BlueprintDoc } from "@/lib/domain";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import type { LookupRead } from "@/lib/domain/lookupRead";
-import { readColumnId } from "@/lib/domain/lookupRead";
+import { readColumnId, readMemberIds } from "@/lib/domain/lookupRead";
 import { claimExportWorkspace } from "@/lib/export/artifacts/capacity";
 import type {
 	LookupFixtureRow,
@@ -209,6 +211,8 @@ function streamedFixtureFilter(
 	table: LookupTableDefinition,
 	carrier: LookupOptionsSourceCarrier,
 ) {
+	const bodies = new Set<string>(),
+		properties = new Set<string>();
 	const columns = new Set<string>(),
 		attributes = new Set<string>();
 	for (const predicate of carrier.predicates)
@@ -216,8 +220,16 @@ function streamedFixtureFilter(
 			visitTerm(term) {
 				if (term.kind !== "table-column") return;
 				const column = readColumnId(term.columnId);
-				if (column) columns.add(column);
-				else if (
+				if (column) {
+					columns.add(column);
+					if (
+						typeof term.columnId === "string" ||
+						!("propertyId" in term.columnId && term.columnId.propertyId)
+					)
+						bodies.add(column);
+					for (const member of readMemberIds(term.columnId))
+						properties.add(member);
+				} else if (
 					typeof term.columnId !== "string" &&
 					"attributeId" in term.columnId
 				)
@@ -226,11 +238,19 @@ function streamedFixtureFilter(
 		});
 	const used = {
 		rowElementName: table.tag,
-		columns: table.columns.filter((c) => columns.has(c.id)),
+		columns: table.columns
+			.filter((c) => columns.has(c.id))
+			.map((c) => ({
+				...c,
+				properties: c.properties?.filter((p) => properties.has(p.id)),
+			})),
 		attributes: table.attributes?.filter((a) => attributes.has(a.id)),
 	};
 	const test = fixtureChoiceFilter(doc, carrier, table);
-	return async (row: WorkerChoiceRow) => {
+	return async (
+		row: WorkerChoiceRow,
+		template: ReturnType<LookupFixtureShape["template"]> | undefined,
+	) => {
 		async function text(atom: FixtureAtom) {
 			const external = row.read?.(atom);
 			if (!external) return atom.text;
@@ -253,15 +273,21 @@ function streamedFixtureFilter(
 		for (const child of atoms.children)
 			children.push({
 				name: child.name,
-				value: await text(child),
+				value:
+					child.slot.kind !== "attribute" && bodies.has(child.slot.columnId)
+						? await text(child)
+						: "",
 				attributes: await details(child.attributes),
 			});
 		return test(
-			deviceLookupRowNode({
-				name: atoms.name,
-				children,
-				attributes: await details(atoms.attributes),
-			}),
+			deviceLookupRowNode(
+				{
+					name: atoms.name,
+					children,
+					attributes: await details(atoms.attributes),
+				},
+				template,
+			),
 		);
 	};
 }
@@ -303,7 +329,7 @@ async function lexical(
 export async function verifyWorkerChoices(
 	doc: BlueprintDoc,
 	table: LookupTableDefinition,
-	rows: AsyncIterable<WorkerChoiceRow>,
+	rows: () => AsyncIterable<WorkerChoiceRow>,
 	options: {
 		workerBinding: string;
 		reopenRow: (oneBasedPosition: number) => Promise<WorkerChoiceRow>;
@@ -343,6 +369,7 @@ export async function verifyWorkerChoices(
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const population = choicePopulation(doc, carrier);
+		const groupKeys = choiceGroupKeys(population, table);
 		const fixtureFilter =
 			population.kind === "during-entry" && fixtureDeterminesChoices(carrier)
 				? streamedFixtureFilter(doc, table, carrier)
@@ -360,7 +387,17 @@ export async function verifyWorkerChoices(
 				issue(id, role, "unavailable", 0);
 				return [];
 			}
-			return [{ owner: id, role, read, resolved, population, fixtureFilter }];
+			return [
+				{
+					owner: id,
+					role,
+					read,
+					resolved,
+					population,
+					fixtureFilter,
+					groupKeys,
+				},
+			];
 		});
 	});
 	const release = claimExportWorkspace("workerChoices");
@@ -381,7 +418,17 @@ export async function verifyWorkerChoices(
 		const recordDuplicate = db.prepare(
 			"INSERT OR IGNORE INTO duplicates(owner,position) VALUES(?,?)",
 		);
-		for await (const row of rows) {
+		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
+		if (
+			selectors.some((selector) => selector.fixtureFilter) &&
+			table.columns.some((column) => column.repeated)
+		) {
+			const fixture = { ...table, rowElementName: table.tag };
+			const shape = new LookupFixtureShape();
+			for await (const row of rows()) shape.observe(fixture, row.row);
+			template = shape.template();
+		}
+		for await (const row of rows()) {
 			position++;
 			const populations = new Map<
 				ChoicePopulation,
@@ -391,7 +438,7 @@ export async function verifyWorkerChoices(
 				const { owner, role } = selector;
 				if (!populations.has(selector.population)) {
 					const membership = selector.fixtureFilter
-						? (await selector.fixtureFilter(row))
+						? (await selector.fixtureFilter(row, template))
 							? []
 							: undefined
 						: await workerMembership(selector.population, row, table);
@@ -432,7 +479,7 @@ export async function verifyWorkerChoices(
 					issue(owner, role, "whitespace", position);
 					continue;
 				}
-				for (const group of membership[0] ?? [""]) {
+				for (const group of selector.groupKeys(membership)) {
 					const groupOwner = createHmac("sha256", secret)
 						.update(owner)
 						.update(group)
