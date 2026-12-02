@@ -119,10 +119,15 @@ creates among them. A receipt written before child cases were
 operations records each child as `{ authoredChildIndex, parentCaseId, caseId }`
 (`CreatedChildCaseReceipt`), and one older still holds only flat child ids;
 both remain replayable for provenance. No live consumer reconstructs an
-identity from a flat array position. The result also carries the exact
-post-effect device patch: every executed operation target, the worker usercase among them,
-plus their direct index edges, is read inside that same transaction before the
-receipt completes. The JSONB receipt owns that patch, and replay rehydrates its
+identity from a flat array position. The result carries the post-effect device
+patch and its direct index edges. An empty update changes the submitted device
+timestamp on the signed opening row. A childless block leaves that row and its
+edges as they were when the form opened. HQ can still record history for either
+block and retains a later modification time it already holds. An omitted load
+creates no case history. A receipt marks rows with no device case action so
+they can carry forward only while the worker can still restore them. A receipt
+with only unchanged rows uses one marker regardless of the selection size.
+The JSONB receipt owns the patch, and replay rehydrates its
 timestamps to the live `CaseRow` types. The patch also carries the stored
 property-type map for every returned row case type, so a Preview casedb can
 preserve typed lexical semantics after a type leaves the active blueprint.

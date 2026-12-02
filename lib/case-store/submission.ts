@@ -605,15 +605,17 @@ function hasInvalidUnchangedCaseIds(patch: unknown): boolean {
 		!("unchangedCaseIds" in patch)
 	)
 		return false;
-	if (!Array.isArray(patch.unchangedCaseIds) || !("rows" in patch))
-		return true;
+	if (!("rows" in patch) || !Array.isArray(patch.rows)) return true;
 	const rows = patch.rows;
-	if (!Array.isArray(rows)) return true;
-	const held = new Set(rows.map((row: unknown) => {
-		if (typeof row === "object" && row !== null && "case_id" in row)
-			return row.case_id;
-		return undefined;
-	}));
+	if (patch.unchangedCaseIds === "all") return rows.length === 0;
+	if (!Array.isArray(patch.unchangedCaseIds)) return true;
+	const held = new Set(
+		rows.map((row: unknown) => {
+			if (typeof row === "object" && row !== null && "case_id" in row)
+				return row.case_id;
+			return undefined;
+		}),
+	);
 	return (
 		new Set(patch.unchangedCaseIds).size !== patch.unchangedCaseIds.length ||
 		patch.unchangedCaseIds.some((id) => typeof id !== "string" || !held.has(id))
