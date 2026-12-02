@@ -1,15 +1,8 @@
 /** Project semantic findings from this saved slot, preserving its owning validation code. */
 import type { BlueprintDoc, Module, Uuid } from "@/lib/domain";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
-import {
-	directHostTextEquality,
-	ordinaryDeviceCaseList,
-} from "@/lib/domain/expression/directHostTextEquality";
-import {
-	sameTypeRestoredScaledComparison,
-	sameTypeRestoredThreshold,
-} from "@/lib/domain/expression/ruleSets";
+import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
+import { readsRestoredCaseCount } from "@/lib/domain/expression/ruleSets";
 import { walkPropertyRefs } from "@/lib/domain/expression/walk";
 import { type ValidationError, validationError } from "../../errors";
 import {
@@ -51,15 +44,14 @@ export function filterTypeCheck(
 		const errors = semanticCheckErrors(checkExpression(filter, ctx));
 		if (errors.length === 0 && slot === "case_list_filter") {
 			if (
-				(sameTypeRestoredThreshold(filter, mod.caseType) !== undefined ||
-					sameTypeRestoredScaledComparison(filter, mod.caseType)) &&
+				readsRestoredCaseCount(filter) &&
 				!ordinaryDeviceCaseList(doc, moduleUuid)
 			)
 				return [
 					validationError(
 						"CASE_LIST_FILTER_TYPE_ERROR",
 						"module",
-						"Choose a top-level device list for a filter that counts restored cases of its own type.",
+						"Choose a top-level device list for a filter that counts restored cases.",
 						{ moduleUuid, moduleName: mod.name },
 						{
 							slot: path,
@@ -73,23 +65,12 @@ export function filterTypeCheck(
 			walkPropertyRefs(filter, (property) => {
 				readsReached ||= property.readReached === true;
 			});
-			if (readsReached) {
-				const host = directHostTextEquality(filter);
-				if (
-					!ordinaryDeviceCaseList(doc, moduleUuid) ||
-					host?.via?.kind !== "ancestor" ||
-					mod.caseType === undefined ||
-					reachedPropertyType(
-						{ field: host.property, via: host.via.via },
-						mod.caseType,
-						doc.caseTypes ?? [],
-					) !== "text"
-				)
+			if (readsReached && !ordinaryDeviceCaseList(doc, moduleUuid))
 					return [
 						validationError(
 							"CASE_LIST_FILTER_TYPE_ERROR",
 							"module",
-							"Use one condition that compares the host record's property with text on a top-level device list.",
+							"Choose a top-level device list to read a linked record from the worker's restore.",
 							{ moduleUuid, moduleName: mod.name },
 							{
 								slot: path,
@@ -97,8 +78,7 @@ export function filterTypeCheck(
 								checkReason: "host-text-filter",
 							},
 						),
-					];
-			}
+				];
 		}
 
 		return errors.map((err) => {

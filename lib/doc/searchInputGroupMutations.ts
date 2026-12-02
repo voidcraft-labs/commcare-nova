@@ -2,8 +2,10 @@ import type { Mutation } from "@/lib/doc/types";
 import type { CaseListConfig, SearchInputGroup, Uuid } from "@/lib/domain";
 import { sequenceMovesTo } from "./mutations/sequence";
 
-export type SearchGroupLayout = SearchInputGroup & {
+export type SearchGroupLayout = Omit<SearchInputGroup, "sharedLabelWith"> & {
 	readonly inputs: readonly Uuid[];
+	/** Omit to keep the current shared label, or pass null to separate it. */
+	readonly sharedLabelWith?: Uuid | null;
 };
 
 /** Change headings, membership and field order together. */
@@ -44,16 +46,22 @@ export function planSearchInputGroups(
 			uuid: moduleUuid,
 			patch: {
 				searchInputGroups: sections.length
-					? sections.map(({ uuid, label }) => {
+					? sections.map(({ uuid, label, sharedLabelWith }) => {
 							const previous = config.searchInputGroups?.find(
 								(group) => group.uuid === uuid,
 							);
-							if (
-								previous?.labelFallbacks === undefined ||
-								label !== previous.label
-							)
-								return { uuid, label };
-							return { uuid, label, labelFallbacks: previous.labelFallbacks };
+							const shared = sharedLabelWith === undefined
+								? previous?.sharedLabelWith
+								: sharedLabelWith ?? undefined;
+							return {
+								uuid,
+								label,
+								...(shared !== undefined && { sharedLabelWith: shared }),
+								...(previous?.labelFallbacks !== undefined &&
+									label === previous.label && {
+										labelFallbacks: previous.labelFallbacks,
+									}),
+							};
 						})
 					: null,
 				...(searchGroupAssignments.length > 0 && { searchGroupAssignments }),

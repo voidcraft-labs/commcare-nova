@@ -266,7 +266,7 @@ describe("configureCaseList", () => {
 					label: "Personal details",
 					searchInputUuids: [NAME_SEARCH],
 				},
-				{ groupUuid: other, label: "Other details", searchInputUuids: [] },
+				{ groupUuid: other, label: "", searchInputUuids: [], sharedLabelWith: NAME_SEARCH },
 			],
 		});
 		if ("error" in result.result) throw new Error(result.result.error);
@@ -287,8 +287,16 @@ describe("configureCaseList", () => {
 		if ("error" in moved.result) throw new Error(moved.result.error);
 		expect(layout()?.searchInputs[0]?.group).toBe(other);
 		expect(layout()?.searchInputGroups).toEqual([
-			{ uuid: other, label: "Other details" },
+			{ uuid: other, label: "Other details", sharedLabelWith: NAME_SEARCH },
 		]);
+		const separate = await h.runTool(configureCaseListTool, {
+			moduleUuid: MOD_A,
+			searchGroups: [
+				{ groupUuid: other, label: "Other details", searchInputUuids: [NAME_SEARCH], sharedLabelWith: null },
+			],
+		});
+		if ("error" in separate.result) throw new Error(separate.result.error);
+		expect(layout()?.searchInputGroups).toEqual([{ uuid: other, label: "Other details" }]);
 		const flat = await h.runTool(configureCaseListTool, {
 			moduleUuid: MOD_A,
 			searchGroups: [],
