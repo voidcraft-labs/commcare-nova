@@ -262,6 +262,51 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	expect(await read("casedb", "owner_id", "text", "opening")).toBe("7.0");
 });
 
+test("uses JSON numbers for a typed read before a decimal schema becomes an integer schema", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.set({ properties: JSON.stringify({ score: 7 }) })
+		.where("case_id", "=", CHILD)
+		.execute();
+	await db
+		.insertInto("case_type_schemas")
+		.values({
+			app_id: APP,
+			case_type: "visit",
+			schema: JSON.stringify({
+				type: "object",
+				properties: { score: { type: "number" } },
+			}),
+			linked_properties: ["score"],
+		})
+		.execute();
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{ name: "score", label: proseText("Score"), data_type: "int" },
+					],
+				},
+			],
+		]),
+	};
+	const value = compileExpression(term(prop("visit", "score")), ctx);
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", CHILD)
+			.select(value.as("value"))
+			.executeTakeFirstOrThrow(),
+	).toEqual({ value: 7 });
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
