@@ -2390,6 +2390,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"openingAssignments[].property": "opening-assignment",
 	heldBasicOpening: "config",
 	"submitLabel.text": "display-text",
+	"submissionConfirmation.text": "display-text",
+	"submissionConfirmation.otherAccountLanguages": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
 	"entryPoint.id": "declaration",

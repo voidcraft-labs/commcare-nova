@@ -77,6 +77,9 @@ export interface CommCareLocalization {
 	/** Only configured languages. A missing submit label has the worker's
 	 * own fixed default, independently of the app's source language. */
 	formSubmitLabels(uuid: import("@/lib/domain").Uuid): WireLanguageMap;
+	formSubmissionConfirmations(
+		uuid: import("@/lib/domain").Uuid,
+	): WireLanguageMap;
 	searchGroupLabelMap(group: SearchInputGroup): WireLanguageMap;
 	/** The base text of a Search heading in a named or default locale. */
 	searchGroupLabelText(
@@ -244,6 +247,25 @@ export function commCareLocalization(
 					return typeof explicit === "string" ? [[code, explicit]] : [];
 				}),
 			);
+		},
+		formSubmissionConfirmations(uuid) {
+			const confirmation = doc.forms[uuid]?.submissionConfirmation;
+			if (confirmation === undefined) return {};
+			const unit = makeTranslationUnitId(
+				"form",
+				uuid,
+				"submission-confirmation",
+			);
+			const entries = Object.entries(confirmation.otherAccountLanguages ?? {});
+			for (const code of plan.languages) {
+				const tag = tagFor(code);
+				const explicit =
+					tag === effective.sourceLanguage
+						? confirmation.text
+						: effective.translations[tag]?.[unit]?.value;
+				if (typeof explicit === "string") entries.push([code, explicit]);
+			}
+			return Object.fromEntries(entries);
 		},
 		searchGroupLabelMap(group) {
 			const unit = requireUnit(searchInputGroupLabelUnitId(group.uuid));
