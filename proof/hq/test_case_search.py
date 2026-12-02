@@ -795,3 +795,26 @@ def test_mixed_search_keeps_only_its_requested_paths_and_searchable_child_types(
             assert hierarchy["extension-host"] == ("true", False)
             assert hierarchy["extension-seed"] == ("true", True)
             assert hierarchy["extension-leaf"] == ("true", False)
+
+def test_hq_restores_the_exact_submitted_decimal_and_a_present_empty_child(hq):
+    from lxml.etree import Element
+
+    from casexml.apps.case.mock import CaseBlock
+    from casexml.apps.case.xml.generator import V2CaseXMLGenerator
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("restore submitted properties", b"case leaves"):
+            create = CaseBlock(case_id="case", create=True, case_type="patient", case_name="Patient",
+                               update={"seen_at": "2026-04-17T18:00:00.000000Z"})
+            update = CaseBlock(case_id="case", update={"weight": "21", "seen_at": ""})
+            for block in (create, update):
+                submit_case_blocks([block.as_text()], state.domain, user_id="worker", device_id="proof")
+            case = CommCareCase.objects.get_case("case", state.domain)
+            assert case.case_json["weight"] == "21" and case.case_json["seen_at"] == ""
+            restored = Element("update")
+            V2CaseXMLGenerator(case).add_custom_properties(restored)
+            assert restored.findtext("weight") == "21"
+            assert restored.findtext("seen_at") == ""

@@ -174,16 +174,12 @@ it.each([
 );
 
 it.each([
-	["age", ["5.0", "05", " 5", "5e0", 5], ["5"]],
-	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.1", "2.5", "0.0000001"]],
+	["age", ["5.0", "05", " 5", "5e0", 5], ["5.0", "05", " 5", "5e0", "5"]],
+	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.10", "2.50", "2.5", "1e-7"]],
 	["age", ["five", "5"], ["five", "5"]],
 ] as const)(
-	"compares a list with %s's stored number by the text Nova stores for each item",
+	"compares each term against %s's exact stored text",
 	(property, items, texts) => {
-		// Nova stores a number property's value as the JSONB number, whose
-		// text is its canonical spelling: a device's `1.10` is stored `1.1`,
-		// so the item `'1.10'` is compared as `'1.1'`. An item that reads as
-		// no number is kept as written.
 		const compiled = compiledWhere(
 			eq(prop("patient", property), valueList(...items)),
 		);
@@ -195,18 +191,15 @@ it.each([
 	},
 );
 
-it("matches a blank item against a property absent or empty, on any type", () => {
-	// A device's blank answer is stored as the key's absence, and HQ's terms
-	// [''] finds the case holding it blank.
+it("matches a blank item against an explicitly empty numeric property", () => {
 	const compiled = compiledWhere(
 		eq(prop("patient", "age"), valueList("", null, "3")),
 	);
-	expect(compiled.sql).toContain(
-		`("c"."properties"->>'age' in ($1) or coalesce("c"."properties"->>'age', cast($2 as text)) = cast($3 as text))`,
-	);
-	expect(compiled.parameters).toEqual(["3", "", ""]);
+	expect(compiled.sql).toContain(`"c"."properties"->>'age' in ($1, $2)`);
+	expect(compiled.parameters).toEqual(["", "3"]);
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
-	expect(blankOnly.sql).not.toContain(" in (");
+	expect(blankOnly.sql).toContain(`"c"."properties"->>'age' in ($1)`);
+	expect(blankOnly.parameters).toEqual([""]);
 });
 
 it("compares the case type and system text properties by their column's text", () => {

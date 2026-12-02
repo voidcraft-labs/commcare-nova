@@ -461,7 +461,7 @@ describe("a follow-up that writes nothing", () => {
 				property === "owner_id" ? expected : ACTOR,
 			);
 			if (property === "userid")
-				expect(persisted.properties).toMatchObject({ userid: answer });
+				expect(persisted.properties).toMatchObject({ userid: expected });
 		},
 	);
 
