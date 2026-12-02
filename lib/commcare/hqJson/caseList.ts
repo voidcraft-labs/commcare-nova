@@ -1077,7 +1077,10 @@ function projectSearchProperties(
 			name: group.key,
 			is_group: true,
 			group_key: group.key,
-			label: localization.searchGroupLabelMap(group),
+			label: localization.searchGroupTextMap(group, "label"),
+			...(group.hint !== undefined && {
+				hint: localization.searchGroupTextMap(group, "hint"),
+			}),
 		});
 		for (const input of group.inputs)
 			out.push({ ...project(input), group_key: group.key });
