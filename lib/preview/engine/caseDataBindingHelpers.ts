@@ -3583,6 +3583,7 @@ export function schemaHealingCaseStore(
 	return {
 		query: (a) => heal(() => store.query(a)),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
+		createPreviewSelection: (...args) => heal(() => store.createPreviewSelection(...args)),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),
 		// Un-healed: this raw restore read does not consult a case-type schema,

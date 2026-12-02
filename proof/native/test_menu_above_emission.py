@@ -19,6 +19,7 @@ FAMILIES = ("menu-screens",)
 
 DOCUMENTS = (
     "first-menu-previous",
+    "first-menu-previous-other-type",
     "first-menu-link",
     "step-back-control",
     "first-menu-static",

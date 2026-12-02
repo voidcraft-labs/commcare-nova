@@ -6,6 +6,10 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
+import {
+	materializePreviewSelection,
+	type PreviewSelectionAudience,
+} from "./previewCaseSelections";
 import { searchSupportingIds } from "./searchSupportingIds";
 // lib/case-store/postgres/store.ts
 //
@@ -1479,6 +1483,41 @@ export class PostgresCaseStore implements CaseStore {
 
 	async query(args: QueryArgs): Promise<CaseRowWithCalculated[]> {
 		return this.withCaseSelect(args, (built) => this.readCasePage(args, built));
+	}
+
+	async createPreviewSelection(
+		query: QueryArgs,
+		audience: PreviewSelectionAudience,
+		maximum: number,
+		selectAll: boolean,
+	) {
+		if (
+			query.appId !== audience.app ||
+			audience.project !== this.requireProjectId() ||
+			audience.worker !== this.ownerId ||
+			audience.actor !== this.actorUserId ||
+			!Number.isInteger(maximum) ||
+			maximum < 1 ||
+			maximum > 2147483647 ||
+			(query.restoreScope === undefined && query.searchPopulation === undefined) ||
+			query.caseIds !== undefined
+		)
+			throw new Error("The selection needs the current worker’s case list.");
+		return this.dataTransaction(async (tx) => {
+			await sql`SELECT public.nova_reclaim_expired_case_selections()`.execute(tx);
+			return this.withCaseSelect(query, ({qb, exprCtx}) => {
+				const authoredOrder = (query.sort ?? []).flatMap(key =>
+					compileSortKey(key, exprCtx, query.caseType).map(part =>
+						sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`));
+				const order = [...authoredOrder, sql`c.opened_on ASC`, sql`c.case_id ASC`];
+				const eligible = qb.clearSelect().clearOrderBy().select([
+					"c.case_id",
+					"c.case_type",
+					sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as("ordinal"),
+				]);
+				return materializePreviewSelection(tx, audience, sql`${eligible}`, maximum, selectAll);
+			}, tx);
+		}, true);
 	}
 
 	async queryAutomaticSelection(

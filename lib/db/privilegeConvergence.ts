@@ -141,6 +141,8 @@ export interface PublicTablePolicy {
 }
 
 const RUNTIME_READ_WRITE_TABLES = [
+	"preview_case_selections",
+	"preview_case_selection_items",
 	"preview_form_activity",
 	"preview_web_restores",
 	"app_test_sessions",
@@ -727,6 +729,11 @@ const EXPIRED_FORM_OPENINGS = {
 	identityArguments: "",
 } as const;
 
+const EXPIRED_CASE_SELECTIONS = {
+	name: "nova_reclaim_expired_case_selections",
+	identityArguments: "",
+} as const;
+
 const DEVICE_DECIMAL_TEXT = {
 	name: "nova_device_decimal_text",
 	identityArguments: "value double precision",
@@ -745,6 +752,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 	{ name: "nova_clear_moved_preview_activity", identityArguments: "" },
 	{ name: "nova_rotate_api_key_grant", identityArguments: "" },
 	EXPIRED_FORM_OPENINGS,
+	EXPIRED_CASE_SELECTIONS,
 	DEVICE_DECIMAL_TEXT,
 	{ name: "nova_immutable_thread_source", identityArguments: "" },
 	...APP_TEST_RUNTIME_ROUTINES,
@@ -800,6 +808,7 @@ const EXPECTED_PUBLIC_ROUTINES = [
 
 const RUNTIME_ROUTINES = [
 	EXPIRED_FORM_OPENINGS,
+	EXPIRED_CASE_SELECTIONS,
 	DEVICE_DECIMAL_TEXT,
 	...APP_TEST_RUNTIME_ROUTINES,
 	...CASE_NUMBER_ROUTINES,
@@ -1735,7 +1744,8 @@ async function convergePrivilegesInTransaction(
 		`.execute(tx);
 	}
 	await sql`
-		GRANT EXECUTE ON FUNCTION public.nova_reclaim_expired_form_openings() TO ${sql.id(config.cleanupRole)}
+		GRANT EXECUTE ON FUNCTION public.nova_reclaim_expired_form_openings(),
+			public.nova_reclaim_expired_case_selections() TO ${sql.id(config.cleanupRole)}
 	`.execute(tx);
 	await sql`
 		GRANT SELECT, UPDATE, DELETE ON TABLE public.form_attachments

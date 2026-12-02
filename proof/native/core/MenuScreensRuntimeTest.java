@@ -499,10 +499,11 @@ public class MenuScreensRuntimeTest {
   * offers its form directly. Entering that menu on a fresh session asks
   * for a new case. Exercise both Nova's local suite and HQ's own build. */
  @Test public void previousOnFirstMenuKeepsThePatientForTheNextCommand()throws Exception{
-  for(boolean hq:new boolean[]{false,true}){
-   Suite suite=suite("first-menu-previous",hq);
-   String label="first-menu-previous hq="+hq;
-   SessionWrapper session=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"});
+  for(boolean hq:new boolean[]{false,true})for(boolean otherType:new boolean[]{false,true}){
+   String scenario=otherType?"first-menu-previous-other-type":"first-menu-previous";
+   Suite suite=suite(scenario,hq);
+   String label=scenario+" hq="+hq;
+   SessionWrapper session=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"},new String[]{"clinic-a","clinic"});
    session.setCommand("m0-f0");
    assertEquals(label,SessionFrame.STATE_DATUM_VAL,session.getNeededData(session.getEvaluationContext()));
    session.setEntityDatum(session.getNeededDatum().getDataId(),"patient-a");
@@ -515,7 +516,7 @@ public class MenuScreensRuntimeTest {
    session.setCommand("m1-f0");
    assertNull(label,session.getNeededData(session.getEvaluationContext()));
    assertEquals(label,"patient-a",session.getData().get("case_id"));
-   SessionWrapper fresh=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"});
+   SessionWrapper fresh=session(suite,MockDataUtils.getStaticStorage(),new String[]{"patient-a","patient"},new String[]{"clinic-a","clinic"});
    fresh.setCommand("m1");
    assertEquals(label,SessionFrame.STATE_DATUM_VAL,fresh.getNeededData(fresh.getEvaluationContext()));
   }

@@ -150,6 +150,8 @@ import * as deviceDecimalText from "./20261210005100_device_decimal_text";
 import * as coreNumberText from "./20261210010000_core_number_text";
 import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
 
+import * as previewCaseSelections from "./20261210030000_preview_case_selections";
+
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
 
@@ -308,6 +310,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210005100_device_decimal_text": deviceDecimalText,
 	"20261210010000_core_number_text": coreNumberText,
 	"20261210020000_submitted_property_values": submittedPropertyValues,
+	"20261210030000_preview_case_selections": previewCaseSelections,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

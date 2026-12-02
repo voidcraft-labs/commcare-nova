@@ -1326,14 +1326,14 @@ function twoRegistrationsControl(): BlueprintDoc {
 
 /** The first menu lists a case-loading form directly. Previous ends at a
  * commandless frame; the ordinary menu's follow-up consumes the same datum. */
-function previousOnFirstMenu(): BlueprintDoc {
+function previousOnFirstMenu(otherType = false): BlueprintDoc {
 	const doc = buildDoc({
 		appName: "Return to visits",
-		caseTypes: [{ name: "patient", properties: [] }],
+		caseTypes: [{ name: "patient", properties: [] }, {name:"clinic", properties: []}],
 		modules: ["Daily visits", "Reviews"].map((name, i) => ({
 			uuid: `first-menu-previous-menu-${i}`,
 			name,
-			caseType: "patient",
+			caseType: otherType && i === 1 ? "clinic" : "patient",
 			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
 			forms: [
 				{
@@ -1347,7 +1347,7 @@ function previousOnFirstMenu(): BlueprintDoc {
 	});
 	doc.modules[testUuid("first-menu-previous-menu-0")].formsInMenuAbove = true;
 	doc.forms[testUuid("first-menu-previous-form-0")].postSubmit = "previous";
-	return doc;
+	return admitted("previous to first menu", doc);
 }
 function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
 	const doc = buildDoc({
@@ -1413,6 +1413,7 @@ function submenuOnFirstMenu(registration: boolean): BlueprintDoc {
 	return admitted("first menu patient reviews", doc);
 }
 write("first-menu-previous", previousOnFirstMenu(), ROLES);
+write("first-menu-previous-other-type", previousOnFirstMenu(true), ROLES);
 write("first-menu-static", submenuOnFirstMenu(false), ROLES);
 write("first-menu-registration", submenuOnFirstMenu(true), ROLES);
 write("first-menu-link", linkedFirstMenu(false), ROLES);
