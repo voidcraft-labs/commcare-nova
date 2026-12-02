@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -425,6 +426,17 @@ export function platformFeatureUses(
 			const formUses: PlatformFeatureUse[] = [];
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
+			if (
+				wanted("form-submission-confirmation") &&
+				form.submissionConfirmation !== undefined
+			)
+				formUses.push(
+					slotUse(
+						"form-submission-confirmation",
+						formOwner,
+						"submissionConfirmation",
+					),
+				);
 			if (checksAutomaticLists && menuEmittedAdvanced(doc, moduleUuid)) {
 				for (const [index, choice] of formCaseSelections(
 					doc,
@@ -502,6 +514,18 @@ export function platformFeatureUses(
 							);
 				}
 			}
+
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(

@@ -32,8 +32,6 @@ export interface OpenedSearchRange {
 	readonly answers: Readonly<Record<string, string>>;
 }
 
-export const RANGE_ANSWER_SUFFIXES = [":starting", ":from", ":to"] as const;
-
 /** A two-digit Web Apps year is relative to the opening year. */
 export function needsRangeOpening(field: RangeWithDefault): boolean {
 	const literal = literalRangeDefault(field.default);

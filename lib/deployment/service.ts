@@ -62,6 +62,7 @@ import {
 	buildProfileLanguageGaps,
 	publishedLanguageCodes,
 } from "@/lib/commcare/targetBuildProfiles";
+import { missingNavigationLogoCarriers } from "@/lib/commcare/targetLogoRefs";
 import { compareToVersionFloor } from "@/lib/commcare/versionFloor";
 import { getHqCredentials } from "@/lib/db/settings";
 import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
@@ -2081,6 +2082,8 @@ export async function publishAppToHq(
 					lookupJsonPush !== null ||
 					locationPush !== null ||
 					source.buildProfiles.length ||
+					missingNavigationLogoCarriers(prepared.doc, prepared.assets, null)
+						.length > 0 ||
 					Object.keys(doc.appSettings.installationProfiles ?? {}).length ||
 					transition)
 			) {
@@ -2126,6 +2129,18 @@ export async function publishAppToHq(
 						hqAppSourceReadFailure(read, domain, createdApp),
 					);
 				}
+				const lostLogoCarriers = missingNavigationLogoCarriers(
+					prepared.doc,
+					prepared.assets,
+					read.source,
+				);
+				if (lostLogoCarriers.length)
+					return await refused(
+						"upload",
+						appNotReadyFailure(
+							"The uploaded logo that carries a translated menu image changed in CommCare HQ. You can bring in the latest HQ changes or choose another menu image.",
+						),
+					);
 				const second = normalizeHqAppSource(read.source.raw);
 				if ("malformed" in second) {
 					return await refused(

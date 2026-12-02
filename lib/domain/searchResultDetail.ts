@@ -89,18 +89,23 @@ export function resolveSearchResultDetailRoute(
 	);
 	if (
 		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
-		(prompt.type !== "text" &&
-			(onList ||
-				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
 		(prompt.hidden &&
 			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
-		searchInputRequestKey(prompt) !== prompt.name ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)
 		return;
+	const inputName = searchInputRequestKey(prompt);
+	if (
+		config.searchInputs.some(
+			(other) =>
+				other.uuid !== prompt.uuid &&
+				searchInputRequestKey(other) === inputName,
+		)
+	)
+		return;
 	return {
-		inputName: prompt.name,
+		inputName,
 		inputUuid: prompt.uuid,
 		prefix: branch.prefix,
 		suffix: branch.suffix,
