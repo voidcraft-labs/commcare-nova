@@ -1626,19 +1626,27 @@ describe("a Search field Nova cannot hold", () => {
 		).toEqual([[`${S}search-group-layout-unreadable`, "search", "case_name"]]);
 	});
 
-	it("places one blank-heading refusal over valid group members", async () => {
-		expect(
-			await account((body) => {
-				const prompts = promptsOf(body);
-				for (const prompt of prompts) prompt.group_key = "g";
-				prompts.unshift({
-					name: "g",
-					label: { en: "" },
-					is_group: true,
-					group_key: "g",
-				});
-			}),
-		).toEqual([[`${S}search-group-heading-unreadable`, "search", "g"]]);
+	it("keeps every member and the explicitly blank wording of an unnamed group", async () => {
+		const body = exportedBody(PROMPTS);
+		const prompts = promptsOf(body);
+		for (const prompt of prompts) prompt.group_key = "g";
+		prompts.unshift({
+			name: "g",
+			label: { en: "" },
+			is_group: true,
+			group_key: "g",
+		});
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const emitted = promptsOf(exportedBody(outcome.draft.doc));
+		expect(emitted[0]).toMatchObject({
+			name: "group_header_0",
+			label: { en: "" },
+			is_group: true,
+		});
+		expect(emitted.slice(1).map((row) => [row.name, row.group_key])).toEqual(
+			prompts.slice(1).map((row) => [row.name, "group_header_0"]),
+		);
 	});
 
 	// The filter keyed by a plain property is a finding of its own, and its value stands under it.

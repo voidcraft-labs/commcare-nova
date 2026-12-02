@@ -15,6 +15,7 @@ import {
 	type FirstMenuCaseRead,
 	firstMenuCaseRead,
 	isOwnerOnlyCaseSearchConfig,
+	normalizeSharedSearchHeadingKeys,
 	type OtherwiseDestination,
 	otherwiseDestinationsOffered,
 	type PostSubmitDestination,
@@ -688,6 +689,8 @@ export function applyModuleMutation(
 			if (idx !== -1) {
 				config.searchInputs.splice(idx, 1);
 				if (!config.searchInputs.length) delete config.searchInputGroups;
+				for (const group of config.searchInputGroups ?? [])
+					if (group.sharedLabelWith === mut.uuid) delete group.sharedLabelWith;
 			}
 			return;
 		}
@@ -729,9 +732,14 @@ export function applyModuleMutation(
 				listCondition,
 				searchCondition,
 				searchGroupAssignments,
+				searchInputGroups,
 				searchFilterEdit,
 				...rest
 			} = mut.patch;
+			if (searchInputGroups === null) delete config.searchInputGroups;
+			else if (searchInputGroups !== undefined)
+				config.searchInputGroups =
+					normalizeSharedSearchHeadingKeys(searchInputGroups);
 			if (searchGroupAssignments !== undefined) {
 				const assignments = new Map(
 					searchGroupAssignments.map(({ input, group }) => [input, group]),
