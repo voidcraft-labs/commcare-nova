@@ -658,16 +658,22 @@ describe("an override of a generated media key in `translations`", () => {
 		]);
 	});
 
-	it("does not count a default-for-all fallback as a named language's package", async () => {
-		const outcome = await readWithMedia(app(), (json) => {
-			const menu = json.modules[0];
-			menu.media_image = { en: MENU_ICON, es: MENU_ICON };
-			const form = menu.forms[0] as Record<string, unknown>;
-			form.media_image = { en: OTHER_ICON };
-			form.use_default_image_for_all = true;
-			json.translations = { es: { "modules.m0.icon": OTHER_ICON } };
-		});
-		expect(findings(outcome)).toEqual([
+	it("counts the ordinary file in a full installation and checks each named profile", async () => {
+		const read = (separate: boolean) =>
+			readWithMedia(app(), (json) => {
+				const menu = json.modules[0];
+				menu.media_image = { en: MENU_ICON, es: MENU_ICON };
+				const form = menu.forms[0] as Record<string, unknown>;
+				form.media_image = { en: OTHER_ICON };
+				form.use_default_image_for_all = true;
+				json.translations = { es: { "modules.m0.icon": OTHER_ICON } };
+				if (separate)
+					json.build_profiles = {
+						spanish: { name: "Spanish", langs: ["es"] },
+					};
+			});
+		expect(findings(await read(false))).toEqual([]);
+		expect(findings(await read(true))).toEqual([
 			"application-and-settings/translations-generated-navigation-file-not-packaged",
 		]);
 	});
