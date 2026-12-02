@@ -84,6 +84,7 @@ public class CaseOperationRuntimeTest {
                 record.setProperty("nickname", "visit".equals(seed[1]) ? "Visit 1" : "Old nickname");
                 if ("visit".equals(seed[1])) record.setIndex(new CaseIndex("parent", "patient", "patient-1"));
                 record.setProperty("source_id", "Old source");
+                if ("only-if-changed".equals(scenario)) record.setExternalId("007");
                 if ("retype".equals(scenario) && "patient-1".equals(seed[0])) {
                     record.setProperty("seen_on", "2026-04-17");
                 }
@@ -817,12 +818,14 @@ public class CaseOperationRuntimeTest {
     @Test public void aSaveOnlyIfChangedWritesTheAnswerOnlyWhereItDiffersFromTheCase() throws Exception {
         Run unchanged = run("only-if-changed");
         assertEquals("Old nickname", unchanged.eval("/data/nickname"));
+        assertEquals(7.0, unchanged.eval("/data/decimal_code"));
         unchanged.answer("/data/note", "Seen");
         assertEquals(Arrays.asList("note"), unchanged.submittedUpdates());
         unchanged.apply();
         assertEquals("Old nickname", unchanged.record("patient-1").getPropertyString("nickname"));
         assertEquals("Seen", unchanged.record("patient-1").getPropertyString("note"));
         assertEquals("previous-owner", unchanged.record("patient-1").getUserId());
+        assertEquals("007", unchanged.record("patient-1").getExternalId());
         Run changed = run("only-if-changed");
         changed.answer("/data/nickname", "New nickname");
         changed.answer("/data/note", "Seen again");

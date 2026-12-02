@@ -385,66 +385,75 @@ describe("a follow-up that writes nothing", () => {
 		expect(fields(cleared.caseDatabasePatch)).toEqual(["", [""], [ALICE]]);
 	});
 
-	it("preserves a later decimal edit when the first worker submits the opening answer unchanged", async () => {
-		const store = makeStore();
-		await seedPatient(store, ALICE, "Alice");
-		const db = dbHandle.db as Kysely<Database>;
-		const changeWeight = (weight: number) =>
-			sql`UPDATE cases SET properties = properties || jsonb_build_object('weight', ${weight}::float8)
+	it.each(["weight", "external_id"] as const)(
+		"preserves a later edit to %s when the first worker submits an unchanged decimal",
+		async (property) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			const db = dbHandle.db as Kysely<Database>;
+			const save = (value: number, externalId: string) =>
+				sql`UPDATE cases
+			SET properties = properties || jsonb_build_object('weight', ${value}::float8),
+				external_id = ${externalId}
 			WHERE app_id = ${APP_ID} AND case_id = ${ALICE}`.execute(db);
-		await changeWeight(7);
-		const cases = await store.readDeviceCaseDatabase({
-			appId: APP_ID,
-			restoreScope: { ownerIds: [ACTOR] },
-		});
-		await changeWeight(8);
-		const declared = {
-			kind: "followup",
-			caseType: "patient",
-			caseIds: [ALICE],
-			selection: { kind: "single", maximum: 1 },
-		} as const;
-		const weight = testUuid("retained-decimal-answer");
-		const coreProgram = ownCaseProgram("followup", [ALICE]);
-		await store.applySubmission({
-			appId: APP_ID,
-			ordinary: declared,
-			operations: {
-				...coreProgram,
-				operations: [
-					envOp({
-						uuid: OWN_UUID,
-						id: "patient",
-						action: "own",
-						writes: [
-							{
-								property: "weight",
-								value: { kind: "term", term: { kind: "field", uuid: weight } },
-								onlyIfChanged: true,
-							},
-						],
-					}),
-				],
-				openingReads: { currentOwnerIds: [ACTOR], cases },
-				formFieldHeld: new Map([[weight, "number"]]),
-				formFieldTypes: new Map([[weight, "decimal"]]),
-				scopes: [{ iterations: [{ formFields: new Map([[weight, "7"]]) }] }],
-			},
-			submissionReceipt: {
-				entryKey: "unchanged-decimal",
-				formUuid: FORM_UUID,
-				expectedAppMutationSeq: 0,
-				blueprintDigest: "0".repeat(64),
-				requestDigest: "unchanged-decimal-request",
-			},
-		});
-		const row = await db
-			.selectFrom("cases")
-			.select("properties")
-			.where("case_id", "=", ALICE)
-			.executeTakeFirstOrThrow();
-		expect(row.properties.weight).toBe(8);
-	});
+			await save(7, "007");
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			await save(8, "replacement");
+			const declared = {
+				kind: "followup",
+				caseType: "patient",
+				caseIds: [ALICE],
+				selection: { kind: "single", maximum: 1 },
+			} as const;
+			const weight = testUuid("retained-decimal-answer");
+			const coreProgram = ownCaseProgram("followup", [ALICE]);
+			await store.applySubmission({
+				appId: APP_ID,
+				ordinary: declared,
+				operations: {
+					...coreProgram,
+					operations: [
+						envOp({
+							uuid: OWN_UUID,
+							id: "patient",
+							action: "own",
+							writes: [
+								{
+									property,
+									value: {
+										kind: "term",
+										term: { kind: "field", uuid: weight },
+									},
+									onlyIfChanged: true,
+								},
+							],
+						}),
+					],
+					openingReads: { currentOwnerIds: [ACTOR], cases },
+					formFieldHeld: new Map([[weight, "number"]]),
+					formFieldTypes: new Map([[weight, "decimal"]]),
+					scopes: [{ iterations: [{ formFields: new Map([[weight, "7"]]) }] }],
+				},
+				submissionReceipt: {
+					entryKey: "unchanged-decimal",
+					formUuid: FORM_UUID,
+					expectedAppMutationSeq: 0,
+					blueprintDigest: "0".repeat(64),
+					requestDigest: "unchanged-decimal-request",
+				},
+			});
+			const row = await db
+				.selectFrom("cases")
+				.select(["properties", "external_id"])
+				.where("case_id", "=", ALICE)
+				.executeTakeFirstOrThrow();
+			expect(row.properties.weight).toBe(8);
+			expect(row.external_id).toBe("replacement");
+		},
+	);
 
 	it("moves its case's modified_on when its only writes are child cases", async () => {
 		const store = makeStore();

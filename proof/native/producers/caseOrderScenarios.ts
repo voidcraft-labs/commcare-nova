@@ -146,6 +146,11 @@ export function caseOrderDocument(scenario: CaseOrderScenario): BlueprintDoc {
 								onlyIfChanged: true,
 							},
 							{ property: "note", value: read("note") },
+							{
+								property: "external_id",
+								value: read("decimal-code"),
+								onlyIfChanged: true,
+							},
 						],
 					},
 				];
@@ -187,6 +192,13 @@ export function caseOrderDocument(scenario: CaseOrderScenario): BlueprintDoc {
 											default_value: "#patient/nickname",
 										}),
 										text("note", "note"),
+										f({
+											uuid: uuid("decimal-code"),
+											kind: "hidden",
+											id: "decimal_code",
+											answerType: "decimal",
+											calculate: "7",
+										}),
 									],
 								},
 					],
