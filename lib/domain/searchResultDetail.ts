@@ -91,7 +91,14 @@ export function resolveSearchResultDetailRoute(
 		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
 		(prompt.type !== "text" &&
 			(onList ||
-				!["date", "date-range", "barcode", "select"].includes(prompt.type))) ||
+				![
+					"date",
+					"date-range",
+					"barcode",
+					"select",
+					"multi-select",
+					"checkboxes",
+				].includes(prompt.type))) ||
 		(prompt.hidden &&
 			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
 		searchInputRequestKey(prompt) !== prompt.name ||

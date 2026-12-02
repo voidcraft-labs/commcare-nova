@@ -2812,7 +2812,7 @@ ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return
 arrives. Chosen files use the normal staged capture owner and cleanup.
 
-Signed openings for a case write with `fromLinkedRecord` include the selected case, the direct index and its destination. Submission follows the signed index by identifier. It locks both signed cases and checks their actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
+Signed openings for a case write with `fromLinkedRecord` include the case the owning load selected and every record its ordered connections reach. Submission follows the signed index names from that case. It locks the signed route and checks actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
 
 
 An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
