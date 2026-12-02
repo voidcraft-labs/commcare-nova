@@ -1,4 +1,4 @@
-"""A Time question and a Text question can save to the same case property."""
+"""Case properties keep each writer’s submitted value across a Nova round trip."""
 
 import pytest
 from lxml import etree
@@ -29,6 +29,31 @@ NOTE = "Before sunrise"
 PROPERTY = "arrival"
 
 
+def _save_in_vellum(root, _form, calculation):
+    """The Save to Case row writes its calculation through an untyped bind."""
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    xf = "http://www.w3.org/2002/xforms"
+    html = "http://www.w3.org/1999/xhtml"
+    vellum = "http://commcarehq.org/xforms/vellum"
+    model = root.find(f"{{{html}}}head/{{{xf}}}model")
+    data = model.find(f"{{{xf}}}instance")[0]
+    namespace = etree.QName(data).namespace
+    block, binds = _block(
+        "record_arrival", "person", f"<update><{PROPERTY}/></update>", MENU_CASE,
+        [(f"update/{PROPERTY}", f'calculate="{calculation}"')],
+    )
+    holder = etree.fromstring(
+        f'<nova_operations xmlns="{namespace}" xmlns:vellum="{vellum}">{block}</nova_operations>'.encode()
+    )
+    data.insert(list(data).index(data.find(f"{{{namespace}}}clock")), holder)
+    model.insert(1, etree.Element(f"{{{xf}}}instance", id="commcaresession", src="jr://instance/session"))
+    parsed = etree.fromstring(f'<binds xmlns="{xf}">{binds}</binds>'.encode())
+    for bind in list(parsed):
+        model.append(bind)
+    etree.SubElement(root.find(f"{{{html}}}body"), f"{{{xf}}}group", ref="/data/nova_operations")
+
+
 @pytest.mark.parametrize(
     "left_kind,right_kind,left_answer,left_saved,right_answer,right_saved",
     [
@@ -36,30 +61,78 @@ PROPERTY = "arrival"
         ("dateTime", "string", "2025-04-06T06:24:47.125Z", "2025-04-06", NOTE, NOTE),
         ("dateTime", "time", "2025-04-06T06:24:47.125Z", "2025-04-06", CLOCK, CLOCK),
         ("time", "string", CLOCK, CLOCK, "2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"),
+        ("select", "string", "2 1", "evening morning", NOTE, NOTE),
+        ("instant", "string", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z", NOTE, NOTE),
+        ("instant", "dateTime", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z",
+         "2025-04-06T06:24:47.125Z", "2025-04-06"),
+        ("save-to-case-day", "string", "2025-04-06T06:24:47.125Z", "2025-04-06", NOTE, NOTE),
+        ("conditional-save", "string", "number", "6.25", NOTE, NOTE),
+        ("conditional-save", "string", "day", "2025-04-06", NOTE, NOTE),
+        ("conditional-values", "string", "0", "6.25", NOTE, NOTE),
+        ("conditional-values", "string", "", "2025-04-06", NOTE, NOTE),
+        ("select-datetime-parts", "string", "1 2", "2025-04-05T18:54:47.125000Z", NOTE, NOTE),
     ],
-    ids=["time-and-text", "day-and-text", "day-and-time", "time-and-offset-text"],
+    ids=[
+        "time-and-text", "day-and-text", "day-and-time", "time-and-offset-text",
+        "multiple-choices-and-text", "instant-and-text", "instant-and-day", "save-to-case-day-and-text",
+        "conditional-save-number", "conditional-save-day",
+        "conditional-truth-of-text-zero", "conditional-truth-of-computed-number",
+        "multiple-choice-codes-form-received-datetime",
+    ],
 )
 def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
     hq, core_runner, editor_driver, tmp_path, request, left_kind, right_kind, left_answer, left_saved, right_answer, right_saved,
 ):
     from corehq import privileges
-    from proof.matrix.bases.hq_case_management import _source
+    from proof.matrix.bases.hq_case_management import SIBLING, _sibling_added, _source
 
     base = registry.base("hq-case-management")
+    saved_in_vellum = left_kind in {"save-to-case-day", "conditional-save", "conditional-values"}
+    configuration = Configuration(privileges={"VELLUM_SAVE_TO_CASE"}) if saved_in_vellum else Configuration()
 
-    with hq_check(Configuration()) as (unit, record):
+    with hq_check(configuration) as (unit, record):
         author = Authoring(unit, {}, "mixed-time-and-text", operation=unit.operation, driver=editor_driver)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Arrival records")
         _pages.new_case_module(author, app_id, name="People", case_type="person")
         _pages.new_form(author, app_id, 0, case_action="update")
+        keeps_instant = left_kind == "instant"
+        left_id = "seen_at" if keeps_instant else "clock"
+        control_kind = (
+            "dateTime" if keeps_instant or left_kind == "save-to-case-day" else
+            "string" if left_kind in {"conditional-save", "conditional-values"} else
+            "select" if left_kind == "select-datetime-parts" else left_kind
+        )
+        left = (left_id, "Arrival time", control_kind)
+        if left_kind == "select":
+            left += ({"morning": "Morning", "evening": "Evening"},)
+        if left_kind == "select-datetime-parts":
+            left += ({"2025-04-06": "The day", "00:24:47.125+05:30": "The clock"},)
+        left_path = f"/data/{SIBLING if keeps_instant else left_id}"
         for index, source, settings in [
             (0, _source(("name", "Name", "string")), {"name_path": "/data/name"}),
-            (1, _source(("clock", "Arrival time", left_kind)), {"updates": {PROPERTY: "/data/clock"}}),
+            (1, _source(left), {} if saved_in_vellum else {"updates": {PROPERTY: left_path}}),
             (2, _source(("note", "Arrival note", right_kind)), {"updates": {PROPERTY: "/data/note"}}),
         ]:
             ops.upload_form_source(author, app_id, 0, index, source, f"arrival-{index}")
-            ops.builder_save(author, app_id, 0, index)
+            if index == 1 and keeps_instant:
+                ops.set_form_source(author, app_id, 0, index, _sibling_added, what="full-instant", label="save")
+            if index == 1 and saved_in_vellum:
+                calculation = {
+                    "save-to-case-day": "/data/clock",
+                    "conditional-save": "cond(/data/clock = 'number', 6.25, /data/clock = 'day', date('2025-04-06'), '007')",
+                    # Nonempty text is true even when it spells zero. A
+                    # tiny number is false and a nonzero number is true.
+                    "conditional-values": "cond(/data/clock, 6.25, 0.000000000001, 'tiny', 0.5 - 0.25, date('2025-04-06'), '007')",
+                }[left_kind]
+                ops.set_form_source(
+                    author, app_id, 0, index, lambda root, form: _save_in_vellum(root, form, calculation),
+                    what="arrival-update", label="save",
+                )
+            saved = ops.builder_save(author, app_id, 0, index)
+            if index == 1 and saved_in_vellum:
+                assert 'vellum:role="SaveToCase"' in saved.stored_source
+                assert "/data/nova_operations/record_arrival/case/@case_id" in saved.stored_source
             _pages.save_case_actions(author, app_id, 0, index, **settings)
 
         def identities():
@@ -80,21 +153,34 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
                     admission["app"],
                     restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
                     answer_table=table,
-                    question_kinds={"/data/clock": "arrival-clock", "/data/note": "arrival-note"},
+                    question_kinds={f"/data/{left_id}": "arrival-clock", "/data/note": "arrival-note"},
                 )
             result = []
+            left_submitted = left_answer if keeps_instant and stage == "hq-source" else left_saved
+            if left_kind == "select-datetime-parts":
+                left_submitted = "2025-04-06 00:24:47.125+05:30"
+            right_submitted = right_saved if right_kind == "dateTime" else right_answer
             for (_, namespace), answer, server_value in zip(
-                original[1][1:], (left_saved, right_answer), (left_saved, right_saved), strict=True,
+                original[1][1:], (left_submitted, right_submitted), (left_saved, right_saved), strict=True,
             ):
                 [walk] = [
                     run for run in trace["runs"]
                     if (step := form_step(run)) and step.get("xmlns") == namespace
                 ]
-                assert walk["end"] == "submitted", walk.get("refusal")
+                if walk["end"] != "submitted":
+                    write_evidence(f"mixed-clock-{request.node.callspec.id}-{stage}-worker-stop", {
+                        "walk": walk,
+                        "forms": {path: xml.decode() if isinstance(xml, bytes) else xml
+                                  for path, xml in built.files.items() if path.endswith(("forms-1.xml", "suite.xml"))},
+                    })
+                assert walk["end"] == "submitted", form_step(walk).get("processing", walk)
                 submission, _ = unmarked_submission(walk)
                 root = etree.fromstring(submission)
-                update = root.find(f".//{CASE}case[@case_id='{PERSON}']/{CASE}update")
-                assert update.findtext(f"{CASE}{PROPERTY}") == answer
+                values = [
+                    node.text for case in root.findall(f".//{CASE}case[@case_id='{PERSON}']")
+                    for node in case.findall(f"{CASE}update/{CASE}{PROPERTY}")
+                ]
+                assert values == [answer], etree.tostring(root, encoding="unicode")
                 initial = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
                 assert initial.refusal is None, initial.refusal
                 saved = operations.process_case_blocks(
@@ -119,7 +205,7 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
         source = read_source()
         write_evidence(f"mixed-clock-case-writes-{request.node.callspec.id}-hq-source", source)
         reading = {
-            "id": "time-and-text-share-case-property",
+            "id": f"mixed-clock-{request.node.callspec.id}",
             "mode": "first-read",
             "input": source,
             "holds": [{"key": "app", "pointer": "", "value": None}],
@@ -129,13 +215,16 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
         doc = read["held"][0]["found"]
         [arrival] = [prop for case in doc["caseTypes"] for prop in case["properties"] if prop["name"] == PROPERTY]
         assert arrival.get("data_type", "text") == "text", arrival
+        if keeps_instant:
+            assert "date-and-time-saved-as-hq-stores-it" in read["firstPublish"], read["firstPublish"]
         [note] = [uuid for uuid, field in doc["fields"].items() if field["id"] == "note"]
         updated = "Describe the arrival"
         [published] = retain.run_bundle([{
             **reading,
             "id": "time-and-text-after-nova-edit",
             "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
-                "kind": "updateField", "uuid": note, "targetKind": "time" if right_kind == "time" else "text",
+                "kind": "updateField", "uuid": note,
+                "targetKind": {"time": "time", "dateTime": "datetime"}.get(right_kind, "text"),
                 "patch": {"label": {"parts": [{"kind": "text", "text": updated}]}},
             }]},
         }])
@@ -152,7 +241,10 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
             if form_index == 2:
                 assert updated in saved.stored_source, saved.stored_source
         assert identities() == original
-        assert assert_case_writes("same-app-reopened") == before
+        after = assert_case_writes("same-app-reopened")
+        assert [value["stored"] for value in after] == [value["stored"] for value in before]
+        if not keeps_instant:
+            assert after == before
         [republished] = retain.run_bundle([{**reading, "id": "arrival-published", "input": read_source()}])
         assert republished["kind"] == "read", republished.get("findings")
         baseline = {

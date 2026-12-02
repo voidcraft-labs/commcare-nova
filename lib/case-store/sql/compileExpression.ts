@@ -62,7 +62,11 @@ import {
 	resolveCaseListTemporalType,
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import {
+	heldTypeOf,
+	scalarDataType,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
 import type {
 	ArithOp,
 	DateAddInterval,
@@ -174,6 +178,8 @@ export function compileExpression(
 			eb.lit(false),
 		) as AliasableExpression<unknown>;
 	}
+	if (expr.kind === "call" && expr.fn === "cond")
+		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
 		case "term":
 			return compileTerm(expr.term, ctx);
@@ -431,11 +437,86 @@ export function compileSubmittedTextValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (
+		expr.kind === "if" ||
+		expr.kind === "coalesce" ||
+		expr.kind === "switch" ||
+		(expr.kind === "call" && expr.fn === "cond")
+	)
+		return compileSubmittedBranch(expr, ctx);
+	const type = submittedOutputType(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
-	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	return data === "int" || data === "decimal"
-		? eb.cast(compiled, "float8")
-		: compiled;
+	if (type === "int" || type === "decimal") return eb.cast(compiled, "float8");
+	if (
+		type === "datetime" &&
+		!(expr.kind === "term" && expr.term.kind === "field") &&
+		submittedDateIsTyped(expr, ctx)
+	)
+		return compileDeviceDay(expr, ctx);
+	return compiled;
+}
+
+function submittedOutputType(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+}
+
+function submittedDateIsTyped(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const held = heldTypeOf(value, recordQueryContextFor(ctx));
+	return held === "date" || (typeof held === "object" && held.nodes === "date");
+}
+
+/** A branch's runtime type controls its lexical output. Project compatible
+ * JSON scalars in SQL so a number, a day, and text can share one CASE. */
+function compileSubmittedBranch(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	switch (expr.kind) {
+		case "if":
+			return compileIf(
+				expr.cond,
+				expr.then,
+				expr.else,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "coalesce":
+			return compileCoalesce(expr.values, ctx, compileSubmittedBranch);
+		case "switch":
+			return compileSwitch(
+				expr.on,
+				expr.cases,
+				expr.fallback,
+				ctx,
+				compileSubmittedBranch,
+			);
+		case "call":
+			if (expr.fn === "cond")
+				return compileCond(expr.args, ctx, compileSubmittedBranch);
+			break;
+	}
+	const type = submittedOutputType(expr, ctx);
+	const compiled = compileBranchValue(expr, ctx, false);
+	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
+	// numeric NaN but keeps the literal text "NaN".
+	const value =
+		type === "int" || type === "decimal"
+			? eb.fn("nullif", [
+					eb.cast(compiled, "float8"),
+					eb.cast(eb.val("NaN"), "float8"),
+				])
+			: type === "multi_select"
+				? compiled
+				: type === "datetime" && submittedDateIsTyped(expr, ctx)
+					? eb.cast(compileDeviceDay(expr, ctx), "text")
+					: eb.cast(compiled, "text");
+	return eb.fn("to_jsonb", [value]);
 }
 
 /** Module-scoped expression builder. */
@@ -873,14 +954,66 @@ function isNumericOperand(
  * Storage projects SQL NULL to an omitted create value or a removed update
  * value. Keep arithmetic coercion separate: an executing calculation on that
  * unanswered question must retain its normal numeric error. */
+type BranchProjection = (
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+) => AliasableExpression<unknown>;
+
+/** JavaRosa cond() checks each condition until one holds and evaluates only
+ * the chosen value. Keep that order and pass the remaining arms into the
+ * guarded fallback just as for nested if(). */
+function compileCond(
+	args: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
+): AliasableExpression<unknown> {
+	const [condition, value] = args;
+	const rest = args.slice(2);
+	const fallback: DomainExpression =
+		rest.length === 1 ? rest[0] : { kind: "call", fn: "cond", args: rest };
+	return compileIf(condition, value, fallback, ctx, project, compileCondTest);
+}
+
+/** Core's cond() accepts a scalar as a test. Keep the held class of a
+ * literal or answer (the predicate compiler already handles those) and
+ * apply FunctionUtils.toBoolean to computed scalars. */
+function compileCondTest(
+	condition: DomainExpression,
+	ctx: ExpressionCompileContext,
+	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
+): Expression<unknown> {
+	if (condition.kind === "term" || isConditionArm(condition))
+		return predicate(condition, ctx);
+	const held = heldTypeOf(condition, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	if (scalar === "boolean") return predicate(condition, ctx);
+	if (scalar === "number") {
+		const value = eb.cast(compileExpression(condition, ctx), "float8");
+		return eb.and([
+			eb(value, "<>", eb.cast(eb.val("NaN"), "float8")),
+			eb(eb.fn("abs", [value]), ">", eb.cast(eb.val(1e-12), "float8")),
+		]);
+	}
+	if (scalar === "date")
+		return eb(compileExpression(condition, ctx), "is not", null);
+	return eb(
+		eb.cast(compileDeviceTextExpression(condition, ctx), "text"),
+		"<>",
+		eb.val(""),
+	);
+}
+
 function compileBranchValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
-	contexts?: readonly ExpressionCompileContext[],
+	contexts: readonly ExpressionCompileContext[],
+	project?: BranchProjection,
 ): AliasableExpression<unknown>[] {
+	if (project)
+		return values.map((value, index) => project(value, contexts[index] ?? ctx));
 	const promotions = temporalBranchPromotions(values, ctx);
 	return values.map((value, index) =>
-		compileBranchValue(value, contexts?.[index] ?? ctx, promotions[index]),
+		compileBranchValue(value, contexts[index] ?? ctx, promotions[index]),
 	);
 }
 
@@ -905,8 +1038,9 @@ function compileBranchValue(
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
 ): AliasableExpression<unknown> {
-	const promotions = temporalBranchPromotions(values, ctx);
+	const promotions = project ? [] : temporalBranchPromotions(values, ctx);
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
@@ -916,7 +1050,9 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = compileBranchValue(v, valueContext, promotions[index]);
+		let compiled = project
+			? project(v, valueContext)
+			: compileBranchValue(v, valueContext, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
 		if (index === values.length - 1) {
@@ -937,17 +1073,13 @@ function compileCoalesce(
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
-		valueExprs.push(
-			eb
-				.case()
-				.when(eb.cast(value, "text"), "=", "")
-				.then(null)
-				.else(value)
-				.end(),
-		);
+		const blank = project
+			? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
+			: eb(eb.cast(value, "text"), "=", "");
+		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
-			eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]),
+			eb.or([eb(value, "is", null), blank]),
 		);
 	}
 	return query
@@ -965,6 +1097,8 @@ function compileIf(
 	thenBranch: DomainExpression,
 	elseBranch: DomainExpression,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
+	test?: typeof compileCondTest,
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -977,11 +1111,10 @@ function compileIf(
 		);
 	}
 	const alias = branchAlias(ctx, "if");
-	const projection = projectBranchValue(
-		compilePredicate(cond, ctx),
-		alias,
-		ctx,
-	);
+	const predicate = test
+		? test(cond, ctx, compilePredicate)
+		: compilePredicate(cond, ctx);
+	const projection = projectBranchValue(predicate, alias, ctx);
 	const condExpr = branchValueRef(alias);
 	const selected = eb.fn.coalesce(
 		condExpr as Expression<boolean>,
@@ -994,6 +1127,7 @@ function compileIf(
 			withNumericBranchCondition(ctx, selected),
 			withNumericBranchCondition(ctx, eb.not(selected)),
 		],
+		project,
 	);
 	// Passing typed expressions (not raw values) to `.then` /
 	// `.else` keeps the parameter channel consistent — Kysely
@@ -1016,6 +1150,7 @@ function compileSwitch(
 	cases: ReadonlyArray<SwitchCase>,
 	fallback: DomainExpression,
 	ctx: ExpressionCompileContext,
+	project?: BranchProjection,
 ): AliasableExpression<unknown> {
 	const nullSelector =
 		on.kind === "term" && on.term.kind === "literal" && on.term.value === null;
@@ -1065,6 +1200,7 @@ function compileSwitch(
 		[...cases.map((entry) => entry.then), fallback],
 		ctx,
 		contexts,
+		project,
 	);
 	const fallbackExpr = branches[cases.length];
 	// `as unknown as` per-iteration widens because TS can't

@@ -58,6 +58,7 @@ import {
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
 import { caseDataTypeForFieldKind } from "../caseTypes";
+import { caseWriteCalendarDayRead } from "../caseWriteViews";
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
@@ -658,6 +659,7 @@ interface FieldWriter {
 	readonly field: Field;
 	readonly caseType: string;
 	readonly property: string;
+	readonly projectedType?: "date" | "text";
 }
 interface HiddenWriterSite {
 	readonly field: HiddenField;
@@ -845,16 +847,28 @@ class Inference {
 						caseType: write.caseType,
 						property: write.property,
 					};
-					const field = writerOfValue(doc, write.value);
+					const day = caseWriteCalendarDayRead(doc, write.value);
+					const field = writerOfValue(doc, day ?? write.value);
 					// A question's whole value saved as is: its kind types the
 					// property. A Hidden Value is the typed writer of the first
 					// property it saves to.
 					if (
 						field !== undefined &&
-						(field.kind !== "hidden" || !hiddenWrites.has(field.uuid))
+						(day !== undefined ||
+							field.kind !== "hidden" ||
+							!hiddenWrites.has(field.uuid))
 					) {
-						if (field.kind === "hidden") hiddenWrites.set(field.uuid, target);
-						fieldWriters.push({ field, ...target });
+						if (field.kind === "hidden" && day === undefined)
+							hiddenWrites.set(field.uuid, target);
+						fieldWriters.push({
+							field,
+							...target,
+							...(day !== undefined && {
+								projectedType: isWritableStandardCaseProperty(write.property)
+									? "text"
+									: "date",
+							}),
+						});
 						this.written.set(key, target);
 						continue;
 					}
@@ -1402,10 +1416,10 @@ class Inference {
 			if (!byType.has(type)) byType.set(type, origin);
 		};
 		for (const writer of this.fieldWriters)
-			if (writer.field.kind !== "hidden")
+			if (writer.field.kind !== "hidden" || writer.projectedType !== undefined)
 				add(
 					propertyKey(writer.caseType, writer.property),
-					caseDataTypeForFieldKind(writer.field.kind),
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind),
 					{ kind: "field", field: writer.field.uuid },
 				);
 		this.operationWrites.forEach((write, index) => {
@@ -1688,13 +1702,17 @@ class Inference {
 			if (type !== undefined) types.add(type);
 		};
 		for (const writer of this.fieldWriters) {
-			if (writer.field.kind !== "hidden") {
+			if (
+				writer.field.kind !== "hidden" ||
+				writer.projectedType !== undefined
+			) {
 				// A visible question's kind is its opinion, and the property's
 				// agreed type where that type stores it, as an operation's is: an
 				// integer question beside a decimal property adds `decimal`, and
 				// one beside a property its writers are saved to as text adds
 				// `text`.
-				const kindType = caseDataTypeForFieldKind(writer.field.kind);
+				const kindType =
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind);
 				const destination = state.properties.get(
 					propertyKey(writer.caseType, writer.property),
 				)?.type;
