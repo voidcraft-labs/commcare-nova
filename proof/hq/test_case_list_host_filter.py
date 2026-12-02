@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from lxml import etree
 
 from proof.hq import operations
@@ -99,3 +100,28 @@ def test_saved_host_filter_follows_only_the_listed_cases_host(hq, core_runner, t
         "swapped": {"second"},
         "own": {"wrong-index", "missing-index", "missing-host"},
     }
+
+
+@pytest.mark.parametrize(("condition", "visible"), [
+    ("#host/village != 'north'", {"second", "wrong-index", "missing-index", "missing-host"}),
+    ("#host/village = ''", {"wrong-index", "missing-index", "missing-host"}),
+    ("village = #host/village", {"second"}),
+    ("#host/village = 'north' or (village = 'north' and #host/village = '')",
+     {"first", "wrong-index", "missing-index", "missing-host"}),
+    ("concat(#host/village, '!') = 'south!'", {"second"}),
+])
+def test_saved_host_filters_keep_operand_order_and_missing_host_semantics(
+    hq, core_runner, tmp_path, condition, visible,
+):
+    (base,) = (base for base in BASES if base.id == "hq-case-lists")
+    retained = json.loads((HQ_APPS / base.id / "app.json").read_text(encoding="utf-8"))
+    with hq_check(base.configuration) as (state, _):
+        authoring = Authoring(state=state, documents={}, base=base.id, operation=state.operation)
+        app_id = operations.save_authored_app(state, retained, ())
+        archive, nodesets = save_and_build(authoring, app_id, condition, tmp_path / "relations")
+        restored = restore(state.domain, "host-north", "host-south")
+    assert all("current()/index/host" in nodeset for nodeset in nodesets)
+    observed = selected_patients(core_runner, archive, restored)
+    from proof.editors.conftest import write_evidence
+    write_evidence("composed-direct-host-filter", {"condition": condition, "selected": sorted(observed)})
+    assert observed == visible

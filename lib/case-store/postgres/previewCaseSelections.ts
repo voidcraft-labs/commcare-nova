@@ -22,6 +22,7 @@ interface SelectionHeader {
 	readonly selected_count: number;
 	readonly maximum: number;
 	readonly next_selection_ordinal: string;
+	readonly edit_revision: Uuid;
 	readonly sealed_revision: Uuid | null;
 	readonly parent_scope: SelectedParentCases | null;
 }
@@ -31,7 +32,13 @@ export interface PreviewSelectionStatus {
 	readonly offered: number;
 	readonly selected: number;
 	readonly maximum: number;
+	readonly editRevision: Uuid;
 	readonly revision: Uuid | null;
+}
+
+export interface PreviewSelectionDraft {
+	readonly id: Uuid;
+	readonly editRevision: Uuid;
 }
 
 function status(row: SelectionHeader): PreviewSelectionStatus {
@@ -40,6 +47,7 @@ function status(row: SelectionHeader): PreviewSelectionStatus {
 		offered: row.offered_count,
 		selected: row.selected_count,
 		maximum: row.maximum,
+		editRevision: row.edit_revision,
 		revision: row.sealed_revision,
 	};
 }
@@ -97,7 +105,8 @@ export async function materializePreviewSelection(
 			RETURNING 1
 		)
 		UPDATE public.preview_case_selections s
-		SET offered_count = c.offered, selected_count = c.selected, next_selection_ordinal = c.selected::bigint + 1
+		SET offered_count = c.offered, selected_count = c.selected, next_selection_ordinal = c.selected::bigint + 1,
+			sealed_revision = CASE WHEN c.selected > 0 THEN pg_catalog.uuidv7() END
 		FROM choice c WHERE s.id = ${id}
 		RETURNING s.*`.execute(tx);
 	return status(result.rows[0]);
@@ -110,36 +119,79 @@ export type PreviewSelectionEdit =
 			readonly checked: boolean;
 	  }
 	| { readonly kind: "choose-page"; readonly caseIds: readonly string[] }
-	| { readonly kind: "clear" | "all" | "seal" };
+	| { readonly kind: "clear" | "all" };
 
-/** Writers serialize on the header. The selected order is the worker's
- * choice order, or the offered order for Select all. A sealed revision is
- * immutable and can be referenced by a signed form opening. */
+async function lockDraft(
+	tx: Transaction<Database>,
+	audience: PreviewSelectionAudience,
+	{ id, editRevision }: PreviewSelectionDraft,
+): Promise<SelectionHeader | undefined> {
+	const held = await sql<SelectionHeader>`SELECT s.*
+		FROM public.preview_case_selections s WHERE s.id = ${id} AND ${audienceFilter(audience)}
+			AND s.sealed_revision IS NULL AND s.edit_revision = ${editRevision}
+		FOR UPDATE OF s`.execute(tx);
+	return held.rows[0];
+}
+
+/** Continue validates the worker's acknowledged choices against the live
+ * list in the same transaction that copies the ordered result. */
+export async function snapshotPreviewSelection(
+	tx: Transaction<Database>,
+	audience: PreviewSelectionAudience,
+	draft: PreviewSelectionDraft,
+	population: RawBuilder<unknown>,
+): Promise<PreviewSelectionStatus | undefined> {
+	const row = await lockDraft(tx, audience, draft);
+	if (!row?.selected_count) return;
+	const result = await sql<SelectionHeader>`
+		WITH eligible AS MATERIALIZED (
+			SELECT i.selected_ordinal, e.case_id, e.case_type, e.case_name, e.held_on_device
+			FROM public.preview_case_selection_items i
+			JOIN (${population}) e ON e.case_id = i.case_id AND e.case_type = i.case_type
+			WHERE i.selection_id = ${draft.id} AND i.selected_ordinal IS NOT NULL
+		), cached AS (
+			SELECT * FROM public.preview_case_selections
+			WHERE snapshot_of = ${draft.id} AND snapshot_edit_revision = ${draft.editRevision}
+				AND selected_count = (SELECT count(*) FROM eligible)
+		), snapshot AS (
+			INSERT INTO public.preview_case_selections
+				(app_id, project_id, actor_id, session_id, worker_id, preview_run,
+				 module_uuid, blueprint_digest, maximum, parent_scope, expires_at,
+				 offered_count, selected_count, next_selection_ordinal, sealed_revision,
+				 snapshot_of, snapshot_edit_revision)
+			SELECT app_id, project_id, actor_id, session_id, worker_id, preview_run,
+				module_uuid, blueprint_digest, maximum, parent_scope, expires_at,
+				selected_count, selected_count, next_selection_ordinal, pg_catalog.uuidv7(),
+				id, edit_revision
+			FROM public.preview_case_selections WHERE id = ${draft.id}
+				AND selected_count = (SELECT count(*) FROM eligible)
+				AND NOT EXISTS (SELECT 1 FROM cached)
+			RETURNING *
+		), copied AS (
+			INSERT INTO public.preview_case_selection_items
+				(selection_id, case_id, case_type, case_name, held_on_device, offered_ordinal, selected_ordinal)
+			SELECT s.id, e.case_id, e.case_type, e.case_name, e.held_on_device,
+				row_number() OVER (ORDER BY e.selected_ordinal)::integer, e.selected_ordinal
+			FROM eligible e CROSS JOIN snapshot s
+		)
+		SELECT * FROM snapshot UNION ALL SELECT * FROM cached`.execute(tx);
+	return result.rows[0] && status(result.rows[0]);
+}
+
+/** Writers serialize on the header and only edit the acknowledged draft.
+ * Choices keep the worker's order, or list order for Select all. */
 export async function editPreviewSelection(
 	db: Kysely<Database>,
 	audience: PreviewSelectionAudience,
-	id: Uuid,
+	draft: PreviewSelectionDraft,
 	edit: PreviewSelectionEdit,
 ): Promise<PreviewSelectionStatus | undefined> {
 	return db.transaction().execute(async (tx) => {
-		const held = await sql<SelectionHeader>`SELECT s.*
-			FROM public.preview_case_selections s WHERE s.id = ${id} AND ${audienceFilter(audience)}
-			FOR UPDATE OF s`.execute(tx);
-		const row = held.rows[0];
+		const { id } = draft;
+		const row = await lockDraft(tx, audience, draft);
 		if (!row) return;
-		if (row.sealed_revision)
-			return edit.kind === "seal" ? status(row) : undefined;
 		let count = row.selected_count;
 		let next = BigInt(row.next_selection_ordinal);
-		if (edit.kind === "seal") {
-			if (!count) return;
-			const sealed =
-				await sql<SelectionHeader>`UPDATE public.preview_case_selections
-				SET sealed_revision = pg_catalog.uuidv7() WHERE id = ${id} RETURNING *`.execute(
-					tx,
-				);
-			return status(sealed.rows[0]);
-		}
 		if (edit.kind === "clear" || edit.kind === "all") {
 			if (edit.kind === "all" && row.offered_count > row.maximum) return;
 			const checked = edit.kind === "all";
@@ -195,7 +247,8 @@ export async function editPreviewSelection(
 		}
 		const updated =
 			await sql<SelectionHeader>`UPDATE public.preview_case_selections
-			SET selected_count = ${count}, next_selection_ordinal = ${next.toString()}
+			SET selected_count = ${count}, next_selection_ordinal = ${next.toString()},
+				edit_revision = pg_catalog.uuidv7()
 			WHERE id = ${id} RETURNING *`.execute(tx);
 		return status(updated.rows[0]);
 	});
@@ -216,6 +269,7 @@ export async function readPreviewSelectionPage(
 	id: Uuid,
 	after: number,
 	size: number,
+	chosenOnly = false,
 ): Promise<
 	| {
 			selection: PreviewSelectionStatus;
@@ -232,13 +286,14 @@ export async function readPreviewSelectionPage(
 			WHERE s.id = ${id} AND ${audienceFilter(audience)}`.execute(tx);
 			const row = found.rows[0];
 			if (!row) return;
+			const ordinal = chosenOnly ? sql`selected_ordinal` : sql`offered_ordinal`;
 			const page =
 				await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
 				case_name AS "caseName", held_on_device AS "heldOnDevice",
-				offered_ordinal AS ordinal, selected_ordinal IS NOT NULL AS checked
+				${ordinal}::double precision AS ordinal, selected_ordinal IS NOT NULL AS checked
 			FROM public.preview_case_selection_items
-			WHERE selection_id = ${id} AND offered_ordinal > ${after}
-			ORDER BY offered_ordinal LIMIT ${size}`.execute(tx);
+			WHERE selection_id = ${id} AND ${ordinal} > ${after}
+			ORDER BY ${ordinal} LIMIT ${size}`.execute(tx);
 			return { selection: status(row), items: page.rows };
 		});
 }

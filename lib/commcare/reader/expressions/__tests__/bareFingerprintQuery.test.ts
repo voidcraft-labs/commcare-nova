@@ -6,7 +6,6 @@ import { inputFor } from "../../__tests__/novaExport";
 const PATH = "instance('commcaresession')/session/data/fingerprintquery";
 const KEY = "session-path:session/data/fingerprintquery";
 const BARE = "expressions-and-data/bare-fingerprint-query-without-a-supplier";
-const REMAINING = "expressions-and-data/session-data-fingerprintquery";
 
 type SourceForm = {
 	unique_id: string;
@@ -98,16 +97,12 @@ describe("bare fingerprint query in a Hidden Value", () => {
 		);
 	});
 
-	it("leaves a different unmeasured indexed read under the remaining finding", async () => {
+	it("explains another impossible count branch in a direct survey", async () => {
 		const outcome = await survey(
 			`if(count(${PATH}) = 2, 'No lookup result', string(${PATH}[2]))`,
 		);
 		expect([...outcome.claims.records()]).toContainEqual(
-			expect.objectContaining({
-				key: KEY,
-				entry: REMAINING,
-				standing: "not-yet",
-			}),
+			expect.objectContaining({ key: KEY, entry: BARE, standing: "fix-in-hq" }),
 		);
 	});
 

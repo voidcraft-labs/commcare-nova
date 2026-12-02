@@ -71,10 +71,8 @@ export function labelFromProperty(property: string): string {
 }
 
 /**
- * Property name → a legal search-input wire `name`
- * (`SEARCH_INPUT_NAME_PATTERN`: a letter or underscore first, then
- * letters, digits, underscores and hyphens), so a property's own name is
- * kept wherever it can be.
+ * Suggest a simple Search field name from a property. Existing request
+ * parameter keys can also carry punctuation, spaces and Unicode text.
  */
 export function xmlNameFromProperty(property: string): string {
 	const cleaned = property.replace(/[^A-Za-z0-9_-]/g, "_");
