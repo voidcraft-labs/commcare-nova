@@ -84,6 +84,7 @@ import {
 	ownOrCreateBlockShape,
 	type SaveToCaseBlockSegment,
 } from "@/lib/domain/basicCaseSlots";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -1682,7 +1683,9 @@ export function buildCaseOperations(
 						member: { operationUuid: operation.uuid, property: write.property },
 					});
 				}
-				const link = caseWriteValueField(write.value);
+				const calendarDay = caseWriteCalendarDayRead(doc, write.value);
+				const answerValue = calendarDay ?? write.value;
+				const link = caseWriteValueField(answerValue);
 				// A question's answer saved as it is to the form's own case or the
 				// worker's record, on a form that updates it, saves nothing while
 				// the question is not answered, as HQ's basic update writes it
@@ -1694,7 +1697,7 @@ export function buildCaseOperations(
 					!link.link &&
 					(own || target.kind === "worker-record")
 				) {
-					const answer = emitExpression(write.value, writePath, {
+					const answer = emitExpression(answerValue, writePath, {
 						entity: "form",
 						uuid: formUuid,
 						slot: "case_operation_write_value",
@@ -1730,21 +1733,31 @@ export function buildCaseOperations(
 					// datetime leaf stays untyped, and the value is the text CommCare
 					// HQ stores for its moment. A typed leaf that reads the clock is
 					// read once into a node of its own, which the row reads.
-					if (destination?.data_type === "datetime")
-						notePlace(valueSlot, operationBindings(writePath));
-					value =
-						destination?.data_type === "datetime"
-							? datetimeCaseValue(
-									write.value,
-									{
-										target: "xform",
-										types: expressions.context(valueSlot),
-										form: expressions.projection,
-										bindings: operationBindings(writePath),
-									},
-									(leaf) => clockNode(leaf, writePath, valueSlot),
-								)
-							: emitExpression(write.value, writePath, valueSlot);
+					const sourceField = link && doc.fields[link.field];
+					const sourceType =
+						sourceField &&
+						fieldValueType(
+							sourceField,
+							caseTypes,
+							formCaseWriteViews(doc, formUuid).get(sourceField.uuid) ?? [],
+						);
+					const savesInstant =
+						calendarDay === undefined &&
+						(destination?.data_type === "datetime" ||
+							(destination?.data_type === "text" && sourceType === "datetime"));
+					if (savesInstant) notePlace(valueSlot, operationBindings(writePath));
+					value = savesInstant
+						? datetimeCaseValue(
+								write.value,
+								{
+									target: "xform",
+									types: expressions.context(valueSlot),
+									form: expressions.projection,
+									bindings: operationBindings(writePath),
+								},
+								(leaf) => clockNode(leaf, writePath, valueSlot),
+							)
+						: emitExpression(answerValue, writePath, valueSlot);
 				}
 				// `external_id`, `location_id` and `hq_user_id` (HQ's copy into the
 				// external id) are fixed text columns whatever their declared type,

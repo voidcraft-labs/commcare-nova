@@ -23,7 +23,13 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	"forms" | "modules" | "formOrder" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "modules"
+	| "formOrder"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
@@ -225,7 +231,7 @@ function deriveFormCaseScalarText(
 			// actions carry a case of any destination.
 			if (view.destination === "worker-record") continue;
 			if (placed !== undefined && !placed.has(view.operationUuid)) continue;
-			if (view.link) continue;
+			if (view.link || view.calendarDay) continue;
 			if (!isCaseScalarTextProperty(view.property)) continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
