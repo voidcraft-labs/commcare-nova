@@ -43,6 +43,7 @@ export const EXTERNAL_ENTITY_KINDS = [
 	"caseListColumn",
 	"caseMappingRow",
 	"caseListSort",
+	"deviceLookupExtra",
 	"caseDetailTab",
 	"searchInput",
 	"searchInputGroup",
@@ -192,6 +193,16 @@ export const externalKey = {
 		return {
 			kind: "caseListSort",
 			parts: [moduleUniqueId, expressionKey, ordinal(n)],
+		};
+	},
+	deviceLookupExtra(
+		moduleUniqueId: string,
+		name: string,
+		n: number,
+	): ExternalKey {
+		return {
+			kind: "deviceLookupExtra",
+			parts: [moduleUniqueId, name, ordinal(n)],
 		};
 	},
 	/** HQ has no tab id. The least physical column key in a populated group
@@ -374,6 +385,7 @@ export type IdentityClaim =
  * (`IdentityClaims`, from `claimsUnder`).
  */
 export interface IdentityResolver {
+	knownUuidOf?(key: ExternalKey): Uuid | undefined;
 	uuidOf(
 		key: ExternalKey,
 		claimed?: ReadonlySet<Uuid>,
@@ -500,7 +512,13 @@ export function matchingResolver(
 	known: readonly IdentityMapEntry[],
 	reserved: ReadonlySet<Uuid> = new Set(),
 ): IdentityResolver {
-	return Object.freeze({ uuidOf: matchingUuidOf(appId, known, reserved) });
+	const knownByKey = new Map(
+		known.map((entry) => [externalKeyText(entry), entry.uuid]),
+	);
+	return Object.freeze({
+		uuidOf: matchingUuidOf(appId, known, reserved),
+		knownUuidOf: (key: ExternalKey) => knownByKey.get(externalKeyText(key)),
+	});
 }
 
 /** A map that names one key or one UUID at two entries, counted from 0. */

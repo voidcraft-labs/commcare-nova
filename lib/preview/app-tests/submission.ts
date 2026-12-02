@@ -2,6 +2,7 @@ import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { formContentUuid, type Uuid } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { workerUpdateUsesOpeningCase } from "@/lib/domain/forms";
@@ -105,11 +106,13 @@ export async function submitAppTest(
 	const form = context.doc.forms[formContentUuid(context.doc, screen.formUuid)];
 	// These effects choose their physical target at entry, so the
 	// submission reads the journey server's held opening, not its live data.
-	const boundedFlatClose = !!authoredBoundedFlatSelection(
-		context.doc,
-		screen.moduleUuid,
-		screen.formUuid,
-	);
+	const boundedFlatClose =
+		screen.caseIds.length <= PREVIEW_CASE_SELECTION_MAXIMUM &&
+		!!authoredBoundedFlatSelection(
+			context.doc,
+			screen.moduleUuid,
+			screen.formUuid,
+		);
 	const firstMenuSupplier =
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =

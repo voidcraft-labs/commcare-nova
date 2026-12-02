@@ -91,17 +91,6 @@ export function multiSelectTopology(
 	}
 	if (!isMultiple(module)) return errors;
 
-	if (module.caseListConfig?.tile?.persistOnForms === true) {
-		errors.push(
-			validationError(
-				"MULTI_SELECT_PERSISTENT_TILE",
-				"module",
-				`Module "${module.name}" lets people choose several cases, but its case tile is also set to stay above forms. That form header can show only one selected case. Turn off "Keep tile visible on forms" before enabling multiple selection.`,
-				{ moduleUuid, moduleName: module.name },
-			),
-		);
-	}
-
 	const ownConsumer = (doc.formOrder[moduleUuid] ?? []).some((formUuid) =>
 		isBatchConsumer(doc.forms[formUuid]),
 	);
