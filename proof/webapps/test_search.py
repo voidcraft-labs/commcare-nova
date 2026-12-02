@@ -1622,6 +1622,139 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
+@pytest.mark.parametrize("input_type", ["select", "checkbox"])
+def test_standalone_search_detail_displays_the_submitted_multiple_choices(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, input_type,
+):
+    """The result detail receives the original checked keys as one value."""
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    data = casedata.document_case_database(document)
+    sample = next(case for case in data.cases if case.case_type == "client")
+    client = dataclasses.replace(sample, name="Choice detail witness", properties=(
+        ("village", "north"), ("last_visit", "2025-01-01"), ("district", "d1"),
+    ))
+    data = dataclasses.replace(data, cases=(client,))
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        unit, app_id = project.unit, project.app_id
+        authoring = Authoring(unit, {}, document.id, operation=unit.operation)
+        registry.named_change("standalone_search_detail_with_multiple_choices")(authoring, app_id)
+        app = operations.held_app(unit, app_id)
+        app.modules[0].search_config.properties[5].input_ = input_type
+        app.save()
+
+        def identities():
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(unit, app_id).modules]
+
+        original_ids = identities()
+        opened_pages = ((pages.CASE_SEARCH, original_ids[0][0]), (pages.CASE_LIST, original_ids[0][0]))
+
+        def save():
+            for page, menu in opened_pages:
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def worker_read(prefix, scenarios):
+            with project.released(formplayer_runner, database=data, label=f"choice-detail-{input_type}") as release:
+                for value, encoded in scenarios:
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                        *steps.type_prompt(0, "Choice detail witness"),
+                        *(steps.type_prompt(5, value) if value else []), *steps.run_search(),
+                        *steps.click(f"#menu-region [id='row-{client.case_id}']"),
+                        {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
+                        steps.SCREEN,
+                    ])
+                    requests = _menu_requests(run)
+                    submitted = [entry["inputs"].get("district") for request in requests if request["searched"]
+                                 for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+                    observed = {
+                        "screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs,
+                    }
+                    evidence(f"{input_type}-{prefix.strip(' [')}-{value or 'empty'}", observed)
+                    assert not run.page_errors and not run.dialogs, observed
+                    assert submitted == [encoded or None], observed
+                    assert {"header": "Submitted village", "value": f"{prefix}{encoded}]"} in (
+                        run.screens[-1]["detail"]["rows"]
+                    ), observed
+
+        save()
+        worker_read("Entered [", [("d1#,#d2", "d2#,#d1")])
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with authoring.step("choice-detail-api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(authoring, app_id, credential)
+                project_data, media = retain.project_data_reads(authoring, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+                if stage == "source":
+                    evidence(f"{input_type}-choice-detail-source", source)
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                [result] = retain.run_bundle([{
+                    "id": f"choice-detail-{input_type}-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}],
+                    **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original, _ = read("source")
+            menu = original["moduleOrder"][0]
+
+            def details(doc):
+                config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
+                [column] = [column for column in config["columns"] if column["header"] == "Submitted village"]
+                [prompt] = [prompt for prompt in config["searchInputs"] if prompt["uuid"] == column["searchResultDetail"]["inputUuid"]]
+                assert prompt["type"] == ("multi-select" if input_type == "select" else "checkboxes")
+                assert prompt["name"] == "district"
+                return column
+
+            column = details(original)
+            _, publication = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "updateColumn", "moduleUuid": menu, "uuid": column["uuid"],
+                    "column": {**{key: column[key] for key in ("kind", "header", "expression")},
+                               "searchResultDetail": {**column["searchResultDetail"], "prefix": "Searched ["}},
+                }],
+            })
+            application = publication["application"]
+            with authoring.step("choice-detail-nova-upload"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            save()
+            assert identities() == original_ids
+            published, _ = read("published")
+            assert details(published)["searchResultDetail"]["prefix"] == "Searched ["
+            worker_read("Searched [", [("", ""), ("d1", "d1"), ("d1#,#d2", "d2#,#d1")])
+
+            app = operations.held_app(unit, app_id)
+            [held_column] = [column for column in app.modules[0].case_details.long.columns
+                             if column.header.get("en") == "Submitted village"]
+            held_column.field = held_column.field.replace("Searched [", "Checked in HQ [")
+            app.save()
+            save()
+            _, changed = read("later-hq-edit", expected=published, reviewChanges=True)
+            review = changed["review"]
+            assert review["kind"] == "changes", review
+            assert details(review["target"])["searchResultDetail"]["prefix"] == "Checked in HQ ["
+            evidence(f"{input_type}-choice-detail-reopened", {
+                "app": app_id, "identities": identities(), "hqEdit": "Checked in HQ [",
+            })
+
+
 @pytest.mark.parametrize("default, expected", [("#,#north", "north"), ("#,#", None), ("north#,#south", None)])
 def test_hidden_search_for_blank_preserves_the_workers_actual_request(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, default, expected,
@@ -1775,3 +1908,73 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
                 assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
             else:
                 assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
+
+
+def test_the_search_editor_and_web_apps_keep_opaque_excluded_request_keys(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """With exclusion set, a key names a form answer, independent of the HQ case property grammar."""
+    from proof.editors.test_service_visit_journey import _reads
+    from proof.hq import operations
+    from proof.observe.search_address import address_default_database, save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    keys = ("1st_zone", "region.name", "region:name", "region name", "region/name", "région", "last_visit:from",
+            "visit_" + "code_" * 44 + "answer")
+    answers = {key: f"Answer {index}" for index, key in enumerate(keys, 1)}
+    names = [f"Field {index}" for index in range(1, len(keys) + 1)]
+    rows = "instance('search-input:results')/input/field"
+    slash_answer = f"{rows}[@name = 'region/name']"
+    test = f"regex(if(count({rows}) > 0, {slash_answer}, ''), '^Answer 5$')"
+    native_error = "Use the fifth answer."
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        config = app["modules"][0]["search_config"]
+        config["properties"] = [
+            {"doc_type": "CaseSearchProperty", "name": key, "label": {"en": f"Field {i}"}, "exclude": True}
+            for i, key in enumerate(keys, 1)
+        ]
+        config["properties"][-1]["validations"] = [
+            {"doc_type": "Assertion", "test": test, "text": {"en": native_error}},
+        ]
+        config["properties"].append({
+            "doc_type": "CaseSearchProperty", "name": "last_visit",
+            "label": {"en": "Visit period"}, "input_": "daterange", "exclude": True,
+        })
+
+    with webapps_hq.authored_project(document, "A") as project:
+        menu_id = save_search_prompts(project, configure)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+        assert [(field.name, field.exclude) for field in held.search_config.properties] == [(key, True) for key in (*keys, "last_visit")]
+        evidence("opaque-excluded-search-source", _reads(project.unit, project.app_id))
+        opened = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+        entered = [step for i, answer in enumerate(answers.values()) for step in steps.type_prompt(i, answer)]
+        with project.released(formplayer_runner, database=address_default_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *opened, steps.SCREEN, *entered,
+                *steps.type_prompt(4, "Wrong fifth answer"), steps.SCREEN,
+                *steps.type_prompt(4, answers["region/name"]), steps.SCREEN,
+                {"eval": """() => {
+                    const range = document.querySelector('#query-list-contents input.daterange');
+                    range.value = '3/1/2025 to 3/31/2025';
+                    range.dispatchEvent(new Event('change', {bubbles: true}));
+                }"""},
+                *steps.run_search(), steps.SCREEN,
+            ])
+            requests = [
+                query["inputs"] for entry in _menu_requests(run) if entry["searched"]
+                for query in entry["queryData"].values() if isinstance(query, dict) and query.get("execute")
+            ]
+            forwarded = [{key: list(search.values(key)) for key in keys} for search in release.hq.searches]
+        evidence("opaque-excluded-search-keys", {"fields": list(keys), "inputs": requests, "forwarded": forwarded,
+                                               "pageErrors": run.page_errors, "dialogs": run.dialogs})
+        assert run.page_errors == [] and run.dialogs == []
+        initial, invalid, corrected, _ = run.screens
+        assert [prompt["label"] for prompt in initial["query"]["prompts"]] == names + ["Visit period"]
+        assert invalid["query"]["prompts"][len(keys) - 1]["error"] == native_error
+        assert not corrected["query"]["prompts"][len(keys) - 1]["error"]
+        assert requests == [{**answers, "last_visit": "__range__2025-03-01__2025-03-31"}]
+        assert forwarded and all(values == {key: [] for key in keys} for values in forwarded)

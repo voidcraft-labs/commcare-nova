@@ -52,7 +52,6 @@ import {
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
-	dateRetypeOverwrite,
 	effectiveCaseTypes,
 	type Form,
 	fixedCaseTypeOf,
@@ -895,11 +894,7 @@ function validateOperation(
 					`Retyping ${operation.caseType} to ${operation.retype} cannot complete because its source or destination schema is missing.`,
 				),
 			);
-		} else if (
-			!plan.wirePortable &&
-			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
-				undefined
-		) {
+		} else if (!plan.wirePortable) {
 			const consequences = [
 				...(plan.parked.length > 0
 					? [
@@ -1849,20 +1844,27 @@ function validateVia(
 		const planned = planPlacements(ctx.doc, ctx.formUuid).placements.get(
 			operation.uuid,
 		);
-		const firstManualLoad =
-			operation.action === "update" &&
-			operation.target.kind === "expression" &&
-			chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target) === 0 &&
-			formCaseSelections(ctx.doc, ctx.formUuid)[0]?.source.kind === "choose" &&
+		const loadIndex =
+			operation.action === "update" && operation.target.kind === "expression"
+				? chainLoadOfTarget(ctx.doc, ctx.formUuid, operation.target)
+				: undefined;
+		const source =
+			loadIndex === undefined
+				? undefined
+				: formCaseSelections(ctx.doc, ctx.formUuid)[loadIndex]?.source;
+		const independentLoad =
+			source?.kind === "choose" &&
+			source.under === undefined &&
 			planned?.placement.kind === "advanced";
 		firstAdvancedUserWrite =
-			firstManualLoad &&
+			independentLoad &&
+			loadIndex === 0 &&
 			directUserIndex &&
 			write.property !== "case_name" &&
 			write.property !== "owner_id" &&
 			caseWriteValueField(write.value)?.link !== true;
 		if (
-			!firstManualLoad ||
+			!independentLoad ||
 			(!firstAdvancedUserWrite &&
 				!write.fromLinkedRecord &&
 				via.some(
@@ -1871,7 +1873,7 @@ function validateVia(
 		)
 			return refuse(
 				"target",
-				"A change can save through a parent or host from this form's own case or its first manually chosen case. You can add a change for the connected case directly.",
+				"A change can save through a link from this form's own case or an independently chosen case. You can add a change for the connected case directly.",
 			);
 	}
 	if (write.fromLinkedRecord) {
