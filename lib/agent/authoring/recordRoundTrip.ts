@@ -85,6 +85,8 @@ function formReadSite(
 			return site([...at, "typeChoice", "condition"]);
 		case "case_operation_type_expression":
 			return site([...at, "typeExpression"]);
+		case "case_operation_retype_expression":
+			return site([...at, "retypeExpression"]);
 		case "case_operation_owner_condition":
 			return site([...at, "ownerCondition"]);
 		case "case_operation_later_owner":

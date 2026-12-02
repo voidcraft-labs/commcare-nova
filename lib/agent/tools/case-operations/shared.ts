@@ -433,6 +433,11 @@ const updateOperationInputSchema = z
 		rename: valueSchema.optional(),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
 		retype: caseTypeInputSchema.optional(),
+		retypeExpression: valueSchema
+			.optional()
+			.describe(
+				"Calculate the case’s new type from text. Keep caseType as the type of the case this change opens. Choose retype or retypeExpression.",
+			),
 		writes: z
 			.array(
 				z.union([
@@ -448,6 +453,12 @@ const updateOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (value.retype !== undefined && value.retypeExpression !== undefined)
+			ctx.addIssue({
+				code: "custom",
+				path: ["retypeExpression"],
+				message: "Choose a named new case type or a calculation.",
+			});
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
@@ -619,6 +630,9 @@ export function resolveCaseOperationInput(
 					renameOnlyIfChanged: input.renameOnlyIfChanged,
 				}),
 				...(input.retype !== undefined && { retype: input.retype }),
+				...(input.retypeExpression !== undefined && {
+					retypeExpression: input.retypeExpression,
+				}),
 				...(input.links !== undefined && { links: input.links }),
 			});
 		case "close":

@@ -639,6 +639,7 @@ function collectFormSlotReferences(
 					);
 					break;
 				case "case_operation_type_expression":
+				case "case_operation_retype_expression":
 					out.push(
 						sameRef(
 							`${operationLabel} in ${where} derives its case type from "${caseType}"`,

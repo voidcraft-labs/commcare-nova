@@ -758,6 +758,13 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_retype_expression",
+		path: "caseOperations[].retypeExpression",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_alternate_type",
 		path: "caseOperations[].typeChoice.otherwise",
 		kind: "case-type-ref",
@@ -1614,6 +1621,7 @@ function expressionRefForEntry(
 		case "case_operation_owner":
 		case "case_operation_type_condition":
 		case "case_operation_type_expression":
+		case "case_operation_retype_expression":
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":
@@ -2466,6 +2474,10 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.index": "config",
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
+	"caseOperations[].placement.noRetypeKeyGuard": "config",
+	"caseOperations[].placement.createScalars.rawName": "config",
+	"caseOperations[].placement.createScalars.rawOwner": "config",
+	"caseOperations[].placement.createScalars.noTextGuard": "config",
 	// An advanced action's tag is the element name HQ writes its block at
 	// (`case_<tag>`); `row` is a flag.
 	"caseOperations[].placement.tag": "wire-token",

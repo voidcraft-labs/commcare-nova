@@ -1262,7 +1262,9 @@ export function slotContext(
 				!("property" in member) ||
 				(write !== undefined && isFacetWriteThroughIndex(write));
 			const openCaseType =
-				operation.action === "create" && operation.typeExpression !== undefined;
+				(operation.action === "create" &&
+					operation.typeExpression !== undefined) ||
+				operation.retypeExpression !== undefined;
 			const destinations: CasePropertyDataType[] =
 				facetText || openCaseType
 					? ["text"]
@@ -1289,7 +1291,8 @@ export function slotContext(
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: slot.slot === "case_operation_type_expression"
+					: slot.slot === "case_operation_type_expression" ||
+							slot.slot === "case_operation_retype_expression"
 						? { kind: "value", type: "text" }
 						: {
 								kind: "assignment",

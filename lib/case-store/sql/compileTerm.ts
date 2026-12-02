@@ -1294,10 +1294,7 @@ function jsonbColumnRead(args: {
 	if (args.reading === "casedb" && dataType === "time") return jsonRead;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
-	if (
-		dataType === "date" ||
-		dataType === "time"
-	)
+	if (dataType === "date" || dataType === "time")
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
 }

@@ -3430,6 +3430,10 @@ describe("engine → builder → executor acceptance", () => {
 							property: "op_status",
 							value: concat(term(literal("Category: ")), term(formField(note))),
 						},
+						{
+							property: "source_notice",
+							value: term(literal("original form")),
+						},
 					],
 				},
 			]);
@@ -3452,13 +3456,21 @@ describe("engine → builder → executor acceptance", () => {
 						slot: "case type",
 					},
 				});
-			const rows = await sql`SELECT case_type, properties->>'op_status' AS value
+			const rows =
+				await sql`SELECT case_type, properties->>'op_status' AS value,
+				properties->>'source_notice' AS notice
 			FROM cases WHERE app_id=${APP_ID} AND case_name='Created from type answer'`.execute(
-				dbHandle.db,
-			);
+					dbHandle.db,
+				);
 			expect(rows.rows).toEqual(
 				accepted
-					? [{ case_type: caseType, value: `Category: ${caseType}` }]
+					? [
+							{
+								case_type: caseType,
+								value: `Category: ${caseType}`,
+								notice: "original form",
+							},
+						]
 					: [],
 			);
 			if (caseType !== "patient") {
@@ -3468,6 +3480,123 @@ describe("engine → builder → executor acceptance", () => {
 			}
 		},
 	);
+
+	it.each([
+		{ nextType: "patient", deviceType: "patient" },
+		{ nextType: "outreach-followup", deviceType: "outreach-followup" },
+		{ nextType: "  east region  ", deviceType: "east region" },
+		{ nextType: "", deviceType: "" },
+		{ nextType: "x".repeat(255), deviceType: "x".repeat(255) },
+		{ nextType: "x".repeat(256), deviceType: undefined },
+		{ nextType: "commcare-user", deviceType: undefined },
+	])(
+		"keeps existing values on a computed retype to $nextType",
+		async ({ nextType, deviceType }) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: "op_root",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retypeExpression: term(formField(note)),
+					writes: [{ property: "new_notice", value: term(literal("Retyped")) }],
+				},
+			]);
+			const form = doc.forms[formUuid];
+			form.caseOperations = form.caseOperations?.map((operation) =>
+				operation.action === "own" ? { ...operation, writes: [] } : operation,
+			);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await sql`UPDATE cases SET properties = properties || '{"old_code":"007"}'::jsonb
+		WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(dbHandle.db);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", nextType);
+			const pending = submit(doc, engine, store);
+			if (deviceType !== undefined) {
+				const receipt = await pending;
+				expect(
+					receipt.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === SESSION_CASE,
+					),
+				).toMatchObject({
+					case_type: deviceType,
+					properties: { old_code: "007", new_notice: "Retyped" },
+				});
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						slot: "case type",
+					},
+				});
+			}
+			const stored =
+				await sql`SELECT case_type, properties->>'old_code' AS code,
+				properties->>'new_notice' AS notice
+		FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([
+				{
+					case_type: deviceType === undefined ? "patient" : nextType,
+					code: "007",
+					notice: deviceType === undefined ? null : "Retyped",
+				},
+			]);
+		},
+	);
+
+	it("closes the same case after a calculated change to an unlisted type", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				uuid: OP_ROOT,
+				id: "opened_visit",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				name: term(literal("Retyped and closed")),
+				writes: [{ property: "op_status", value: term(literal("007")) }],
+			},
+			{
+				uuid: OP_REPEAT,
+				id: "finish_visit",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "op", opUuid: OP_ROOT },
+				retypeExpression: term(formField(note)),
+				closeAfter: true,
+			},
+		]);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", "completed visit");
+		const result = await submit(doc, engine, store);
+		const device = result.caseDatabasePatch?.rows.find(
+			(row) => row.case_name === "Retyped and closed",
+		);
+		expect(device).toMatchObject({
+			case_type: "completed visit",
+			status: "closed",
+		});
+		const stored =
+			await sql`SELECT case_id, case_type, status, closed_on, properties->>'op_status' AS code
+		FROM cases WHERE app_id=${APP_ID} AND case_name='Retyped and closed'`.execute(
+				dbHandle.db,
+			);
+		expect(stored.rows).toEqual([
+			{
+				case_id: device?.case_id,
+				case_type: "completed visit",
+				status: "closed",
+				closed_on: expect.any(Date),
+				code: "007",
+			},
+		]);
+	});
 
 	it("keeps submitted datetime-shaped text on the device and normalizes it on restore", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [

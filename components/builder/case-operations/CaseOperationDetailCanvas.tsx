@@ -271,8 +271,18 @@ export function CaseOperationDetailCanvas({
 	}
 
 	const own = operation.action === "own";
-	const computesType =
-		operation.action === "create" && operation.typeExpression !== undefined;
+	const caseTypeFormula =
+		operation.action === "create"
+			? operation.typeExpression
+			: operation.retypeExpression;
+	const computesType = caseTypeFormula !== undefined;
+	const caseTypeFields = formFields.filter(
+		({ dataType }) =>
+			dataType === undefined ||
+			dataType === "text" ||
+			dataType === "single_select" ||
+			dataType === "multi_select",
+	);
 	const runConditionReason =
 		operation.action === "create"
 			? caseTypeChoiceRunConditionReason(operation.typeChoice)
@@ -582,37 +592,41 @@ export function CaseOperationDetailCanvas({
 						</Section>
 					)}
 
-				{operation.action === "create" &&
-					operation.typeExpression !== undefined && (
-						<Section
-							title="How this form chooses the case type"
-							description="The created case uses the text this formula returns."
-						>
-							<ExpressionSlotEditor
-								slot={{
-									entity: "form",
-									uuid: formUuid,
-									slot: "case_operation_type_expression",
-									member: { operationUuid },
-								}}
-								value={operation.typeExpression}
-								onChange={(typeExpression) =>
-									commit({ ...operation, typeExpression })
-								}
-								constraint={caseOperationTextConstraint()}
-								{...editorScope}
-							/>
-						</Section>
-					)}
+				{caseTypeFormula !== undefined && (
+					<Section
+						title="How this form chooses the case type"
+						description="The case uses the type this formula returns."
+					>
+						<ExpressionSlotEditor
+							slot={{
+								entity: "form",
+								uuid: formUuid,
+								slot:
+									operation.action === "create"
+										? "case_operation_type_expression"
+										: "case_operation_retype_expression",
+								member: { operationUuid },
+							}}
+							value={caseTypeFormula}
+							onChange={(formula) => {
+								if (operation.action === "create")
+									commit({ ...operation, typeExpression: formula });
+								else if (operation.action === "update")
+									commit({ ...operation, retypeExpression: formula });
+							}}
+							constraint={caseOperationTextConstraint()}
+							{...editorScope}
+						/>
+					</Section>
+				)}
 
-				{operation.action === "create" &&
-					operation.typeExpression === undefined &&
+				{((operation.action === "create" &&
 					operation.typeChoice === undefined &&
-					operation.typeCalculation === undefined &&
+					operation.typeCalculation === undefined) ||
+					operation.action === "update") &&
+					caseTypeFormula === undefined &&
 					operationCanEdit &&
-					formFields.some(
-						({ dataType }) => dataType === undefined || dataType === "text",
-					) && (
+					caseTypeFields.length > 0 && (
 						<Section
 							title="Choose the case type from an answer"
 							description="Pick a question that supplies the case type. You can then edit the formula."
@@ -625,28 +639,31 @@ export function CaseOperationDetailCanvas({
 									<Icon icon={tablerChevronRight} width="14" height="14" />
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="start">
-									{formFields
-										.filter(
-											({ dataType }) =>
-												dataType === undefined || dataType === "text",
-										)
-										.map(({ uuid }) => {
-											const next = {
-												...operation,
-												caseType: "",
-												typeExpression: term(formField(uuid)),
-											};
-											const verdict = view.editVerdict(next);
-											return (
-												<DropdownMenuItem
-													key={uuid}
-													disabled={!verdict.ok}
-													onClick={() => commit(next)}
-												>
-													{formFieldDisplayLabel(uuid, formFields)}
-												</DropdownMenuItem>
-											);
-										})}
+									{caseTypeFields.map(({ uuid }) => {
+										const formula = term(formField(uuid));
+										const next =
+											operation.action === "create"
+												? {
+														...operation,
+														caseType: "",
+														typeExpression: formula,
+													}
+												: {
+														...operation,
+														retype: undefined,
+														retypeExpression: formula,
+													};
+										const verdict = view.editVerdict(next);
+										return (
+											<DropdownMenuItem
+												key={uuid}
+												disabled={!verdict.ok}
+												onClick={() => commit(next)}
+											>
+												{formFieldDisplayLabel(uuid, formFields)}
+											</DropdownMenuItem>
+										);
+									})}
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</Section>

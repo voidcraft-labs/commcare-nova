@@ -3249,19 +3249,24 @@ export class PostgresCaseStore implements CaseStore {
 		// lifecycle order, but require a schema only if the submission uses it.
 		const computedCandidates = program?.operations.some(
 			({ operation }) =>
-				(operation.action === "create" && operation.typeExpression !== undefined) ||
+				(operation.action === "create" &&
+					operation.typeExpression !== undefined) ||
 				operation.retypeExpression !== undefined,
 		)
 			? [...program.caseTypeSchemas.keys()].filter(
 					(type) => !RESERVED_CASE_OPERATION_TYPES.has(type),
 				)
 			: [];
-		const paths = program?.operations.flatMap(({ operation }) =>
-			(operation.writes ?? []).flatMap((write) =>
-				write.fromLinkedRecord && write.via ? [write.via] : [],
-			),
-		) ?? [];
-		if ((!paths.length || !program?.openingReads) && computedCandidates.length === 0) {
+		const paths =
+			program?.operations.flatMap(({ operation }) =>
+				(operation.writes ?? []).flatMap((write) =>
+					write.fromLinkedRecord && write.via ? [write.via] : [],
+				),
+			) ?? [];
+		if (
+			(!paths.length || !program?.openingReads) &&
+			computedCandidates.length === 0
+		) {
 			await this.lockValidators(trx, args.appId, required);
 			return;
 		}
@@ -3274,9 +3279,13 @@ export class PostgresCaseStore implements CaseStore {
 			for (const origin of origins) {
 				for (const via of paths) {
 					const signed = openingLinkedRoute(
-						program.openingReads, args.appId, origin, via,
+						program.openingReads,
+						args.appId,
+						origin,
+						via,
 					);
-					if (signed.destination) destinations.add(signed.destination.case_type);
+					if (signed.destination)
+						destinations.add(signed.destination.case_type);
 				}
 			}
 		}
@@ -3430,6 +3439,9 @@ export class PostgresCaseStore implements CaseStore {
 					neutralTextProperties: a.neutralTextProperties,
 					copiedCaseLeaves,
 					executor: trx,
+					...(a.neutralTextProperties !== undefined && {
+						neutralTextProperties: a.neutralTextProperties,
+					}),
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
@@ -3714,9 +3726,10 @@ export class PostgresCaseStore implements CaseStore {
 		// Its case columns have fixed types even before it has a property schema.
 		const updatingLinkedColumns =
 			args.preserveExistingProperties && args.patch.properties === undefined;
-		const validator = updatingLinkedColumns || args.neutralTextProperties !== undefined
-			? undefined
-			: await this.getValidator(args.appId, discovered.case_type, trx);
+		const validator =
+			updatingLinkedColumns || args.neutralTextProperties !== undefined
+				? undefined
+				: await this.getValidator(args.appId, discovered.case_type, trx);
 		const existing = await trx
 			.selectFrom("cases as c")
 			.select(["c.case_type", "c.parent_case_id", "c.properties"])
@@ -3770,7 +3783,11 @@ export class PostgresCaseStore implements CaseStore {
 					writtenProperties: incoming,
 					copiedCaseLeaves,
 				});
-				if (submitted || validator.linkedOnly || args.preserveExistingProperties)
+				if (
+					submitted ||
+					validator.linkedOnly ||
+					args.preserveExistingProperties
+				)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
 			}
 		}
@@ -6190,17 +6207,21 @@ export class PostgresCaseStore implements CaseStore {
 		caseType: string;
 		properties: Record<string, unknown>;
 		executor: Transaction<Database>;
+		neutralTextProperties?: ReadonlySet<string>;
 	}): Promise<void> {
 		let properties = args.properties;
 		if (args.neutralTextProperties !== undefined) {
 			const allowed = args.neutralTextProperties;
 			const pairs = Object.entries(properties);
 			assertNeutralTextProperties(
-				args.appId, args.caseType,
+				args.appId,
+				args.caseType,
 				Object.fromEntries(pairs.filter(([key]) => allowed.has(key))),
 				allowed,
 			);
-			properties = Object.fromEntries(pairs.filter(([key]) => !allowed.has(key)));
+			properties = Object.fromEntries(
+				pairs.filter(([key]) => !allowed.has(key)),
+			);
 			if (Object.keys(properties).length === 0) return;
 		}
 		const validator = await this.getValidator(

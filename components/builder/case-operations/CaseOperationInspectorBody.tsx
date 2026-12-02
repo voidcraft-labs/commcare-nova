@@ -293,7 +293,7 @@ export function CaseOperationInspectorBody({
 		(retype: string) =>
 			operation === undefined
 				? { ok: true as const }
-				: editVerdict({ ...operation, retype }),
+				: editVerdict({ ...operation, retype, retypeExpression: undefined }),
 		[operation, editVerdict],
 	);
 
@@ -496,17 +496,42 @@ export function CaseOperationInspectorBody({
 							value={operation.retype}
 							disabled={!operationCanEdit}
 							exclude={RESERVED_CASE_OPERATION_TYPES}
-							placeholder="Leave the type alone"
+							placeholder={
+								operation.retypeExpression
+									? "Choose a fixed type"
+									: "Leave the type alone"
+							}
 							ariaLabel="Change the case's type"
 							choiceVerdict={retypeVerdict}
 							clearLabel="Keep the current type"
 							clearVerdict={view.editVerdict({
 								...operation,
 								retype: undefined,
+								retypeExpression: undefined,
 							})}
-							onChange={(retype) => commit({ ...operation, retype })}
-							onClear={() => commit({ ...operation, retype: undefined })}
+							onChange={(retype) =>
+								commit({ ...operation, retype, retypeExpression: undefined })
+							}
+							onClear={() =>
+								commit({
+									...operation,
+									retype: undefined,
+									retypeExpression: undefined,
+								})
+							}
 						/>
+						{operation.retypeExpression !== undefined && (
+							<Button
+								type="button"
+								variant="ghost"
+								disabled={!operationCanEdit}
+								onClick={() =>
+									commit({ ...operation, retypeExpression: undefined })
+								}
+							>
+								Keep the current type
+							</Button>
+						)}
 					</Row>
 				)}
 

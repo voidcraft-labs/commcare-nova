@@ -49,6 +49,7 @@ const OPERATION_PATCH_KEYS = [
 	"id",
 	"action",
 	"caseType",
+	"typeExpression",
 	"target",
 	"condition",
 	"closeCondition",
@@ -63,6 +64,7 @@ const OPERATION_PATCH_KEYS = [
 	"rename",
 	"renameOnlyIfChanged",
 	"retype",
+	"retypeExpression",
 ] as const satisfies readonly (keyof CaseOperation)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -234,6 +236,9 @@ function scalarOperationUpdate(
 				...flagPatch("renameOnlyIfChanged", before, after),
 				...(!deepEqual(before.retype, after.retype)
 					? { retype: clearable(after.retype) }
+					: {}),
+				...(!deepEqual(before.retypeExpression, after.retypeExpression)
+					? { retypeExpression: clearable(after.retypeExpression) }
 					: {}),
 			};
 			return {
@@ -1034,9 +1039,15 @@ export function updateCaseOperationMutations(
 		else if (deepEqual(value.typeChoice, existing.typeChoice))
 			delete value.typeChoice;
 	}
-	if (value.action === "create" && existing.action === "create" && existing.typeExpression !== undefined) {
-		if (value.caseType === existing.caseType) value.typeExpression ??= existing.typeExpression;
-		else if (deepEqual(value.typeExpression, existing.typeExpression)) delete value.typeExpression;
+	if (
+		value.action === "create" &&
+		existing.action === "create" &&
+		existing.typeExpression !== undefined
+	) {
+		if (value.caseType === existing.caseType)
+			value.typeExpression ??= existing.typeExpression;
+		else if (deepEqual(value.typeExpression, existing.typeExpression))
+			delete value.typeExpression;
 	}
 	if (
 		value.action === "create" &&

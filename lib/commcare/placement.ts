@@ -533,6 +533,9 @@ function authoredCasePlacement(
 			...(held.editorCaseType !== undefined && {
 				editorCaseType: held.editorCaseType,
 			}),
+			...(held.noRetypeKeyGuard !== undefined && {
+				noRetypeKeyGuard: held.noRetypeKeyGuard,
+			}),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
 			}),
@@ -1309,6 +1312,7 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 		early.rename !== undefined ||
 		early.owner !== undefined ||
 		early.retype !== undefined ||
+		early.retypeExpression !== undefined ||
 		early.closeAfter ||
 		early.links?.length ||
 		early.writes?.length !== 1 ||

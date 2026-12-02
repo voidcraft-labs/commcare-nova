@@ -696,7 +696,10 @@ export function compileSubmissionValue(
 	return compiled;
 }
 
-function submittedCaseScalar(expr: DomainExpression, ctx: ExpressionCompileContext) {
+function submittedCaseScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
 	return sql`(select case when jsonb_typeof(v) = 'array' then v->0 else v end
 		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as saved_case_value)`;
 }
@@ -747,7 +750,8 @@ function compileSubmittedBranch(
 			break;
 	}
 	const type = submittedOutputType(expr, ctx);
-	if (canReturnNumericCaseText(expr, ctx)) return submittedCaseScalar(expr, ctx);
+	if (canReturnNumericCaseText(expr, ctx))
+		return submittedCaseScalar(expr, ctx);
 	const compiled = compileBranchValue(expr, ctx, false);
 	// PostgreSQL's JSON encoder spells numeric NaN as a string. Core skips
 	// numeric NaN but keeps the literal text "NaN".
@@ -1304,7 +1308,8 @@ function compileCoalesce(
 	ctx: ExpressionCompileContext,
 	branch: BranchCompiler = compileBranchValue,
 ): AliasableExpression<unknown> {
-	const promotions = branch === compileBranchValue ? temporalBranchPromotions(values, ctx) : [];
+	const promotions =
+		branch === compileBranchValue ? temporalBranchPromotions(values, ctx) : [];
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
@@ -1343,9 +1348,15 @@ function compileCoalesce(
 					? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf','') = '' else coalesce(${value} #>> '{}','') = '' end)`
 					: branch === compileSubmittedBranch
 						? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
-						: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
+						: eb.or([
+								eb(value, "is", null),
+								eb(eb.cast(value, "text"), "=", ""),
+							]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
-		valueContext = withNumericBranchCondition(valueContext, eb.or([eb(value, "is", null), blank]));
+		valueContext = withNumericBranchCondition(
+			valueContext,
+			eb.or([eb(value, "is", null), blank]),
+		);
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))

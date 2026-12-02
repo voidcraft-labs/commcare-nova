@@ -68,6 +68,7 @@ import {
 	isParentUserWritePath,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
 	USERCASE_BUILT_IN_KEYS,
@@ -79,8 +80,8 @@ import {
 	MAX_AUTHORED_CASE_ID_LENGTH,
 	wholeNumberCaseKey,
 } from "@/lib/domain/caseOperationIdentity";
-import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
+import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import {
@@ -182,7 +183,8 @@ export interface SubmissionEnvelopeHost {
 			appId: string;
 			caseType: string;
 			properties: JsonObject;
-			writtenProperties: JsonObject;
+			writtenProperties?: JsonObject;
+			neutralTextProperties?: ReadonlySet<string>;
 		},
 		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<void>;
@@ -1317,6 +1319,7 @@ function writeDataType(
 function evaluatedText(value: unknown): string {
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
+	if (Array.isArray(value)) return value.map(String).join(" ");
 	return String(value);
 }
 
@@ -2371,6 +2374,8 @@ async function resolveOperationProgram(
 				request(index, "case type", {
 					predicate: operation.typeChoice.condition,
 				});
+		} else if (operation.retypeExpression !== undefined) {
+			request(index, "case type", { expression: operation.retypeExpression });
 		}
 		if (operation.rename !== undefined) {
 			request(index, "rename", { expression: operation.rename });
@@ -2599,10 +2604,11 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		if (
-			operation.action === "create" &&
-			operation.typeExpression !== undefined
-		) {
+		const caseTypeExpression =
+			operation.action === "create"
+				? operation.typeExpression
+				: operation.retypeExpression;
+		if (caseTypeExpression !== undefined) {
 			const rawType = evaluatedText(bag?.caseType);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
@@ -2618,17 +2624,26 @@ async function resolveOperationProgram(
 					operationUuid: operation.uuid,
 					operationId: operation.id,
 					slot: "case type",
-					fieldUuids: submissionExpressionFields(operation.typeExpression),
+					fieldUuids: submissionExpressionFields(caseTypeExpression),
 				});
 			deviceCaseType = deviceType === caseType ? undefined : deviceType;
-			operation = { ...operation, caseType };
+			operation =
+				operation.action === "create"
+					? { ...operation, caseType }
+					: { ...operation, retype: caseType };
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
-			if (!program.caseTypeSchemas.has(caseType))
-				neutralTextProperties = new Set(
-					operation.writes
-						?.filter(({ via }) => via === undefined)
-						.map(({ property }) => property),
-				);
+			const schema = program.caseTypeSchemas.get(caseType);
+			const textProperties = new Set(
+				operation.writes
+					?.filter(
+						({ property, via }) =>
+							via === undefined &&
+							!schema?.properties?.some(({ name }) => name === property),
+					)
+					.map(({ property }) => property),
+			);
+			if (schema === undefined || textProperties.size > 0)
+				neutralTextProperties = textProperties;
 		}
 		const closeLeaf = instance.envelope.closeLeaf;
 		const closes =
@@ -2984,9 +2999,12 @@ async function resolveOperationProgram(
 			facet: "name" | "rename" | "owner",
 			raw: string,
 			blank: "allow" | "reject" = "reject",
-			keepText = false,
+			spelling?: "guarded-raw" | "native-raw",
 		): string => {
-			const prepared = prepareCaseScalarTextValue(raw, blank, keepText);
+			const prepared =
+				spelling === "native-raw"
+					? prepareNativeCaseScalarTextValue(raw, blank)
+					: prepareCaseScalarTextValue(raw, blank, spelling === "guarded-raw");
 			if (!prepared.ok) {
 				throw new SubmissionRejectedError({
 					kind: "text-value",
@@ -3007,7 +3025,11 @@ async function resolveOperationProgram(
 				"name",
 				evaluatedText(bag?.name),
 				createScalars?.noTextGuard ? "allow" : "reject",
-				createScalars?.rawName || operation.keepNameText,
+				createScalars?.rawName && createScalars.noTextGuard
+					? "native-raw"
+					: createScalars?.rawName || operation.keepNameText
+						? "guarded-raw"
+						: undefined,
 			);
 		}
 		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
@@ -3038,11 +3060,13 @@ async function resolveOperationProgram(
 					? UNOWNED_OWNER_ID
 					: prepareText(
 							"owner",
-							createScalars?.rawOwner && normalizeCaseScalarTextValue(ownerValue) === ""
-								? ""
-								: ownerValue,
+							ownerValue,
 							"reject",
-							createScalars?.rawOwner,
+							createScalars?.rawOwner
+								? createScalars.noTextGuard
+									? "native-raw"
+									: "guarded-raw"
+								: undefined,
 						);
 		} else if (
 			operation.action === "update" &&
@@ -3158,8 +3182,7 @@ async function resolveOperationProgram(
 		const linkedBlocks = new Map<string, string>();
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const skipped = skippedWrites.get(index)?.has(writeIndex);
-			if (skipped && write.via === undefined)
-				continue;
+			if (skipped && write.via === undefined) continue;
 			// HQ calculates the linked case ID from the entry snapshot. A
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
@@ -3869,12 +3892,14 @@ async function applyOperationEffects(
 		if (operation.action === "create" || operation.retype !== undefined)
 			keepDeviceText(entry.caseId, "case_type", entry.deviceCaseType);
 		const name = entry.preparedRename ?? entry.preparedName;
-		if (name !== undefined)
+		if (name !== undefined) {
+			const deviceName = normalizeCaseScalarTextValue(name);
 			keepDeviceText(
 				entry.caseId,
 				"case_name",
-				receivedCaseDatetimeText(name) === name ? undefined : name,
+				receivedCaseDatetimeText(name) === deviceName ? undefined : deviceName,
 			);
+		}
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
@@ -3948,7 +3973,7 @@ async function applyOperationEffects(
 				appId,
 				caseId: entry.caseId,
 				...(entry.neutralTextProperties !== undefined && {
-					neutralCaseType: operation.caseType,
+					neutralCaseType: operation.retype ?? operation.caseType,
 				}),
 			});
 		}
@@ -4249,7 +4274,10 @@ async function applyCreateEffect(
 					: { locationId: scalars.location_id }),
 				properties: patch,
 			},
-			...((allowsNativeName || (operation.action === "create" && operation.keepNameText)) && { allowEmptyName: true as const }),
+			...((allowsNativeName ||
+				(operation.action === "create" && operation.keepNameText)) && {
+				allowEmptyName: true as const,
+			}),
 			caseId: entry.caseId,
 			...(entry.preparedOwner === undefined
 				? {}
@@ -4288,7 +4316,8 @@ async function applyMutationEffect(
 ): Promise<void> {
 	if (
 		operation.retype !== undefined &&
-		operation.retype !== operation.caseType
+		(operation.retype !== operation.caseType ||
+			operation.retypeExpression !== undefined)
 	) {
 		// A retyping operation applies its writes, rename, and the type
 		// change as ONE unit — the wire emits them in a single <update>
@@ -4363,11 +4392,11 @@ async function applyRetypeEffect(
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
-	const sourceDeclared = await host.declaredProperties(
-		trx,
-		appId,
-		row.case_type,
-	);
+	const computed =
+		entry.instance.envelope.operation.retypeExpression !== undefined;
+	const sourceDeclared = computed
+		? undefined
+		: await host.declaredProperties(trx, appId, row.case_type);
 	const part = partitionWrites(entry.writes);
 	const { patch, scalars } = part;
 	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
@@ -4397,7 +4426,11 @@ async function applyRetypeEffect(
 	}
 	const retained: JsonObject = {};
 	for (const [key, value] of Object.entries(row.properties)) {
-		if (key !== overwritten && sourceDeclared.has(key)) retained[key] = value;
+		if (
+			key !== overwritten &&
+			(sourceDeclared === undefined || sourceDeclared.has(key))
+		)
+			retained[key] = value;
 	}
 	try {
 		await host.validateProperties(trx, {
@@ -4427,7 +4460,8 @@ async function applyRetypeEffect(
 			{
 				appId,
 				caseType: toCaseType,
-				properties: finalDocument,
+				properties: computed ? patch : finalDocument,
+				neutralTextProperties: entry.neutralTextProperties,
 				writtenProperties: patch,
 			},
 			part.copiedCaseLeaves,
