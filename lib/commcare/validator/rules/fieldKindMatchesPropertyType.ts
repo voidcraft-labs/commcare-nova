@@ -99,6 +99,8 @@ interface Writer {
 	fieldUuid: Uuid;
 	fieldId: string;
 	kind: FieldKind;
+	readonly calendarDay?: true;
+	readonly dataType?: CasePropertyDataType;
 }
 
 export function fieldKindMatchesPropertyType(
@@ -132,6 +134,12 @@ export function fieldKindMatchesPropertyType(
 						fieldUuid,
 						fieldId: field.id,
 						kind: field.kind,
+						...(view.calendarDay && { calendarDay: true }),
+						dataType: view.calendarDay
+							? isWritableStandardCaseProperty(view.property)
+								? "text"
+								: "date"
+							: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}
@@ -157,13 +165,14 @@ export function fieldKindMatchesPropertyType(
 				: property?.data_type;
 
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
 
 			// (a) A declared data_type that can't hold the field's values.
 			if (
 				declaredType !== undefined &&
-				!declaredTypeHolds(expected, declaredType)
+				!declaredTypeHolds(expected, declaredType) &&
+				!(writer.calendarDay && declaredType === "text")
 			) {
 				errors.push(
 					validationError(
@@ -197,7 +206,7 @@ export function fieldKindMatchesPropertyType(
 		// participates in the conflict.
 		const expectedTypes = new Set<CasePropertyDataType>();
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected !== undefined) expectedTypes.add(expected);
 		}
 		const agreement = inferExpressionTypes(doc)
@@ -219,7 +228,7 @@ export function fieldKindMatchesPropertyType(
 					? ""
 					: ` "${reader?.id ?? "A question"}" in "${(readerForm === undefined ? undefined : doc.forms[readerForm]?.name) ?? "another form"}" opens on its value as ${valueKindPhrase(castBy.type)}, so it can't be saved as text either.`;
 			for (const writer of writers) {
-				const expected = expectedDataType(writer.kind);
+				const expected = writer.dataType;
 				if (expected === undefined) continue;
 				errors.push(
 					validationError(

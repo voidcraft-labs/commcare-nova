@@ -194,9 +194,8 @@ describe("case writer type admission", () => {
 	);
 	// Writers agree on the one of their types that holds every other: an
 	// integer and a decimal on decimal, a choice and text on text, one choice
-	// and several on several. Where none
-	// does, writers with a supported lexical representation share text. The
-	// full timestamp plus free-text pair still has no common storage type.
+	// and several on several. Other writers share the text CommCare
+	// submits.
 	it.each([
 		{ first: "int", second: "decimal", agreed: "decimal" },
 		{ first: "single_select", second: "text", agreed: "text" },
@@ -204,7 +203,8 @@ describe("case writer type admission", () => {
 		{ first: "date", second: "text", agreed: "text" },
 		{ first: "geopoint", second: "text", agreed: "text" },
 		{ first: "int", second: "time", agreed: "text" },
-		{ first: "datetime", second: "text", agreed: undefined },
+		{ first: "datetime", second: "text", agreed: "text" },
+		{ first: "multi_select", second: "text", agreed: "text" },
 		{ first: "single_select", second: "multi_select", agreed: "multi_select" },
 	] satisfies {
 		first: FieldSpec["kind"];
@@ -226,7 +226,7 @@ describe("case writer type admission", () => {
 					kind,
 					id,
 					label: "Weight",
-					...(kind === "single_select"
+					...(kind === "single_select" || kind === "multi_select"
 						? {
 								options: [
 									{ value: "a", label: "A" },

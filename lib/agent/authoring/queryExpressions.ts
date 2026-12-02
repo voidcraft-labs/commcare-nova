@@ -649,6 +649,23 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return { kind: "value-list", items: args.map(value) };
 		}
+		if (name === "cond") {
+			arity(name, args);
+			return {
+				kind: "call",
+				fn: name,
+				args: args.map((argument, index) => {
+					if (index % 2 === 1 || index === args.length - 1)
+						return value(argument);
+					try {
+						return value(argument);
+					} catch (error) {
+						if (!(error instanceof AuthoringInputError)) throw error;
+						return predicate(argument);
+					}
+				}),
+			};
+		}
 		if (name === "if") {
 			arity(name, args);
 			return {
