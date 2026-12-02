@@ -1466,21 +1466,28 @@ function promptDifference(
 	const storedGroup = stored.is_group === true;
 	if (storedGroup !== (ours.is_group === true))
 		return "schema:CaseSearchProperty.is_group";
-	if (storedGroup)
-		return sameTexts(
-			codes,
-			source,
-			"search-input-group-label",
-			stored.label,
-			ours.label,
-		)
-			? undefined
-			: "schema:CaseSearchProperty.label";
+	if (storedGroup) {
+		for (const [key, role] of [
+			["label", "search-input-group-label"],
+			["hint", "search-input-group-hint"],
+		] as const)
+			if (!sameTexts(codes, source, role, stored[key], ours[key]))
+				return `schema:CaseSearchProperty.${key}`;
+		return undefined;
+	}
 	// Group keys change with row placement in the Case List editor. The
 	// first pass already proved every field belongs to its preceding heading.
-
+	const redundantAddressInput =
+		stored.appearance === "address" &&
+		stored.input_ === "address" &&
+		ours.appearance === "address" &&
+		BLANK(ours.input_);
 	for (const key of PROMPT_PLAIN_KEYS)
-		if (!(BLANK(stored[key]) && BLANK(ours[key])) && stored[key] !== ours[key])
+		if (
+			!(key === "input_" && redundantAddressInput) &&
+			!(BLANK(stored[key]) && BLANK(ours[key])) &&
+			stored[key] !== ours[key]
+		)
 			return `schema:CaseSearchProperty.${key}`;
 	if (
 		(stored.appearance === "barcode_scan") !==

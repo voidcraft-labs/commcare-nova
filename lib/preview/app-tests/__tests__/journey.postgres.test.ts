@@ -507,7 +507,9 @@ it("submits both guarded owner outcomes for a fresh case through App Tests", {
 	}
 });
 
-it("shows shared worker wording for a menu, form, record choice and submit button in each language", async () => {
+it("shows shared worker wording for a menu, form, record choice submit button and confirmation in each language", {
+	timeout: 15_000,
+}, async () => {
 	const initial = buildDoc({
 		modules: [
 			{
@@ -534,6 +536,13 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 	});
 	const menu = initial.moduleOrder[0],
 		form = initial.formOrder[menu][0];
+	initial.forms[form].submissionConfirmation = { text: "**Visit saved.**" };
+	const receipts = ["**Visit saved.**", "Visite enregistrée."] as const;
+	const receiptId = makeTranslationUnitId(
+		"form",
+		form,
+		"submission-confirmation",
+	);
 	const labels = [
 		[generatedWordingId(menu, "menuTitle"), "Worker visits", "Visites"],
 		[generatedWordingId(form, "formTitle"), "Record visit", "Noter la visite"],
@@ -558,10 +567,28 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 		const units = new Map(
 			collectTranslationUnits(from).map((unit) => [unit.id, unit]),
 		);
+		const receipt = units.get(receiptId);
+		if (!receipt) throw new Error("Missing submission confirmation");
 		const verdict = mutationCommitVerdict(
 			from,
 			[
 				...head,
+				...(language === "fra"
+					? [
+							{
+								kind: "setTranslation" as const,
+								language,
+								unitId: receiptId,
+								entry: {
+									value: receipts[1],
+									sourceFingerprint: receipt.sourceFingerprint,
+									origin: "human" as const,
+									review: "reviewed" as const,
+									translatedFrom: "eng",
+								},
+							},
+						]
+					: []),
 				...labels.map(([id, english, french]) => {
 					const unit = units.get(id);
 					if (!unit) throw Error(`Missing wording for ${id}`);
@@ -647,6 +674,10 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 		expect(await step({ kind: "continue" })).toMatchObject({
 			screen: "form",
 			controls: { submit: labels[3][index] },
+		});
+		expect(await step({ kind: "submit" })).toMatchObject({
+			savedInTest: true,
+			submissionConfirmation: receipts[index - 1],
 		});
 		await step({ kind: "home" });
 	}
@@ -5982,15 +6013,47 @@ it("automatically opens and atomically closes the whole ordered case datum", {
 });
 
 it.each([
-	{ type: "close", automatic: false, maximum: 101, count: 101 },
-	{ type: "close", automatic: true, maximum: 101, count: 101 },
-	{ type: "followup", automatic: true, maximum: 501, count: 2 },
-] as const)(
-	"opens a bounded $type App Test with automatic selection $automatic and an authored limit of $maximum",
 	{
-		timeout: 30_000,
+		type: "close",
+		automatic: false,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
 	},
-	async ({ type, automatic, maximum, count }) => {
+	{
+		type: "close",
+		automatic: true,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 2,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 101,
+		writesNote: true,
+	},
+	{
+		type: "followup",
+		automatic: false,
+		maximum: 501,
+		count: 501,
+		writesNote: true,
+	},
+] as const)(
+	"opens a bounded $type App Test with automatic selection $automatic, a limit of $maximum and writes $writesNote",
+	{
+		timeout: 60_000,
+	},
+	async ({ type, automatic, maximum, count, writesNote }) => {
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -5998,7 +6061,14 @@ it.each([
 		);
 		const doc = buildDoc({
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-			caseTypes: [{ name: "person", properties: [] }],
+			caseTypes: [
+				{
+					name: "person",
+					properties: writesNote
+						? [{ name: "visit_note", label: "Visit note" }]
+						: [],
+				},
+			],
 			modules: [
 				{
 					name: "Close records",
@@ -6019,7 +6089,16 @@ it.each([
 							name: "Close these records",
 							type,
 							postSubmit: "app_home",
-							fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
+							fields: [
+								f({
+									kind: "hidden",
+									id: "done",
+									calculate: "'yes'",
+									...(writesNote && {
+										caseWrite: { caseType: "person", property: "visit_note" },
+									}),
+								}),
+							],
 						},
 					],
 				},
@@ -6033,7 +6112,8 @@ it.each([
 			name: `Name ${count - index}`,
 		}));
 		const caseIds = records.map(({ id }) => id);
-		const ordered = automatic ? caseIds : caseIds.toReversed();
+		const staged = !automatic && count > 200;
+		let ordered = automatic ? caseIds : caseIds.toReversed();
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -6045,7 +6125,7 @@ it.each([
 			expectedBlueprintSeq: 0,
 			input: {
 				purpose: "Submit the form for all chosen records together",
-				scenario: { records },
+				...(!staged && { scenario: { records } }),
 			},
 		});
 		let request = 0;
@@ -6059,14 +6139,50 @@ it.each([
 			return current.observation;
 		};
 		try {
+			if (staged) {
+				// The normal seed input is limited to 200 rows. Only this isolated
+				// namespace supplies the larger worker population for the test.
+				const cases = sql.id(appTestNamespace(current.testId), "cases");
+				await sql`INSERT INTO ${cases}
+					(app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+					SELECT ${scope.appId}, ${scope.projectId}, record.id, 'person', record.name,
+						'open', ${scope.actorUserId}, '{}'::jsonb
+					FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS record(id text, name text)
+				`.execute(h.db());
+				await step({ kind: "sync" });
+			}
 			expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
 				screen: automatic ? "menu" : "browse",
 			});
-			if (!automatic)
+			if (staged) {
+				ordered = [];
+				for (let offset = 0; offset < count; offset += 50) {
+					const page = await step({ kind: "page", offset });
+					const rendered = page.renderedResults as {
+						rows: readonly { recordId: string }[];
+					};
+					const displayed = rendered.rows.map(({ recordId }) => recordId);
+					const checked = displayed.toReversed();
+					ordered.push(...checked);
+					expect(
+						await step({
+							kind: "checkRecords",
+							caseIds: checked,
+							checked: true,
+						}),
+					).toMatchObject({ checkedCount: ordered.length });
+				}
+				expect(new Set(ordered).size).toBe(count);
+				expect(await step({ kind: "continueSelection" })).toMatchObject({
+					screen: "menu",
+					selectedCount: count,
+				});
+			} else if (!automatic) {
 				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
 					screen: "menu",
 					selected: ordered.map((id) => expect.objectContaining({ id })),
 				});
+			}
 			expect(await step({ kind: "form", formUuid })).toMatchObject({
 				screen: "form",
 			});
@@ -6081,6 +6197,14 @@ it.each([
 			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
 				type === "close" ? caseIds : [],
 			);
+			if (writesNote) {
+				const noted = await sql<{ case_id: string }>`
+					SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+					WHERE case_type = 'person' AND properties->>'visit_note' = 'yes'
+					ORDER BY case_id
+				`.execute(h.db());
+				expect(noted.rows.map(({ case_id }) => case_id)).toEqual(caseIds);
+			}
 		} finally {
 			await step({ kind: "finish" });
 		}

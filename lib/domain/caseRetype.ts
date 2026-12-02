@@ -23,6 +23,7 @@ export interface CaseRetypePlan {
 	readonly retained: readonly string[];
 	readonly textChoiceInterchanges: readonly string[];
 	readonly textKeptOnNumbers: readonly string[];
+	readonly textKeptOnDates: readonly string[];
 	readonly datesKeptAsText: readonly string[];
 	readonly conversions: readonly CaseRetypeConversion[];
 	readonly parked: readonly string[];
@@ -38,8 +39,7 @@ export interface CaseRetypePlan {
  * survives a type change unchanged. `safe` means a later Nova runtime can
  * execute the richer conversion/parking plan atomically; `wirePortable` means
  * CommCare's case_type-only update already has identical data semantics (no
- * conversion or parking). A required date overwrite is checked separately
- * at the operation, where the new write and its producer are known.
+ * conversion or parking).
  */
 export function planCaseRetype(
 	doc: BlueprintDoc,
@@ -63,6 +63,7 @@ export function planCaseRetype(
 	const retained: string[] = [];
 	const textChoiceInterchanges: string[] = [];
 	const textKeptOnNumbers: string[] = [];
+	const textKeptOnDates: string[] = [];
 	const datesKeptAsText: string[] = [];
 	const conversions: CaseRetypeConversion[] = [];
 	const parked: string[] = [];
@@ -93,6 +94,9 @@ export function planCaseRetype(
 		} else if (fromDataType === "date" && toDataType === "text") {
 			retained.push(property.name);
 			datesKeptAsText.push(property.name);
+		} else if (fromDataType === "text" && toDataType === "date") {
+			retained.push(property.name);
+			textKeptOnDates.push(property.name);
 		} else {
 			conversions.push({
 				property: property.name,
@@ -110,6 +114,7 @@ export function planCaseRetype(
 		retained,
 		textChoiceInterchanges,
 		textKeptOnNumbers,
+		textKeptOnDates,
 		datesKeptAsText,
 		conversions,
 		parked,
@@ -120,7 +125,7 @@ export function planCaseRetype(
 	};
 }
 
-/** The sole incompatible property that an unconditional write replaces on
+/** A retained text value that an unconditional date write replaces on
  * this form's fresh, unkeyed case created without links. The root questions
  * write that text and date directly. The native update writes the date
  * and the type together. An unanswered optional date still writes a
@@ -159,21 +164,20 @@ export function dateRetypeOverwrite(
 		return undefined;
 	const retype =
 		plan ?? planCaseRetype(doc, operation.caseType, operation.retype);
-	const [conversion] = retype.conversions;
+	const [dateProperty] = retype.textKeptOnDates;
 	if (
 		!retype.safe ||
 		retype.parked.length !== 0 ||
-		retype.conversions.length !== 1 ||
-		conversion.fromType !== "text" ||
-		conversion.toType !== "date"
+		retype.conversions.length !== 0 ||
+		retype.textKeptOnDates.length !== 1
 	)
 		return undefined;
 
 	const [source] = producer.writes;
 	const [destination] = operation.writes;
 	if (
-		source.property !== conversion.property ||
-		destination.property !== conversion.property ||
+		source.property !== dateProperty ||
+		destination.property !== dateProperty ||
 		source.via !== undefined ||
 		destination.via !== undefined ||
 		source.condition !== undefined ||
@@ -201,7 +205,7 @@ export function dateRetypeOverwrite(
 	)
 		return undefined;
 	return {
-		property: conversion.property,
+		property: dateProperty,
 		mayBeEmpty: date.required?.kind !== "match-all",
 	};
 }
