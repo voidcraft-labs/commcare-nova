@@ -27,9 +27,14 @@ const conversions = previous.map((before) => ({
 interface CaseTables {
 	readonly declarations: string;
 	readonly records: string;
+	readonly parked: string;
 }
 
 async function caseTables<DB>(db: Kysely<DB>): Promise<CaseTables[]> {
+	const live = await sql<{ records: string }>`
+		select case when to_regclass('nova_case_runtime.cases') is null
+			then 'public.cases' else 'nova_case_runtime.cases' end as records
+	`.execute(db);
 	const namespaces = await sql<{ namespace: string }>`
 		select n.nspname as namespace from pg_class c
 			join pg_namespace n on n.oid = c.relnamespace
@@ -37,10 +42,15 @@ async function caseTables<DB>(db: Kysely<DB>): Promise<CaseTables[]> {
 			and c.relname = 'case_type_schemas' and c.relkind = 'r'
 		order by n.nspname`.execute(db);
 	return [
-		{ declarations: "public.case_type_schemas", records: "cases" },
+		{
+			declarations: "public.case_type_schemas",
+			records: live.rows[0].records,
+			parked: "public.parked_case_values",
+		},
 		...namespaces.rows.map(({ namespace }) => ({
 			declarations: `${namespace}.case_type_schemas`,
 			records: `${namespace}.cases`,
+			parked: `${namespace}.parked_case_values`,
 		})),
 	];
 }
@@ -72,6 +82,52 @@ async function lockTestCopies<DB>(db: Kysely<DB>) {
 
 export async function up<DB>(db: Kysely<DB>) {
 	await lockTestCopies(db);
+	for (const { declarations, records, parked } of await caseTables(db)) {
+		await sql`
+			alter table ${sql.table(records)}
+				add column if not exists legacy_time_tags jsonb not null default '{}'::jsonb
+		`.execute(db);
+		// An archived entry has its own provenance. Its old value can be
+		// restored after a newer value was written under the same name.
+		await sql`
+			alter table ${sql.table(parked)}
+				add column if not exists legacy_time_tag boolean
+		`.execute(db);
+		await sql`
+			update ${sql.table(parked)}
+			set legacy_time_tag = true
+			where from_type = 'time' and legacy_time_tag is null
+				and jsonb_typeof(original_value) = 'string'
+				and original_value #>> '{}' ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+		`.execute(db);
+		await sql`
+			update ${sql.table(parked)} set legacy_time_tag = false where legacy_time_tag is null
+		`.execute(db);
+		await sql`alter table ${sql.table(parked)}
+			alter column legacy_time_tag set default false,
+			alter column legacy_time_tag set not null`.execute(db);
+		// Older Z values retain their wall clocks. A pre-cutover value with
+		// an explicit offset only needs provenance for safe rollback.
+		// Keep the bytes for both kinds and never mark a later write.
+		await sql`
+			with clock_properties as (
+				select s.app_id, s.case_type, p.name
+				from ${sql.table(declarations)} s
+				cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
+				where p.declaration = '{"type":"string","format":"time"}'::jsonb
+			), tags as (
+				select c.app_id, c.case_id, jsonb_object_agg(p.name, c.properties->p.name) as lexemes
+				from ${sql.table(records)} c
+				join clock_properties p using (app_id, case_type)
+				where jsonb_typeof(c.properties->p.name) = 'string'
+					and c.properties->>p.name ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+				group by c.app_id, c.case_id
+			)
+			update ${sql.table(records)} c
+			set legacy_time_tags = c.legacy_time_tags || tags.lexemes
+			from tags where c.app_id = tags.app_id and c.case_id = tags.case_id
+		`.execute(db);
+	}
 	await convert(db, false);
 }
 
@@ -79,12 +135,40 @@ export async function up<DB>(db: Kysely<DB>) {
  * still have tagged clocks. Their provenance cannot be inferred from "Z". */
 async function inventory<DB>(
 	db: Kysely<DB>,
-	{ declarations, records }: CaseTables,
+	{ declarations, records, parked }: CaseTables,
 ) {
+	const metadata = await sql<{ live: boolean; archive: boolean }>`
+		select exists (
+			select 1 from pg_attribute where attrelid = to_regclass(${records})
+				and attname = 'legacy_time_tags' and not attisdropped
+		) as live, exists (
+			select 1 from pg_attribute where attrelid = to_regclass(${parked})
+				and attname = 'legacy_time_tag' and not attisdropped
+		) as archive
+	`.execute(db);
+	const liveTag = metadata.rows[0].live
+		? sql`c.legacy_time_tags->d.name`
+		: sql`null::jsonb`;
+	const archivedTag = metadata.rows[0].archive
+		? sql`p.legacy_time_tag`
+		: sql`null::boolean`;
+	// A rollback drops the markers. A future cutover can only rediscover a
+	// clock from an exact matching value under a Time declaration.
+	const unclassified = metadata.rows[0].live
+		? sql`select count(*)::integer as count
+			from ${sql.table(records)} c cross join lateral jsonb_each(c.legacy_time_tags) as tag(name,value)
+			where tag.value #>> '{}' ~* 'Z$' and (
+				c.properties->tag.name is distinct from tag.value or not exists (
+					select 1 from declarations d
+					where d.app_id = c.app_id and d.case_type = c.case_type
+						and d.name = tag.name and d.before->>'format' = 'time'
+				))`
+		: sql`select 0 as count`;
 	const result = await sql<{
 		old_declarations: number;
 		new_declarations: number;
 		tagged_clocks: number;
+		parked_tagged_clocks: number;
 		requires_new_reader: number;
 	}>`
 		with mapping as (
@@ -94,16 +178,35 @@ async function inventory<DB>(
 			from ${sql.table(declarations)} s cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
 			join mapping m on p.declaration in (m.before,m.after)
 		), stored as (
-			select d.before, c.properties -> d.name as value
+			select d.before, d.converted, c.properties -> d.name as value,
+				${liveTag} as legacy_tag
 			from declarations d join ${sql.table(records)} c using (app_id, case_type)
 			where c.properties ? d.name
-		)
+		), archived as (
+			select from_type, original_value as value, ${archivedTag} as legacy_tag
+			from ${sql.table(parked)} p
+			where from_type in ('time', 'int', 'decimal', 'datetime', 'geopoint') or ${archivedTag} = true
+		), unclassified as (${unclassified})
 		select (select count(*)::integer from declarations where not converted) as old_declarations,
 			(select count(*)::integer from declarations where converted) as new_declarations,
-			count(*) filter (where before->>'format' = 'time' and value #>> '{}' ~* 'Z$')::integer as tagged_clocks,
+			count(*) filter (where before->>'format' = 'time' and (
+				value #>> '{}' ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
+				and (value = legacy_tag or not converted)
+			))::integer + (select count from unclassified) as tagged_clocks,
+			(select count(*)::integer from archived where value #>> '{}' ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
+				and (legacy_tag = true or (from_type = 'time' and legacy_tag is null))) as parked_tagged_clocks,
 			count(*) filter (where value = '""'::jsonb
 				or (before->>'type' in ('number','integer') and jsonb_typeof(value) <> 'number')
-				or (before->>'format' = 'time' and (value #>> '{}') !~* '(Z|[+-][0-9]{2}:[0-9]{2})$'))::integer
+				or (before->>'format' = 'time' and (
+					(value #>> '{}') !~* '(Z|[+-][0-9]{2}:[0-9]{2})$'
+					or (converted and value is distinct from legacy_tag)
+				)))::integer + (select count(*)::integer from archived
+					where (legacy_tag = true and from_type <> 'time' and value #>> '{}' ~* 'Z$')
+						or value = '""'::jsonb
+						or (from_type in ('int','decimal') and jsonb_typeof(value) <> 'number')
+						or (from_type = 'time' and (
+							(value #>> '{}') !~* '(Z|[+-][0-9]{2}:[0-9]{2})$' or legacy_tag = false
+						))) + (select count from unclassified)
 				as requires_new_reader
 		from stored
 	`.execute(db);
@@ -116,6 +219,7 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 		old_declarations: 0,
 		new_declarations: 0,
 		tagged_clocks: 0,
+		parked_tagged_clocks: 0,
 		requires_new_reader: 0,
 	};
 	for (const tablesInSchema of tables) {
@@ -133,4 +237,12 @@ export async function down<DB>(db: Kysely<DB>) {
 			"Saved case values require forward recovery or restoration of the cutover checkpoint.",
 		);
 	await convert(db, true);
+	for (const { records, parked } of await caseTables(db)) {
+		await sql`alter table ${sql.table(records)} drop column if exists legacy_time_tags`.execute(
+			db,
+		);
+		await sql`alter table ${sql.table(parked)} drop column if exists legacy_time_tag`.execute(
+			db,
+		);
+	}
 }

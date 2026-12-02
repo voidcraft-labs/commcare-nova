@@ -1,0 +1,177 @@
+"""A Time question and a Text question can save to the same case property."""
+
+import pytest
+from lxml import etree
+
+from proof.core.artifacts import TEMPLATE_RESTORE
+from proof.core.client import load_answer_table
+from proof.core.test_session import form_step, person_cases
+from proof.editors import compare, pages
+from proof.editors.conftest import write_evidence
+from proof.hq import operations, redis as hq_redis
+from proof.hq.check import hq_check
+from proof.hq.configuration import Configuration
+from proof.hq.conftest import nova_shaped_upload
+from proof.hq.seams import also_granted, api_rate_limits
+from proof.hq.test_case_processing import _case, _create, _submission
+from proof.matrix import ops, registry, retain
+from proof.matrix.author import READER
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages
+from proof.observe.build import arrange
+from proof.observe.sessions import admitted, unmarked_submission
+
+
+CASE = "{http://commcarehq.org/case/transaction/v2}"
+PERSON = "mixed-time-and-text"
+CLOCK = "06:15:18.125"
+NOTE = "Before sunrise"
+PROPERTY = "arrival"
+
+
+@pytest.mark.parametrize(
+    "left_kind,right_kind,left_answer,left_saved,right_answer,right_saved",
+    [
+        ("time", "string", CLOCK, CLOCK, NOTE, NOTE),
+        ("dateTime", "string", "2025-04-06T06:24:47.125Z", "2025-04-06", NOTE, NOTE),
+        ("dateTime", "time", "2025-04-06T06:24:47.125Z", "2025-04-06", CLOCK, CLOCK),
+        ("time", "string", CLOCK, CLOCK, "2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"),
+    ],
+    ids=["time-and-text", "day-and-text", "day-and-time", "time-and-offset-text"],
+)
+def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
+    hq, core_runner, editor_driver, tmp_path, request, left_kind, right_kind, left_answer, left_saved, right_answer, right_saved,
+):
+    from corehq import privileges
+    from proof.matrix.bases.hq_case_management import _source
+
+    base = registry.base("hq-case-management")
+
+    with hq_check(Configuration()) as (unit, record):
+        author = Authoring(unit, {}, "mixed-time-and-text", operation=unit.operation, driver=editor_driver)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Arrival records")
+        _pages.new_case_module(author, app_id, name="People", case_type="person")
+        _pages.new_form(author, app_id, 0, case_action="update")
+        for index, source, settings in [
+            (0, _source(("name", "Name", "string")), {"name_path": "/data/name"}),
+            (1, _source(("clock", "Arrival time", left_kind)), {"updates": {PROPERTY: "/data/clock"}}),
+            (2, _source(("note", "Arrival note", right_kind)), {"updates": {PROPERTY: "/data/note"}}),
+        ]:
+            ops.upload_form_source(author, app_id, 0, index, source, f"arrival-{index}")
+            ops.builder_save(author, app_id, 0, index)
+            _pages.save_case_actions(author, app_id, 0, index, **settings)
+
+        def identities():
+            module = operations.held_app(unit, app_id).get_module(0)
+            return module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms]
+
+        original = identities()
+
+        def assert_case_writes(stage):
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            table = load_answer_table()
+            table["novaKinds"]["arrival-clock"] = [left_answer]
+            table["novaKinds"]["arrival-note"] = [right_answer]
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                trace = core_runner.session(
+                    admission["app"],
+                    restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
+                    answer_table=table,
+                    question_kinds={"/data/clock": "arrival-clock", "/data/note": "arrival-note"},
+                )
+            result = []
+            for (_, namespace), answer, server_value in zip(
+                original[1][1:], (left_saved, right_answer), (left_saved, right_saved), strict=True,
+            ):
+                [walk] = [
+                    run for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == namespace
+                ]
+                assert walk["end"] == "submitted", walk.get("refusal")
+                submission, _ = unmarked_submission(walk)
+                root = etree.fromstring(submission)
+                update = root.find(f".//{CASE}case[@case_id='{PERSON}']/{CASE}update")
+                assert update.findtext(f"{CASE}{PROPERTY}") == answer
+                initial = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
+                assert initial.refusal is None, initial.refusal
+                saved = operations.process_case_blocks(
+                    unit, submission, cases=[value.case for value in initial.touched.values()],
+                )
+                assert saved.refusal is None, saved.refusal
+                assert saved.touched[PERSON].case.case_json[PROPERTY] == server_value
+                result.append({"submitted": answer, "stored": server_value})
+            return result
+
+        before = assert_case_writes("hq-source")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("seed-round-trip-reader"):
+                credential = operations.seed_api_user(unit, READER, edit_locations=True)
+
+        def read_source():
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                captured = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(captured, data, media, base, claims="full")
+
+        source = read_source()
+        write_evidence(f"mixed-clock-case-writes-{request.node.callspec.id}-hq-source", source)
+        reading = {
+            "id": "time-and-text-share-case-property",
+            "mode": "first-read",
+            "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        [read] = retain.run_bundle([reading])
+        assert read["kind"] == "read", read.get("findings")
+        doc = read["held"][0]["found"]
+        [arrival] = [prop for case in doc["caseTypes"] for prop in case["properties"] if prop["name"] == PROPERTY]
+        assert arrival.get("data_type", "text") == "text", arrival
+        [note] = [uuid for uuid, field in doc["fields"].items() if field["id"] == "note"]
+        updated = "Describe the arrival"
+        [published] = retain.run_bundle([{
+            **reading,
+            "id": "time-and-text-after-nova-edit",
+            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": note, "targetKind": "time" if right_kind == "time" else "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": updated}]}},
+            }]},
+        }])
+        assert published["kind"] == "read", published.get("findings")
+        application = published["application"]
+        with author.step("arrival-nova-upload"):
+            reply = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert reply.status == 200 and reply.response["success"], reply
+        assert identities() == original
+        for form_index, (form_id, _) in enumerate(original[1][1:], start=1):
+            opened = pages.fresh_section_save(editor_driver, unit, pages.CASE_MANAGEMENT, app_id, form_id)
+            assert opened.save and opened.save.status == 200 and not opened.refused, opened
+            saved = ops.builder_save(author, app_id, 0, form_index)
+            if form_index == 2:
+                assert updated in saved.stored_source, saved.stored_source
+        assert identities() == original
+        assert assert_case_writes("same-app-reopened") == before
+        [republished] = retain.run_bundle([{**reading, "id": "arrival-published", "input": read_source()}])
+        assert republished["kind"] == "read", republished.get("findings")
+        baseline = {
+            key: value for key, value in republished["held"][0]["found"].items()
+            if key not in {"fieldParent", "refIndex"}
+        }
+        later_label = "Explain when the visit happened"
+        ops.builder_save(author, app_id, 0, 2, edit={
+            "path": "/data/note", "label": later_label, "way": "builder-model",
+        })
+        [changed] = retain.run_bundle([{
+            **reading, "id": "arrival-hq-edit", "input": read_source(),
+            "expected": baseline, "reviewChanges": True,
+        }])
+        assert changed["kind"] == "read", changed.get("findings")
+        review = changed["review"]
+        assert review["kind"] == "changes", review
+        [reviewed] = [field for field in review["target"]["fields"].values() if field["id"] == "note"]
+        assert reviewed["label"]["parts"] == [{"kind": "text", "text": later_label}], reviewed
+        write_evidence(f"mixed-clock-case-writes-{request.node.callspec.id}-effects", {
+            "values": before, "sameApplication": True, "reviewedLabel": later_label,
+        })

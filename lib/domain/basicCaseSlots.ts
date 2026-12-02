@@ -26,10 +26,8 @@
 // document under a declaration choice, whose root stays open, still shares
 // the answer of the modules it did not change.
 
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import { caseWriteValueField } from "./caseWriteViews";
-import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
@@ -40,7 +38,6 @@ import {
 	type CaseOperationWrite,
 	caseOperationRunsPerSelectedCase,
 	type Form,
-	operationCaseType,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
@@ -329,8 +326,10 @@ export function basicOwnNameCalendarDay(
 		: undefined;
 }
 
-/** The root DateTime source of a day projection eligible for Basic Case Management. */
-function rootBasicPropertyDay(
+/** A retained Basic action can name the original DateTime question for a
+ * calendar-day projection. HQ's untyped update leaf performs that projection,
+ * whatever the other writers of the property save. */
+export function basicOwnPropertyCalendarDay(
 	f: CaseSlotFacts,
 	write: CaseOperationWrite,
 ): Extract<Expression, { kind: "term" }> | undefined {
@@ -354,64 +353,10 @@ function rootBasicPropertyDay(
 	if (uuid === undefined || value.kind !== "term") return undefined;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
 		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
 		f.submittedChildren.get(f.formUuid)?.includes(uuid)
 		? value
 		: undefined;
-}
-
-/** HQ source only establishes the text property when another form saves a
- * number here. Otherwise the direct update would read back as an ordinary
- * date property, or be refused because the writer types are ambiguous. */
-export function basicOwnPropertyCalendarDay(
-	f: CaseSlotFacts,
-	write: CaseOperationWrite,
-): Extract<Expression, { kind: "term" }> | undefined {
-	const source = rootBasicPropertyDay(f, write);
-	if (source === undefined) return undefined;
-	const type = f.module?.caseType;
-	let hasWholeNumber = false;
-	let relations: ReturnType<typeof caseTypesWithRelations> | undefined;
-	for (const form of Object.values(f.doc.forms)) {
-		for (const operation of form.caseOperations ?? []) {
-			for (const other of operation.writes ?? []) {
-				if (other.property !== write.property) continue;
-				const base =
-					operation.retype ?? operationCaseType(f.doc, form.uuid, operation);
-				if (base === undefined) continue;
-				if (other.via !== undefined) {
-					relations ??= caseTypesWithRelations(f.doc);
-					const reached = resolveRelationDestination(
-						{ kind: "ancestor", via: other.via },
-						base,
-						relations,
-					);
-					if (reached.ok && reached.caseType === type) return undefined;
-					continue;
-				}
-				const choice =
-					operation.action === "create" ? operation.typeChoice : undefined;
-				const alternate = choice?.reapplyPrimaryAtEnd
-					? undefined
-					: choice?.otherwise;
-				if (base !== type && alternate !== type) continue;
-				const field = bareRead(other.value);
-				if (field !== undefined && f.doc.fields[field]?.kind === "int") {
-					hasWholeNumber = true;
-					continue;
-				}
-				if (
-					operation.action !== "own" ||
-					rootBasicPropertyDay(caseSlotFacts(f.doc, form.uuid), other) ===
-						undefined
-				)
-					return undefined;
-			}
-		}
-	}
-	return hasWholeNumber ? source : undefined;
 }
 
 /** The values a basic slot writes from: the name, the owner and each

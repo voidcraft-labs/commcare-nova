@@ -18,10 +18,8 @@
  * theirs that holds them all (`ruleSets.ts::agreedStorageType`: `int` with
  * `decimal` on `decimal`, `text` with `single_select` on `text`), the type
  * inference gives the property. Writers that agree on no one type are saved
- * as text where text holds every one of them (a number, a date, text or a
- * choice, `ruleSets.ts::joinsAsText`) and no question opens on the
- * property's value through an answer class that casts it; such a question
- * is named in the finding (`details.castBy`).
+ * as text where text holds every one of them (`ruleSets.ts::joinsAsText`).
+ * A starting answer still casts the particular value the case supplies.
  *
  * App-scoped because the multi-writer disagreement check is by
  * definition cross-form: a `text` field and an `int` field that both

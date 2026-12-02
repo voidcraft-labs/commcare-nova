@@ -679,6 +679,76 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 		},
 	);
 
+	it("retains an archived clock's meaning separately from a UTC value with the same text", async () => {
+		const store = makeStore(OWNER_A);
+		const type = (data_type: "time" | "int"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+		});
+		const sync = (dataType: "time" | "int") =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(dataType)),
+			});
+		await sync("time");
+		const answer = "10:00:00.000Z";
+		const { caseId } = await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_name: "Clock",
+				properties: { answer },
+			},
+		});
+		await dbHandle.pool.query(
+			"update cases set legacy_time_tags = properties where app_id = $1 and case_id = $2",
+			[APP_ID, caseId],
+		);
+		const { parkedIds } = await sync("int");
+		expect(parkedIds).toHaveLength(1);
+		await store.setParkedValuesDismissed({
+			appId: APP_ID,
+			ids: parkedIds,
+			dismissed: true,
+		});
+		await sync("time");
+		const writeExplicitUtc = () =>
+			store.update({
+				appId: APP_ID,
+				caseId,
+				patch: { properties: { answer } },
+			});
+		await writeExplicitUtc();
+		await store.setParkedValuesDismissed({
+			appId: APP_ID,
+			ids: parkedIds,
+			dismissed: false,
+		});
+		expect(
+			await store.restoreParkedValues({ appId: APP_ID, ids: parkedIds }),
+		).toEqual({ restored: 1, kept: 0, displaced: 1 });
+		const read = () =>
+			store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+		expect((await read())[0]).toMatchObject({
+			properties: { answer },
+			legacy_time_tags: { answer },
+		});
+		const archived = await dbHandle.pool.query(
+			"select original_value, legacy_time_tag from parked_case_values where app_id = $1 and case_id = $2",
+			[APP_ID, caseId],
+		);
+		expect(archived.rows).toEqual([
+			{ original_value: answer, legacy_time_tag: false },
+		]);
+		await writeExplicitUtc();
+		expect((await read())[0].legacy_time_tags).toBeUndefined();
+	});
+
 	it("keeps unsafe decimal text parked when a reviewer tries to put it back", async () => {
 		const store = makeStore(OWNER_A);
 		const type = (data_type: "text" | "decimal"): CaseType => ({
