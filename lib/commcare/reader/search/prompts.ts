@@ -467,10 +467,6 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}search-group-layout-unreadable`,
 		"schema:CaseSearchProperty.group_key",
 	),
-	groupDisplayKey: refuse(
-		`${S}search-group-shares-its-display-key-with-a-field`,
-		"schema:CaseSearchProperty.group_key",
-	),
 	groupHeading: refuse(
 		`${S}search-group-heading-unreadable`,
 		"schema:CaseSearchProperty.label",
@@ -747,6 +743,7 @@ function readSearchGroups(
 	const groups: SearchInputGroup[] = [];
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
+	const sharedLabels = new Map<Uuid, string>();
 	const memberships = new Map<JsonCursor, Uuid>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
 	const keys = new Set<string>();
@@ -776,17 +773,6 @@ function readSearchGroups(
 			}
 			members.push(member);
 		}
-		// HQ writes headings and prompt labels to the same locale table by
-		// their exact saved names. A populated heading can share a value with
-		// a field in any group, even without a stored translation override.
-		if (fieldNames.has(key) && members.length > 0) {
-			const detail = { name: key };
-			row.refuseWhole(P.groupDisplayKey, detail);
-			const finding = manifestFindingOf(P.groupDisplayKey, place, detail);
-			for (const member of members) headingRefusals.set(member, finding);
-			refused = true;
-			continue;
-		}
 		const codes = appCodes(ctx);
 		const copy = promptText(
 			ctx,
@@ -795,7 +781,7 @@ function readSearchGroups(
 			"search-input-group-label",
 		);
 		const label = sourceText(ctx, copy.texts);
-		if (copy.held === undefined || !label) {
+		if (copy.held === undefined) {
 			const detail = { name: key };
 			row.refuseWhole(P.groupHeading, detail);
 			const finding = manifestFindingOf(P.groupHeading, place, detail);
@@ -847,7 +833,8 @@ function readSearchGroups(
 			label,
 			...(Object.keys(labelFallbacks).length > 0 && { labelFallbacks }),
 		});
-		if (key !== `group_header_${index}`) {
+		if (fieldNames.has(key)) sharedLabels.set(uuid, key);
+		else if (key !== `group_header_${index}`) {
 			for (const owningRow of [row, ...members])
 				sameState(
 					ctx,
@@ -869,6 +856,7 @@ function readSearchGroups(
 	);
 	return {
 		groups,
+		sharedLabels,
 		memberships,
 		headingRefusals,
 		refused:
@@ -1027,7 +1015,12 @@ export function readSearchPrompts(
 	});
 	return {
 		prompts: linkedPrompts,
-		groups: groupReading.groups,
+		groups: groupReading.groups.map((group) => {
+			const name = groupReading.sharedLabels.get(group.uuid);
+			const field = name === undefined ? undefined :
+				linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
+			return field === undefined ? group : { ...group, sharedLabelWith: field.uuid };
+		}),
 		groupRefused: groupReading.refused,
 	};
 }
@@ -1089,7 +1082,6 @@ function canReadAddressPrompt(prompt: JsonCursor): boolean {
 		prompt.peek("appearance") === "address" &&
 		!prompt.peek("input_") &&
 		prompt.peek("hidden") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
 		!prompt.peek("receiver_expression") &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
@@ -1441,7 +1433,7 @@ function readPrompt(
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	if (allowsBlank && !hidden && !exclude && name === "owner_id")
+	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -2247,6 +2239,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
+			...(allowBlank && { allowBlank: true as const }),
 			...(exclude && { excludeFromRequest: true }),
 			...(defaultIndex !== undefined && {
 				default: pendingPlaceholder("value"),

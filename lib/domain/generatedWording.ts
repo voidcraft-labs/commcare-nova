@@ -18,6 +18,7 @@ import {
 	DEFAULT_CASE_SEARCH_TITLE,
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
+	searchGroupLabelShares,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
@@ -431,15 +432,24 @@ export function generatedWordingUnits(
 				id,
 			);
 		}
+		const groupShares = new Map(
+			(mod.caseListConfig === undefined ? [] : searchGroupLabelShares(mod.caseListConfig))
+				.map((share) => [share.group, share]),
+		);
+		const sharedFields = new Set([...groupShares.values()].map(({ field }) => field.uuid));
 		for (const group of mod.caseListConfig?.searchInputGroups ?? []) {
+			const share = groupShares.get(group.uuid);
+			const base = share !== undefined && !share.headingWins
+				? makeTranslationUnitId("search-input", share.field.uuid, "label")
+				: searchInputGroupLabelUnitId(group.uuid);
 			add(
 				!search,
 				{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
 				group.uuid,
 				"searchGroupHeading",
 				[...path, "Search", group.label],
-				group.label,
-				searchInputGroupLabelUnitId(group.uuid),
+				share !== undefined && !share.headingWins ? share.field.label : group.label,
+				base,
 			);
 		}
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
@@ -469,7 +479,7 @@ export function generatedWordingUnits(
 				const original = all.get(base);
 
 				add(
-					hidden || !original,
+					hidden || !original || (slot === "label" && sharedFields.has(input.uuid)),
 					field,
 					input.uuid,
 					role,

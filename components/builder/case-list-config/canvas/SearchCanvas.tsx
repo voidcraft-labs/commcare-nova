@@ -183,9 +183,10 @@ export function SearchCanvas({
 		searchInputGroups,
 	});
 	const layout: SearchGroupLayout[] = searchGroups.map(
-		({ uuid, label, inputs }) => ({
+		({ uuid, label, inputs, sharedLabelWith }) => ({
 			uuid,
 			label,
+			...(sharedLabelWith !== undefined && { sharedLabelWith }),
 			inputs: inputs.map((input) => input.uuid),
 		}),
 	);

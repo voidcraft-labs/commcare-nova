@@ -4,6 +4,7 @@ import {
 	type BlueprintDoc,
 	effectiveCaseSearchConfig,
 	type Module,
+	searchGroupLabelShares,
 	type Uuid,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
@@ -104,6 +105,18 @@ export function projectWorkerModule(
 					input.validation.message,
 				);
 		}
+	if (mod.caseListConfig) {
+		const groups = new Map(mod.caseListConfig.searchInputGroups?.map((group) => [group.uuid, group]));
+		for (const share of searchGroupLabelShares(mod.caseListConfig)) {
+			const heading = groups.get(share.group);
+			if (heading === undefined) continue;
+			share.field.label = heading.label;
+			if (share.headingWins && share.field.kind !== "hidden" && share.field.hint !== undefined)
+				share.field.hint = workerWording(
+					doc, language, generatedWordingId(share.field.uuid, "promptHint"), true,
+				);
+		}
+	}
 	const search = effectiveCaseSearchConfig(mod);
 	const sourceSearch = effectiveCaseSearchConfig(canonical);
 	if (search) {

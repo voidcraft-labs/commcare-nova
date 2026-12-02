@@ -578,7 +578,7 @@ it("moves an out-of-range positional Search heading to its own row", async () =>
 	});
 });
 
-it("refuses a Search heading with a hidden-only group when a different prompt shares its displayed key", async () => {
+it("preserves a shared Search label, field hint, and override when the later field supplies its wording", async () => {
 	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
 	const rows = menus[0].search_config.properties;
@@ -588,19 +588,28 @@ it("refuses a Search heading with a hidden-only group when a different prompt sh
 		...rows[3],
 		name: "g",
 		label: { en: "Account code" },
+		hint: { en: "Use the number on the card" },
 		exclude: true,
 	});
+	body.translations = { en: { "search_property.m0.g": "Worker account code" } };
 	const result = readHqApp(
 		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
 		{ claims: "full" },
 	);
-	if (result.kind !== "account")
-		throw Error("The displayed heading and prompt cannot share one locale key");
-	expect(result.findings).toContainEqual(
-		expect.objectContaining({
-			code: "case-search/search-group-shares-its-display-key-with-a-field",
-			detail: { name: "g" },
-		}),
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const config = doc.modules[module].caseListConfig;
+	const account = config?.searchInputs.find(({ name }) => name === "g");
+	expect(config?.searchInputGroups?.[0].sharedLabelWith).toBe(account?.uuid);
+	expect(localAppStringTable(doc, []).languages.en).toMatchObject({
+		"search_property.m0.g": "Worker account code",
+		"search_property.m0.g.hint": "Use the number on the card",
+	});
+	const worker = projectWorkerModule(doc, doc.localization?.sourceLanguage ?? "eng", module)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[0].label).toBe("Worker account code");
+	expect(worker?.searchInputs.find(({ name }) => name === "g")?.label).toBe(
+		"Worker account code",
 	);
 });
 

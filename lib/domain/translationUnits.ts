@@ -250,7 +250,6 @@ const NONBLANK_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set([
 	"search-screen-title",
 	"search-screen-subtitle",
 	"search-input-label",
-	"search-input-group-label",
 	"search-input-required-message",
 	"search-input-validation-message",
 	"search-runtime-validation-message",

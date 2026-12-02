@@ -503,8 +503,16 @@ export function buildSearchPrompts(
 
 	const headingElements = groupWire.map((group) => {
 		const { element, localeId } = searchGroupElement(moduleId, group.key);
-		strings[localeId] = group.label;
-		translationUnits[localeId] = group.labelUnit;
+		if (group.share === undefined || group.share.headingWins) {
+			strings[localeId] = group.label;
+			translationUnits[localeId] = group.labelUnit;
+			const hint = composeHintLocaleId(moduleId, group.key);
+			if (group.share && Object.hasOwn(strings, hint)) {
+				// HQ's later heading also replaces the earlier field's hint with blank.
+				strings[hint] = "";
+				delete translationUnits[hint];
+			}
+		}
 		return element;
 	});
 
