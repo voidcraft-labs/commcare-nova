@@ -242,6 +242,9 @@ export const PLATFORM_CELLS: Readonly<
 		structural("connect-app"),
 	"forms-and-case-writes/advanced-open-connection-unicode-name@web-apps":
 		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/submit-notification-label@android": stated(
+		"form-submission-confirmation",
+	),
 	"questions/submitted-answer-name-only-android-stores@web-apps": structural(
 		"answer-name-requires-android",
 	),
