@@ -1048,6 +1048,8 @@ export function previewCaseListReturn(
 export interface PreviewHeldCaseListMenu {
 	readonly moduleUuid: Uuid;
 	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	/** Count in the server selection when only a list's first tile is held here. */
+	readonly recordSelectionCount?: number;
 	readonly cases: readonly PreviewCaseChoice[];
 }
 
@@ -1079,7 +1081,7 @@ export function previewCaseListHeldChoices(
 		held === undefined ||
 		list.continuation !== "form-menu" ||
 		held.moduleUuid !== list.moduleUuid ||
-		held.cases.length === 0
+		(held.cases.length === 0 && !held.recordSelectionCount)
 	)
 		return undefined;
 	return held.cases;
