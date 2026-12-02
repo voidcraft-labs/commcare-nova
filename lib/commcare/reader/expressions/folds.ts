@@ -7,7 +7,6 @@
  * proposer never looks at a name to decide.
  */
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -45,10 +44,7 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { organizationLevelsOf } from "@/lib/domain/organization";
-import {
-	isCalendarCaseProperty,
-	isStandardCaseListProperty,
-} from "@/lib/domain/standardCaseProperties";
+import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
 import {
@@ -80,6 +76,7 @@ export type FoldId =
 	| "absent-node-guard"
 	| "search-text"
 	| "lookup-count"
+	| "lookup-counts"
 	| "empty-rows-guard"
 	| "handed-on-rows-guard"
 	| "cond"
@@ -123,7 +120,7 @@ export interface FoldEnv {
 	readonly root?: FormSyntax;
 	/** A list column can read an untyped index walk. An ordinary worker list can
 	 *  compare the case reached by its direct host index with one text value. */
-	readonly readsReached?: "column" | "host-filter";
+	readonly readsReached?: true;
 	/** Fold sites withdrawn so far, as `foldId:from:to` of this slot's source. */
 	readonly withdrawn: ReadonlySet<string>;
 	/** Claims a site of its own for this fold over `span` (a fold that folds
@@ -1410,6 +1407,46 @@ const lookupCount: Fold = {
 		if (wholeCount) env.ownReading();
 		return api.remember(
 			{ kind: "case-list-lookup-count", module: supplier },
+			node,
+		);
+	},
+};
+
+/** A path to the actual ordered result nodes, with the native position if present. */
+const lookupCounts: Fold = {
+	id: "lookup-counts",
+	ruleSets: ["form"],
+	propose(node, context, api) {
+		if (!context.profile.caseListSearchText) return undefined;
+		const path = flat(node);
+		if (instanceId(path) !== "commcaresession" || path?.steps.length !== 3)
+			return undefined;
+		const [session, data, count] = path.steps;
+		if (
+			session.name !== "session" ||
+			data.name !== "data" ||
+			count.name !== CASE_LIST_LOOKUP_COUNT_DATA_NAME ||
+			path.steps.some((step) => step.attribute) ||
+			session.where.length !== 0 ||
+			data.where.length !== 0 ||
+			count.where.length > 1
+		)
+			return undefined;
+		const predicate = count.where[0];
+		const position = numberValue(predicate);
+		if (
+			predicate !== undefined &&
+			(position === undefined ||
+				!Number.isInteger(position) ||
+				position < 1 ||
+				position > 2_147_483_647)
+		)
+			return undefined;
+		return api.remember(
+			{
+				kind: "case-list-lookup-counts",
+				...(position !== undefined && { position }),
+			},
 			node,
 		);
 	},
@@ -2799,26 +2836,6 @@ const reachedProperty: Fold = {
 			return undefined;
 		const row = activeRowScope(context);
 		if (row?.kind !== "case" || row.caseType === undefined) return undefined;
-		if (env.readsReached === "host-filter") {
-			const equality = binary(env.root, "=");
-			const literal = stringValue(equality?.right);
-			if (
-				first.identifier !== "host" ||
-				rest.length !== 0 ||
-				property === "name" ||
-				isStandardCaseListProperty(property) ||
-				equality === undefined ||
-				!same(equality.left, node) ||
-				literal === undefined ||
-				literal.trim() === "" ||
-				reachedPropertyType(
-					{ field: property, via: [first] },
-					row.caseType,
-					env.doc.caseTypes ?? [],
-				) !== "text"
-			)
-				return undefined;
-		}
 		return api.term(
 			{
 				kind: "prop",
@@ -3227,6 +3244,7 @@ export const EXPRESSION_FOLDS: readonly Fold[] = [
 	absentNodeGuard,
 	searchText,
 	lookupCount,
+	lookupCounts,
 	emptyRowsGuard,
 	handedOnRowsGuard,
 	condFold,

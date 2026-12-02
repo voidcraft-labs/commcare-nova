@@ -297,7 +297,12 @@ every known destination agrees on a type and no hop is open. Property names
 have two grammars: `readCasePropertyNameSchema` (no length bound, for reads,
 catalog declarations and the identity of an existing property in a removal,
 move or rename source) and `authoredCasePropertyNameSchema` (255 at most, for
-every name an author or a case write introduces).
+every name an author or a case write introduces). Both preserve exact
+portable name units after the ASCII initial required by HQ. Basic Case
+Management and Save to Case writes use their ASCII editor grammar. Advanced
+Case Management can keep Android-readable Unicode write keys. The platform
+gate requires Android for those writes because Formplayer decodes the
+generated submission instance as ASCII.
 
 Default order can use a column's own value or an independent calculation in
 `caseListConfig.calculatedSorts`. Each calculation has its own UUID, checked
@@ -477,6 +482,15 @@ it, the only one CommCare HQ's form builder can narrow by
 (`formEntryValidation.ts`).
 
 A form may supply its own submit button in Web Apps. `submitLabel.text` is the source wording and the form's `submit-label` unit holds each configured translation. A language without a value gets the native default “Submit”. The wire and source-language changes preserve each configured label, including an explicit blank or text shared by several languages. A configured blank falls back to the first nonblank generated value in build order. Android uses its own finish control.
+
+A form's `submissionConfirmation` holds the Markdown receipt CommCare HQ
+returns for a successful Web Apps submission. Its sparse translation unit keeps
+configured text, including blanks and values identical to other languages. HQ
+reads the released form by the submitted namespace, using the last form that
+shares it, then tries the worker's account language and the build's default.
+The stored field, including saved labels for languages removed from the app,
+survives publish. A generated string override is a separate carrier and does
+not supply the receipt. Preview uses its chosen worker language.
 
 A basic own case update brought in from CommCare HQ can hold the question identity that supplies its external ID as a calendar day. The write keeps a typed date expression, and the held placement identifies the one direct question path that emits that day. Save only when changed compares the worker’s calendar day with the external ID from the form opening. An ordinary date expression without that recorded source keeps its usual calculated placement. The placement authority applies to the source identity as it does to the rest of the hold.
 
