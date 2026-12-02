@@ -4,10 +4,8 @@ import {
 } from "../suite/case-list/calculationText";
 import { detailBindings } from "../suite/case-list/detailBindings";
 import {
-	deviceLookupExtraWire,
-	lookupCaseKeyWire,
-	lookupEvaluateExtrasControl,
-	lookupEvaluateExtrasWire,
+	deviceLookupArgumentRows,
+	deviceLookupResultWire,
 } from "../suite/case-list/deviceLookup";
 
 // lib/commcare/hqJson/caseList.ts
@@ -168,7 +166,7 @@ import {
 } from "../suite/case-search/projectSearch";
 import { includeSearchHierarchy } from "../suite/case-search/relatedCaseProjection";
 import { projectRequestOrder } from "../suite/case-search/requestOrder";
-import { groupedSearchWire } from "../suite/case-search/searchGroups";
+import { searchRowsWire } from "../suite/case-search/searchGroups";
 import {
 	type RuntimeCsqlPromptValidation,
 	type SearchPromptAssertion,
@@ -1069,20 +1067,25 @@ function projectSearchProperties(
 			rewrites,
 			inputs,
 		);
-	if (!config?.searchInputGroups) return inputs.map(project);
-
-	const out: CaseSearchProperty<HqXPath>[] = [];
-	for (const group of groupedSearchWire(inputs, config.searchInputGroups)) {
-		out.push({
+	return searchRowsWire(inputs, config?.searchInputGroups).map((row) => {
+		if (row.kind === "field") {
+			const { input, groupKey } = row;
+			return {
+				...project(input),
+				...(groupKey !== undefined && { group_key: groupKey }),
+			};
+		}
+		const { group } = row;
+		return {
 			name: group.key,
 			is_group: true,
 			group_key: group.key,
-			label: localization.searchGroupLabelMap(group),
-		});
-		for (const input of group.inputs)
-			out.push({ ...project(input), group_key: group.key });
-	}
-	return out;
+			label: localization.searchGroupTextMap(group, "label"),
+			...(group.hint !== undefined && {
+				hint: localization.searchGroupTextMap(group, "hint"),
+			}),
+		};
+	});
 }
 
 /**
