@@ -22,6 +22,7 @@ import { isLocaleFileKey } from "../localeFile";
 import { type SourceTable, tableOf } from "../sourceKeys";
 import { inventoryIndex } from "../surface/inventory";
 import surface from "../surface/surface.json";
+import { isUploadedLogoReference } from "../targetLogoRefs";
 import { compareToVersionFloor } from "../versionFloor";
 import type { Admitted } from "./accounting";
 import {
@@ -650,23 +651,6 @@ const ANDROID_LOGOS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a logo entry is one CommCare HQ's uploader wrote: an object whose
- * `path` is `jr://file/commcare/logo/data/<slot>` with at most an extension
- * after it (`hqmedia/views.py::ProcessLogoFileUploadView.form_path`), and
- * which holds an `m_id`, which the uploader always stores
- * (`ProcessLogoFileUploadView.process_upload`).
- */
-function fromUploader(slot: string, ref: unknown): ref is { path: string } {
-	if (!isJsonObject(ref)) return false;
-	const { path, m_id: mediaId } = ref;
-	if (typeof mediaId !== "string" || mediaId === "") return false;
-	const prefix = `jr://file/commcare/logo/data/${slot}`;
-	if (typeof path !== "string" || !path.startsWith(prefix)) return false;
-	const rest = path.slice(prefix.length);
-	return rest === "" || (rest.startsWith(".") && !rest.includes("/"));
-}
-
-/**
  * `logo_refs`, one use claimed once. The Web Apps slot is the app's logo; the
  * three Android slots are kept at CommCare HQ; a slot the uploader did not
  * write is a finding of its own, named by the slot. The uploader takes any
@@ -687,7 +671,7 @@ function readLogos(ctx: ReadContext): void {
 	let webApps: { path: string } | undefined;
 	let android = false;
 	for (const [slot, ref] of Object.entries(refs)) {
-		if (!fromUploader(slot, ref)) {
+		if (!isUploadedLogoReference(slot, ref)) {
 			refused.push(slot);
 			continue;
 		}

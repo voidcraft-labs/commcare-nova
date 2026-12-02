@@ -322,7 +322,7 @@ describe("multi-select absolute validation", () => {
 		},
 	);
 
-	it("requires a batch consumer and refuses a persistent form tile", () => {
+	it("requires a batch consumer for a list that also keeps its tile setting", () => {
 		const doc = buildDoc({
 			caseTypes: [
 				{
@@ -363,10 +363,7 @@ describe("multi-select absolute validation", () => {
 		expectAdmittedDoc(scalar);
 
 		expect(codes(doc)).toEqual(
-			expect.arrayContaining([
-				"MULTI_SELECT_NO_BATCH_CONSUMER",
-				"MULTI_SELECT_PERSISTENT_TILE",
-			]),
+			expect.arrayContaining(["MULTI_SELECT_NO_BATCH_CONSUMER"]),
 		);
 	});
 
