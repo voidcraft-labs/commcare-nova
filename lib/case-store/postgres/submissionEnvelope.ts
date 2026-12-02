@@ -4033,12 +4033,12 @@ async function applyRetypeEffect(
 		.execute();
 }
 
-/** HQ fills a missing real owner only after processing a submitted block. */
+/** HQ fills a missing real owner and keeps the greatest modified time. */
 export function submittedCaseStamp(worker: string) {
 	return {
 		owner_id: sql<string>`coalesce(nullif(c.owner_id, ''), ${worker})`,
 		modified_by: worker,
-		modified_on: sql<Date>`now()`,
+		modified_on: sql<Date>`greatest(now(), c.modified_on)`,
 	};
 }
 

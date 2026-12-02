@@ -118,47 +118,47 @@ export interface CaseStoreFixtures {
  * fires. Without it a failing test would leak writes into the
  * next test's view.
  */
-export const test = baseTest.extend<CaseStoreFixtures>({
+export const test = baseTest.extend<
+	CaseStoreFixtures & { transactionClient: CaseStoreFixtures }
+>({
 	// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructuring pattern for fixtures.
-	pgClient: async ({}, use) => {
-		const client = await pool.connect();
+	transactionClient: async ({}, use) => {
+		const pgClient = await pool.connect();
 		try {
-			await use(client);
-		} finally {
-			client.release();
-		}
-	},
-
-	db: async ({ pgClient }, use) => {
-		const driver = new Kysely<Database>({
-			dialect: new PostgresDialect({
-				pool: singleConnectionPool(pgClient),
-			}),
-		});
-		try {
-			const trx = await driver.startTransaction().execute();
+			const driver = new Kysely<Database>({
+				dialect: new PostgresDialect({
+					pool: singleConnectionPool(pgClient),
+				}),
+			});
 			try {
-				await pgClient.query("SET CONSTRAINTS ALL IMMEDIATE");
-				await pgClient.query(
-					`
-						INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
-						SELECT app_id, project_id, project_id, app_id, lower(app_id)
-						FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
-					`,
-					[
-						HARNESS_APP_PROJECTS.map(([appId]) => appId),
-						HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
-					],
-				);
-				await use(trx);
+				const db = await driver.startTransaction().execute();
+				try {
+					await pgClient.query("SET CONSTRAINTS ALL IMMEDIATE");
+					await pgClient.query(
+						`
+							INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+							SELECT app_id, project_id, project_id, app_id, lower(app_id)
+							FROM unnest($1::text[], $2::text[]) AS fixture(app_id, project_id)
+						`,
+						[
+							HARNESS_APP_PROJECTS.map(([appId]) => appId),
+							HARNESS_APP_PROJECTS.map(([, projectId]) => projectId),
+						],
+					);
+					await use({ db, pgClient });
+				} finally {
+					await db.rollback().execute();
+				}
 			} finally {
-				await trx.rollback().execute();
+				await driver.destroy();
 			}
 		} finally {
-			// pgClient owns connection release.
-			await driver.destroy();
+			pgClient.release();
 		}
 	},
+	pgClient: async ({ transactionClient }, use) =>
+		use(transactionClient.pgClient),
+	db: async ({ transactionClient }, use) => use(transactionClient.db),
 });
 
 /**

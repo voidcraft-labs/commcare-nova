@@ -430,6 +430,31 @@ def test_a_case_submission_assigns_an_unassigned_dependency_to_its_worker(hq):
             assert (closed.closed, closed.owner_id, closed.modified_by) == (True, "current-worker", "current-worker")
 
 
+def test_hq_keeps_the_later_modified_time_across_an_older_update_and_close(hq):
+    from datetime import datetime, timezone
+
+    from casexml.apps.case.mock import CaseBlock
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.hq import redis as hq_redis
+
+    later = datetime(2026, 10, 2, 10, tzinfo=timezone.utc)
+    earlier = datetime(2026, 9, 30, 10, tzinfo=timezone.utc)
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("out-of-order case actions", b"case clocks"):
+            def send(block):
+                submit_case_blocks([block.as_text()], state.domain, user_id="worker", device_id="proof")
+
+            send(CaseBlock(case_id="case", date_modified=later, create=True, case_type="patient", case_name="Patient"))
+            send(CaseBlock(case_id="case", date_modified=earlier, update={"notes": "Earlier form"}))
+            updated = CommCareCase.objects.get_case("case", state.domain)
+            assert updated.modified_on == later and updated.case_json["notes"] == "Earlier form"
+            send(CaseBlock(case_id="case", date_modified=earlier, close=True))
+            closed = CommCareCase.objects.get_case("case", state.domain)
+            assert closed.closed and closed.closed_on == earlier and closed.modified_on == later
+
+
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
     """An update clears a previously indexed parent on the real case receiver.
     The blank reverse-index criterion and the blank ordinary property in a
