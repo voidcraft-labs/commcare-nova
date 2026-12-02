@@ -63,6 +63,7 @@ const OPERATION_PATCH_KEYS = [
 	"rename",
 	"renameOnlyIfChanged",
 	"retype",
+	"retypeExpression",
 ] as const satisfies readonly (keyof CaseOperation)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -234,6 +235,9 @@ function scalarOperationUpdate(
 				...flagPatch("renameOnlyIfChanged", before, after),
 				...(!deepEqual(before.retype, after.retype)
 					? { retype: clearable(after.retype) }
+					: {}),
+				...(!deepEqual(before.retypeExpression, after.retypeExpression)
+					? { retypeExpression: clearable(after.retypeExpression) }
 					: {}),
 			};
 			return {

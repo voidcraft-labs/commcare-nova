@@ -10,6 +10,7 @@ import {
 	CASE_LOADING_FORM_TYPES,
 	orderedCaseOperations,
 } from "@/lib/domain";
+import { possibleCaseTypeFormulaOutputs } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
 import { CASE_SCALAR_PROPERTY_NAMES } from "@/lib/domain/standardCaseProperties";
@@ -113,6 +114,7 @@ export function caseOperationDependencyUuids(
 	for (const expression of [
 		operation.action === "create" ? operation.typeChoice?.condition : undefined,
 		operation.action === "create" ? operation.typeExpression : undefined,
+		operation.retypeExpression,
 		operation.name,
 		operation.owner,
 		operation.rename,
@@ -661,7 +663,8 @@ function sessionAliasFactsByOperation(
 		if (
 			target.kind === "new" ||
 			target.kind === "session" ||
-			operation.retype === undefined ||
+			(operation.retype === undefined &&
+				operation.retypeExpression === undefined) ||
 			caseOperationTargetsProvablyDistinct(target, sessionTarget, createsByUuid)
 		) {
 			continue;
@@ -718,13 +721,17 @@ export function possibleFinalSessionCaseTypes(
 	);
 	const aliasFacts = sessionAliasFactsByOperation(operations);
 	const conservativeTypes = new Set<string>([initialCaseType]);
+	const resultsOf = (operation: TargetedCaseOperation): ReadonlySet<string> =>
+		operation.retypeExpression !== undefined
+			? (possibleCaseTypeFormulaOutputs(operation.retypeExpression) ??
+				new Set([""]))
+			: new Set(operation.retype === undefined ? [] : [operation.retype]);
 	for (const operation of targetedOperations(physical)) {
 		if (
 			operation.action !== "create" &&
-			operation.retype !== undefined &&
 			(operation.target.kind === "session" || aliasFacts.has(operation.uuid))
 		) {
-			conservativeTypes.add(operation.retype);
+			for (const result of resultsOf(operation)) conservativeTypes.add(result);
 		}
 	}
 
@@ -737,10 +744,11 @@ export function possibleFinalSessionCaseTypes(
 	];
 
 	for (const operation of targetedOperations(physical)) {
+		const results = resultsOf(operation);
 		if (
 			operation.action === "create" ||
-			operation.retype === undefined ||
-			operation.retype === operation.caseType
+			results.size === 0 ||
+			(results.size === 1 && results.has(operation.caseType))
 		) {
 			continue;
 		}
@@ -786,11 +794,13 @@ export function possibleFinalSessionCaseTypes(
 			);
 			const executingTrueFacts = new Set(state.trueFacts);
 			for (const fact of unknownFacts) executingTrueFacts.add(fact);
-			next.push({
-				caseType: operation.retype,
-				trueFacts: executingTrueFacts,
-				falseFacts: state.falseFacts,
-			});
+			for (const caseType of results) {
+				next.push({
+					caseType,
+					trueFacts: executingTrueFacts,
+					falseFacts: state.falseFacts,
+				});
+			}
 
 			// Partition the skipped branch by the first unknown fact that is
 			// false. This preserves exact truth facts for later conditions/aliases
@@ -1015,12 +1025,20 @@ function analyzeCaseOperationTargetOrder(
 				operation.caseType,
 				operation.uuid,
 			);
-		} else if (
-			operation.target.kind !== "new" &&
-			operation.retype !== undefined
-		) {
+		} else if (operation.target.kind !== "new") {
+			const results =
+				operation.retypeExpression === undefined
+					? undefined
+					: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
+			const changedType =
+				operation.retypeExpression === undefined
+					? operation.retype
+					: results?.size === 1
+						? [...results][0]
+						: "";
+			if (changedType === undefined) continue;
 			if (
-				operation.retype !== operation.caseType &&
+				changedType !== operation.caseType &&
 				operation.forEach !== undefined &&
 				!repeatedRetypeTargetsFreshCorrelatedCase(operation, createsByUuid)
 			) {
@@ -1028,21 +1046,16 @@ function analyzeCaseOperationTargetOrder(
 					operationUuid: operation.uuid,
 					slot: "target",
 					expectedType: operation.caseType,
-					actualType: operation.retype,
+					actualType: changedType,
 					kind: "repeat-alias",
 					retyped: true,
 				});
 			}
-			rememberTargetState(
-				state,
-				operation.target,
-				operation.retype,
-				outputGuards,
-			);
+			rememberTargetState(state, operation.target, changedType, outputGuards);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
 				operation.target,
-				operation.retype,
+				changedType,
 				operation.uuid,
 			);
 		}

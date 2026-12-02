@@ -114,7 +114,10 @@ function targetPhrase(
 	const type = caseTypePhrase(operation.caseType);
 	switch (operation.target.kind) {
 		case "new": {
-			if (operation.action === "create" && operation.typeExpression !== undefined)
+			if (
+				operation.action === "create" &&
+				operation.typeExpression !== undefined
+			)
 				return "a new case with a calculated type";
 			if (
 				operation.action === "create" &&
@@ -204,6 +207,8 @@ export function operationSentence(
 	if (operation.retype !== undefined) {
 		details.push(`changes its type to ${caseTypePhrase(operation.retype)}`);
 	}
+	if (operation.retypeExpression !== undefined)
+		details.push("changes its type using a formula");
 	if (operation.owner !== undefined) details.push("sets who owns it");
 
 	const writeCount = operation.writes?.length ?? 0;
