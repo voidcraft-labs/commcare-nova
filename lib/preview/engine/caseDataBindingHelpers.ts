@@ -2731,11 +2731,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const firstMenuRows = (args.opening?.firstMenuSupplier || args.opening?.recordSelection)
-		? args.opening.cases.rows
-		: args.testOpening?.firstMenuSupplier
-			? args.testOpening.reads.cases.rows
-			: undefined;
+	const firstMenuRows =
+		args.opening?.firstMenuSupplier || args.opening?.recordSelection
+			? args.opening.cases.rows
+			: args.testOpening?.firstMenuSupplier
+				? args.testOpening.reads.cases.rows
+				: undefined;
 	const ordinaryAction = committedSelection(
 		form,
 		record,
@@ -3585,8 +3586,9 @@ export function schemaHealingCaseStore(
 		query: (a) => heal(() => store.query(a)),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
 		...(createPreviewSelection && {
-			createPreviewSelection: (...input: Parameters<typeof createPreviewSelection>) =>
-				heal(() => createPreviewSelection(...input)),
+			createPreviewSelection: (
+				...input: Parameters<typeof createPreviewSelection>
+			) => heal(() => createPreviewSelection(...input)),
 		}),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),

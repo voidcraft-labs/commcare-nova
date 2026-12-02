@@ -14,7 +14,10 @@ import { withExclusiveCaptureCleanupWorker } from "@/lib/db/captureCleanupLease"
 import { runCaptureCleanupSchemaProbe } from "@/lib/db/captureCleanupSchemaProbe";
 import { preparePendingFormAttachments } from "@/lib/db/formAttachmentPreparation";
 import { purgeExpiredFormAttachments } from "@/lib/db/formAttachments";
-import { reclaimExpiredFormOpeningData, reclaimExpiredPreviewSelections } from "@/lib/db/formOpeningData";
+import {
+	reclaimExpiredFormOpeningData,
+	reclaimExpiredPreviewSelections,
+} from "@/lib/db/formOpeningData";
 import { deleteAsset, deleteAssetGeneration } from "@/lib/storage/media";
 
 const BATCH_SIZE = 100;

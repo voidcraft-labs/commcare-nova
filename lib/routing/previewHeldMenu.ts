@@ -59,7 +59,11 @@ function heldMenuOf(
 }
 
 function menuOf(held: PreviewEntryHeldMenu): PreviewHeldCaseListMenu {
-	return { moduleUuid: held.moduleUuid, cases: held.cases, ...(held.recordSelection && {recordSelection: held.recordSelection}) };
+	return {
+		moduleUuid: held.moduleUuid,
+		cases: held.cases,
+		...(held.recordSelection && { recordSelection: held.recordSelection }),
+	};
 }
 
 /** The held menu a history entry shows in the session `records` belong to,

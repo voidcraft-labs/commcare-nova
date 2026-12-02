@@ -1329,7 +1329,10 @@ function twoRegistrationsControl(): BlueprintDoc {
 function previousOnFirstMenu(otherType = false): BlueprintDoc {
 	const doc = buildDoc({
 		appName: "Return to visits",
-		caseTypes: [{ name: "patient", properties: [] }, {name:"clinic", properties: []}],
+		caseTypes: [
+			{ name: "patient", properties: [] },
+			{ name: "clinic", properties: [] },
+		],
 		modules: ["Daily visits", "Reviews"].map((name, i) => ({
 			uuid: `first-menu-previous-menu-${i}`,
 			name,

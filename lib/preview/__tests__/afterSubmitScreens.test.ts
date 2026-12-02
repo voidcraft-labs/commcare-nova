@@ -312,13 +312,17 @@ describe("after submit with forms in the menu above", () => {
 		doc.modules[PARENT].formsInMenuAbove = true;
 		doc.modules[OWN].parentModuleUuid = undefined;
 		doc.modules[OWN].caseType = "visit";
-		expect(postSubmitNotOfferedReason(doc, PARENT_FORM, "previous")).toBeUndefined();
+		expect(
+			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
+		).toBeUndefined();
 		doc.forms[OWN_FORM].type = "survey";
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
 		).toBeUndefined();
 		doc.modules[OWN].caseListMenuItem = {};
-		expect(postSubmitNotOfferedReason(doc, PARENT_FORM, "previous")).toBeUndefined();
+		expect(
+			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),
+		).toBeUndefined();
 		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "web-apps" };
 		expect(
 			postSubmitNotOfferedReason(doc, PARENT_FORM, "previous"),

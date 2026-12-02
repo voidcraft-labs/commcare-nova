@@ -8,8 +8,8 @@ import {
 } from "../flatCloseBudget";
 import {
 	materializePreviewSelection,
-	readSealedPreviewSelection,
 	type PreviewSelectionAudience,
+	readSealedPreviewSelection,
 } from "./previewCaseSelections";
 import { searchSupportingIds } from "./searchSupportingIds";
 // lib/case-store/postgres/store.ts
@@ -1500,26 +1500,54 @@ export class PostgresCaseStore implements CaseStore {
 			!Number.isInteger(maximum) ||
 			maximum < 1 ||
 			maximum > 2147483647 ||
-			(query.restoreScope === undefined && query.searchPopulation === undefined) ||
+			(query.restoreScope === undefined &&
+				query.searchPopulation === undefined) ||
 			query.caseIds !== undefined
 		)
 			throw new Error("The selection needs the current worker’s case list.");
 		return this.dataTransaction(async (tx) => {
-			await sql`SELECT public.nova_reclaim_expired_case_selections()`.execute(tx);
-			return this.withCaseSelect(query, ({qb, exprCtx, heldBy}) => {
-				const authoredOrder = (query.sort ?? []).flatMap(key =>
-					compileSortKey(key, exprCtx, query.caseType).map(part =>
-						sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`));
-				const order = [...authoredOrder, sql`c.opened_on ASC`, sql`c.case_id ASC`];
-				const eligible = qb.clearSelect().clearOrderBy().select([
-					"c.case_id",
-					"c.case_type",
-					"c.case_name",
-					(heldBy?.holds("c") ?? sql<null>`NULL::boolean`).as("held_on_device"),
-					sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as("ordinal"),
-				]);
-				return materializePreviewSelection(tx, audience, sql`${eligible}`, maximum, selectAll, query.parentCases);
-			}, tx);
+			await sql`SELECT public.nova_reclaim_expired_case_selections()`.execute(
+				tx,
+			);
+			return this.withCaseSelect(
+				query,
+				({ qb, exprCtx, heldBy }) => {
+					const authoredOrder = (query.sort ?? []).flatMap((key) =>
+						compileSortKey(key, exprCtx, query.caseType).map(
+							(part) =>
+								sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
+						),
+					);
+					const order = [
+						...authoredOrder,
+						sql`c.opened_on ASC`,
+						sql`c.case_id ASC`,
+					];
+					const eligible = qb
+						.clearSelect()
+						.clearOrderBy()
+						.select([
+							"c.case_id",
+							"c.case_type",
+							"c.case_name",
+							sql<boolean | null>`${heldBy?.holds("c") ?? sql`NULL::boolean`}`.as(
+								"held_on_device",
+							),
+							sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as(
+								"ordinal",
+							),
+						]);
+					return materializePreviewSelection(
+						tx,
+						audience,
+						sql`${eligible}`,
+						maximum,
+						selectAll,
+						query.parentCases,
+					);
+				},
+				tx,
+			);
 		}, true);
 	}
 
@@ -2933,7 +2961,7 @@ export class PostgresCaseStore implements CaseStore {
 				await this.checkFlatCloseSelection(trx, prepared.flatClose);
 			await this.lockRelationshipWrites(trx, args.appId);
 			if (args.recordSelection) {
-				const {audience, id, revision} = args.recordSelection;
+				const { audience, id, revision } = args.recordSelection;
 				const ordinary = args.ordinary;
 				if (
 					(ordinary.kind !== "followup" && ordinary.kind !== "close") ||
@@ -2943,24 +2971,43 @@ export class PostgresCaseStore implements CaseStore {
 					audience.actor !== this.requireActorUserId() ||
 					audience.worker !== this.ownerId
 				)
-					throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
-				const selected = await readSealedPreviewSelection(trx, audience, id, revision, ordinary.selection.maximum);
+					throw new CaptureSubmissionRejectedError(
+						"Reopen the form with its saved case choices.",
+					);
+				const selected = await readSealedPreviewSelection(
+					trx,
+					audience,
+					id,
+					revision,
+					ordinary.selection.maximum,
+				);
 				if (
 					!selected ||
 					selected.records.length !== ordinary.caseIds.length ||
-					selected.records.some(({caseId}, index) => caseId !== ordinary.caseIds[index])
+					selected.records.some(
+						({ caseId }, index) => caseId !== ordinary.caseIds[index],
+					)
 				)
-					throw new CaptureSubmissionRejectedError("The case selection changed. Open the case list again to choose cases.");
-				const parentConstraint = this.selectedParentCasesPredicate(args.appId, selected.parents ?? undefined);
+					throw new CaptureSubmissionRejectedError(
+						"The case selection changed. Open the case list again to choose cases.",
+					);
+				const parentConstraint = this.selectedParentCasesPredicate(
+					args.appId,
+					selected.parents ?? undefined,
+				);
 				if (parentConstraint) {
-					const matching = await trx.selectFrom("cases as c")
-						.select(eb => eb.fn.countAll<string>().as("total"))
-						.where("c.app_id","=",args.appId)
-						.where("c.project_id","=",audience.project)
+					const matching = await trx
+						.selectFrom("cases as c")
+						.select((eb) => eb.fn.countAll<string>().as("total"))
+						.where("c.app_id", "=", args.appId)
+						.where("c.project_id", "=", audience.project)
 						.where(sql<boolean>`c.case_id = ANY(${ordinary.caseIds}::text[])`)
-						.where(parentConstraint).executeTakeFirstOrThrow();
+						.where(parentConstraint)
+						.executeTakeFirstOrThrow();
 					if (Number(matching.total) !== ordinary.caseIds.length)
-						throw new CaptureSubmissionRejectedError("A case moved out of the selected list. Open the list again to choose cases.");
+						throw new CaptureSubmissionRejectedError(
+							"A case moved out of the selected list. Open the list again to choose cases.",
+						);
 				}
 			}
 

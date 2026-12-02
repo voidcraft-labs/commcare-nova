@@ -20,8 +20,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		next_selection_ordinal bigint NOT NULL DEFAULT 1,
 		sealed_revision uuid
 	)`.execute(db);
-	await sql`CREATE INDEX preview_case_selections_expiry ON public.preview_case_selections (expires_at, id)`.execute(db);
-	await sql`CREATE INDEX preview_case_selections_app ON public.preview_case_selections (app_id)`.execute(db);
+	await sql`CREATE INDEX preview_case_selections_expiry ON public.preview_case_selections (expires_at, id)`.execute(
+		db,
+	);
+	await sql`CREATE INDEX preview_case_selections_app ON public.preview_case_selections (app_id)`.execute(
+		db,
+	);
 
 	// Rows remain pinned even when a case is edited or deleted. Submission
 	// must observe the changed population and refuse the whole selection.
@@ -50,11 +54,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 			) RETURNING 1
 		) SELECT count(*)::integer FROM retired
 		$$`.execute(db);
-	await sql`REVOKE ALL ON FUNCTION public.nova_reclaim_expired_case_selections() FROM PUBLIC`.execute(db);
+	await sql`REVOKE ALL ON FUNCTION public.nova_reclaim_expired_case_selections() FROM PUBLIC`.execute(
+		db,
+	);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
-	await sql`DROP FUNCTION public.nova_reclaim_expired_case_selections()`.execute(db);
+	await sql`DROP FUNCTION public.nova_reclaim_expired_case_selections()`.execute(
+		db,
+	);
 	await sql`DROP TABLE public.preview_case_selection_items`.execute(db);
 	await sql`DROP TABLE public.preview_case_selections`.execute(db);
 }

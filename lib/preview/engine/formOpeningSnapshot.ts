@@ -110,7 +110,9 @@ export const sealedPreviewSelectionSchema = z.strictObject({
 	revision: uuidSchema,
 });
 
-export type SealedPreviewSelection = z.infer<typeof sealedPreviewSelectionSchema>;
+export type SealedPreviewSelection = z.infer<
+	typeof sealedPreviewSelectionSchema
+>;
 
 export interface FormOpeningProjection {
 	readonly recordSelection?: SealedPreviewSelection;

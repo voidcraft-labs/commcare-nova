@@ -87,7 +87,11 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreNumber, coreSortNumber, JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
+import {
+	coreNumber,
+	coreSortNumber,
+	JAVA_TRIMMED_CHARACTERS,
+} from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,

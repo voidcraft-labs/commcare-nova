@@ -146,8 +146,7 @@ export function postSubmitModuleFacts(
 			mod.formsInMenuAbove !== true &&
 			parent?.formsInMenuAbove === true &&
 			firstMenuCase() &&
-			(!formUuid ||
-				!formSuppliesFirstMenuCase(doc, moduleUuid, formUuid)),
+			(!formUuid || !formSuppliesFirstMenuCase(doc, moduleUuid, formUuid)),
 	};
 }
 

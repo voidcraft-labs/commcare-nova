@@ -570,9 +570,9 @@ export type LegacySingleCaseSubmissionMutation = SubmissionProtocol &
 	);
 
 /** The signed opening supplies the ordered identities for a paged selection. */
-export type StoredSelectionSubmission = SubmissionProtocol &
-	{ readonly selectionFromOpening: true } &
-	({ readonly kind: "followup" } | { readonly kind: "close" });
+export type StoredSelectionSubmission = SubmissionProtocol & {
+	readonly selectionFromOpening: true;
+} & ({ readonly kind: "followup" } | { readonly kind: "close" });
 
 export type SubmissionWireMutation =
 	| SubmissionMutation

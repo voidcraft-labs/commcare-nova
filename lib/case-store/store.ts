@@ -1255,7 +1255,10 @@ export interface CaseStore extends SchemaCaseStore {
 		audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience,
 		maximum: number,
 		selectAll: boolean,
-	): Promise<import("./postgres/previewCaseSelections").PreviewSelectionStatus | undefined>;
+	): Promise<
+		| import("./postgres/previewCaseSelections").PreviewSelectionStatus
+		| undefined
+	>;
 
 	queryAutomaticSelection(
 		args: QueryArgs,

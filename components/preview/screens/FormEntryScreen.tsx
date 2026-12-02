@@ -132,7 +132,8 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
-			(target?.formUuid === screen.formUuid && target.recordSelection !== undefined) ||
+			(target?.formUuid === screen.formUuid &&
+				target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
@@ -337,7 +338,9 @@ function ConfiguredFormEntry({
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
-										...(recordSelection ? {recordSelection} : {bound: bound?.map((choice) => choice.caseId)}),
+										...(recordSelection
+											? { recordSelection }
+											: { bound: bound?.map((choice) => choice.caseId) }),
 										firstMenuSupplier,
 										parentChoices,
 										carried: linkedChoices?.map((row) => ({

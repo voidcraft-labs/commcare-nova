@@ -44,7 +44,9 @@ function status(row: SelectionHeader): PreviewSelectionStatus {
 	};
 }
 
-function audienceFilter(audience: PreviewSelectionAudience): RawBuilder<boolean> {
+function audienceFilter(
+	audience: PreviewSelectionAudience,
+): RawBuilder<boolean> {
 	return sql<boolean>`s.app_id = ${audience.app}
 		AND s.project_id = ${audience.project}
 		AND s.actor_id = ${audience.actor}
@@ -102,7 +104,11 @@ export async function materializePreviewSelection(
 }
 
 export type PreviewSelectionEdit =
-	| { readonly kind: "choose"; readonly caseId: string; readonly checked: boolean }
+	| {
+			readonly kind: "choose";
+			readonly caseId: string;
+			readonly checked: boolean;
+	  }
 	| { readonly kind: "choose-page"; readonly caseIds: readonly string[] }
 	| { readonly kind: "clear" | "all" | "seal" };
 
@@ -121,42 +127,63 @@ export async function editPreviewSelection(
 			FOR UPDATE OF s`.execute(tx);
 		const row = held.rows[0];
 		if (!row) return;
-		if (row.sealed_revision) return edit.kind === "seal" ? status(row) : undefined;
+		if (row.sealed_revision)
+			return edit.kind === "seal" ? status(row) : undefined;
 		let count = row.selected_count;
 		let next = BigInt(row.next_selection_ordinal);
 		if (edit.kind === "seal") {
 			if (!count) return;
-			const sealed = await sql<SelectionHeader>`UPDATE public.preview_case_selections
-				SET sealed_revision = pg_catalog.uuidv7() WHERE id = ${id} RETURNING *`.execute(tx);
+			const sealed =
+				await sql<SelectionHeader>`UPDATE public.preview_case_selections
+				SET sealed_revision = pg_catalog.uuidv7() WHERE id = ${id} RETURNING *`.execute(
+					tx,
+				);
 			return status(sealed.rows[0]);
 		}
 		if (edit.kind === "clear" || edit.kind === "all") {
 			if (edit.kind === "all" && row.offered_count > row.maximum) return;
 			const checked = edit.kind === "all";
 			await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = NULL
-				WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL`.execute(tx);
+				WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL`.execute(
+				tx,
+			);
 			if (checked)
 				await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = offered_ordinal
 					WHERE selection_id = ${id}`.execute(tx);
 			count = checked ? row.offered_count : 0;
 			next = BigInt(count) + BigInt(1);
 		} else if (edit.kind === "choose-page") {
-			const choices = await sql<{ case_id: string; selected_ordinal: string | null }>`
+			const choices = await sql<{
+				case_id: string;
+				selected_ordinal: string | null;
+			}>`
 				SELECT i.case_id, i.selected_ordinal FROM unnest(${edit.caseIds}::text[]) WITH ORDINALITY AS request(id, n)
 				INNER JOIN public.preview_case_selection_items i ON i.selection_id = ${id} AND i.case_id = request.id
 				ORDER BY request.n`.execute(tx);
-			if (choices.rows.length !== edit.caseIds.length || new Set(edit.caseIds).size !== edit.caseIds.length) return;
-			const changes = choices.rows.filter(item => item.selected_ordinal === null).map(item => item.case_id);
+			if (
+				choices.rows.length !== edit.caseIds.length ||
+				new Set(edit.caseIds).size !== edit.caseIds.length
+			)
+				return;
+			const changes = choices.rows
+				.filter((item) => item.selected_ordinal === null)
+				.map((item) => item.case_id);
 			if (count + changes.length > row.maximum) return;
 			await sql`UPDATE public.preview_case_selection_items i
 				SET selected_ordinal = ${next.toString()}::bigint + choice.n - 1
 				FROM unnest(${changes}::text[]) WITH ORDINALITY AS choice(case_id, n)
-				WHERE i.selection_id = ${id} AND i.case_id = choice.case_id`.execute(tx);
+				WHERE i.selection_id = ${id} AND i.case_id = choice.case_id`.execute(
+				tx,
+			);
 			count += changes.length;
 			next += BigInt(changes.length);
 		} else if (edit.kind === "choose") {
-			const choice = await sql<{ checked: boolean }>`SELECT selected_ordinal IS NOT NULL AS checked
-				FROM public.preview_case_selection_items WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
+			const choice = await sql<{
+				checked: boolean;
+			}>`SELECT selected_ordinal IS NOT NULL AS checked
+				FROM public.preview_case_selection_items WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(
+				tx,
+			);
 			const before = choice.rows[0];
 			if (!before) return;
 			if (before.checked === edit.checked) return status(row);
@@ -166,7 +193,8 @@ export async function editPreviewSelection(
 			count += edit.checked ? 1 : -1;
 			if (edit.checked) next += BigInt(1);
 		}
-		const updated = await sql<SelectionHeader>`UPDATE public.preview_case_selections
+		const updated =
+			await sql<SelectionHeader>`UPDATE public.preview_case_selections
 			SET selected_count = ${count}, next_selection_ordinal = ${next.toString()}
 			WHERE id = ${id} RETURNING *`.execute(tx);
 		return status(updated.rows[0]);
@@ -188,20 +216,31 @@ export async function readPreviewSelectionPage(
 	id: Uuid,
 	after: number,
 	size: number,
-): Promise<{ selection: PreviewSelectionStatus; items: readonly PreviewSelectionItem[] } | undefined> {
-	return db.transaction().setIsolationLevel("repeatable read").execute(async (tx) => {
-		const found = await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
+): Promise<
+	| {
+			selection: PreviewSelectionStatus;
+			items: readonly PreviewSelectionItem[];
+	  }
+	| undefined
+> {
+	return db
+		.transaction()
+		.setIsolationLevel("repeatable read")
+		.execute(async (tx) => {
+			const found =
+				await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
 			WHERE s.id = ${id} AND ${audienceFilter(audience)}`.execute(tx);
-		const row = found.rows[0];
-		if (!row) return;
-		const page = await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
+			const row = found.rows[0];
+			if (!row) return;
+			const page =
+				await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
 				case_name AS "caseName", held_on_device AS "heldOnDevice",
 				offered_ordinal AS ordinal, selected_ordinal IS NOT NULL AS checked
 			FROM public.preview_case_selection_items
 			WHERE selection_id = ${id} AND offered_ordinal > ${after}
 			ORDER BY offered_ordinal LIMIT ${size}`.execute(tx);
-		return {selection: status(row), items: page.rows};
-	});
+			return { selection: status(row), items: page.rows };
+		});
 }
 
 /** Called while the submission's app and case authorization is locked. The
@@ -213,11 +252,15 @@ export async function readSealedPreviewSelection(
 	id: Uuid,
 	revision: Uuid,
 	maximum: number,
-): Promise<{
-	readonly records: readonly { caseId: string; caseType: string }[];
-	readonly parents: SelectedParentCases | null;
-} | undefined> {
-	const found = await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
+): Promise<
+	| {
+			readonly records: readonly { caseId: string; caseType: string }[];
+			readonly parents: SelectedParentCases | null;
+	  }
+	| undefined
+> {
+	const found =
+		await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
 		WHERE s.id = ${id} AND s.sealed_revision = ${revision} AND ${audienceFilter(audience)}
 		AND s.selected_count BETWEEN 1 AND ${maximum} AND s.maximum = ${maximum}
 		FOR SHARE OF s`.execute(tx);
@@ -228,5 +271,7 @@ export async function readSealedPreviewSelection(
 		FROM public.preview_case_selection_items
 		WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL
 		ORDER BY selected_ordinal`.execute(tx);
-	return selected.rows.length === row.selected_count ? { records: selected.rows, parents: row.parent_scope } : undefined;
+	return selected.rows.length === row.selected_count
+		? { records: selected.rows, parents: row.parent_scope }
+		: undefined;
 }

@@ -791,7 +791,10 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		formOpening:{module:moduleUuid,run:args.previewRun,evidence:opening.evidence},
 	}, app,args.blueprintDigest,undefined,undefined,undefined,args.device);
 	await pool.query("UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id='visit-101'", [app]);
-	expect(await submit()).toMatchObject({kind:"error"});
+	expect(await submit()).toMatchObject({
+		kind: "submission-rejected",
+		rejection: {kind:"selection",reason:"not-found-or-out-of-scope",caseId:"visit-101"},
+	});
 	expect((await pool.query("SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",[app])).rows)
 		.toEqual([{count:0}]);
 	await pool.query("UPDATE cases SET owner_id=$2 WHERE app_id=$1 AND case_id='visit-101'", [app,member.id]);

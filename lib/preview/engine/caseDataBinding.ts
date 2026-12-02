@@ -127,8 +127,8 @@ import {
 	readCaseDatabaseSnapshot,
 	readCases,
 	readFilterPreview,
-	runningCaseSelectionQuery,
 	resetSampleCases,
+	runningCaseSelectionQuery,
 	sampleParentLink,
 	seedSampleCases,
 	submissionEnvelopeArgs,
@@ -892,7 +892,10 @@ type SelectionRequest = z.input<typeof selectionRequest>;
 
 function selectionAudience(
 	args: z.output<typeof selectionRequest>,
-	context: Extract<Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>, {kind:"ready"}>,
+	context: Extract<
+		Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>,
+		{ kind: "ready" }
+	>,
 ): PreviewSelectionAudience | undefined {
 	const doc = context.blueprint && hydratePersistedBlueprint(context.blueprint);
 	if (
@@ -916,7 +919,8 @@ function selectionAudience(
 
 const expiredSelection = {
 	kind: "error",
-	message: "The case selection changed. Open the case list again to choose cases.",
+	message:
+		"The case selection changed. Open the case list again to choose cases.",
 } as const;
 
 export async function openPreviewSelectionAction(
@@ -925,30 +929,46 @@ export async function openPreviewSelectionAction(
 	try {
 		const request = selectionRequest.safeParse(args);
 		if (!request.success || args.caseIds !== undefined) return expiredSelection;
-		const prepared = await prepareRunningCaseRead({...args, page: undefined});
+		const prepared = await prepareRunningCaseRead({ ...args, page: undefined });
 		if (prepared.kind !== "read") return prepared;
 		const audience = selectionAudience(request.data, prepared.context);
-		const committed = prepared.context.blueprint && hydratePersistedBlueprint(prepared.context.blueprint);
+		const committed =
+			prepared.context.blueprint &&
+			hydratePersistedBlueprint(prepared.context.blueprint);
 		const saved = committed?.modules[request.data.moduleUuid]?.caseListConfig;
 		if (
 			!audience ||
 			!saved?.selection ||
 			!prepared.store.createPreviewSelection ||
-			canonicalJsonDigest(saved) !== canonicalJsonDigest(prepared.read.caseListConfig)
+			canonicalJsonDigest(saved) !==
+				canonicalJsonDigest(prepared.read.caseListConfig)
 		)
 			return expiredSelection;
 		const query = runningCaseSelectionQuery(prepared.read);
 		const built = await prepared.store.createPreviewSelection(
-			{...query, ...(saved.selection.autoSelect && !query.searchPopulation && {sort: undefined, datumOrder: true as const})},
+			{
+				...query,
+				...(saved.selection.autoSelect &&
+					!query.searchPopulation && {
+						sort: undefined,
+						datumOrder: true as const,
+					}),
+			},
 			audience,
 			saved.selection.maximum,
 			saved.selection.autoSelect === true,
 		);
-		return built ? {kind:"selection" as const, selection: built} : expiredSelection;
+		return built
+			? { kind: "selection" as const, selection: built }
+			: expiredSelection;
 	} catch (error) {
 		if (error instanceof AppAccessError) return expiredSelection;
-		if (error instanceof CaptureSubmissionRejectedError) return {kind:"error" as const, message:error.message};
-		reportUnexpectedActionError("loadCases", error, {appId: args.appId, caseType: args.caseType});
+		if (error instanceof CaptureSubmissionRejectedError)
+			return { kind: "error" as const, message: error.message };
+		reportUnexpectedActionError("loadCases", error, {
+			appId: args.appId,
+			caseType: args.caseType,
+		});
 		return expiredSelection;
 	}
 }
@@ -960,11 +980,18 @@ const selectionPage = z.object({
 });
 
 const selectionEdit = z.discriminatedUnion("kind", [
-	z.object({kind: z.literal("choose"), caseId: z.string().min(1).max(255), checked: z.boolean()}),
-	z.object({kind: z.literal("choose-page"), caseIds:z.array(z.string().min(1).max(255)).min(1).max(100)}),
-	z.object({kind: z.literal("all")}),
-	z.object({kind: z.literal("clear")}),
-	z.object({kind: z.literal("seal")}),
+	z.object({
+		kind: z.literal("choose"),
+		caseId: z.string().min(1).max(255),
+		checked: z.boolean(),
+	}),
+	z.object({
+		kind: z.literal("choose-page"),
+		caseIds: z.array(z.string().min(1).max(255)).min(1).max(100),
+	}),
+	z.object({ kind: z.literal("all") }),
+	z.object({ kind: z.literal("clear") }),
+	z.object({ kind: z.literal("seal") }),
 ]);
 
 export async function updatePreviewSelectionAction(
@@ -975,10 +1002,12 @@ export async function updatePreviewSelectionAction(
 	},
 ) {
 	try {
-		const request = selectionRequest.extend({
-			selection: uuidSchema,
-			operation: z.union([selectionPage, selectionEdit]),
-		}).safeParse(args);
+		const request = selectionRequest
+			.extend({
+				selection: uuidSchema,
+				operation: z.union([selectionPage, selectionEdit]),
+			})
+			.safeParse(args);
 		if (!request.success) return expiredSelection;
 		const context = await resolveAuthorizedPreviewContext({
 			appId: request.data.appId,
@@ -991,16 +1020,29 @@ export async function updatePreviewSelectionAction(
 		const audience = selectionAudience(request.data, context);
 		if (!audience) return expiredSelection;
 		const db = await getCaseStoreDatabase();
-		const {operation, selection} = request.data;
+		const { operation, selection } = request.data;
 		if (operation.kind === "page") {
-			const page = await readPreviewSelectionPage(db, audience, selection, operation.after, operation.size);
-			return page ? {kind:"page" as const, ...page} : expiredSelection;
+			const page = await readPreviewSelectionPage(
+				db,
+				audience,
+				selection,
+				operation.after,
+				operation.size,
+			);
+			return page ? { kind: "page" as const, ...page } : expiredSelection;
 		}
-		const updated = await editPreviewSelection(db, audience, selection, operation);
-		return updated ? {kind:"selection" as const, selection: updated} : expiredSelection;
+		const updated = await editPreviewSelection(
+			db,
+			audience,
+			selection,
+			operation,
+		);
+		return updated
+			? { kind: "selection" as const, selection: updated }
+			: expiredSelection;
 	} catch (error) {
 		if (!(error instanceof AppAccessError))
-			reportUnexpectedActionError("loadCases", error, {appId: args.appId});
+			reportUnexpectedActionError("loadCases", error, { appId: args.appId });
 		return expiredSelection;
 	}
 }
@@ -2509,8 +2551,10 @@ function normalizeSubmissionWireMutation(
 	const hasCaseId = Object.hasOwn(record, "caseId");
 	if (record.selectionFromOpening === true) {
 		if (hasCaseIds || hasCaseId || !record.formOpening)
-			throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
-		return {...mutation, caseIds: []};
+			throw new CaptureSubmissionRejectedError(
+				"Reopen the form with its saved case choices.",
+			);
+		return { ...mutation, caseIds: [] };
 	}
 	if (hasCaseIds && hasCaseId) {
 		throw new CaptureSubmissionRejectedError(
@@ -2553,7 +2597,9 @@ function submittedPlaceIds(value: unknown): readonly string[] | undefined {
 }
 
 export async function submitFormAction(
-	mutation: SubmissionMutation | import("./caseDataBindingTypes").StoredSelectionSubmission,
+	mutation:
+		| SubmissionMutation
+		| import("./caseDataBindingTypes").StoredSelectionSubmission,
 	appId: string,
 	expectedBlueprintDigest: string,
 	viewerTimeZone?: string,
@@ -2773,9 +2819,14 @@ export async function submitFormAction(
 		const recordSelection = opening?.recordSelection;
 		const usesSavedSelection = "selectionFromOpening" in wireMutation;
 		if (!!recordSelection !== usesSavedSelection)
-			throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
+			throw new CaptureSubmissionRejectedError(
+				"Reopen the form with its saved case choices.",
+			);
 		if (recordSelection && opening && "caseIds" in normalizedMutation) {
-			normalizedMutation = {...normalizedMutation, caseIds: opening.primaryCaseIds};
+			normalizedMutation = {
+				...normalizedMutation,
+				caseIds: opening.primaryCaseIds,
+			};
 		}
 		if (
 			opening &&
@@ -2794,7 +2845,8 @@ export async function submitFormAction(
 		}
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
-			(!recordSelection && boundedFlatClose !== (boundedOpening !== undefined)) ||
+			(!recordSelection &&
+				boundedFlatClose !== (boundedOpening !== undefined)) ||
 			(boundedOpening &&
 				(!previewPlatformRules(admitted.device.platform).severalCaseSelection ||
 					boundedOpening.expiresAt <= Date.now()))
@@ -2875,17 +2927,18 @@ export async function submitFormAction(
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
-			...(recordSelection && binding && {
-				recordSelection: {
-					...recordSelection,
-					audience: {
-						...receiptAudience,
-						run: uuidSchema.parse(binding.run),
-						module: binding.module,
-						blueprintDigest: expectedBlueprintDigest,
+			...(recordSelection &&
+				binding && {
+					recordSelection: {
+						...recordSelection,
+						audience: {
+							...receiptAudience,
+							run: uuidSchema.parse(binding.run),
+							module: binding.module,
+							blueprintDigest: expectedBlueprintDigest,
+						},
 					},
-				},
-			}),
+				}),
 			submissionReceipt: {
 				...envelope.submissionReceipt,
 				openingCarryScope: run

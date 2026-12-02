@@ -1375,10 +1375,10 @@ function validatedSelectedCaseIds(
 	const selectedRecordBudget = args.recordSelection
 		? BOUNDED_FLAT_FOLLOWUP_MAXIMUM
 		: args.boundedFlatClose
-		? ordinary.kind === "close"
-			? FLAT_CLOSE_CASE_EFFECTS
-			: FLAT_CLOSE_SELECTED_RECORDS
-		: MAX_SELECTED_CASES;
+			? ordinary.kind === "close"
+				? FLAT_CLOSE_CASE_EFFECTS
+				: FLAT_CLOSE_SELECTED_RECORDS
+			: MAX_SELECTED_CASES;
 	const supportedMaximum =
 		args.boundedFlatClose && ordinary.kind === "followup"
 			? BOUNDED_FLAT_FOLLOWUP_MAXIMUM

@@ -1,9 +1,9 @@
 "use server";
 
 import { z } from "zod";
+import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
-import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
@@ -52,8 +52,8 @@ import {
 	openingCaseData,
 	restoreOpeningCases,
 	restoreOpeningLookup,
-	sealedPreviewSelectionSchema,
 	type SignedFormOpening,
+	sealedPreviewSelectionSchema,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
 import { previewSessionValues } from "./identity";
@@ -216,29 +216,45 @@ async function readOpening(
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
-		let sealedRecords: readonly { caseId: string; caseType: string }[] | undefined;
+		let sealedRecords:
+			| readonly { caseId: string; caseType: string }[]
+			| undefined;
 		let sealedParents: ParentCaseSelection | null = null;
 		if (args.recordSelection) {
 			const selection = doc.modules[args.module].caseListConfig?.selection;
 			if (
-				!selection || !platformRules.severalCaseSelection ||
-				args.previous || args.bound || args.choice || args.firstMenuSupplier ||
-				args.boundedFlatClose || args.restore || args.resumeInto ||
+				!selection ||
+				!platformRules.severalCaseSelection ||
+				args.previous ||
+				args.bound ||
+				args.choice ||
+				args.firstMenuSupplier ||
+				args.boundedFlatClose ||
+				args.restore ||
+				args.resumeInto ||
 				doc.forms[args.form]?.caseSelections !== undefined
-			) return reopen;
+			)
+				return reopen;
 			const db = await getCaseStoreDatabase();
-			const {id, revision} = args.recordSelection;
-			const sealed = await db.transaction().execute(tx =>
-				readSealedPreviewSelection(tx, {
-					app: audience.app,
-					project: audience.project,
-					actor: audience.actor,
-					session: audience.session,
-					worker: audience.worker,
-					run: uuidSchema.parse(args.run),
-					module: args.module,
-					blueprintDigest: args.blueprintDigest,
-				}, id, revision, selection.maximum));
+			const { id, revision } = args.recordSelection;
+			const sealed = await db.transaction().execute((tx) =>
+				readSealedPreviewSelection(
+					tx,
+					{
+						app: audience.app,
+						project: audience.project,
+						actor: audience.actor,
+						session: audience.session,
+						worker: audience.worker,
+						run: uuidSchema.parse(args.run),
+						module: args.module,
+						blueprintDigest: args.blueprintDigest,
+					},
+					id,
+					revision,
+					selection.maximum,
+				),
+			);
 			sealedRecords = sealed?.records;
 			sealedParents = sealed?.parents ?? null;
 			if (!sealedRecords?.length) return unavailable;
@@ -253,7 +269,11 @@ async function readOpening(
 				doc.forms[args.form]?.caseSelections !== undefined)
 		)
 			return reopen;
-		if (!args.recordSelection && !previous?.recordSelection && (profile || args.boundedFlatClose || previous?.boundedFlatClose)) {
+		if (
+			!args.recordSelection &&
+			!previous?.recordSelection &&
+			(profile || args.boundedFlatClose || previous?.boundedFlatClose)
+		) {
 			if (
 				!profile ||
 				!platformRules.severalCaseSelection ||
@@ -548,7 +568,10 @@ async function readOpening(
 			return result.kind === "rows" && result.rows.length === toChoose.length;
 		}
 		const owner = doc.forms[args.form];
-		const bound = sealedRecords?.map(({caseId}) => caseId) ?? args.bound ?? prior.primaryCaseIds;
+		const bound =
+			sealedRecords?.map(({ caseId }) => caseId) ??
+			args.bound ??
+			prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const chain: Uuid[] = [];
@@ -606,7 +629,11 @@ async function readOpening(
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
 			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
-			if (sealedRecords && canonicalJsonDigest(sealedParents) !== canonicalJsonDigest(under ?? null))
+			if (
+				sealedRecords &&
+				canonicalJsonDigest(sealedParents) !==
+					canonicalJsonDigest(under ?? null)
+			)
 				return unavailable;
 			if (
 				(!walks && isCaseForm !== bound.length > 0) ||
@@ -615,9 +642,19 @@ async function readOpening(
 				return reopen;
 			if (
 				sealedRecords
-					? sealedRecords.some(({caseId,caseType}) => rows.get(caseId)?.case_type !== caseType ||
-						!menuOffersRecordType(doc.modules[selectingMenu], caseType))
-					: !(await available(selectingMenu, bound, under, false, undefined, true))
+					? sealedRecords.some(
+							({ caseId, caseType }) =>
+								rows.get(caseId)?.case_type !== caseType ||
+								!menuOffersRecordType(doc.modules[selectingMenu], caseType),
+						)
+					: !(await available(
+							selectingMenu,
+							bound,
+							under,
+							false,
+							undefined,
+							true,
+						))
 			)
 				return unavailable;
 		} else if (args.bound) return reopen;
