@@ -226,6 +226,19 @@ A generated search message has a stable unit even when the current searches neve
 
 Each independently worded worker output uses the generating control’s UUID and a closed output role. Case columns distinguish the case list, case details, search results and search result details. Detail tabs keep separate wording in case details and standalone search result details, with the ordinary tab title as their shared fallback. A menu or form text badge keeps its generated worker wording separate from the ordinary badge text. Form commands listed in several menus reuse the source form’s wording. Changing the badge to a calculation suppresses that wording until the control has a text badge again. An Android companion lookup heading belongs to the module whose case list owns the lookup. The case and standalone Search short details share this one output and follow the ordinary results heading when its wording has no override. Turning off the lookup or its results keeps the saved wording dormant. A Search group heading uses the group UUID and follows its ordinary Search label. The route that owns the Search owns the group, including a route that lists forms from another menu or selects a parent. Its generated locale key follows the group’s current position. A unique legacy key with its own explicitly labeled group and no competing stored destination moves with both exact source paths recorded for the first publish. An old positional key beyond the saved Search rows can move under the same rule. A stored key shared with a field cannot stand for both roles. Web Apps reads the heading and Android presents the prompts in order. An option’s semantic identity or image mapping value distinguishes its output within the column. The optional source wording and each target language’s translation entries share the existing metadata and mutation gate. A control’s output identity survives edits to its underlying label. Each authoring read also returns the fingerprint of the current original wording. Copied and AI translations retain the wording they were prepared against. Changing the original marks those translations out of date, including after approval. A directly authored output in another language remains attached to the control. Clearing its entry follows the ordinary slot in the selected language or the generator’s default. Removing the control prunes its entries.
 
+A form's Web Apps submission confirmation is separate from its submit button
+and from an app-string override. The released form supplies the Markdown
+receipt to HQ's submission receiver. HQ finds the last form with the submitted
+namespace, then tries the worker's account language and the build's default
+language. Missing and blank text fall through to the ordinary receipt. The
+app's language picker and the account language can differ. HQ keeps a saved
+receipt for an account language after removing that language from the app.
+Nova keeps the saved text and emits it under the same external code. Preview
+uses its selected language as the account language and shows the custom
+receipt only after the authorized submission commits. Android uses its own
+receipt.
+
+
 A temporarily hidden Results or Details column keeps its saved output wording,
 including source and translation review metadata. Disabling Search also keeps
 its columns' wording. Hiding a list entry or turning off registration after an empty search preserves the menu action and the registration form’s own saved title. Publishing suppresses each hidden output until its control is visible again. Deleting the owner removes its dependent text.

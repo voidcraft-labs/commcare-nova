@@ -186,6 +186,7 @@ import {
 	claimPriorSelectionsSchema,
 	SearchChoiceUnavailable,
 	type SearchClaimSource,
+	searchClaimInputSchema,
 	searchClaimMemberships,
 	searchClaimSourceSchema,
 } from "./searchClaimSelection";
@@ -197,6 +198,7 @@ import {
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "./searchCsqlRuntime";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
@@ -539,8 +541,16 @@ type PreparedRunningCaseRead =
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
 ): Promise<PreparedRunningCaseRead> {
+	const fieldNames = new Set(
+		args.caseListConfig?.searchInputs.map(({ name }) => name),
+	);
 	const inputValues = args.inputValues
-		? searchInputValuesFromWire(args.inputValues)
+		? new Map(
+				Array.from(
+					searchInputValuesFromWire(args.inputValues),
+					([key, value]) => [readSearchAnswerKey(key, fieldNames), value],
+				),
+			)
 		: undefined;
 	if (
 		args.previewRun !== undefined &&
@@ -924,10 +934,19 @@ const expiredSelection = {
 } as const;
 
 export async function openPreviewSelectionAction(
-	args: RunningCaseReadArgs & SelectionRequest,
+	args: RunningCaseReadArgs &
+		SelectionRequest & {
+			snapshotOf?: { id: string; editRevision: string };
+		},
 ) {
 	try {
-		const request = selectionRequest.safeParse(args);
+		const request = selectionRequest
+			.extend({
+				snapshotOf: z
+					.object({ id: uuidSchema, editRevision: uuidSchema })
+					.optional(),
+			})
+			.safeParse(args);
 		if (!request.success || args.caseIds !== undefined) return expiredSelection;
 		const prepared = await prepareRunningCaseRead({ ...args, page: undefined });
 		if (prepared.kind !== "read") return prepared;
@@ -956,6 +975,7 @@ export async function openPreviewSelectionAction(
 			audience,
 			saved.selection.maximum,
 			saved.selection.autoSelect === true,
+			request.data.snapshotOf,
 		);
 		return built
 			? { kind: "selection" as const, selection: built }
@@ -976,6 +996,7 @@ const selectionPage = z.object({
 	kind: z.literal("page"),
 	after: z.number().int().nonnegative(),
 	size: z.number().int().min(1).max(100),
+	chosenOnly: z.boolean().optional(),
 });
 
 const selectionEdit = z.discriminatedUnion("kind", [
@@ -990,12 +1011,12 @@ const selectionEdit = z.discriminatedUnion("kind", [
 	}),
 	z.object({ kind: z.literal("all") }),
 	z.object({ kind: z.literal("clear") }),
-	z.object({ kind: z.literal("seal") }),
 ]);
 
 export async function updatePreviewSelectionAction(
 	args: SelectionRequest & {
 		selection: string;
+		editRevision?: string;
 		device?: PreviewDevice;
 		operation: z.input<typeof selectionPage> | z.input<typeof selectionEdit>;
 	},
@@ -1004,6 +1025,7 @@ export async function updatePreviewSelectionAction(
 		const request = selectionRequest
 			.extend({
 				selection: uuidSchema,
+				editRevision: uuidSchema.optional(),
 				operation: z.union([selectionPage, selectionEdit]),
 			})
 			.safeParse(args);
@@ -1019,7 +1041,7 @@ export async function updatePreviewSelectionAction(
 		const audience = selectionAudience(request.data, context);
 		if (!audience) return expiredSelection;
 		const db = await getCaseStoreDatabase();
-		const { operation, selection } = request.data;
+		const { operation, selection, editRevision } = request.data;
 		if (operation.kind === "page") {
 			const page = await readPreviewSelectionPage(
 				db,
@@ -1027,13 +1049,15 @@ export async function updatePreviewSelectionAction(
 				selection,
 				operation.after,
 				operation.size,
+				operation.chosenOnly,
 			);
 			return page ? { kind: "page" as const, ...page } : expiredSelection;
 		}
+		if (!editRevision) return expiredSelection;
 		const updated = await editPreviewSelection(
 			db,
 			audience,
-			selection,
+			{ id: selection, editRevision },
 			operation,
 		);
 		return updated
@@ -1514,14 +1538,29 @@ function claimAccessRefusal(
 /* The claim actions' plain JSON arguments (a Map, Set or File would make
  * React encode multipart). The store checks the ids' bounds
  * (`ClaimCasesInputError`) and the device its shape (`previewDeviceInput`). */
-const claimSearchedCasesArgs = z.strictObject({
-	appId: z.string().min(1),
-	caseIds: z.array(z.string().min(1).max(255)).min(1).max(1000),
-	sources: z.array(searchClaimSourceSchema).min(1).max(100),
-	prior: claimPriorSelectionsSchema.max(100),
-	personaUuid: z.string().optional(),
-	device: z.unknown().optional(),
+const searchClaimHandle = z.strictObject({
+	id: uuidSchema,
+	revision: uuidSchema,
+	previewRun: uuidSchema,
+	source: searchClaimInputSchema,
 });
+export type PreviewSearchClaimHandle = z.input<typeof searchClaimHandle>;
+
+const claimSearchedCasesArgs = z
+	.strictObject({
+		appId: z.string().min(1),
+		caseIds: z.array(z.string().min(1).max(255)).max(1000),
+		sources: z.array(searchClaimSourceSchema).max(100),
+		selection: searchClaimHandle.optional(),
+		prior: claimPriorSelectionsSchema.max(100),
+		personaUuid: z.string().optional(),
+		device: z.unknown().optional(),
+	})
+	.refine(
+		(data) =>
+			data.selection !== undefined ||
+			(data.caseIds.length > 0 && data.sources.length > 0),
+	);
 const workerClaimsArgs = z.object({
 	appId: z.string().min(1),
 	personaUuid: z.string().optional(),
@@ -1541,6 +1580,7 @@ export async function claimSearchedCasesAction(args: {
 	caseIds: readonly string[];
 	sources?: readonly SearchClaimSource[];
 	prior?: readonly ClaimPriorSelection[];
+	selection?: PreviewSearchClaimHandle;
 	personaUuid?: string;
 	device?: PreviewDevice;
 }): Promise<ClaimSearchedCasesResult> {
@@ -1567,6 +1607,7 @@ export async function claimSearchedCasesAction(args: {
 		const menus = new Set(
 			[...parsed.sources, ...parsed.prior].map((source) => source.moduleUuid),
 		);
+		if (parsed.selection) menus.add(parsed.selection.source.moduleUuid);
 		const tableIds = new Set(
 			extractLookupReferenceOccurrences(
 				doc,
@@ -1610,14 +1651,45 @@ export async function claimSearchedCasesAction(args: {
 			world,
 			parsed.sources,
 			parsed.prior,
+			parsed.selection?.source,
 		);
+		let sealedSearch: Parameters<
+			typeof context.store.claimCases
+		>[0]["sealedSearch"];
+		if (parsed.selection) {
+			const { id, revision, previewRun, source } = parsed.selection;
+			const membership = fromSearches.pop();
+			const module = doc.modules[source.moduleUuid];
+			const maximum = module?.caseListConfig?.selection?.maximum;
+			const audience = selectionAudience(
+				{
+					appId: parsed.appId,
+					moduleUuid: source.moduleUuid,
+					previewRun,
+					blueprintDigest: canonicalJsonDigest(toPersistableDoc(doc)),
+				},
+				context,
+			);
+			if (!membership || !audience || maximum === undefined)
+				throw new SearchChoiceUnavailable();
+			sealedSearch = {
+				audience,
+				id,
+				revision,
+				maximum,
+				query: membership.query,
+			};
+		}
 		const { created, alreadyClaimed } = await context.store.claimCases({
 			appId: parsed.appId,
 			caseIds: parsed.caseIds,
 			fromSearches,
+			...(sealedSearch && { sealedSearch }),
 			expectedAppMutationSeq: context.baseSeq,
 		});
-		return { kind: "claimed", created, alreadyClaimed };
+		return sealedSearch
+			? { kind: "claimed-selection", created: created.length }
+			: { kind: "claimed", created, alreadyClaimed };
 	} catch (err) {
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal) return { kind: "refused", message: refusal.message };

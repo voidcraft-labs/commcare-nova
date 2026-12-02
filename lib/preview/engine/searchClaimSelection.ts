@@ -1,3 +1,4 @@
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
@@ -23,11 +24,13 @@ const recordIds = z
 const workerAnswers = z.array(
 	z.strictObject({ name: z.string().min(1), value: z.string() }),
 );
-export const searchClaimSourceSchema = z.strictObject({
+export const searchClaimInputSchema = z.strictObject({
 	moduleUuid: uuidSchema,
-	caseIds: recordIds,
 	answers: workerAnswers,
 	defaultSearch: z.literal(true).optional(),
+});
+export const searchClaimSourceSchema = searchClaimInputSchema.extend({
+	caseIds: recordIds,
 });
 export type SearchClaimSource = z.infer<typeof searchClaimSourceSchema>;
 export const claimPriorSelectionsSchema = z.array(
@@ -60,13 +63,17 @@ async function selectionMembership(
 	const searching = source.answers !== undefined;
 	if (searching && !effectiveCaseSearchConfig(mod))
 		throw new SearchChoiceUnavailable();
+	const fields = mod.caseListConfig?.searchInputs ?? [];
+	const names = new Set(fields.map(({ name }) => name));
 	const keys = searchInputAnswerKeys(
-		mod.caseListConfig?.searchInputs ?? [],
+		fields,
 		previewPlatformRules(world.device.platform),
 	);
 	const answers = source.defaultSearch
 		? undefined
-		: source.answers?.filter((input) => keys.has(input.name));
+		: source.answers?.filter((input) =>
+				keys.has(readSearchAnswerKey(input.name, names)),
+			);
 	const prepared = await serverRecordsRead(
 		world,
 		{ moduleUuid: source.moduleUuid, answers },
@@ -105,6 +112,7 @@ export async function searchClaimMemberships(
 	world: ServerSearchWorld,
 	sources: readonly SearchClaimSource[],
 	prior: readonly ClaimPriorSelection[],
+	sealedSource?: Omit<SearchClaimSource, "caseIds">,
 ): Promise<SearchClaimSelection[]> {
 	const priorByMenu = new Map(
 		prior.map((source) => [source.moduleUuid, source]),
@@ -145,6 +153,15 @@ export async function searchClaimMemberships(
 		await parents(source.moduleUuid);
 		memberships.push(
 			await searchClaimSelection({ ...world, selections }, source),
+		);
+	}
+	if (sealedSource) {
+		await parents(sealedSource.moduleUuid);
+		memberships.push(
+			await searchClaimSelection(
+				{ ...world, selections },
+				{ ...sealedSource, caseIds: [] },
+			),
 		);
 	}
 	return memberships;
