@@ -33,3 +33,46 @@ export function SubmitButtonSection({ formUuid }: { formUuid: Uuid }) {
 		/>
 	);
 }
+
+export function SubmissionConfirmationSection({
+	formUuid,
+}: {
+	formUuid: Uuid;
+}) {
+	const form = useForm(formUuid);
+	const { inline } = useBlueprintMutations();
+	const { isSource } = useBuilderLanguage();
+	const id = makeTranslationUnitId("form", formUuid, "submission-confirmation");
+	const editor = useTranslationUnitEditor(id);
+	const saved = editor.unit?.explicit?.value ?? editor.unit?.effective;
+	const translated = typeof saved === "string" ? saved : undefined;
+	if (!form) return null;
+	const confirmation = form.submissionConfirmation;
+	if (!isSource && !confirmation)
+		return (
+			<button
+				type="button"
+				className="text-xs text-nova-text-secondary underline underline-offset-2"
+				onClick={() =>
+					inline.updateForm(formUuid, { submissionConfirmation: {} })
+				}
+			>
+				Add a Web Apps confirmation
+			</button>
+		);
+	return (
+		<InlineField
+			label="Confirmation after submitting in Web Apps"
+			value={isSource ? (confirmation?.text ?? "") : (translated ?? "")}
+			placeholder="Use the default confirmation"
+			multiline
+			onChange={(text) =>
+				isSource
+					? inline.updateForm(formUuid, {
+							submissionConfirmation: { ...confirmation, text },
+						})
+					: editor.saveTarget(text)
+			}
+		/>
+	);
+}
