@@ -32389,17 +32389,18 @@
 	{
 		"id": "hq-menus/registration-under-a-first-menu-with-different-case-types",
 		"base": "hq-menus",
-		"entry": "menus-and-case-lists/first-menu-registration-return-without-a-compatible-case",
-		"standing": "never",
-		"place": {
-			"kind": "case-list",
-			"menu": 2,
-			"name": "Follow-ups"
-		},
+		"entry": "menus-and-case-lists/case-list-form-on-a-host-under-a-menu-that-shares-the-first-menu-s-case",
 		"change": {
 			"op": "named",
 			"name": "registration_under_a_first_menu_with_different_case_types"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 2 }],
+				"pointer": "/caseListRegistrationForm/kind",
+				"value": "always"
+			}
+		]
 	},
 	{
 		"id": "hq-menus/report-context-tile",

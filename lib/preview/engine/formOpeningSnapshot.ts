@@ -122,6 +122,8 @@ export interface FormOpeningProjection {
 	/** The entry's own cases and its automatically reached values are signed
 	 * separately: a blank text value is distinct from an absent selection. */
 	readonly primaryCaseIds: readonly string[];
+	/** Source of a verified selection carried across the first menu. */
+	readonly firstMenuSupplier?: Uuid;
 	/** This exact ordered selection was opened without a full device restore. */
 	readonly boundedFlatClose?: { readonly expiresAt: number };
 	readonly parentChoices?: Readonly<Record<string, readonly string[]>>;

@@ -36,7 +36,6 @@ import {
 import { menuFormUuidsOf, type PreparedMenuForm } from "./menuForms";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
 import {
-	caseSelectionMaximum,
 	moduleHasCaseListMenuItem,
 	moduleShowsFormsInMenuAbove,
 } from "./modules";
@@ -632,35 +631,6 @@ export function formSuppliesFirstMenuCase(
 
 export function firstMenuOpensOneCase(doc: EntrySelectionSource): boolean {
 	return firstMenuSelection(doc) !== undefined;
-}
-
-/** Android keeps a commandless frame's datum when opening the next command,
- * even if that command loads a different case type under the same name.
- * MenuScreensRuntimeTest exercises this with an alpha case and a beta form.
- * Unrelated datum names and independently named selections remain safe. */
-export function firstMenuCaseOpensAnotherType(
-	doc: EntrySelectionSource,
-): boolean {
-	const shared = firstMenuSelection(doc);
-	if (!shared) return false;
-	const { choice, view } = shared;
-	const caseType = view.modules[choice.module]?.caseType;
-	const collides = (entry: DatumEntry) =>
-		entrySelections(view, entry).some(
-			(other) =>
-				other.key === choice.key &&
-				(view.modules[other.module]?.caseType !== caseType ||
-					caseSelectionMaximum(view.modules[other.module]) !==
-						caseSelectionMaximum(view.modules[choice.module])),
-		);
-	return view.moduleOrder.some(
-		(module) =>
-			(view.formOrder[module] ?? []).some((form) =>
-				collides({ kind: "form", module, form }),
-			) ||
-			(moduleHasCaseListMenuItem(view.modules[module]) &&
-				collides({ kind: "browse", module })),
-	);
 }
 
 /** Whether a module's form and case list entries are off the menu: a module

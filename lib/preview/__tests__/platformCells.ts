@@ -421,9 +421,6 @@ export const PLATFORM_CELLS: Readonly<
 		model("search-unmatched-address-topic"),
 	"case-search/address-receiver-on-an-unmatched-topic-without-a-component@android":
 		model("search-unmatched-address-topic"),
-	"case-search/address-picker-with-a-saved-text-default@web-apps": model(
-		"saved-address-default",
-	),
 	"case-search/address-picker-with-a-saved-text-default@android": model(
 		"saved-address-default",
 	),

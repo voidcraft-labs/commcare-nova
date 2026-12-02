@@ -1365,8 +1365,10 @@ engine can reach it too); `session.ts::deriveFormLinkStack` and
   command. A link, deep link, static module return or list action installs
   the selection for the destination that consumes that ID. On Android, Back
   to Home also carries the datum to each command requesting it. On Web Apps,
-  Home starts fresh. A conflicting kind or count of records refuses at the
-  authoring slot. A single-form module's whole datum list is that prefix, so its
+  Home starts fresh. The same scalar ID can carry an actual row into a command
+  whose menu declares another type. Preview retains the supplying menu, verifies
+  its worker-visible selection and signs the identity and actual type at form
+  opening. A new Web Apps selection uses the destination list. A single-form module's whole datum list is that prefix, so its
   selection datum is hoisted AHEAD of the form command. For a child target HQ
   prepends the root module frame and its common user selections; a module target
   carries that root path plus the child command, while a form target carries the

@@ -110,7 +110,10 @@ export async function submitAppTest(
 		screen.moduleUuid,
 		screen.formUuid,
 	);
+	const firstMenuSupplier =
+		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =
+		firstMenuSupplier !== undefined ||
 		boundedFlatClose ||
 		form?.caseOperations?.some(
 			(operation) =>
@@ -139,6 +142,7 @@ export async function submitAppTest(
 		testWorkerGroups: context.workerGroups,
 		...(retainsOpening && {
 			testOpening: {
+				firstMenuSupplier,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {

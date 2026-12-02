@@ -15645,10 +15645,11 @@ def _first_menu_case(app):
         return ...
     if any(_requires(form) != "case" for _, form in forms):
         return None
-    types = {module.get("case_type") for module, _ in forms}
-    if len(types) != 1 or any(_multi_select(module) for module, _ in forms):
+    if any(_multi_select(module) for module, _ in forms):
         return None
-    return types.pop()
+    # HQ compares the common prefix by datum id. Basic single-case menus
+    # all name it case_id. The first menu supplies the physical selector.
+    return forms[0][0].get("case_type")
 
 
 def _destination_reads_another_case(app, module, form, shared, *, case_list=False):
@@ -15659,7 +15660,7 @@ def _destination_reads_another_case(app, module, form, shared, *, case_list=Fals
         return None
     forms = [form] if form is not None else _forms(source)
     reads = case_list or (bool(forms) and all(_requires(each) == "case" for each in forms))
-    return reads and (source.get("case_type") != shared or _multi_select(module))
+    return reads and _multi_select(module)
 
 
 def _under_the_first_menu(app, module):
@@ -15669,6 +15670,22 @@ def _under_the_first_menu(app, module):
         return True
     root = app.root(module)
     return root is not None and any(root is menu for menu in menus)
+
+
+def link_carries_first_menu_case(use):
+    at = _json(use)
+    if at is None or at.key != "form_links" or not at.owner.get(at.key):
+        return False
+    shared = _first_menu_case(at.app)
+    if shared is None or shared is ...:
+        return False
+    for link in at.owner[at.key]:
+        target = at.app.forms_by_id.get(link.get("form_id"))
+        menu = at.app.module_of(target) if target else at.app.modules_by_id.get(link.get("module_unique_id"))
+        if menu is not None and _under_the_first_menu(at.app, menu) and _destination_reads_another_case(
+                at.app, menu, target, shared) is False:
+            return True
+    return False
 
 
 def first_menu_case_read_otherwise(use, manifest):

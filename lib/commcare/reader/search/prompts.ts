@@ -2205,7 +2205,7 @@ function readPrompt(
 		const knownDefault = ctx.input.knownAddressDefaults?.get(uuid);
 		const retained =
 			storedAddressDefault === undefined
-				? {}
+				? undefined
 				: knownDefault &&
 						sameJson(
 							knownDefault,

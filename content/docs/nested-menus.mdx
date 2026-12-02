@@ -154,8 +154,9 @@ link and deep link to its forms. A form shown on the first menu can return to **
 of these forms can carry the selected record. If every form on the first menu
 uses that selection, Android keeps the record when someone presses Back. A
 second form that asks for the same selection then opens on the same record.
-Web Apps opens the first menu with a fresh choice. When the same selection
-could open a different kind of record, Nova shows which menu needs its own
-screen. On a
-screen that lists forms from more than one menu, people choose a case first only
+This also applies when the second form normally opens another record type.
+For example, if a worker goes back from a household form and opens a visit
+form that shares its selection, the visit form acts on the selected household.
+Web Apps opens the first menu with a fresh choice from the next form’s list.
+On a screen that lists forms from more than one menu, people choose a case first only
 when every form there opens the same case; otherwise they choose a form first.
