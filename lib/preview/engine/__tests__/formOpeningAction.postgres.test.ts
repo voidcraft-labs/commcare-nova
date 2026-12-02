@@ -700,443 +700,455 @@ it("submits the case retained before the first command after Back on Android", a
 	);
 });
 
-it("materializes a worker’s ordered case list and seals choices across pages", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic paged selection signing secret");
-	const app = "signed-selection-pages";
-	const doc = buildDoc(
-		{
-			appId: app,
-			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-			caseTypes: [
-				{
-					name: "person",
-					properties: [{ name: "visit_note", label: "Visit note" }],
-				},
-			],
-			modules: [
-				{
-					uuid: "sealed-selection-menu",
-					name: "Visits",
-					caseType: "person",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: { kind: "multiple", maximum: 101 },
+it.each([101, 501])(
+	"materializes an authorized selection of %i records, follows links and commits atomically",
+	async (maximum) => {
+		const offered = maximum + 29;
+		const hidden = offered + 1;
+		const lastSelected = `visit-${maximum}`;
+		vi.stubEnv(
+			"BETTER_AUTH_SECRET",
+			"synthetic paged selection signing secret",
+		);
+		const app = `signed-selection-pages-${maximum}`;
+		const doc = buildDoc(
+			{
+				appId: app,
+				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+				caseTypes: [
+					{
+						name: "person",
+						properties: [{ name: "visit_note", label: "Visit note" }],
 					},
-					forms: [
-						{
-							name: "Close visits",
-							type: "close",
-							postSubmit: "app_home",
-							fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+				],
+				modules: [
+					{
+						uuid: "sealed-selection-menu",
+						name: "Visits",
+						caseType: "person",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum },
 						},
-					],
-				},
-				...["Review visits", "Independent visits"].map((name) => ({
-					name,
-					caseType: "person",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						selection: { kind: "multiple" as const, maximum: 102 },
+						forms: [
+							{
+								name: "Close visits",
+								type: "close",
+								postSubmit: "app_home",
+								fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+							},
+						],
 					},
-					forms: [
-						{
-							name: "Add visit note",
-							type: "followup" as const,
-							postSubmit: "app_home" as const,
-							fields: [
-								{
-									kind: "text" as const,
-									id: "note",
-									label: "Note",
-									caseWrite: { caseType: "person", property: "visit_note" },
-								},
-							],
+					...["Review visits", "Independent visits"].map((name) => ({
+						name,
+						caseType: "person",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple" as const, maximum: maximum + 1 },
 						},
-					],
-				})),
-			],
-		},
-		(candidate) => {
-			const [parent, source, destination] = candidate.moduleOrder;
-			candidate.modules[source].parentModuleUuid = parent;
-			const form = candidate.forms[candidate.formOrder[source][0]];
-			delete form.postSubmit;
-			form.formLinks = [
-				{
-					uuid: testUuid("large-selection-link"),
-					target: {
-						type: "form",
-						moduleUuid: destination,
-						formUuid: candidate.formOrder[destination][0],
+						forms: [
+							{
+								name: "Add visit note",
+								type: "followup" as const,
+								postSubmit: "app_home" as const,
+								fields: [
+									{
+										kind: "text" as const,
+										id: "note",
+										label: "Note",
+										caseWrite: { caseType: "person", property: "visit_note" },
+									},
+								],
+							},
+						],
+					})),
+				],
+			},
+			(candidate) => {
+				const [parent, source, destination] = candidate.moduleOrder;
+				candidate.modules[source].parentModuleUuid = parent;
+				const form = candidate.forms[candidate.formOrder[source][0]];
+				delete form.postSubmit;
+				const destinationForm = candidate.formOrder[destination][0];
+				candidate.forms[destinationForm].activityKeyText = {
+					carrier: {
+						field: candidate.fieldOrder[destinationForm][0],
+						role: "field-label",
 					},
-				},
-			];
-		},
-	);
-	await h.seedAppWithBlueprint(doc, {
-		id: app,
-		owner: member.id,
-		projectId: project,
-	});
-	await h.seedProjectMember(member.id, project, "editor");
-	const pool = h.pool();
-	await pool.query(
-		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
-		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
-		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
-		SELECT $1,$2,'visit-' || i,'person','Visit ' || lpad(i::text,3,'0'),'open',
-			CASE WHEN i=131 THEN 'another-worker' ELSE $3 END,
-			now() + i * interval '1 second','{}' FROM generate_series(1,131) i`,
-		[app, project, member.id],
-	);
-	const moduleUuid = doc.moduleOrder[0];
-	const args = {
-		appId: app,
-		moduleUuid,
-		previewRun: testUuid("preview-selection-pages"),
-		device: webAppsDevice(),
-		blueprintDigest: await blueprintRevisionDigest(doc),
-	};
-	const context = await resolveAuthorizedPreviewContext({
-		appId: app,
-		required: "view",
-		loadBlueprint: true,
-		device: args.device,
-	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error(`Expected a committed app, got ${context.kind}`);
-	const storedDoc = hydratePersistedBlueprint(context.blueprint);
-	expect(await blueprintRevisionDigest(storedDoc)).toBe(args.blueprintDigest);
-	const open = () =>
-		openPreviewSelectionAction({
-			...args,
-			caseType: "person",
-			blueprint: doc,
-			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+				};
+				form.formLinks = [
+					{
+						uuid: testUuid("large-selection-link"),
+						target: {
+							type: "form",
+							moduleUuid: destination,
+							formUuid: candidate.formOrder[destination][0],
+						},
+					},
+				];
+			},
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
 		});
-	const opened = await open();
-	if (opened.kind !== "selection")
-		throw new Error(
-			`Expected the ordered case list: ${JSON.stringify(opened)}`,
+		await h.seedProjectMember(member.id, project, "editor");
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
 		);
-	expect(opened).toMatchObject({
-		kind: "selection",
-		selection: { offered: 130, selected: 0, maximum: 101 },
-	});
-	const run = { ...args, selection: opened.selection.id };
-	const update = (
-		operation: Parameters<typeof updatePreviewSelectionAction>[0]["operation"],
-	) => updatePreviewSelectionAction({ ...run, operation });
-	expect(await update({ kind: "page", after: 128, size: 10 })).toMatchObject({
-		kind: "page",
-		items: [
-			{ caseId: "visit-129", ordinal: 129, checked: false },
-			{ caseId: "visit-130", ordinal: 130, checked: false },
-		],
-	});
-	expect(await update({ kind: "all" })).toMatchObject({ kind: "error" });
-	expect(
-		await update({ kind: "choose", caseId: "visit-131", checked: true }),
-	).toMatchObject({ kind: "error" });
-	for (const id of ["visit-130", "visit-1"])
-		expect(
-			await update({ kind: "choose", caseId: id, checked: true }),
-		).toMatchObject({ kind: "selection" });
-	const sealed = await update({ kind: "seal" });
-	expect(sealed).toMatchObject({
-		kind: "selection",
-		selection: { selected: 2, revision: expect.any(String) },
-	});
-	expect(await update({ kind: "seal" })).toEqual(sealed);
-	expect(
-		await update({ kind: "choose", caseId: "visit-2", checked: true }),
-	).toMatchObject({ kind: "error" });
-
-	const stored = await pool.query(
-		`SELECT case_id FROM preview_case_selection_items
-		WHERE selection_id=$1 AND selected_ordinal IS NOT NULL ORDER BY selected_ordinal`,
-		[run.selection],
-	);
-	expect(stored.rows).toEqual([
-		{ case_id: "visit-130" },
-		{ case_id: "visit-1" },
-	]);
-	expect(
-		await updatePreviewSelectionAction({
-			...run,
-			previewRun: testUuid("another-run"),
-			operation: { kind: "page", after: 0, size: 100 },
-		}),
-	).toMatchObject({ kind: "error" });
-	const otherApp = "another-project-selection";
-	const otherProject = "other-selection-project";
-	const otherDoc = { ...doc, appId: otherApp };
-	await h.seedAppWithBlueprint(otherDoc, {
-		id: otherApp,
-		owner: member.id,
-		projectId: otherProject,
-	});
-	await h.seedProjectMember(member.id, otherProject, "editor");
-	expect(
-		await updatePreviewSelectionAction({
-			...run,
-			appId: otherApp,
-			blueprintDigest: await blueprintRevisionDigest(otherDoc),
-			operation: { kind: "page", after: 0, size: 100 },
-		}),
-	).toMatchObject({ kind: "error" });
-	await pool.query(
-		"UPDATE preview_case_selections SET expires_at=now() WHERE id=$1",
-		[run.selection],
-	);
-	expect(await update({ kind: "page", after: 0, size: 100 })).toMatchObject({
-		kind: "error",
-	});
-	await pool.query(
-		`UPDATE cases SET owner_id='another-worker' WHERE app_id=$1
-		AND case_id IN (SELECT 'visit-'||i FROM generate_series(102,130) i)`,
-		[app],
-	);
-	const next = await open();
-	expect(next).toMatchObject({
-		kind: "selection",
-		selection: { offered: 101 },
-	});
-	if (next.kind !== "selection")
-		throw new Error("Expected 101 available cases");
-	const newRun = { ...run, selection: next.selection.id };
-	expect(
-		await updatePreviewSelectionAction({
-			...newRun,
-			operation: { kind: "all" },
-		}),
-	).toMatchObject({ kind: "selection", selection: { selected: 101 } });
-	const finalized = await updatePreviewSelectionAction({
-		...newRun,
-		operation: { kind: "seal" },
-	});
-	if (finalized.kind !== "selection" || !finalized.selection.revision)
-		throw new Error("Expected the sealed ordered selection");
-	const form = doc.formOrder[moduleUuid][0];
-	const openingRequest = {
-		app,
-		module: moduleUuid,
-		form,
-		run: args.previewRun,
-		entry: testUuid("paged-close-entry"),
-		blueprintDigest: args.blueprintDigest,
-		recordSelection: {
-			id: next.selection.id,
-			revision: finalized.selection.revision,
-		},
-	};
-	const opening = await readFormOpeningAction(openingRequest, args.device);
-	if (opening.kind !== "opening")
-		throw new Error("Expected the signed case collection");
-	const expectedIds = Array.from({ length: 101 }, (_, i) => "visit-" + (i + 1));
-	expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
-	const child = doc.moduleOrder[1];
-	const unrelated = doc.moduleOrder[2];
-	const childForm = doc.formOrder[child][0];
-	const childRequest = {
-		...openingRequest,
-		module: child,
-		form: childForm,
-		entry: testUuid("inherited-paged-followup"),
-		recordSelection: {
-			...openingRequest.recordSelection,
-			sourceModule: moduleUuid,
-		},
-	};
-	expect(
-		await readFormOpeningAction(
-			{
-				...childRequest,
-				module: unrelated,
-				form: doc.formOrder[unrelated][0],
-			},
-			args.device,
-		),
-	).toMatchObject({ kind: "reopen" });
-	const linkedRequest = {
-		...childRequest,
-		module: unrelated,
-		form: doc.formOrder[unrelated][0],
-		entry: testUuid("linked-large-selection"),
-		recordSelection: {
-			...childRequest.recordSelection,
-			linkedFrom: { entry: childRequest.entry, form: childForm },
-		},
-	};
-	expect(await readFormOpeningAction(linkedRequest, args.device)).toMatchObject(
-		{
-			kind: "record-unavailable",
-		},
-	);
-
-	const childOpening = await readFormOpeningAction(childRequest, args.device);
-	if (childOpening.kind !== "opening")
-		throw new Error(
-			`Expected the inherited collection, got ${childOpening.kind}`,
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT $1,$2,'visit-' || i,'person','Visit ' || lpad(i::text,3,'0'),'open',
+			CASE WHEN i=$4 THEN 'another-worker' ELSE $3 END,
+			now() + i * interval '1 second','{}' FROM generate_series(1,$4::int) i`,
+			[app, project, member.id, hidden],
 		);
-	expect(childOpening.projection.primaryCaseIds).toEqual(expectedIds);
-	expect(
-		await submitFormAction(
-			{
-				kind: "followup",
-				selectionFromOpening: true,
-				formUuid: childForm,
-				entryKey: childRequest.entry,
-				attachmentRefs: [],
-				operationAnswers: {
-					root: [
-						{ fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up" },
-					],
-					repeats: [],
-				},
-				formOpening: {
-					module: child,
-					run: args.previewRun,
-					evidence: childOpening.evidence,
-				},
-			},
-			app,
-			args.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
-			args.device,
-		),
-	).toMatchObject({ kind: "followup", caseIds: expectedIds });
-	expect(
-		(
-			await pool.query(
-				`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
-		 AND properties->>'visit_note'='Followed up'`,
-				[app],
-			)
-		).rows,
-	).toEqual([{ count: 101 }]);
-
-	const linkedOpening = await readFormOpeningAction(linkedRequest, args.device);
-	if (linkedOpening.kind !== "opening")
-		throw new Error(
-			`Expected the linked case collection, got ${linkedOpening.kind}`,
-		);
-	expect(linkedOpening.projection.primaryCaseIds).toEqual(expectedIds);
-	expect(
-		await submitFormAction(
-			{
-				kind: "followup",
-				selectionFromOpening: true,
-				formUuid: linkedRequest.form,
-				entryKey: linkedRequest.entry,
-				attachmentRefs: [],
-				operationAnswers: {
-					root: [
-						{
-							fieldUuid: doc.fieldOrder[linkedRequest.form][0],
-							value: "Received from link",
-						},
-					],
-					repeats: [],
-				},
-				formOpening: {
-					module: unrelated,
-					run: args.previewRun,
-					evidence: linkedOpening.evidence,
-				},
-			},
-			app,
-			args.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
-			args.device,
-		),
-	).toMatchObject({ kind: "followup", caseIds: expectedIds });
-	expect(
-		(
-			await pool.query(
-				`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
-		 AND properties->>'visit_note'='Received from link'`,
-				[app],
-			)
-		).rows,
-	).toEqual([{ count: 101 }]);
-
-	const submit = () =>
-		submitFormAction(
-			{
-				kind: "close",
-				selectionFromOpening: true,
-				formUuid: form,
-				entryKey: openingRequest.entry,
-				attachmentRefs: [],
-				operationAnswers: { root: [], repeats: [] },
-				formOpening: {
-					module: moduleUuid,
-					run: args.previewRun,
-					evidence: opening.evidence,
-				},
-			},
-			app,
-			args.blueprintDigest,
-			undefined,
-			undefined,
-			undefined,
-			args.device,
-		);
-	await pool.query(
-		"UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id='visit-101'",
-		[app],
-	);
-	expect(await submit()).toMatchObject({
-		kind: "submission-rejected",
-		rejection: {
+		const moduleUuid = doc.moduleOrder[0];
+		const args = {
+			appId: app,
+			moduleUuid,
+			previewRun: testUuid("preview-selection-pages"),
+			device: webAppsDevice(),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "view",
+			loadBlueprint: true,
+			device: args.device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(`Expected a committed app, got ${context.kind}`);
+		const storedDoc = hydratePersistedBlueprint(context.blueprint);
+		expect(await blueprintRevisionDigest(storedDoc)).toBe(args.blueprintDigest);
+		const open = () =>
+			openPreviewSelectionAction({
+				...args,
+				caseType: "person",
+				blueprint: doc,
+				caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			});
+		const opened = await open();
+		if (opened.kind !== "selection")
+			throw new Error(
+				`Expected the ordered case list: ${JSON.stringify(opened)}`,
+			);
+		expect(opened).toMatchObject({
 			kind: "selection",
-			reason: "not-found-or-out-of-scope",
-			caseId: "visit-101",
-		},
-	});
-	expect(
-		(
-			await pool.query(
-				"SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",
-				[app],
-			)
-		).rows,
-	).toEqual([{ count: 0 }]);
-	await pool.query(
-		"UPDATE cases SET owner_id=$2 WHERE app_id=$1 AND case_id='visit-101'",
-		[app, member.id],
-	);
-	// Simulate the last case write failing after the earlier writes ran.
-	// Inside the single transaction the trigger can see the earlier closes.
-	await pool.query(`CREATE SEQUENCE sealed_close_attempt;
-		CREATE FUNCTION fail_last_sealed_close() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF NEW.case_id = 'visit-101' AND NEW.status = 'closed' THEN
-				PERFORM setval('sealed_close_attempt',
-					(SELECT count(*) + 1 FROM cases WHERE app_id = NEW.app_id AND status = 'closed'));
-				RAISE EXCEPTION 'synthetic final case write failure';
-			END IF;
-			RETURN NEW;
-		END $$;
-		CREATE TRIGGER fail_last_sealed_close BEFORE UPDATE OF status ON cases
-		FOR EACH ROW EXECUTE FUNCTION fail_last_sealed_close()`);
-	try {
-		expect(await submit()).toMatchObject({ kind: "error" });
+			selection: { offered, selected: 0, maximum },
+		});
+		const run = { ...args, selection: opened.selection.id };
+		const update = (
+			operation: Parameters<
+				typeof updatePreviewSelectionAction
+			>[0]["operation"],
+		) => updatePreviewSelectionAction({ ...run, operation });
+		expect(
+			await update({ kind: "page", after: offered - 2, size: 10 }),
+		).toMatchObject({
+			kind: "page",
+			items: [
+				{
+					caseId: `visit-${offered - 1}`,
+					ordinal: offered - 1,
+					checked: false,
+				},
+				{ caseId: `visit-${offered}`, ordinal: offered, checked: false },
+			],
+		});
+		expect(await update({ kind: "all" })).toMatchObject({ kind: "error" });
+		expect(
+			await update({
+				kind: "choose",
+				caseId: `visit-${hidden}`,
+				checked: true,
+			}),
+		).toMatchObject({ kind: "error" });
+		for (const id of [`visit-${offered}`, "visit-1"])
+			expect(
+				await update({ kind: "choose", caseId: id, checked: true }),
+			).toMatchObject({ kind: "selection" });
+		const sealed = await update({ kind: "seal" });
+		expect(sealed).toMatchObject({
+			kind: "selection",
+			selection: { selected: 2, revision: expect.any(String) },
+		});
+		expect(await update({ kind: "seal" })).toEqual(sealed);
+		expect(
+			await update({ kind: "choose", caseId: "visit-2", checked: true }),
+		).toMatchObject({ kind: "error" });
+
+		const stored = await pool.query(
+			`SELECT case_id FROM preview_case_selection_items
+		WHERE selection_id=$1 AND selected_ordinal IS NOT NULL ORDER BY selected_ordinal`,
+			[run.selection],
+		);
+		expect(stored.rows).toEqual([
+			{ case_id: `visit-${offered}` },
+			{ case_id: "visit-1" },
+		]);
+		expect(
+			await updatePreviewSelectionAction({
+				...run,
+				previewRun: testUuid("another-run"),
+				operation: { kind: "page", after: 0, size: 100 },
+			}),
+		).toMatchObject({ kind: "error" });
+		const otherApp = `another-project-selection-${maximum}`;
+		const otherProject = "other-selection-project";
+		const otherDoc = { ...doc, appId: otherApp };
+		await h.seedAppWithBlueprint(otherDoc, {
+			id: otherApp,
+			owner: member.id,
+			projectId: otherProject,
+		});
+		await h.seedProjectMember(member.id, otherProject, "editor");
+		expect(
+			await updatePreviewSelectionAction({
+				...run,
+				appId: otherApp,
+				blueprintDigest: await blueprintRevisionDigest(otherDoc),
+				operation: { kind: "page", after: 0, size: 100 },
+			}),
+		).toMatchObject({ kind: "error" });
+		await pool.query(
+			"UPDATE preview_case_selections SET expires_at=now() WHERE id=$1",
+			[run.selection],
+		);
+		expect(await update({ kind: "page", after: 0, size: 100 })).toMatchObject({
+			kind: "error",
+		});
+		await pool.query(
+			`UPDATE cases SET owner_id='another-worker' WHERE app_id=$1
+		AND case_id IN (SELECT 'visit-'||i FROM generate_series($2::int + 1,$3::int) i)`,
+			[app, maximum, offered],
+		);
+		const next = await open();
+		expect(next).toMatchObject({
+			kind: "selection",
+			selection: { offered: maximum },
+		});
+		if (next.kind !== "selection")
+			throw new Error("Expected the full authorized selection");
+		const newRun = { ...run, selection: next.selection.id };
+		expect(
+			await updatePreviewSelectionAction({
+				...newRun,
+				operation: { kind: "all" },
+			}),
+		).toMatchObject({ kind: "selection", selection: { selected: maximum } });
+		const finalized = await updatePreviewSelectionAction({
+			...newRun,
+			operation: { kind: "seal" },
+		});
+		if (finalized.kind !== "selection" || !finalized.selection.revision)
+			throw new Error("Expected the sealed ordered selection");
+		const form = doc.formOrder[moduleUuid][0];
+		const openingRequest = {
+			app,
+			module: moduleUuid,
+			form,
+			run: args.previewRun,
+			entry: testUuid("paged-close-entry"),
+			blueprintDigest: args.blueprintDigest,
+			recordSelection: {
+				id: next.selection.id,
+				revision: finalized.selection.revision,
+			},
+		};
+		const opening = await readFormOpeningAction(openingRequest, args.device);
+		if (opening.kind !== "opening")
+			throw new Error("Expected the signed case collection");
+		const expectedIds = Array.from(
+			{ length: maximum },
+			(_, i) => "visit-" + (i + 1),
+		);
+		expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
+		const child = doc.moduleOrder[1];
+		const unrelated = doc.moduleOrder[2];
+		const childForm = doc.formOrder[child][0];
+		const childRequest = {
+			...openingRequest,
+			module: child,
+			form: childForm,
+			entry: testUuid("inherited-paged-followup"),
+			recordSelection: {
+				...openingRequest.recordSelection,
+				sourceModule: moduleUuid,
+			},
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...childRequest,
+					module: unrelated,
+					form: doc.formOrder[unrelated][0],
+				},
+				args.device,
+			),
+		).toMatchObject({ kind: "reopen" });
+		const linkedRequest = {
+			...childRequest,
+			module: unrelated,
+			form: doc.formOrder[unrelated][0],
+			entry: testUuid("linked-large-selection"),
+			recordSelection: {
+				...childRequest.recordSelection,
+				linkedFrom: { entry: childRequest.entry, form: childForm },
+			},
+		};
+		expect(
+			await readFormOpeningAction(linkedRequest, args.device),
+		).toMatchObject({
+			kind: "record-unavailable",
+		});
+
+		const childOpening = await readFormOpeningAction(childRequest, args.device);
+		if (childOpening.kind !== "opening")
+			throw new Error(
+				`Expected the inherited collection, got ${childOpening.kind}`,
+			);
+		expect(childOpening.projection.primaryCaseIds).toEqual(expectedIds);
+		expect(
+			await submitFormAction(
+				{
+					kind: "followup",
+					selectionFromOpening: true,
+					formUuid: childForm,
+					entryKey: childRequest.entry,
+					attachmentRefs: [],
+					operationAnswers: {
+						root: [
+							{ fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up" },
+						],
+						repeats: [],
+					},
+					formOpening: {
+						module: child,
+						run: args.previewRun,
+						evidence: childOpening.evidence,
+					},
+				},
+				app,
+				args.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				args.device,
+			),
+		).toMatchObject({ kind: "followup", caseIds: expectedIds });
 		expect(
 			(
 				await pool.query(
-					"SELECT last_value::integer AS earlier_writes_plus_one FROM sealed_close_attempt",
+					`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
+		 AND properties->>'visit_note'='Followed up'`,
+					[app],
 				)
 			).rows,
-		).toEqual([{ earlier_writes_plus_one: 101 }]);
+		).toEqual([{ count: maximum }]);
+
+		const linkedOpening = await readFormOpeningAction(
+			linkedRequest,
+			args.device,
+		);
+		if (linkedOpening.kind !== "opening")
+			throw new Error(
+				`Expected the linked case collection, got ${linkedOpening.kind}`,
+			);
+		expect(linkedOpening.projection.primaryCaseIds).toEqual(expectedIds);
+		expect(linkedOpening.projection.webActivity).toMatchObject({
+			digest: expect.any(String),
+			caseIds: expectedIds,
+			windowSeconds: 300,
+		});
+		expect(
+			await submitFormAction(
+				{
+					kind: "followup",
+					selectionFromOpening: true,
+					formUuid: linkedRequest.form,
+					entryKey: linkedRequest.entry,
+					attachmentRefs: [],
+					operationAnswers: {
+						root: [
+							{
+								fieldUuid: doc.fieldOrder[linkedRequest.form][0],
+								value: "Received from link",
+							},
+						],
+						repeats: [],
+					},
+					formOpening: {
+						module: unrelated,
+						run: args.previewRun,
+						evidence: linkedOpening.evidence,
+					},
+				},
+				app,
+				args.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				args.device,
+			),
+		).toMatchObject({ kind: "followup", caseIds: expectedIds });
+		expect(
+			(
+				await pool.query(
+					`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
+		 AND properties->>'visit_note'='Received from link'`,
+					[app],
+				)
+			).rows,
+		).toEqual([{ count: maximum }]);
+
+		expect(
+			(
+				await pool.query(
+					"SELECT kind FROM public.preview_form_activity WHERE app_id=$1",
+					[app],
+				)
+			).rows,
+		).toEqual([{ kind: "submitted" }]);
+
+		const submit = () =>
+			submitFormAction(
+				{
+					kind: "close",
+					selectionFromOpening: true,
+					formUuid: form,
+					entryKey: openingRequest.entry,
+					attachmentRefs: [],
+					operationAnswers: { root: [], repeats: [] },
+					formOpening: {
+						module: moduleUuid,
+						run: args.previewRun,
+						evidence: opening.evidence,
+					},
+				},
+				app,
+				args.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				args.device,
+			);
+		await pool.query(
+			"UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id=$2",
+			[app, lastSelected],
+		);
+		expect(await submit()).toMatchObject({
+			kind: "submission-rejected",
+			rejection: {
+				kind: "selection",
+				reason: "not-found-or-out-of-scope",
+				caseId: lastSelected,
+			},
+		});
 		expect(
 			(
 				await pool.query(
@@ -1145,27 +1157,66 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 				)
 			).rows,
 		).toEqual([{ count: 0 }]);
-	} finally {
-		await pool.query("DROP TRIGGER fail_last_sealed_close ON cases");
-		await pool.query("DROP FUNCTION fail_last_sealed_close()");
-		await pool.query("DROP SEQUENCE sealed_close_attempt");
-	}
-	const submitted = await submit();
-	expect(submitted).toMatchObject({ kind: "close", caseIds: expectedIds });
-	await pool.query(
-		"UPDATE preview_case_selections SET expires_at=now() WHERE id=$1",
-		[next.selection.id],
-	);
-	expect(await submit()).toMatchObject({ kind: "close", caseIds: expectedIds });
-	expect(
-		(
-			await pool.query(
-				"SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",
-				[app],
-			)
-		).rows,
-	).toEqual([{ count: 101 }]);
-});
+		await pool.query(
+			"UPDATE cases SET owner_id=$2 WHERE app_id=$1 AND case_id=$3",
+			[app, member.id, lastSelected],
+		);
+		// Simulate the last case write failing after the earlier writes ran.
+		// Inside the single transaction the trigger can see the earlier closes.
+		await pool.query(`CREATE SEQUENCE sealed_close_attempt;
+		CREATE FUNCTION fail_last_sealed_close() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.case_id = '${lastSelected}' AND NEW.status = 'closed' THEN
+				PERFORM setval('sealed_close_attempt',
+					(SELECT count(*) + 1 FROM cases WHERE app_id = NEW.app_id AND status = 'closed'));
+				RAISE EXCEPTION 'synthetic final case write failure';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_last_sealed_close BEFORE UPDATE OF status ON cases
+		FOR EACH ROW EXECUTE FUNCTION fail_last_sealed_close()`);
+		try {
+			expect(await submit()).toMatchObject({ kind: "error" });
+			expect(
+				(
+					await pool.query(
+						"SELECT last_value::integer AS earlier_writes_plus_one FROM sealed_close_attempt",
+					)
+				).rows,
+			).toEqual([{ earlier_writes_plus_one: maximum }]);
+			expect(
+				(
+					await pool.query(
+						"SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",
+						[app],
+					)
+				).rows,
+			).toEqual([{ count: 0 }]);
+		} finally {
+			await pool.query("DROP TRIGGER fail_last_sealed_close ON cases");
+			await pool.query("DROP FUNCTION fail_last_sealed_close()");
+			await pool.query("DROP SEQUENCE sealed_close_attempt");
+		}
+		const submitted = await submit();
+		expect(submitted).toMatchObject({ kind: "close", caseIds: expectedIds });
+		await pool.query(
+			"UPDATE preview_case_selections SET expires_at=now() WHERE id=$1",
+			[next.selection.id],
+		);
+		expect(await submit()).toMatchObject({
+			kind: "close",
+			caseIds: expectedIds,
+		});
+		expect(
+			(
+				await pool.query(
+					"SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",
+					[app],
+				)
+			).rows,
+		).toEqual([{ count: maximum }]);
+	},
+);
 
 it.each([false, true])(
 	"signs and atomically closes an ordered flat selection without restoring unrelated records (automatic %s)",

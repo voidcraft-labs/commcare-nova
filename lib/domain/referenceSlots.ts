@@ -1113,6 +1113,12 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "device_lookup_result_key",
+		path: "caseListConfig.deviceLookup.resultFormula",
+		kind: "expression",
+	},
+	{
+		entity: "module",
 		slot: "case_list_lookup_result_property",
 		path: "caseListConfig.deviceLookup.resultProperty",
 		kind: "case-property-ref",
@@ -1435,6 +1441,7 @@ function expressionRefForEntry(
 			case "module_badge":
 			case "module_display_condition":
 			case "case_list_action_condition":
+			case "device_lookup_result_key":
 			case "case_list_filter":
 			case "case_form_context_line":
 			case "case_search_filter":

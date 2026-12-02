@@ -4,7 +4,9 @@ import {
 	type Module,
 	type Uuid,
 } from "@/lib/domain";
+import { checkExpression, slotContext } from "@/lib/domain/expression";
 import { type ValidationError, validationError } from "../../errors";
+import type { LookupTypeIndex } from "../../lookupTypeContext";
 import { resolvePropertyDataType } from "./shared";
 
 const LOOKUP_MESSAGES = {
@@ -15,16 +17,26 @@ const LOOKUP_MESSAGES = {
 		"Give the Android app an action, a lookup name, and named values and responses.",
 	"confidence-property":
 		"Choose a text property from the only record type in this case list.",
+	"confidence-formula":
+		"Use a calculation that can supply a key for each case on the Android list.",
 };
 
 export function caseListDeviceLookup(
 	mod: Module,
 	moduleUuid: Uuid,
 	doc: BlueprintDoc,
+	lookupTables?: LookupTypeIndex,
 ): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (config?.deviceLookup === undefined) return [];
-	const { resultProperty } = config.deviceLookup;
+	const { resultFormula, resultProperty } = config.deviceLookup;
+	const formulaContext =
+		resultFormula &&
+		slotContext(
+			doc,
+			{ entity: "module", uuid: moduleUuid, slot: "device_lookup_result_key" },
+			lookupTables ?? new Map(),
+		);
 	const reason =
 		mod.caseType === undefined || config.tile?.namedSlots
 			? "layout"
@@ -38,7 +50,12 @@ export function caseListDeviceLookup(
 								resolvePropertyDataType(doc, mod.caseType, resultProperty) !==
 									"text")
 						? "confidence-property"
-						: undefined;
+						: resultFormula !== undefined &&
+								(!formulaContext ||
+									checkExpression(resultFormula, formulaContext).errors.length >
+										0)
+							? "confidence-formula"
+							: undefined;
 	return reason === undefined
 		? []
 		: [

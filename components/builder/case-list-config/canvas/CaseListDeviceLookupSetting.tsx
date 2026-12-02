@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { v4 } from "uuid";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
 import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
 import {
@@ -12,6 +13,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/shadcn/select";
+import { useBlueprintDoc } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
 	type CaseListDeviceLookup,
@@ -23,6 +25,10 @@ import {
 	effectiveDataType,
 	type Uuid,
 } from "@/lib/domain";
+
+import { literal, prop, term } from "@/lib/domain/expression";
+
+const FORMULA_RESULT_KEY = "=formula";
 
 function row(
 	name = "",
@@ -50,6 +56,7 @@ function edit(value?: CaseListDeviceLookup) {
 		icon: value?.icon,
 		resultHeading: value?.resultHeading,
 		resultProperty: value?.resultProperty,
+		resultFormula: value?.resultFormula,
 		resultKeyPrefix: value?.resultKeyAffixes?.prefix ?? "",
 		resultKeySuffix: value?.resultKeyAffixes?.suffix ?? "",
 		automatic: value?.automatic,
@@ -97,6 +104,8 @@ export function CaseListDeviceLookupSetting({
 }: Props) {
 	const heading = useId();
 	const projectProse = useProseProjection();
+	const caseTypes = useBlueprintDoc((doc) => doc.caseTypes);
+	const caseType = useBlueprintDoc((doc) => doc.modules[moduleUuid]?.caseType);
 	const [draft, setDraft] = useState<ReturnType<typeof edit>>();
 	const [base, setBase] = useState<CaseListDeviceLookup | undefined>();
 	const [error, setError] = useState<string>();
@@ -116,6 +125,7 @@ export function CaseListDeviceLookupSetting({
 			value: property.name,
 			label: projectProse(property.label) || property.name,
 		})),
+		{ value: FORMULA_RESULT_KEY, label: "Calculation" },
 	];
 
 	const commit = (next: CaseListDeviceLookup | null) => {
@@ -173,6 +183,9 @@ export function CaseListDeviceLookupSetting({
 							...(draft.icon !== undefined && { icon: draft.icon }),
 							...(draft.resultHeading !== undefined && {
 								resultHeading: draft.resultHeading,
+								...(draft.resultFormula !== undefined && {
+									resultFormula: draft.resultFormula,
+								}),
 								...(draft.resultProperty !== undefined && {
 									resultProperty: draft.resultProperty,
 								}),
@@ -301,6 +314,9 @@ export function CaseListDeviceLookupSetting({
 											resultHeading: event.currentTarget.checked
 												? ""
 												: undefined,
+											resultFormula: event.currentTarget.checked
+												? draft.resultFormula
+												: undefined,
 											resultProperty: event.currentTarget.checked
 												? draft.resultProperty
 												: undefined,
@@ -324,52 +340,81 @@ export function CaseListDeviceLookupSetting({
 											setDraft({ ...draft, resultHeading })
 										}
 									/>
-									{(allowResultProperty ||
-										draft.resultProperty !== undefined) && (
-										<div className="space-y-1">
-											<p className="text-sm text-nova-text">
-												Match returned keys by
-											</p>
-											<Select
-												items={resultKeyOptions}
-												value={draft.resultProperty ?? "case_id"}
-												onValueChange={(property) =>
-													setDraft({
-														...draft,
-														resultProperty:
-															property === "case_id"
-																? undefined
-																: (property ?? undefined),
-													})
+									<div className="space-y-1">
+										<p className="text-sm text-nova-text">
+											Match returned keys by
+										</p>
+										<Select
+											items={resultKeyOptions}
+											value={
+												draft.resultFormula !== undefined
+													? FORMULA_RESULT_KEY
+													: (draft.resultProperty ?? "case_id")
+											}
+											onValueChange={(property) => {
+												const formula = property === FORMULA_RESULT_KEY;
+												setDraft({
+													...draft,
+													resultFormula: formula
+														? term(
+																caseType
+																	? prop(caseType, "case_id")
+																	: literal(""),
+															)
+														: undefined,
+													resultProperty:
+														formula || property === "case_id"
+															? undefined
+															: (property ?? undefined),
+													resultKeyPrefix: formula ? "" : draft.resultKeyPrefix,
+													resultKeySuffix: formula ? "" : draft.resultKeySuffix,
+												});
+											}}
+										>
+											<SelectTrigger aria-label="Match returned keys by">
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												{resultKeyOptions.map((option) => (
+													<SelectItem key={option.value} value={option.value}>
+														{option.label}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
+									{draft.resultFormula !== undefined ? (
+										<ExpressionSlotEditor
+											slot={{
+												entity: "module",
+												uuid: moduleUuid,
+												slot: "device_lookup_result_key",
+											}}
+											value={draft.resultFormula}
+											onChange={(resultFormula) =>
+												setDraft({ ...draft, resultFormula })
+											}
+											caseTypes={caseTypes ?? []}
+											currentCaseType={caseType}
+										/>
+									) : (
+										<>
+											<LookupInput
+												label="Text before the key"
+												value={draft.resultKeyPrefix}
+												onChange={(resultKeyPrefix) =>
+													setDraft({ ...draft, resultKeyPrefix })
 												}
-											>
-												<SelectTrigger aria-label="Match returned keys by">
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													{resultKeyOptions.map((option) => (
-														<SelectItem key={option.value} value={option.value}>
-															{option.label}
-														</SelectItem>
-													))}
-												</SelectContent>
-											</Select>
-										</div>
+											/>
+											<LookupInput
+												label="Text after the key"
+												value={draft.resultKeySuffix}
+												onChange={(resultKeySuffix) =>
+													setDraft({ ...draft, resultKeySuffix })
+												}
+											/>
+										</>
 									)}
-									<LookupInput
-										label="Text before the key"
-										value={draft.resultKeyPrefix}
-										onChange={(resultKeyPrefix) =>
-											setDraft({ ...draft, resultKeyPrefix })
-										}
-									/>
-									<LookupInput
-										label="Text after the key"
-										value={draft.resultKeySuffix}
-										onChange={(resultKeySuffix) =>
-											setDraft({ ...draft, resultKeySuffix })
-										}
-									/>
 								</>
 							)}
 						</>

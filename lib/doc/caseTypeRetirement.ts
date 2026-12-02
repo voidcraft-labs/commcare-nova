@@ -820,6 +820,16 @@ function collectModuleConfigReferences(
 				// Contextual property names — they follow the module's own
 				// type and never name a type.
 				break;
+			case "device_lookup_result_key": {
+				const formula = list?.deviceLookup?.resultFormula;
+				if (formula && expressionRefsCaseType(formula, caseType))
+					out.push(
+						sameRef(
+							`the Android lookup key on ${where} uses "${caseType}" information`,
+						),
+					);
+				break;
+			}
 			case "case_list_sort_expression": {
 				for (const rule of list?.calculatedSorts ?? []) {
 					if (expressionRefsCaseType(rule.expression, caseType)) {
