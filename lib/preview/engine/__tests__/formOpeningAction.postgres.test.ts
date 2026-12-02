@@ -101,12 +101,22 @@ it.each([
 		storedType: "visit",
 		note: "Still saved",
 	},
+	...[
+		["house", "household"],
+		["field", "outreach"],
+		["other", "facility"],
+	].map(([answer, storedType]) => ({
+		fixture: "open-case-typed-branches",
+		answer,
+		storedType,
+		total: 21,
+	})),
 ])(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async ({ fixture, answer, storedType, note }) => {
+	async ({ fixture, answer, storedType, note, total }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -185,7 +195,8 @@ it.each([
 		const { projection, evidence } = opened;
 		const readCases = async () => {
 			const { rows } = await pool.query(
-				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category, properties->>'retype_note' AS note
+				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category,
+				       properties->>'retype_note' AS note, properties->'visit_total' AS total
 			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 				[app, project],
 			);
@@ -219,6 +230,10 @@ it.each([
 			expect(await engine.setValueAtAsync("/data/selection", answer)).toBe(
 				true,
 			);
+			if (total !== undefined)
+				expect(await engine.setValueAtAsync("/data/total", String(total))).toBe(
+					true,
+				);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -255,6 +270,7 @@ it.each([
 						case_name: "Case from calculation",
 						category: `Category: ${answer}`,
 						note: note ?? null,
+						total: total ?? null,
 					},
 				],
 			);

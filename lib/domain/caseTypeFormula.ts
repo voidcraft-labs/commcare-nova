@@ -1,6 +1,7 @@
 import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
+import type { CaseOperation } from "./forms";
 
 /** An overestimate of the type names a formula can emit. An open answer or
  * calculation can reach an undeclared type, so only identity-independent
@@ -16,4 +17,45 @@ export function possibleCaseTypeFormulaOutputs(
 		else names.add(name);
 	});
 	return open || names.size === 0 ? undefined : names;
+}
+
+/** Types that can receive this block's own property writes. An unbounded
+ * calculation has no finite catalog contract. A type condition controls
+ * only the type update, so a false branch can still write to the old type. */
+export function possibleCaseOperationWriteTypes(
+	operation: CaseOperation,
+	startingType: string | undefined,
+): ReadonlySet<string> | undefined {
+	const initial =
+		operation.action === "create" && operation.typeExpression !== undefined
+			? possibleCaseTypeFormulaOutputs(operation.typeExpression)
+			: startingType === undefined
+				? undefined
+				: new Set(
+						operation.action === "create" &&
+							operation.typeChoice !== undefined &&
+							!operation.typeChoice.reapplyPrimaryAtEnd
+							? [startingType, operation.typeChoice.otherwise]
+							: [startingType],
+					);
+	if (operation.retypeCondition?.kind === "match-none") return initial;
+	const changed =
+		operation.retypeExpression !== undefined
+			? possibleCaseTypeFormulaOutputs(operation.retypeExpression)
+			: operation.retype !== undefined
+				? new Set([operation.retype])
+				: undefined;
+	if (
+		operation.retypeExpression === undefined &&
+		operation.retype === undefined
+	)
+		return initial;
+	if (
+		operation.retypeCondition === undefined ||
+		operation.retypeCondition.kind === "match-all"
+	)
+		return changed;
+	return initial === undefined || changed === undefined
+		? undefined
+		: new Set([...initial, ...changed]);
 }
