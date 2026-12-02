@@ -1523,6 +1523,8 @@ const condFold: Fold = {
 			const at = values.indexOf(index);
 			return at === -1 ? arg : (typed[at] as Expression);
 		});
+		if (context.slot.slot === "case_operation_write_value")
+			return api.remember({ kind: "call", fn: "cond", args }, node);
 		let result = args[args.length - 1] as Expression;
 		for (let index = args.length - 3; index >= 0; index -= 2)
 			result = {

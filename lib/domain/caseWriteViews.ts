@@ -108,6 +108,8 @@ export interface FieldCaseWriteView {
 	readonly onlyIfChanged: boolean;
 	/** The value is `capture-link`, not a bare read. */
 	readonly link: boolean;
+	/** An explicit projection of the question's calendar day. */
+	readonly calendarDay?: true;
 	readonly destination: FieldCaseWriteDestination;
 }
 
@@ -176,7 +178,13 @@ const VIEW_SLOT_IDS: ReadonlySet<string> = new Set([
 
 type ViewDoc = Pick<
 	BlueprintDoc,
-	"forms" | "formOrder" | "modules" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "formOrder"
+	| "modules"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 const NO_VIEWS: readonly FieldCaseWriteView[] = [];
@@ -250,6 +258,23 @@ export function caseWriteValueField(
 	return undefined;
 }
 
+/** An untyped HQ action leaf reads this datetime question directly and
+ * keeps its calendar day. An authored expression can name the same
+ * projection explicitly without requiring a generated question. */
+export function caseWriteCalendarDayRead(
+	doc: Pick<BlueprintDoc, "fields">,
+	value: Expression,
+): Extract<Expression, { kind: "term" }> | undefined {
+	if (value.kind !== "date-coerce" || value.value.kind !== "term") return;
+	const source = caseWriteValueField(value.value);
+	const field = source && !source.link ? doc.fields[source.field] : undefined;
+	if (
+		field?.kind === "datetime" ||
+		(field?.kind === "hidden" && field.answerType === "datetime")
+	)
+		return value.value;
+}
+
 /** The questions and physical property types a worker saves through this
  * entry. The editor keeps one set of definitions on the parent. */
 export function entryCaseWriteViews(doc: BlueprintDoc, entryUuid: Uuid) {
@@ -313,7 +338,8 @@ function deriveFormViews(
 		slotView("name", operation.name);
 		slotView("owner", operation.owner);
 		for (const write of operation.writes ?? []) {
-			const read = caseWriteValueField(write.value);
+			const day = caseWriteCalendarDayRead(doc, write.value);
+			const read = caseWriteValueField(day ?? write.value);
 			if (read === undefined) continue;
 			const key = caseWriteKeyOf(write);
 			let caseType = operationType;
@@ -340,6 +366,7 @@ function deriveFormViews(
 					...(key.via === undefined ? {} : { via: key.via }),
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,
+					...(day !== undefined && { calendarDay: true }),
 					destination: key.via === undefined ? destination : "ancestor",
 				},
 				read.field,
