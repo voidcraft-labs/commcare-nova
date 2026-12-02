@@ -2931,7 +2931,8 @@ export class PostgresCaseStore implements CaseStore {
 				deviceExternalIds,
 				deviceOwners,
 				deviceCaseIdLeaves,
-				reachedWriteCaseIds,
+				deviceModifiedIds,
+				deviceUnchangedTimes,
 				...effects
 			} = await executeSubmissionEnvelope(
 				trx,
@@ -2939,14 +2940,17 @@ export class PostgresCaseStore implements CaseStore {
 				args,
 				prepared,
 			);
-			const deviceModifiedIds = new Set([
-				...reachedWriteCaseIds,
-				...effects.operations.flatMap((operation) =>
-					operation.executed ? [operation.caseId] : [],
-				),
-			]);
+			const opening = args.operations?.openingReads?.cases;
+			const unchanged = new Set(effects.primaryCaseIds);
+			for (const effect of effects.operations)
+				if (effect.childlessBlock || effect.executed) unchanged.add(effect.caseId);
+			for (const id of deviceModifiedIds) unchanged.delete(id);
+			const unchangedRows = (opening?.rows ?? []).filter((row) =>
+				unchanged.has(row.case_id),
+			);
+			const unchangedIds = new Set(unchangedRows.map((row) => row.case_id));
 			const affectedCaseIds = [
-				...effects.primaryCaseIds,
+				...effects.primaryCaseIds.filter((id) => !unchangedIds.has(id)),
 				...effects.createdChildren.map((child) => child.caseId),
 				...deviceModifiedIds,
 			];
@@ -2972,8 +2976,23 @@ export class PostgresCaseStore implements CaseStore {
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
 				submittedOn,
+				deviceUnchangedTimes,
 			);
-			if (prepared.flatClose) assertFlatCloseCaseBytes(caseDatabasePatch);
+			const patch = unchangedRows.length === 0 ? caseDatabasePatch : {
+				...caseDatabasePatch,
+				rows: [...caseDatabasePatch.rows, ...unchangedRows],
+				indices: [...caseDatabasePatch.indices, ...(opening?.indices ?? [])
+					.filter((edge) => unchangedIds.has(edge.case_id))],
+				unchangedCaseIds: [...(caseDatabasePatch.unchangedCaseIds ?? []), ...unchangedIds],
+				propertyTypes: {
+					...Object.fromEntries(unchangedRows.flatMap(({ case_type: type }) => {
+						const properties = opening?.propertyTypes?.[type];
+						return properties === undefined ? [] : [[type, properties]];
+					})),
+					...caseDatabasePatch.propertyTypes,
+				},
+			};
+			if (prepared.flatClose) assertFlatCloseCaseBytes(patch);
 			const result: SubmissionEnvelopeResult = {
 				...effects,
 				...(args.submissionLocation !== undefined && {
@@ -2984,7 +3003,7 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
-				caseDatabasePatch,
+				caseDatabasePatch: patch,
 			};
 			if (args.webActivity !== undefined)
 				await recordWebFormActivity(
@@ -6076,16 +6095,23 @@ function devicePatch(
 	deviceCaseIdLeaves: ReadonlySet<string>,
 	deviceModifiedIds: ReadonlySet<string>,
 	submittedOn: Date | undefined,
+	deviceUnchangedTimes: ReadonlyMap<string, Date | null>,
 ): DeviceCaseDatabase {
 	if (
 		!deviceOwners.size &&
 		!deviceExternalIds.size &&
 		!deviceCaseIdLeaves.size &&
-		!deviceModifiedIds.size
+		!deviceModifiedIds.size &&
+		!deviceUnchangedTimes.size
 	)
 		return patch;
 	return {
 		...patch,
+		...(deviceUnchangedTimes.size > 0 && {
+			unchangedCaseIds: patch.rows
+				.filter((row) => deviceUnchangedTimes.has(row.case_id))
+				.map((row) => row.case_id),
+		}),
 		rows: patch.rows.map((row) => {
 			const owner = deviceOwners.get(row.case_id);
 			const external = deviceExternalIds.get(row.case_id);
@@ -6094,7 +6120,7 @@ function devicePatch(
 				!Object.hasOwn(row.properties, "case-id");
 			const modifiedOn = deviceModifiedIds.has(row.case_id)
 				? submittedOn
-				: undefined;
+				: deviceUnchangedTimes.get(row.case_id);
 			if (
 				owner === undefined &&
 				external === undefined &&

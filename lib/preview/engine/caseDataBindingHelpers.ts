@@ -107,6 +107,7 @@ import {
 import {
 	basicOwnTextOverlap,
 	basicWorkerTextOverlap,
+	planPlacements,
 } from "@/lib/commcare/placement";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -2804,6 +2805,14 @@ export function buildCaseOperationProgramFromDoc(args: {
 	);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
+	const caseWire = planFormCaseWire(doc, formUuid);
+	const advancedPlacements =
+		caseWire.kind === "advanced" ? planPlacements(doc, formUuid).placements : undefined;
+	const advancedLoads = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.load_update_cases.map((load) => [load.case_tag, load] as const)
+			: [],
+	);
 	const ownCaseType = record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
@@ -2883,7 +2892,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (write.fromLinkedRecord) return true;
+			if (write.via !== undefined) return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -3033,9 +3042,22 @@ export function buildCaseOperationProgramFromDoc(args: {
 			);
 		}
 
+		const placement = advancedPlacements?.get(operation.uuid)?.placement;
+		const load = placement?.kind === "advanced" ? advancedLoads.get(placement.tag) : undefined;
+		const loadKeys = load === undefined ? [] : Object.keys(load.case_properties);
+		const advancedLoadBlock = load === undefined ? undefined :
+			loadKeys.some((key) => !key.includes("/")) ? "update" :
+				loadKeys.length > 0 || load.close_condition.type !== "never" ? "childless" : "omitted";
 		return {
 			operation,
 			guardConditions,
+			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
+			...(boundOperation.action === "own" &&
+				(boundOperation.name !== undefined ||
+					boundOperation.owner !== undefined ||
+					boundOperation.writes?.some((write) => write.via === undefined)) && {
+					declaresOwnUpdate: true as const,
+				}),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),

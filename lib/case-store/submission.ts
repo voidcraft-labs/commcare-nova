@@ -155,6 +155,11 @@ export interface EnvelopeCaseOperation {
 	 */
 	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
+	/** The own case has a physical update element even if none of its
+	 * declared writes survives submission relevance. */
+	readonly declaresOwnUpdate?: true;
+	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
+	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
@@ -516,6 +521,9 @@ export function parseSubmissionEnvelopeResult(
 				) ||
 				hasInvalidCaseDatabasePropertyTypes(
 					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
+				) ||
+				hasInvalidUnchangedCaseIds(
+					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
 				))) ||
 		("primaryCaseIds" in parsed &&
 			(parsed as { primaryCaseIds: unknown[] }).primaryCaseIds.some(
@@ -588,6 +596,16 @@ function hasInvalidCaseDatabasePropertyTypes(patch: unknown): boolean {
 		propertyTypes === null ||
 		Array.isArray(propertyTypes)
 	);
+}
+
+function hasInvalidUnchangedCaseIds(patch: unknown): boolean {
+	if (typeof patch !== "object" || patch === null || !("unchangedCaseIds" in patch))
+		return false;
+	if (!Array.isArray(patch.unchangedCaseIds)) return true;
+	const rows = (patch as { rows: readonly ({ case_id?: unknown } | null)[] }).rows;
+	const held = new Set(rows.map((row) => row?.case_id));
+	return new Set(patch.unchangedCaseIds).size !== patch.unchangedCaseIds.length ||
+		patch.unchangedCaseIds.some((id) => typeof id !== "string" || !held.has(id));
 }
 
 /** JSONB returns timestamps as strings, while every live CaseStore path uses
