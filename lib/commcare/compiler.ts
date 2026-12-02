@@ -1640,7 +1640,11 @@ export function compileCczParts(
 	const wording = generatedWordingKeys(authoredDoc, plan);
 	for (const [key, id] of Object.entries(columnWordings)) wording.set(key, id);
 	const overrides = generatedWordingOverrides(authoredDoc, wording);
-	const generatedText = (language: string, key: string): string | undefined => {
+	const generatedText = (
+		language: string,
+		key: string,
+		forDefault = false,
+	): string | undefined => {
 		const own = ownEntry(ownEntry(overrides, language), key);
 		if (own !== undefined) return own;
 		// A form's own submit wording, under the override as HQ's build puts
@@ -1652,7 +1656,9 @@ export function compileCczParts(
 		const base = ownEntry(appStringUnits, key);
 		return base === undefined
 			? appStrings[key]
-			: localization.wireTextFor(language, base);
+			: (typeof base === "string"
+				? localization.searchGroupLabelText(language, base, forDefault)
+				: undefined) ?? localization.wireTextFor(language, base);
 	};
 	const defaultHeldText =
 		facts === null
@@ -1686,10 +1692,10 @@ export function compileCczParts(
 					);
 				continue;
 			}
-			let value = generatedText(language, localeId) ?? source;
+			let value = generatedText(language, localeId, dir === "default") ?? source;
 			if (dir === "default" && defaultTableText(value) === "") {
 				for (const code of localization.languages) {
-					const alternative = generatedText(code, localeId);
+					const alternative = generatedText(code, localeId, true);
 					if (
 						alternative !== undefined &&
 						defaultTableText(alternative) !== ""

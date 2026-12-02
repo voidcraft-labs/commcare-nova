@@ -32,6 +32,7 @@
 // consolidated in one package and keeps every authoring surface
 // bound against the same Zod schemas.
 
+import { languageTagSchema } from "./localization";
 import { z } from "zod";
 import { formIconRefSchema, moduleIconRefSchema } from "./builtinIcons";
 import { caseFormContextSchema } from "./caseFormContext";
@@ -1867,6 +1868,9 @@ const searchInputBase = z.strictObject({
 export const searchInputGroupSchema = z.strictObject({
 	uuid: uuidSchema,
 	label: z.string().trim().min(1),
+	/** Imported headings can leave a language absent or explicitly blank.
+	 * Both resolve through the installation's language order. */
+	labelFallbacks: z.partialRecord(languageTagSchema, z.enum(["inherit", "blank"])).optional(),
 });
 export type SearchInputGroup = z.infer<typeof searchInputGroupSchema>;
 

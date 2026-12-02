@@ -25,6 +25,12 @@ import {
 	type WireStringSource,
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
+import type { SearchInputGroup } from "@/lib/domain/modules";
+import {
+	searchGroupLabelIn,
+	searchGroupLabels,
+	searchInputGroupLabelUnitId,
+} from "@/lib/domain/translationUnits";
 import {
 	type Media,
 	type MediaValues,
@@ -71,6 +77,13 @@ export interface CommCareLocalization {
 	/** Only configured languages. A missing submit label has the worker's
 	 * own fixed default, independently of the app's source language. */
 	formSubmitLabels(uuid: import("@/lib/domain").Uuid): WireLanguageMap;
+	searchGroupLabelMap(group: SearchInputGroup): WireLanguageMap;
+	/** The base text of a Search heading in a named or default locale. */
+	searchGroupLabelText(
+		wireCode: string,
+		unitId: TranslationUnitId,
+		forDefault: boolean,
+	): string | undefined;
 	textMap(unitId: TranslationUnitId): WireLanguageMap;
 	/** `textMap` over a source that may join several units with one space. */
 	textMapFor(source: WireStringSource): WireLanguageMap;
@@ -115,6 +128,13 @@ export function commCareLocalization(
 	};
 
 	const units = snapshotTranslationUnits(doc);
+	const searchGroupByUnit = new Map(
+		Object.values(doc.modules).flatMap((module) =>
+			(module.caseListConfig?.searchInputGroups ?? []).map((group) => [
+				searchInputGroupLabelUnitId(group.uuid), group,
+			] as const),
+		),
+	);
 	const requireUnit = (unitId: TranslationUnitId) => {
 		const unit = units.get(unitId);
 		if (unit === undefined) {
@@ -223,6 +243,24 @@ export function commCareLocalization(
 							: effective.translations[tag]?.[unitId]?.value;
 					return typeof explicit === "string" ? [[code, explicit]] : [];
 				}),
+			);
+		},
+		searchGroupLabelMap(group) {
+			const unit = requireUnit(searchInputGroupLabelUnitId(group.uuid));
+			return Object.fromEntries([...searchGroupLabels(doc, group, unit)].flatMap(
+				([tag, label]) => {
+					const code = effective.wireCodes[tag];
+					return code === undefined ? [] : [[code, label]];
+				},
+			));
+		},
+		searchGroupLabelText(wireCode, unitId, forDefault) {
+			const group = searchGroupByUnit.get(unitId);
+			if (group?.labelFallbacks === undefined) return undefined;
+			const labels = searchGroupLabels(doc, group, requireUnit(unitId));
+			return searchGroupLabelIn(
+				labels, tagFor(wireCode), forDefault ? order : effective.languageOrder,
+				effective.wireCodes,
 			);
 		},
 		textMap(unitId) {
