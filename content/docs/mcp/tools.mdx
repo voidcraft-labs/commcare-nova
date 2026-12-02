@@ -327,7 +327,9 @@ answers that selected those records. To try a different date range, pass both
 `2024-06-01` and `2024-06-30`. On Web Apps, a field the worker also searched for
 blank adds `name:blank` set to `true`; Android's Search screen has no such box,
 so an Android check refuses it. Hidden values are worked out by the search, so
-leave them out.
+leave them out. If a Search field already uses either of those names, use
+`=from:name` or `=to:name` for the range bound. Use `=blank:name` when
+`name:blank` belongs to a field of its own.
 
 A worker-controlled repeat starts empty. `evaluate_form` and an app test’s
 `answer` action take `repeats`, for example `[{ "path": "visits", "count": 2 }]`.

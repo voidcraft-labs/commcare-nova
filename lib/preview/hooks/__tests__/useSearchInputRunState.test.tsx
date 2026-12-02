@@ -240,8 +240,8 @@ it("keeps opening dates and their receipt through an unrelated refresh and reads
 				{
 					field,
 					answers: {
-						"period:starting": week,
-						"period:opening": week + " proof",
+						"=starting:period": week,
+						"=opening:period": week + " proof",
 					},
 				},
 			],
@@ -251,7 +251,7 @@ it("keeps opening dates and their receipt through an unrelated refresh and reads
 			fields: [
 				{
 					field: { ...field, label: "Previous label" },
-					answers: { "period:starting": "obsolete dates" },
+					answers: { "=starting:period": "obsolete dates" },
 				},
 			],
 		});
@@ -273,19 +273,19 @@ it("keeps opening dates and their receipt through an unrelated refresh and reads
 		expect(result.current.pending).toBe(true);
 		act(() => result.current.retryOpening?.());
 		await waitFor(() =>
-			expect(result.current.draft.get("period:starting")).toBe("first week"),
+			expect(result.current.draft.get("=starting:period")).toBe("first week"),
 		);
 		act(() => result.current.submit(result.current.draft));
 		week = "second week";
 		rerender({ scope: "menu one", active: true });
-		expect(result.current.submitted.get("period:opening")).toBe(
+		expect(result.current.submitted.get("=opening:period")).toBe(
 			"first week proof",
 		);
 		expect(openSearchRangesAction).toHaveBeenCalledTimes(2);
 		rerender({ scope: "menu two", active: false });
 		rerender({ scope: "menu one again", active: true });
 		await waitFor(() =>
-			expect(result.current.draft.get("period:starting")).toBe("second week"),
+			expect(result.current.draft.get("=starting:period")).toBe("second week"),
 		);
 		expect(openSearchRangesAction).toHaveBeenCalledTimes(3);
 	} finally {

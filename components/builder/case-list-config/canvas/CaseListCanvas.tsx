@@ -227,7 +227,7 @@ export function CaseListCanvas({
 						moduleUuid={moduleUuid}
 						disabled={caseType === undefined || tile?.namedSlots !== undefined}
 						value={config.deviceLookup}
-						allowConfidence={tile === undefined}
+						resultColumnHidden={tile !== undefined}
 						allowResultProperty={!config.additionalCaseTypes?.length}
 						caseProperties={
 							config.additionalCaseTypes?.length
