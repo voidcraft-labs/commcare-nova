@@ -102,6 +102,8 @@ The device session supplies three more values. A form reads each by its path, an
 In a calculated case field, case-text('text UUID') reads one of that field's translated pieces of text in the worker's language. Give each piece a stable UUID and keep it when editing the wording or moving the piece.
 In an Android form that opens directly from one case list with a companion lookup, case-list-lookup-count() reads how many distinct keys the companion returned. No result reads blank. An empty result reads zero.
 
+Android also offers case-list-lookup-counts(), the ordered counts for selections that hold an identification result. Use count(case-list-lookup-counts()) to count those results. Use case-list-lookup-counts(1) to read the first count after checking that a result exists, and use a later position only when enough results exist. A step with no result contributes no entry. An empty result still contributes zero. Positions do not identify the case list that supplied the result.
+
 In a form that opens after one case list, instance('commcaresession')/session/data/stringquery reads what the worker typed into that list's search box, blank when nothing. ${platformSentence("case-list-search-text")}
 
 Forms and record expressions share concat(...), coalesce(...), if(condition,yes,no), number(value), date(value), format-date(value,format), and is-blank(value). Blank means missing or empty; zero, false and whitespace are values. coalesce returns the first nonblank value, or its last argument if all are blank. Other functions depend on the expression's scope; request this guide with functionName for a function's availability and argument count.
