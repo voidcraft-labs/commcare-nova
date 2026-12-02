@@ -114,6 +114,7 @@ import {
 } from "@/lib/domain/queryRepeatPlacement";
 import { usesNumberKeypad } from "@/lib/domain/questionDisplay";
 import { directRepeatCountReference } from "@/lib/domain/repeatCount";
+import { wireTimeOfDay } from "@/lib/domain/temporalValues";
 import { filledProse } from "@/lib/domain/translationFill";
 import {
 	itextUnitTranslationId,
@@ -861,6 +862,10 @@ export class FormEngine {
 		  }
 		| undefined;
 	private readonly hasCaseSnapshot: boolean;
+	private readonly legacyTimeTags: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	private readonly choiceCaseNodes = new Map<string, XPathNode>();
 	/** The zone a setvalue's cast reads calendars in: this realm's, the one
 	 * every `XPathDate` the evaluator builds is read in. */
@@ -894,6 +899,13 @@ export class FormEngine {
 		)
 			throw new PreviewDataRefusal({ kind: "group-count" });
 		this.hasCaseSnapshot = caseDatabase != null;
+		this.legacyTimeTags = new Map(
+			caseDatabase?.rows.flatMap((row) =>
+				row.legacy_time_tags === undefined
+					? []
+					: [[row.case_id, row.legacy_time_tags] as const],
+			),
+		);
 		this.lookupData = lookupData ?? null;
 		this.previewIdentity = previewIdentity ?? null;
 		this.device =
@@ -2101,6 +2113,13 @@ export class FormEngine {
 	): string {
 		if (text === undefined || text === "") return "";
 		const type = this.answerTypeOf(field);
+		if (type === "time" && refusal.caseId && refusal.property) {
+			const tag = this.legacyTimeTags.get(refusal.caseId)?.[refusal.property];
+			// Preserve the old clock's fractional digits on a direct preload.
+			// Fresh clocks and converted values use the ordinary Core cast.
+			if (tag && /Z$/i.test(tag) && tag.slice(0, -1) === text)
+				return wireTimeOfDay(text);
+		}
 		const cast = castAnswerText(type, text, this.castZone);
 		if (cast.ok) return cast.text;
 		if (!isRefusingAnswerType(type))

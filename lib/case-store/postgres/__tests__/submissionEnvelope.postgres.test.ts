@@ -20,6 +20,7 @@ import { Kysely, PostgresDialect, type PostgresPool, sql } from "kysely";
 import { Client, Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
 import {
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -39,9 +40,11 @@ import {
 	double,
 	eq,
 	fixedLocation,
+	formatDate,
 	formField,
 	idOf,
 	ifExpr,
+	isBlank,
 	literal,
 	lt,
 	matchAll,
@@ -52,6 +55,7 @@ import {
 	switchExpr,
 	term,
 	unowned,
+	valueList,
 } from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
@@ -138,6 +142,8 @@ const PATIENT: CaseType = {
 		{ name: "copy", label: proseText("Copy"), data_type: "text" },
 		{ name: "age", label: proseText("Age"), data_type: "int" },
 		{ name: "prior_age", label: proseText("Prior age"), data_type: "int" },
+		{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+		{ name: "userid", label: proseText("User ID"), data_type: "text" },
 		{ name: "meds", label: proseText("Meds"), data_type: "multi_select" },
 		{ name: "seen_at", label: proseText("Seen at"), data_type: "datetime" },
 		{ name: "seen_on", label: proseText("Seen on"), data_type: "date" },
@@ -716,6 +722,75 @@ describe("authored create identity", () => {
 		expect(visits[0]?.external_id).toBe("external-Second");
 		expect(visits[0]?.properties).toMatchObject({ outcome: "finished" });
 		expect(visits[0]?.properties).not.toHaveProperty("external_id");
+	});
+
+	it("creates a distinct device record when the server already has a newly shared keyed case", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store);
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const caseId = `${PINNED_VECTOR_PREFIX}parallel-key`;
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: caseId,
+				case_type: "visit",
+				case_name: "Other worker's visit",
+				parent_case_id: SESSION_CASE_ID,
+				status: "open",
+				external_id: "other-external",
+				properties: JSON.stringify({ outcome: "First worker's answer" }),
+			},
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...rootProgram(
+					[
+						envOp(
+							operation({
+								uuid: VECTOR_OP_UUID,
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new", idFrom: KEY_FIELD },
+								name: term(literal("My second visit")),
+							}),
+						),
+					],
+					{ formFields: [[KEY_FIELD, "parallel-key"]], sessionCaseId: null },
+				),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const projected = result.caseDatabasePatch;
+		expect(projected?.rows).toEqual([
+			expect.objectContaining({
+				case_id: caseId,
+				case_name: "My second visit",
+				status: "open",
+				external_id: null,
+				parent_case_id: null,
+				properties: {},
+				deviceLocalOpenedOn: true,
+				deviceLocalModifiedOn: true,
+			}),
+		]);
+		expect(projected?.indices).toEqual([]);
+		const [stored] = await store.query({
+			appId: APP_ID,
+			reading: SEARCH_READING,
+			caseType: "visit",
+			caseIds: [caseId],
+		});
+		expect(stored).toMatchObject({
+			case_name: "My second visit",
+			parent_case_id: SESSION_CASE_ID,
+			external_id: "other-external",
+			properties: { outcome: "First worker's answer" },
+		});
 	});
 
 	it("carries a non-UUID authored id through update, link, and close", async () => {
@@ -1504,6 +1579,159 @@ describe("ordered selected-case batches", () => {
 		}
 	});
 
+	it("evaluates a case write against the dates in the continuing device's signed case data", async () => {
+		const store = makeStore();
+		await seedPatient(store, SESSION_CASE_ID, "Alice");
+		const stamp = new Date("2026-01-02T03:00:00Z");
+		await sql`
+			update cases set opened_on = ${stamp}, modified_on = ${stamp}
+			where app_id = ${APP_ID} and case_id = ${SESSION_CASE_ID}
+		`.execute(dbHandle.db);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const cases = {
+			...restored,
+			rows: restored.rows.map((row) =>
+				row.case_id === SESSION_CASE_ID
+					? { ...row, deviceLocalModifiedOn: true as const }
+					: row,
+			),
+		};
+		const day = (property: string) =>
+			formatDate(term(prop("patient", property)), "%Y-%m-%d");
+		await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{
+								property: "notes",
+								value: concat(
+									day("date_opened"),
+									term(literal(" / ")),
+									day("last_modified"),
+								),
+							},
+						],
+					}),
+				]),
+				viewerTimeZone: "America/New_York",
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties.notes).toBe(
+			"2026-01-02 / 2026-01-01",
+		);
+	});
+
+	it.each([false, true])(
+		"applies the last submitted owner alias (owner facet last: %s)",
+		async (sharedOwnerFollowsUserId) => {
+			const store = makeStore();
+			const caseIds = [SESSION_CASE_ID, SECOND_SESSION_CASE_ID];
+			for (const id of caseIds) await seedPatient(store, id, id, {});
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const answer = ownOp({
+				owner: term(literal("assigned-owner")),
+				writes: [{ property: "userid", value: term(literal("answered-user")) }],
+			});
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: {
+					kind: "followup",
+					caseIds,
+					caseType: "patient",
+					selection: { kind: "multiple", maximum: 2 },
+				},
+				operations: {
+					...ownProgram("followup", [{ ...answer, sharedOwnerFollowsUserId }]),
+					sessionCaseIds: caseIds,
+					openingReads: { cases, currentOwnerIds: [ACTOR] },
+				},
+			});
+			const owner = sharedOwnerFollowsUserId
+				? "assigned-owner"
+				: "answered-user";
+			expect(result.caseDatabasePatch?.rows).toHaveLength(2);
+			for (const row of result.caseDatabasePatch?.rows ?? []) {
+				expect(row.owner_id).toBe(owner);
+				expect(row.properties.userid).toBe(owner);
+				const stored = await patientRow(store, row.case_id);
+				expect(stored?.owner_id).toBe("assigned-owner");
+				expect(stored?.properties.userid).toBe("answered-user");
+			}
+		},
+	);
+
+	it.each(["hq_user_id", "notes"] as const)(
+		"checks shared %s presence before Core trims the submitted leaf",
+		async (property) => {
+			const store = makeStore();
+			const trimmed = property === "hq_user_id";
+			const caseIds = [SECOND_SESSION_CASE_ID, SESSION_CASE_ID];
+			for (const id of caseIds)
+				await seedPatient(store, id, id, { [property]: "old value" });
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const answer = ownOp({
+				writes: [
+					{
+						property,
+						value: trimmed ? term(formField(FLAG_FIELD)) : term(literal(" ")),
+					},
+				],
+			});
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: {
+					kind: "followup",
+					caseIds,
+					caseType: "patient",
+					selection: { kind: "multiple", maximum: 2 },
+				},
+				operations: {
+					...ownProgram(
+						"followup",
+						[
+							{
+								...answer,
+								sharedTrimmedProperties: new Set(trimmed ? [property] : []),
+							},
+						],
+						{ formFields: [[FLAG_FIELD, " "]] },
+					),
+					sessionCaseIds: caseIds,
+					openingReads: { cases, currentOwnerIds: [ACTOR] },
+				},
+			});
+			expect(result.caseDatabasePatch?.unchangedCaseIds).toBe(
+				trimmed ? "all" : undefined,
+			);
+			for (const projected of result.caseDatabasePatch?.rows ?? []) {
+				expect(
+					restoredCaseValue(
+						projected,
+						property,
+						projected.properties[property],
+					),
+				).toBe(trimmed ? "old value" : "");
+				expect(
+					(await patientRow(store, projected.case_id))?.properties[property],
+				).toBe(trimmed ? "old value" : " ");
+			}
+			expect(result.caseDatabasePatch?.rows).toHaveLength(2);
+		},
+	);
+
 	it("rolls every selected case's own change back when a child create fails", async () => {
 		const store = makeStore();
 		await seedPatient(store, SESSION_CASE_ID, "Alice", { notes: "alice" });
@@ -1753,6 +1981,56 @@ describe("ordered selected-case batches", () => {
 			});
 		}
 	});
+
+	it.each([false, true])(
+		"keeps Advanced load history when its separate close leaf is %s",
+		async (closes) => {
+			const store = makeStore();
+			await seedSessionPatient(store);
+			const before = new Date("2025-09-30T10:00:00Z");
+			await sql`UPDATE cases SET modified_on = ${before} WHERE case_id = ${SESSION_CASE_ID}`.execute(
+				dbHandle.db,
+			);
+			const opening = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const operation: TargetedCaseOperation = {
+				uuid: OP_A,
+				id: "close_patient",
+				action: "close",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(literal(SESSION_CASE_ID)) },
+				condition: eq(literal(closes ? "yes" : "no"), literal("yes")),
+			};
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					...rootProgram(
+						[{ ...envOp(operation), advancedLoadBlock: "childless" }],
+						{ sessionCaseId: null },
+					),
+					openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
+				},
+			});
+			const stored = await patientRow(store, SESSION_CASE_ID);
+			expect(stored?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
+			expect(stored?.status).toBe(closes ? "closed" : "open");
+			expect(result.operations[0]).toMatchObject(
+				closes ? { executed: true } : { executed: false, childlessBlock: true },
+			);
+			const device = result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE_ID,
+			);
+			expect(device?.modified_on).toEqual(
+				closes ? stored?.modified_on : before,
+			);
+			expect(result.caseDatabasePatch?.unchangedCaseIds).toEqual(
+				closes ? undefined : "all",
+			);
+		},
+	);
 
 	it("separates a childless close's server history from an active close and an absent block", async () => {
 		const store = makeStore();
@@ -2843,6 +3121,172 @@ describe("blank writes", () => {
 		expect(row?.properties).toHaveProperty("age", "");
 	});
 
+	it.each([true, false])(
+		"keeps submitted emptiness and numeric spelling on the device (signed opening: %s)",
+		async (signed) => {
+			const store = makeStore();
+			await seedSessionPatient(store, {
+				notes: "Original",
+				seen_at: "2026-04-17T18:00:00.000000Z",
+			});
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: followupOrdinary("followup"),
+				operations: {
+					...ownProgram(
+						"followup",
+						[
+							ownOp({
+								writes: [
+									{ property: "seen_at", value: term(formField(FLAG_FIELD)) },
+									{ property: "weight", value: term(literal(21)) },
+								],
+							}),
+						],
+						{ formFields: [[FLAG_FIELD, ""]] },
+					),
+					formFieldTypes: new Map([[FLAG_FIELD, "datetime"]]),
+					...(signed && { openingReads: { cases, currentOwnerIds: [ACTOR] } }),
+				},
+			});
+			expect(result.caseDatabasePatch?.rows[0]?.properties).toEqual({
+				notes: "Original",
+				seen_at: "",
+				weight: "21",
+			});
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(restored.rows[0]?.properties).toEqual({
+				notes: "Original",
+				seen_at: "",
+				weight: "21",
+			});
+			expect(
+				restoredCaseValue(
+					restored.rows[0],
+					"weight",
+					restored.rows[0].properties.weight,
+				),
+			).toBe("21");
+		},
+	);
+
+	it("reads a present empty number in the next signed form without a storage cast error", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, { age: 30, prior_age: 15 });
+		const restore = () =>
+			store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const opened = await restore();
+		const first = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: {
+				...ownProgram(
+					"followup",
+					[
+						ownOp({
+							writes: [{ property: "age", value: term(formField(FLAG_FIELD)) }],
+						}),
+					],
+					{ formFields: [[FLAG_FIELD, ""]] },
+				),
+				formFieldTypes: new Map([[FLAG_FIELD, "int"]]),
+				openingReads: { cases: opened, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const cases = first.caseDatabasePatch;
+		if (cases === undefined)
+			throw new Error("Expected the case change on the device");
+		expect(cases.rows[0]?.properties).toEqual({ age: "", prior_age: 15 });
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties).toEqual({
+			age: "",
+			prior_age: 15,
+		});
+		const synced = await restore();
+		expect(synced.rows[0]?.properties).toEqual({ age: "", prior_age: 15 });
+		const second = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{ property: "prior_age", value: term(prop("patient", "age")) },
+						],
+					}),
+				]),
+				openingReads: { cases: synced, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(second.caseDatabasePatch?.rows[0]?.properties).toEqual({
+			age: "",
+			prior_age: "",
+		});
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties).toEqual({
+			age: "",
+			prior_age: "",
+		});
+	});
+
+	it("finds a cleared choice list as blank and as a present term after the next restore", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, { meds: ["rifampin"] });
+		await seedPatient(store, SECOND_SESSION_CASE_ID, "Never had medication");
+		await seedPatient(store, THIRD_SESSION_CASE_ID, "Active medication", {
+			meds: ["isoniazid"],
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: ownProgram(
+				"followup",
+				[
+					ownOp({
+						writes: [{ property: "meds", value: term(formField(MEDS_FIELD)) }],
+					}),
+				],
+				{ formFields: [[MEDS_FIELD, []]] },
+			),
+		});
+		expect(result.caseDatabasePatch?.rows[0]?.properties).toEqual({ meds: [] });
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(
+			restored.rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
+		).toEqual({ meds: [] });
+		const meds = prop("patient", "meds");
+		const ordinary = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: SEARCH_READING,
+			caseTypeSchemas: SCHEMAS,
+			predicate: isBlank(meds),
+		});
+		expect(ordinary.map((row) => row.case_id).sort()).toEqual([
+			SESSION_CASE_ID,
+			SECOND_SESSION_CASE_ID,
+		]);
+		const exact = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: SEARCH_READING,
+			caseTypeSchemas: SCHEMAS,
+			predicate: eq(meds, valueList(term(literal("")))),
+		});
+		expect(exact.map((row) => row.case_id)).toEqual([SESSION_CASE_ID]);
+	});
+
 	it("an emitted blank on a fresh create introduces the property", async () => {
 		const store = makeStore();
 
@@ -3630,7 +4074,7 @@ describe("text facets", () => {
 			await run(answer);
 			await run("   ");
 			expect(
-				(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
+				(await rejection(run(` ${"N".repeat(254)} `))).rejection,
 			).toMatchObject({
 				kind: "text-value",
 				facet: "name",
@@ -4882,6 +5326,23 @@ describe("the form's own case", () => {
 		});
 		expect(result.primaryCaseIds).toEqual([minted]);
 		expect((await patientRow(store, minted))?.case_name).toBe("Amina");
+		const createdOnDevice = result.caseDatabasePatch?.rows.find(
+			({ case_id }) => case_id === minted,
+		);
+		expect(createdOnDevice).toMatchObject({
+			deviceLocalOpenedOn: true,
+			deviceLocalModifiedOn: true,
+		});
+		expect(createdOnDevice?.opened_on).toEqual(createdOnDevice?.modified_on);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const restoredCase = restored.rows.find(
+			({ case_id }) => case_id === minted,
+		);
+		expect(restoredCase?.deviceLocalOpenedOn).toBeUndefined();
+		expect(restoredCase?.deviceLocalModifiedOn).toBeUndefined();
 
 		// A case already holding the id the next entry minted refuses that
 		// submission rather than merging onto it.
@@ -5252,11 +5713,23 @@ describe("the form's own case", () => {
 		expect((await patientRow(store, SESSION_CASE_ID))?.status).toBe("closed");
 	});
 
-	it.each(["followup", "close"] as const)(
-		"keeps the %s form's device clock separate from HQ's later modified time",
-		async (kind) => {
+	it.each([
+		["followup", true],
+		["close", true],
+		["close", false],
+	] as const)(
+		"keeps the %s form's device clock separate from HQ's later modified time (writes note %s)",
+		async (kind, writesNote) => {
 			const store = makeStore();
-			await seedSessionPatient(store);
+			await seedSessionPatient(store, {
+				notes: "original",
+				copy: "on the device",
+			});
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE_ID,
+				patch: { external_id: "original-id" },
+			});
 			const future = new Date("2099-09-30T10:00:00Z");
 			await sql`UPDATE cases SET modified_on=${future} WHERE case_id=${SESSION_CASE_ID}`.execute(
 				dbHandle.db,
@@ -5276,14 +5749,24 @@ describe("the form's own case", () => {
 					appId: APP_ID,
 					restoreScope: { ownerIds: [ACTOR] },
 				});
+			const opening = await restore();
+			await sql`
+				update cases set external_id = 'server-id',
+					properties = properties || '{"copy":"edited on the server"}'::jsonb
+				where app_id = ${APP_ID} and case_id = ${SESSION_CASE_ID}
+			`.execute(dbHandle.db);
 			const request = {
 				appId: APP_ID,
 				ordinary: followupOrdinary(kind),
 				operations: {
 					...ownProgram(kind, [
-						ownOp({ writes: literalWrites({ notes: "Worker edit" }) }),
+						ownOp(
+							writesNote
+								? { writes: literalWrites({ notes: "Worker edit" }) }
+								: {},
+						),
 					]),
-					openingReads: { cases: await restore(), currentOwnerIds: [ACTOR] },
+					openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
 				},
 			};
 			const submissionReceipt = receiptFor(request);
@@ -5295,11 +5778,17 @@ describe("the form's own case", () => {
 			const stored = (await restore()).rows.find(
 				({ case_id }) => case_id === SESSION_CASE_ID,
 			);
+			const notes = writesNote ? "Worker edit" : "original";
 			expect(stored).toMatchObject({
 				modified_on: future,
-				properties: { notes: "Worker edit" },
+				external_id: "server-id",
+				properties: { notes, copy: "edited on the server" },
 			});
-			expect(onDevice?.properties).toMatchObject({ notes: "Worker edit" });
+			expect(onDevice).toMatchObject({
+				external_id: "original-id",
+				deviceLocalModifiedOn: true,
+				properties: { notes, copy: "on the device" },
+			});
 			expect(onDevice?.modified_on?.getTime()).toBeGreaterThanOrEqual(before);
 			expect(onDevice?.modified_on?.getTime()).toBeLessThan(future.getTime());
 			if (kind === "close") {
@@ -5310,6 +5799,161 @@ describe("the form's own case", () => {
 			expect(await submit(store, { ...request, submissionReceipt })).toEqual(
 				result,
 			);
+		},
+	);
+
+	it("keeps a bounded no-effect follow-up within its opening budget at 300 records", async () => {
+		const store = makeStore();
+		const caseIds = Array.from(
+			{ length: 300 },
+			(_, index) =>
+				`00000000-0000-7000-8000-${String(index).padStart(12, "0")}`,
+		);
+		await sql`
+			insert into cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, modified_by, modified_on, properties)
+			select ${APP_ID}, ${PROJECT_A}, id, 'patient', 'Training case', 'open', ${ACTOR}, ${ACTOR}, now(), '{"notes":""}'::jsonb
+			from unnest(${caseIds}::text[]) as id
+		`.execute(dbHandle.db);
+		const read = () =>
+			store.readFlatCloseSelection({
+				appId: APP_ID,
+				caseType: "patient",
+				caseIds,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const empty = await read();
+		if (empty === undefined) throw new Error("Expected the bounded opening.");
+		const width = Math.floor(
+			(250_900 - Buffer.byteLength(JSON.stringify(empty))) / caseIds.length,
+		);
+		await sql`
+			update cases set properties = jsonb_build_object('notes', repeat('x', ${width}))
+			where app_id = ${APP_ID} and case_id = any(${caseIds}::text[])
+		`.execute(dbHandle.db);
+		const cases = await read();
+		if (cases === undefined)
+			throw new Error("Expected the populated bounded opening.");
+		expect(
+			Buffer.byteLength(
+				JSON.stringify({ ...cases, unchangedCaseIds: caseIds }),
+			),
+		).toBeGreaterThan(256 * 1024);
+		const request = {
+			appId: APP_ID,
+			ordinary: {
+				kind: "followup",
+				caseIds,
+				caseType: "patient",
+				selection: { kind: "multiple", maximum: caseIds.length },
+			},
+			boundedFlatClose: true,
+			operations: {
+				...ownProgram("followup", [ownOp()]),
+				sessionCaseIds: caseIds,
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		} as const;
+		const receipt = receiptFor(request);
+		const result = await submit(store, {
+			...request,
+			submissionReceipt: receipt,
+		});
+		expect(result.caseDatabasePatch).toEqual({
+			...cases,
+			unchangedCaseIds: "all",
+		});
+		expect(
+			await submit(store, { ...request, submissionReceipt: receipt }),
+		).toEqual(result);
+	});
+
+	it.each([false, true])(
+		"retains the signed childless primary and ancestor edges (ancestor write %s)",
+		async (writesAncestor) => {
+			const store = makeStore();
+			const parentId = "device-clock-parent";
+			const grandparentId = "device-clock-grandparent";
+			await seedPatient(store, grandparentId, "Grandparent");
+			await seedPatient(store, parentId, "Parent");
+			await store.update({
+				appId: APP_ID,
+				caseId: parentId,
+				patch: {
+					external_id: "device-original",
+					parent_case_id: grandparentId,
+				},
+				parentRelationship: "child",
+			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SESSION_CASE_ID,
+					case_type: "patient",
+					case_name: "Child",
+					status: "open",
+					parent_case_id: parentId,
+					properties: "{}",
+				},
+			});
+			const before = new Date("2025-09-30T10:00:00Z");
+			await sql`UPDATE cases SET modified_on = ${before} WHERE case_id IN (${parentId}, ${SESSION_CASE_ID})`.execute(
+				dbHandle.db,
+			);
+			const opening = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			await store.update({
+				appId: APP_ID,
+				caseId: parentId,
+				patch: { external_id: "server-edit", parent_case_id: null },
+			});
+			const result = await submit(store, {
+				appId: APP_ID,
+				ordinary: followupOrdinary(),
+				operations: {
+					...ownProgram("followup", [
+						ownOp({
+							writes: [
+								{
+									property: "notes",
+									value: term(literal("Worker edit")),
+									via: [{ identifier: "parent" }],
+									condition: eq(
+										literal("yes"),
+										literal(writesAncestor ? "yes" : "no"),
+									),
+								},
+							],
+						}),
+					]),
+					openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
+				},
+			});
+			const patch = result.caseDatabasePatch;
+			expect(patch?.unchangedCaseIds).toEqual([SESSION_CASE_ID]);
+			expect(
+				patch?.rows.find((row) => row.case_id === SESSION_CASE_ID),
+			).toEqual(opening.rows.find((row) => row.case_id === SESSION_CASE_ID));
+			expect(patch?.indices).toHaveLength(opening.indices.length);
+			for (const id of [SESSION_CASE_ID, parentId])
+				expect(patch?.indices.filter((edge) => edge.case_id === id)).toEqual(
+					opening.indices.filter((edge) => edge.case_id === id),
+				);
+			const linked = patch?.rows.find((row) => row.case_id === parentId);
+			expect(linked?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
+			expect(linked?.external_id).toBe("device-original");
+			expect(linked?.properties).toEqual({
+				notes: writesAncestor ? "Worker edit" : "original",
+			});
+			expect(
+				(await patientRow(store, SESSION_CASE_ID))?.modified_on?.getTime(),
+			).toBeGreaterThan(before.getTime());
+			expect(await patientRow(store, parentId)).toMatchObject({
+				modified_on: linked?.modified_on,
+				external_id: "server-edit",
+				parent_case_id: null,
+			});
 		},
 	);
 
@@ -6905,6 +7549,87 @@ describe("location_id and hq_user_id", () => {
 			(one) => one.case_id === created,
 		);
 		expect(patched?.external_id).toBeNull();
+	});
+
+	it("uses the emitted property order when two owner spellings reach the same linked case", async () => {
+		const store = makeStore();
+		const parentId = SECOND_SESSION_CASE_ID;
+		await seedPatient(store, parentId, "Parent");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: SESSION_CASE_ID,
+				case_type: "patient",
+				case_name: "Member",
+				status: "open",
+				parent_case_id: parentId,
+				properties: {},
+			},
+			parentRelationship: "child",
+		});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const via: [{ identifier: string }] = [{ identifier: "parent" }];
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{ property: "userid", via, value: text("alias-worker") },
+							{ property: "owner_id", via, value: text("facet-worker") },
+						],
+					}),
+				]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const parent = result.caseDatabasePatch?.rows.find(
+			(row) => row.case_id === parentId,
+		);
+		expect(parent).toMatchObject({
+			owner_id: "alias-worker",
+			properties: { userid: "alias-worker" },
+		});
+		expect(await patientRow(store, parentId)).toMatchObject({
+			owner_id: "facet-worker",
+			properties: { userid: "alias-worker" },
+		});
+	});
+
+	it("keeps both locally cleared scalar leaves until a fresh restore", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store);
+		const restore = () =>
+			store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const cases = await restore();
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...update([
+					{ property: "external_id", value: text("") },
+					{ property: "location_id", value: text("") },
+				]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(result.caseDatabasePatch?.rows[0]).toMatchObject({
+			external_id: "",
+			location_id: "",
+			deviceEmptyExternalId: true,
+			deviceEmptyLocationId: true,
+		});
+		const restored = (await restore()).rows[0];
+		expect(restored).toMatchObject({ external_id: "", location_id: "" });
+		expect(restored).not.toHaveProperty("deviceEmptyExternalId");
+		expect(restored).not.toHaveProperty("deviceEmptyLocationId");
 	});
 
 	it("rejects a location past 255 characters before any effect", async () => {

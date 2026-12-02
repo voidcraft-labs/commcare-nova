@@ -146,6 +146,12 @@ function scalarOperationUpdate(
 				)
 					? { typeChoice: clearable(after.typeChoice) }
 					: {}),
+				...(!deepEqual(
+					before.action === "create" ? before.typeExpression : undefined,
+					after.typeExpression,
+				)
+					? { typeExpression: clearable(after.typeExpression) }
+					: {}),
 				...(!deepEqual(before.target, after.target)
 					? { target: structuredClone(after.target) }
 					: {}),
@@ -1027,6 +1033,10 @@ export function updateCaseOperationMutations(
 			value.typeChoice ??= existing.typeChoice;
 		else if (deepEqual(value.typeChoice, existing.typeChoice))
 			delete value.typeChoice;
+	}
+	if (value.action === "create" && existing.action === "create" && existing.typeExpression !== undefined) {
+		if (value.caseType === existing.caseType) value.typeExpression ??= existing.typeExpression;
+		else if (deepEqual(value.typeExpression, existing.typeExpression)) delete value.typeExpression;
 	}
 	if (
 		value.action === "create" &&

@@ -18,10 +18,8 @@
  * theirs that holds them all (`ruleSets.ts::agreedStorageType`: `int` with
  * `decimal` on `decimal`, `text` with `single_select` on `text`), the type
  * inference gives the property. Writers that agree on no one type are saved
- * as text where text holds every one of them (a number, a date, text or a
- * choice, `ruleSets.ts::joinsAsText`) and no question opens on the
- * property's value through an answer class that casts it; such a question
- * is named in the finding (`details.castBy`).
+ * as text where text holds every one of them (`ruleSets.ts::joinsAsText`).
+ * A starting answer still casts the particular value the case supplies.
  *
  * App-scoped because the multi-writer disagreement check is by
  * definition cross-form: a `text` field and an `int` field that both
@@ -101,6 +99,8 @@ interface Writer {
 	fieldUuid: Uuid;
 	fieldId: string;
 	kind: FieldKind;
+	readonly calendarDay?: true;
+	readonly dataType?: CasePropertyDataType;
 }
 
 export function fieldKindMatchesPropertyType(
@@ -134,6 +134,12 @@ export function fieldKindMatchesPropertyType(
 						fieldUuid,
 						fieldId: field.id,
 						kind: field.kind,
+						...(view.calendarDay && { calendarDay: true }),
+						dataType: view.calendarDay
+							? isWritableStandardCaseProperty(view.property)
+								? "text"
+								: "date"
+							: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}
@@ -159,13 +165,14 @@ export function fieldKindMatchesPropertyType(
 				: property?.data_type;
 
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected === undefined) continue; // skipped kind — see expectedDataType
 
 			// (a) A declared data_type that can't hold the field's values.
 			if (
 				declaredType !== undefined &&
-				!declaredTypeHolds(expected, declaredType)
+				!declaredTypeHolds(expected, declaredType) &&
+				!(writer.calendarDay && declaredType === "text")
 			) {
 				errors.push(
 					validationError(
@@ -199,7 +206,7 @@ export function fieldKindMatchesPropertyType(
 		// participates in the conflict.
 		const expectedTypes = new Set<CasePropertyDataType>();
 		for (const writer of writers) {
-			const expected = expectedDataType(writer.kind);
+			const expected = writer.dataType;
 			if (expected !== undefined) expectedTypes.add(expected);
 		}
 		const agreement = inferExpressionTypes(doc)
@@ -221,7 +228,7 @@ export function fieldKindMatchesPropertyType(
 					? ""
 					: ` "${reader?.id ?? "A question"}" in "${(readerForm === undefined ? undefined : doc.forms[readerForm]?.name) ?? "another form"}" opens on its value as ${valueKindPhrase(castBy.type)}, so it can't be saved as text either.`;
 			for (const writer of writers) {
-				const expected = expectedDataType(writer.kind);
+				const expected = writer.dataType;
 				if (expected === undefined) continue;
 				errors.push(
 					validationError(

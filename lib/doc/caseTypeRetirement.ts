@@ -638,6 +638,13 @@ function collectFormSlotReferences(
 						),
 					);
 					break;
+				case "case_operation_type_expression":
+					out.push(
+						sameRef(
+							`${operationLabel} in ${where} derives its case type from "${caseType}"`,
+						),
+					);
+					break;
 				case "case_operation_name":
 				case "case_operation_owner":
 				case "case_operation_later_owner":

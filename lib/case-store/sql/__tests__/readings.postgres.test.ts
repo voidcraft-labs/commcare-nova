@@ -30,6 +30,7 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	CASEDB_READING,
@@ -37,6 +38,7 @@ import {
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
+import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
 import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
@@ -44,6 +46,7 @@ import {
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compilePredicate } from "../compilePredicate";
+import { restoredTypeRows } from "../compileRelationPath";
 import { expect, makeCaseRow, test } from "./setup";
 
 const APP = "app-expression-compiler";
@@ -83,6 +86,84 @@ function context(
 		compilePredicate: (predicate, ctx) => compilePredicate(predicate, ctx),
 	};
 }
+
+test("keeps the explicit offset in device reads and compares Time leaves as text", async ({
+	db,
+}) => {
+	const bare = "10:00:00.000";
+	const utc = `${bare}Z`;
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+				properties: JSON.stringify({ wall: bare, explicit: utc, legacy: utc }),
+				legacy_time_tags: JSON.stringify({ legacy: utc }),
+			}),
+		)
+		.execute();
+	const ctx = {
+		...context(db, "Asia/Kolkata"),
+		caseTypeSchemas: new Map([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: ["wall", "explicit", "legacy"].map((name) => ({
+						name,
+						label: proseText(name),
+						data_type: "time" as const,
+					})),
+				},
+			],
+		]),
+	};
+	const read = (property: string) => term(prop("visit", property));
+	const short = term({ ...literal("10:00"), data_type: "time" });
+	const result = await db
+		.selectFrom("cases as c")
+		.where("c.case_id", "=", CHILD)
+		.select([
+			compileExpression(read("explicit"), ctx).as("explicit"),
+			compileExpression(read("legacy"), ctx).as("legacy"),
+			sql<boolean>`${compilePredicate(eq(read("wall"), read("explicit")), ctx)}`.as(
+				"utc_matches",
+			),
+			sql<boolean>`${compilePredicate(eq(read("wall"), read("legacy")), ctx)}`.as(
+				"legacy_matches",
+			),
+			sql<boolean>`${compilePredicate(eq(read("wall"), short), ctx)}`.as(
+				"literal_matches",
+			),
+			compileExpression(
+				ifExpr(eq(read("wall"), read("legacy")), short, read("wall")),
+				ctx,
+			).as("literal_branch"),
+		])
+		.executeTakeFirstOrThrow();
+	expect(result).toEqual({
+		explicit: utc,
+		legacy: bare,
+		utc_matches: false,
+		legacy_matches: true,
+		literal_matches: false,
+		literal_branch: "10:00",
+	});
+	for (const match of [
+		{ kind: "text", value: bare },
+		{ kind: "property", value: "wall" },
+	] as const) {
+		const matches = (property: string) =>
+			restoredTypeRows(ctx, "visit", { property, comparison: "eq", match })
+				.select("restored_type_case.case_id")
+				.execute();
+		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
+		expect(await matches("explicit")).toEqual([]);
+	}
+});
 
 async function seed(db: ExpressionCompileContext["db"]) {
 	await db
@@ -338,6 +419,21 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 		})
 		.execute();
 	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await migrateSubmittedPropertyValues(db);
+	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await db
+		.updateTable("case_type_schemas")
+		.where("app_id", "=", APP)
+		.where("case_type", "=", "visit")
+		.set({
+			schema: JSON.stringify({
+				type: "object",
+				additionalProperties: false,
+				properties: { userid: schemaForDataType("int") },
+			}),
+		})
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "authored")).toBe("7");
 	await db
 		.deleteFrom("case_type_schemas")
 		.where("app_id", "=", APP)
@@ -391,6 +487,71 @@ test("uses JSON numbers for a typed read before a decimal schema becomes an inte
 	).toEqual({ value: 7 });
 });
 
+test("compares restored numeric leaves by text until the XPath operator requests a number", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "1.0E-4",
+				submitted: "7",
+				legacy: 7,
+			}),
+		})
+		.where("case_id", "=", CHILD)
+		.execute();
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "0.0001",
+				submitted: "7",
+				legacy: "7",
+			}),
+		})
+		.where("case_id", "=", SECOND)
+		.execute();
+	const caseTypeSchemas = new Map<string, CaseType>([
+		[
+			"visit",
+			{
+				name: "visit",
+				properties: ["small", "submitted", "legacy"].map((name) => ({
+					name,
+					label: proseText(name),
+					data_type: "decimal",
+				})),
+			},
+		],
+	]);
+	const ids = async (
+		predicate: Parameters<typeof compilePredicate>[0],
+		reading: CaseReading,
+	) => {
+		const compiled = compilePredicate(predicate, {
+			...context(db, "UTC", reading),
+			caseTypeSchemas,
+		});
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("case_id")
+			.where("case_type", "=", "visit")
+			.where(compiled)
+			.orderBy("case_id")
+			.execute();
+		return rows.map(({ case_id }) => case_id);
+	};
+	const small = prop("visit", "small");
+	const submitted = prop("visit", "submitted");
+	const legacy = prop("visit", "legacy");
+	expect(await ids(gt(small, literal(0)), "casedb")).toEqual([SECOND]);
+	expect(await ids(gt(small, literal(0)), "search")).toEqual([CHILD, SECOND]);
+	expect(await ids(eq(submitted, legacy), "casedb")).toEqual([SECOND]);
+	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
@@ -427,10 +588,10 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			])
 			.executeTakeFirstOrThrow();
 	};
-	// A device's casedb holds both as the worker's day: 22:00 on 1 January
-	// in New York.
+	// The restored date_opened has the calendar day written by HQ, even
+	// when the original instant was on the previous day in New York.
 	expect(await read("casedb")).toEqual({
-		opened: "2026-01-01",
+		opened: "2026-01-02",
 		openedType: "date",
 		modifiedType: "date",
 	});
@@ -446,8 +607,8 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect((await read("search")).modifiedType).toBe("timestamp with time zone");
 
 	// Against an instant, a casedb day is its midnight in the viewer's zone:
-	// 1 January 00:00 in New York is 05:00 UTC.
-	const viewerMidnight = term(datetimeLiteral("2026-01-01T05:00:00Z"));
+	// 2 January 00:00 in New York is 05:00 UTC.
+	const viewerMidnight = term(datetimeLiteral("2026-01-02T05:00:00Z"));
 	const verdicts = await db
 		.selectFrom("cases as c")
 		.where("c.case_id", "=", caseId)
@@ -469,7 +630,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect(verdicts).toEqual({
 		atOrAfter: true,
 		after: false,
-		instantAfter: true,
+		instantAfter: false,
 	});
 
 	const closed = term(prop("visit", "closed_on"));
@@ -496,9 +657,9 @@ test("casedb calculations read calendar metadata through self, parent and nested
 	await seed(db);
 	// SQL session timezone must never decide the worker's calendar date.
 	await pgClient.query("SET LOCAL TIME ZONE 'Asia/Kolkata'");
-	for (const [zone, day, rawClock] of [
-		["America/Los_Angeles", "2026-09-29", "2026-09-29 23:57"],
-		["UTC", "2026-09-30", "2026-09-30 06:57"],
+	for (const [zone, rawClock] of [
+		["America/Los_Angeles", "2026-09-29 23:57"],
+		["UTC", "2026-09-30 06:57"],
 	]) {
 		const ctx = context(db, zone);
 		const opened = term(prop("visit", "date_opened"));
@@ -511,7 +672,7 @@ test("casedb calculations read calendar metadata through self, parent and nested
 		);
 		const inCalendarDay = eq(
 			formatDate(opened, "%Y-%m-%d %H:%M"),
-			term(literal(`${day} 00:00`)),
+			term(literal("2026-09-30 00:00")),
 		);
 		const columns = {
 			opened: formatDate(opened, "%Y-%m-%d %H:%M"),
@@ -544,13 +705,11 @@ test("casedb calculations read calendar metadata through self, parent and nested
 				),
 			])
 			.executeTakeFirstOrThrow();
-		expect(row.opened).toBe(`${day} 00:00`);
-		expect(row.parent).toBe(`${day} 00:00`);
-		expect(row.branch).toBe(day);
+		expect(row.opened).toBe("2026-09-30 00:00");
+		expect(row.parent).toBe("2026-09-30 00:00");
+		expect(row.branch).toBe("2026-09-30");
 		expect(Number(row.count)).toBe(2);
-		expect(row.tomorrow).toBe(
-			`${zone === "UTC" ? "2026-10-01" : "2026-09-30"} 00:00`,
-		);
+		expect(row.tomorrow).toBe("2026-10-01 00:00");
 		expect(row.custom).toBe(rawClock);
 		expect(row.stored).toBe(rawClock);
 		expect(row.type).toBe("date");
@@ -594,7 +753,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		bindings: { viewerTimeZone: "America/Los_Angeles" },
 		calculated: [day, clock],
 		// A plain `date_opened` key sorts by the columns' reading; under
-		// casedb both cases opened on the worker's 29 September, so they
+		// casedb both cases restored with 30 September, so they
 		// tie and the name decides (by their instants B opened first).
 		sort: [
 			{
@@ -610,12 +769,12 @@ test("one store read gives its filter and its columns their own readings, in ord
 	const browse = await store.query({ ...base, reading: CASEDB_READING });
 	expect(browse.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	expect(browse.map((row) => row.calculated[day.uuid])).toEqual([
-		"2026-09-29",
-		"2026-09-29",
+		"2026-09-30",
+		"2026-09-30",
 	]);
 	expect(browse.map((row) => row.calculated[clock.uuid])).toEqual([
-		"2026-09-29 00:00",
-		"2026-09-29 00:00",
+		"2026-09-30 00:00",
+		"2026-09-30 00:00",
 	]);
 	// The stored row keeps its instant.
 	expect(browse[0].opened_on).toEqual(INSTANT);
@@ -646,11 +805,11 @@ test("one store read gives its filter and its columns their own readings, in ord
 		grouped.groups
 			.flatMap((group) => group.rows)
 			.map((row) => row.calculated[day.uuid]),
-	).toEqual(["2026-09-29", "2026-09-29"]);
+	).toEqual(["2026-09-30", "2026-09-30"]);
 
 	// The same filter: a casedb day promotes to the viewer's midnight
-	// (29 September 07:00 UTC), which is not after 30 September 06:45 UTC;
-	// HQ's search compares the stored instants.
+	// (30 September 07:00 UTC), which is after 30 September 06:45 UTC
+	// for both cases. HQ's search compares the stored instants.
 	const afterQuarterTo = gt(
 		opened,
 		term(datetimeLiteral("2026-09-30T06:45:00Z")),
@@ -660,7 +819,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		reading: CASEDB_READING,
 		predicate: afterQuarterTo,
 	});
-	expect(browseFiltered).toEqual([]);
+	expect(browseFiltered.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	const searchFiltered = await store.query({
 		...base,
 		reading: SEARCH_READING,
@@ -690,12 +849,12 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 	const custom = term(prop("visit", "attempt_at"));
 	const yes = eq(term(literal(1)), term(literal(1)));
 	for (const [expression, clock, instant] of [
-		[ifExpr(yes, opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
-		[coalesce(opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
+		[ifExpr(yes, opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
+		[coalesce(opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
 		[
 			switchExpr(term(literal(1)), [switchCase(literal(1), opened)], custom),
 			"00:00",
-			"2026-09-29T07:00:00.000Z",
+			"2026-09-30T07:00:00.000Z",
 		],
 		[ifExpr(yes, custom, opened), "23:57", "2026-09-30T06:57:00.123Z"],
 	] as const) {
@@ -717,8 +876,13 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 			])
 			.executeTakeFirstOrThrow();
 		expect(row.value).toEqual(new Date(instant));
-		expect(row.formatted).toBe(`2026-09-29 ${clock}`);
-		expect(row.tomorrow).toBe(`2026-09-30 ${clock}`);
+		const calendar = clock === "00:00";
+		expect(row.formatted).toBe(
+			`${calendar ? "2026-09-30" : "2026-09-29"} ${clock}`,
+		);
+		expect(row.tomorrow).toBe(
+			`${calendar ? "2026-10-01" : "2026-09-30"} ${clock}`,
+		);
 	}
 });
 
@@ -729,14 +893,14 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 	await db
 		.updateTable("cases")
 		.set({
-			properties: JSON.stringify({ attempt_at: "2026-09-29T00:00:00-07:00" }),
+			properties: JSON.stringify({ attempt_at: "2026-09-30T00:00:00-07:00" }),
 		})
 		.where("case_id", "=", CHILD)
 		.execute();
 	const ctx = context(db, "America/Los_Angeles");
 	const opened = term(prop("visit", "date_opened"));
 	const custom = term(prop("visit", "attempt_at"));
-	const midnight = datetimeLiteral("2026-09-29T07:00:00Z");
+	const midnight = datetimeLiteral("2026-09-30T07:00:00Z");
 	for (const zone of ["UTC", "Asia/Kolkata"]) {
 		await sql`select set_config('TimeZone', ${zone}, true)`.execute(db);
 		const row = await db

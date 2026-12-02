@@ -60,6 +60,12 @@ A hidden value set to the current date and time can save the local date to a
 Date property on the case a basic follow-up opens. The form keeps the date
 and time in the hidden value for its other calculations.
 
+Two follow-ups can save different kinds of answers to the same property. For
+example, an arrival can be recorded as selected shifts or entered as a note.
+The record keeps the selected values in their submitted order or keeps the
+note's text. A full timestamp and a calendar day can also share a property.
+The full timestamp keeps the time and the day keeps the device's local date.
+
 ## Choose the records a form opens with
 
 Open the form’s settings, select **Edit case changes**, and expand **Cases this form uses**. A form can ask for more than one record. To transfer a member between households, add the household list twice and name the choices **Current household** and **Receiving household**. Each choice keeps its own identity when you rename it or change its position.
@@ -103,7 +109,6 @@ A form brought in from CommCare HQ can also close an existing case outside the
 repeat and save its new name and owner from a repeated create of the same case
 type. If both changes reach the same case, it stays closed.
 
-
 ## Forms that open an existing case
 
 When a question saves to the case the form opened, Nova gives it a starting
@@ -112,6 +117,12 @@ value that reads that case's value, so the worker edits the value in place. The
 replace it with any starting value. A later starting value that reads such a
 question reads the case's value. Leaving a question alone keeps what was there,
 and clearing it is a real change.
+
+In a form brought in from CommCare HQ, a whole-number question can open on a
+property another form saves as text. If the case holds `007`, the question
+shows 7. An unchanged submission keeps `007` when the save is set to
+**Only if changed**. If the case holds text such as `several`, Preview names
+the starting answer that could not open, as CommCare does.
 
 Nova won't add a save to the case, or move one to another property, where
 the question couldn't open on the case's value. A whole-number question can't
@@ -407,6 +418,19 @@ patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
 
+### Let a form choose the case type
+
+On a **Create a case** change, choose a question under **Choose the case type
+from an answer**. The formula can combine answers and other text to return the
+case type. The result can name a type used elsewhere in your app or one the
+worker’s answers determine. The change can save text properties to the case.
+A type chosen by the worker does not add a new definition to Case data.
+
+Use a named type when the case needs a case list or typed properties.
+CommCare keeps the submitted spelling in HQ and trims spaces at the edges
+on the device. Use **Kind of case** when every submission should use the
+same named type.
+
 ## How often a change happens
 
 A change normally happens once per submission. Set **How often** to a repeating
@@ -528,14 +552,13 @@ saved and the response says what to adjust.
 An operation can save a text value into a single-choice property, or an integer
 into a decimal property, without adding a helper question. Choice labels and
 options belong to the question; saved values can also come from an operation.
-A number, a date or a location saved into a text property is kept as the text a
-phone saves for it: a whole number as its digits, a decimal number as Java
-writes it, a date as `2024-05-01`, a location as its four numbers. Writers of
-one property that agree on no one kind of value are kept as text the same way,
-unless one of them is a date and time or a time, or a question opens showing
-the property as a number, a date, a time or a location. Nova still checks every possible result of an expression against
-the destination type, so a fractional value cannot be assigned to an integer
-property.
+A number, date, time or location saved into a text property keeps the text the
+worker's app submits. A date looks like `2024-05-01`. A Time question saves the
+wall clock the worker saw. Writers with these shapes can share a text property.
+If a question opens with saved text it cannot read as its answer type, CommCare
+stops the form for that record. Preview shows which question and value stopped
+the form. A full date and time has its own storage rules. A new whole-number
+answer still has to be a whole number.
 
 ## Remove unused property definitions
 

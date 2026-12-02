@@ -139,15 +139,25 @@ export const CASTING_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> =
  * `Recalculate.wrapData` holds) and a location as its four numbers, each
  * Java's `Double.toString`, space-separated (`GeoPointData.getDisplayText`,
  * which a case leaf's calculate copies, and which Preview's location value
- * already spells, `preview/engine/geopointValue.ts`), and CommCare HQ stores
- * that text as it comes: its `adjust_datetimes` rewrites only text that
- * starts with a date. A date and time and a time stay out: HQ rewrites a
- * moment's text to UTC on the way, and a time's text carries the device's
- * offset, so neither is the text a later reader gets; several choices are a
- * list.
+ * already spells, `preview/engine/geopointValue.ts`). A Time answer
+ * contributes `TimeData.uncast()`'s bare wall clock. CommCare HQ stores
+ * that text as it comes. Several choices share the property as their
+ * ordered, space-separated values when a different kind of answer also
+ * writes it. A property with choice writers alone keeps its list shape.
+ * HQ rewrites a datetime's instant to UTC.
  */
 export const TEXT_JOINED_DATA_TYPES: ReadonlySet<CasePropertyDataType> =
-	new Set(["text", "single_select", "int", "decimal", "date", "geopoint"]);
+	new Set([
+		"text",
+		"single_select",
+		"multi_select",
+		"int",
+		"decimal",
+		"date",
+		"datetime",
+		"time",
+		"geopoint",
+	]);
 
 // ── Per-shape predicates ──────────────────────────────────────────
 //

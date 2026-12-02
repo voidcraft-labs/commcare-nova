@@ -2062,7 +2062,7 @@ test("a list of values is an exact any-of, and its negation keeps the case that 
 	).toEqual([]);
 });
 
-test("a list of values matches each item as the exact text the case holds, a number's as the text Nova stores", async ({
+test("a list of values matches the exact text of every stored property", async ({
 	db,
 }) => {
 	await seedProperties(db, [
@@ -2078,8 +2078,8 @@ test("a list of values matches each item as the exact text the case holds, a num
 			...Expression[],
 		],
 	});
-	// Each term reaches Elasticsearch unchanged. These spellings only find
-	// rows that actually retained them.
+	// HQ compares these distinct spellings against the index verbatim.
+	// The exact "5" query below still finds the old JSON number.
 	expect(
 		await matchedIds(
 			db,

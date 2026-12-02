@@ -1812,13 +1812,12 @@ describe("compileExpression — round-trip — format-date arm", () => {
 	});
 });
 
-test("a casedb date_opened before 1900 is the device's day at the zone's standard offset", async ({
+test("a fresh restore keeps the UTC modification day across historical local offsets", async ({
 	db,
 	pgClient,
 }) => {
-	// 10:00Z on 31 December 1899 is 00:00 on 1 January 1900 at Kiritimati's
-	// standard +14:00, where Java reads it; the tzdb's local mean time
-	// (-10:29:20) would put it on 30 December.
+	// The date in HQ's restore is 31 December. At this instant, Java's
+	// standard offset would give 1 January and tzdb would give 30 December.
 	await pgClient.query("SET LOCAL TIME ZONE 'UTC'");
 	await db
 		.insertInto("cases")
@@ -1828,12 +1827,12 @@ test("a casedb date_opened before 1900 is the device's day at the zone's standar
 				case_type: "patient",
 				app_id: APP_ID,
 				project_id: OWNER_ID,
-				opened_on: new Date("1899-12-31T10:00:00Z"),
+				modified_on: new Date("1899-12-31T10:00:00Z"),
 			}),
 		)
 		.execute();
 	const expr = compileExpression(
-		term(prop("patient", "date_opened")),
+		term(prop("patient", "last_modified")),
 		makeCtx(db, {
 			reading: "casedb",
 			bindings: { viewerTimeZone: "Pacific/Kiritimati" },
@@ -1844,7 +1843,7 @@ test("a casedb date_opened before 1900 is the device's day at the zone's standar
 		.where("c.case_id", "=", PATIENT_CASE_ID)
 		.select(sql<string>`${expr}::text`.as("v"))
 		.executeTakeFirstOrThrow();
-	expect(row.v).toBe("1900-01-01");
+	expect(row.v).toBe("1899-12-31");
 });
 
 /** The four device zones of the Core date parity table. */

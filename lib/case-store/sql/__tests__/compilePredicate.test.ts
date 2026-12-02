@@ -181,13 +181,32 @@ it.each([
 	},
 );
 
-it("matches an empty stored key in an exact list and leaves absent properties out", () => {
+it.each([
+	["age", ["5.0", "05", " 5", "5e0", 5], ["5.0", "05", " 5", "5e0", "5"]],
+	["bmi", ["1.10", "2.50", 2.5, "1e-7"], ["1.10", "2.50", "2.5", "1e-7"]],
+	["age", ["five", "5"], ["five", "5"]],
+] as const)(
+	"compares each term against %s's exact stored text",
+	(property, items, texts) => {
+		const compiled = compiledWhere(
+			eq(prop("patient", property), valueList(...items)),
+		);
+		expect(compiled.sql).toContain(
+			`"c"."properties"->>'${property}' in (${texts.map((_, index) => `$${index + 1}`).join(", ")})`,
+		);
+		expect(compiled.sql).not.toContain("cast(");
+		expect(compiled.parameters).toEqual(texts);
+	},
+);
+
+it("matches a blank item against an explicitly empty numeric property", () => {
 	const compiled = compiledWhere(
 		eq(prop("patient", "age"), valueList("", null, "3")),
 	);
 	expect(compiled.sql).toContain(`"c"."properties"->>'age' in ($1, $2)`);
 	expect(compiled.parameters).toEqual(["", "3"]);
 	const blankOnly = compiledWhere(eq(prop("patient", "age"), valueList("")));
+	expect(blankOnly.sql).toContain(`"c"."properties"->>'age' in ($1)`);
 	expect(blankOnly.parameters).toEqual([""]);
 	expect(blankOnly.sql).not.toContain("coalesce");
 });

@@ -400,6 +400,86 @@ describe("a follow-up that writes nothing", () => {
 	);
 
 	it.each([
+		["owner_id", "a-new-owner", "a-new-owner"],
+		["userid", 21, "21"],
+	] as const)(
+		"updates the shared owner slot from a signed opening via %s",
+		async (property, answer, expected) => {
+			const store = makeStore();
+			await seedPatient(store, ALICE, "Alice");
+			await sql`update cases set properties = properties || '{"userid":7}'::jsonb where case_id = ${ALICE}`.execute(
+				dbHandle.db,
+			);
+			const cases = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			expect(caseRowToFormPreload(cases.rows[0]).get("userid")).toBe("7.0");
+			await sql`update cases set properties = properties - 'userid' where case_id = ${ALICE}`.execute(
+				dbHandle.db,
+			);
+			const ordinary = {
+				kind: "followup",
+				caseType: "patient",
+				caseIds: [ALICE],
+				selection: { kind: "single", maximum: 1 },
+			} as const;
+			const value = {
+				kind: "term",
+				term: { kind: "literal", value: answer },
+			} as const;
+			const entry = ++receipt;
+			const result = await store.applySubmission({
+				appId: APP_ID,
+				ordinary,
+				operations: {
+					...ownCaseProgram("followup", ordinary.caseIds, [
+						envOp({
+							uuid: testUuid("signed-device-owner-write"),
+							id: "set_owner",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							...(property === "owner_id"
+								? { owner: value }
+								: { writes: [{ property, value }] }),
+						}),
+					]),
+					openingReads: { cases, currentOwnerIds: [ACTOR] },
+				},
+				submissionReceipt: {
+					entryKey: `followup-touch-${entry}`,
+					formUuid: FORM_UUID,
+					expectedAppMutationSeq: 0,
+					blueprintDigest: "0".repeat(64),
+					requestDigest: `followup-touch-request-${entry}`,
+				},
+			});
+			const patch = result.caseDatabasePatch;
+			if (patch === undefined)
+				throw new Error("The follow-up did not carry its owner.");
+			const [row] = patch.rows;
+			expect(row.owner_id).toBe(expected);
+			const node = caseDatabaseXPathInstance(patch, [PATIENT])
+				.root()
+				.children("casedb")[0]
+				.children("case")[0];
+			expect(node.attributes("owner_id")[0].value()).toBe(expected);
+			expect(node.children("userid")[0].value()).toBe(expected);
+			const persisted = await (dbHandle.db as Kysely<Database>)
+				.selectFrom("cases")
+				.select(["owner_id", "properties"])
+				.where("case_id", "=", ALICE)
+				.executeTakeFirstOrThrow();
+			expect(persisted.owner_id).toBe(
+				property === "owner_id" ? expected : ACTOR,
+			);
+			if (property === "userid")
+				expect(persisted.properties).toMatchObject({ userid: expected });
+		},
+	);
+
+	it.each([
 		["weight", "007", "replacement"],
 		["external_id", "7", "replacement"],
 		["external_id", "007", "7"],

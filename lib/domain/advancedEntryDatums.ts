@@ -46,7 +46,7 @@ import {
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
-import { caseWriteValueField } from "./caseWriteViews";
+import { caseWriteCalendarDayRead, caseWriteValueField } from "./caseWriteViews";
 import { detailTileSharesRowAcrossTabs } from "./detailTabs";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { CASE_TYPE_PATTERN, type Expression } from "./expression/types";
@@ -634,7 +634,7 @@ export function loadClause(
 		(name !== undefined && !readsQuestion(f, name, undefined)) ||
 		writes.some(
 			(write) =>
-				!readsQuestion(f, write.value, undefined) &&
+				!readsQuestion(f, caseWriteCalendarDayRead(f.doc, write.value) ?? write.value, undefined) &&
 				!(
 					load.kind === "chain" &&
 					!selectionUsesWorkerRecord &&
@@ -722,7 +722,7 @@ export function openActionClause(
 			!readsPassiveLabel(f, name, repeat)) ||
 		writes.some(
 			(write) =>
-				!readsQuestion(f, write.value, repeat) &&
+				!readsQuestion(f, caseWriteCalendarDayRead(f.doc, write.value) ?? write.value, repeat) &&
 				!(
 					write.via === undefined &&
 					!write.onlyIfChanged &&

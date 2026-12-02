@@ -17,6 +17,7 @@ import {
 	removedHqFileReplaced,
 	removedHqFiles,
 	unapprovedHqFiles,
+	unrecordedPreloadNamespaces,
 } from "./hqSourceBaseline";
 import { MENU_LAYOUT_REPLACEMENT_NOTE } from "./legacyMenuLayouts";
 import {
@@ -105,10 +106,12 @@ export function appRemoteChange(input: {
 	const change = (
 		parts: readonly string[],
 		baselineKnown: boolean,
+		startingValueOrder?: string,
 	): DeploymentRemoteChange => {
-		const priority = input.legacyLanguageRemoval
-			? [input.legacyLanguageRemoval]
-			: [];
+		const priority = [
+			...(startingValueOrder ? [startingValueOrder] : []),
+			...(input.legacyLanguageRemoval ? [input.legacyLanguageRemoval] : []),
+		];
 		const shown = boundedParts([...priority, ...lines, ...parts]);
 		const truncated = fileDisclosureTruncated(
 			lines.length,
@@ -128,22 +131,26 @@ export function appRemoteChange(input: {
 				discard.novaResourceId === input.novaAppId &&
 				discard.observedDigest === complete,
 		);
-		const needsReview = truncated && !reviewed;
+		const needsFileReview = truncated && !reviewed;
 		return {
 			kind: "app",
 			novaResourceId: input.novaAppId,
 			name: input.appName,
 			identity: input.remoteAppId,
 			parts: shown,
-			...(needsReview && { requiresReview: true }),
+			...((startingValueOrder || needsFileReview) && { requiresReview: true }),
 			...(layouts.length > 0 && { replacesMenuLayouts: true }),
-			note: needsReview
+			note: startingValueOrder
 				? input.canBringIn
-					? "You can review the complete list of files before publishing here."
+					? "You can review starting values from CommCare HQ before publishing here."
 					: REQUIRED_FIRST_PUBLISH_RECOVERY
-				: layouts.length > 0
-					? MENU_LAYOUT_REPLACEMENT_NOTE
-					: null,
+				: needsFileReview
+					? input.canBringIn
+						? "You can review the complete list of files before publishing here."
+						: REQUIRED_FIRST_PUBLISH_RECOVERY
+					: layouts.length > 0
+						? MENU_LAYOUT_REPLACEMENT_NOTE
+						: null,
 			observedDigest: reviewed
 				? complete
 				: hqDiscardDigest(
@@ -185,7 +192,17 @@ export function appRemoteChange(input: {
 		languageNames: input.languageNames,
 		mediaChanged: input.mediaChanged,
 	});
-	const descriptions = parts.map(describeAppChange);
+	const startingValuePart = parts.find(
+		(part) => part.kind === "form" && part.needsStartingValueOrderReview,
+	);
+	const startingValueOrder = startingValuePart
+		? describeAppChange(startingValuePart)
+		: unrecordedPreloadNamespaces(baseline.source).size > 0
+			? "Starting values in this app. The earlier reading did not keep their order."
+			: undefined;
+	const descriptions = parts
+		.filter((part) => part !== startingValuePart)
+		.map(describeAppChange);
 	if (
 		input.managedProfiles &&
 		profilesOf(baseline.source) !== profilesOf(input.current.normalized)
@@ -201,9 +218,10 @@ export function appRemoteChange(input: {
 		descriptions.unshift(input.locationChange);
 	return descriptions.length === 0 &&
 		lines.length === 0 &&
-		input.legacyLanguageRemoval === undefined
+		input.legacyLanguageRemoval === undefined &&
+		startingValueOrder === undefined
 		? null
-		: change(descriptions, true);
+		: change(descriptions, true, startingValueOrder);
 }
 
 /** Regular app imports leave HQ's profile key alone. Managed targets still disclose any change there. */

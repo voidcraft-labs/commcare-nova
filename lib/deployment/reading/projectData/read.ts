@@ -7,8 +7,6 @@ import "server-only";
  * decision is `index.ts`'s; this file only reads.
  */
 
-import { isDeepStrictEqual } from "node:util";
-import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { readHqSourceFlag } from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
@@ -29,7 +27,10 @@ import type { ConditionalFactory } from "@/lib/commcare/xpath/instanceSources";
 import { readLookupReferencingApps } from "@/lib/db/lookupReferenceEdges";
 import { getAppDb } from "@/lib/db/pg";
 import { projectRoleFor } from "@/lib/db/projectMembership";
-import { normalizedHqAppSource } from "@/lib/deployment/hqSourceBaseline";
+import {
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+} from "@/lib/deployment/hqSourceBaseline";
 import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
@@ -342,7 +343,8 @@ export function sourceFactoryReads(input: {
 		return (
 			"normalized" in before &&
 			"normalized" in current &&
-			isDeepStrictEqual(before.normalized, current.normalized)
+			hqSourceBaselineText(before.normalized) ===
+				hqSourceBaselineText(current.normalized)
 		);
 	};
 	const detailReads = new Map<string, Set<string>>();

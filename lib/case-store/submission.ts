@@ -41,6 +41,7 @@ import {
 	type DeviceLocation,
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
+import { restoreRetainedCaseClocks } from "./restoredCaseValue";
 import type { LookupTableSchemas } from "./sql/compileLookup";
 import type { DeviceCaseDatabase } from "./store";
 
@@ -157,6 +158,15 @@ export interface EnvelopeCaseOperation {
 	 * type's declared property.
 	 */
 	readonly viaCaseTypes?: ReadonlyMap<number, string>;
+	/** The own case has a physical update element even if none of its
+	 * declared writes survives submission relevance. */
+	readonly declaresOwnUpdate?: true;
+	/** Several-case group presence uses the generated trimmed value for these leaves. */
+	readonly sharedTrimmedProperties?: ReadonlySet<string>;
+	/** The several-case update emits the owner facet after its userid leaf. */
+	readonly sharedOwnerFollowsUserId?: boolean;
+	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
+	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
@@ -525,6 +535,9 @@ export function parseSubmissionEnvelopeResult(
 				) ||
 				hasInvalidCaseDatabasePropertyTypes(
 					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
+				) ||
+				hasInvalidUnchangedCaseIds(
+					(parsed as { caseDatabasePatch?: unknown }).caseDatabasePatch,
 				))) ||
 		("primaryCaseIds" in parsed &&
 			(parsed as { primaryCaseIds: unknown[] }).primaryCaseIds.some(
@@ -574,11 +587,16 @@ export function parseSubmissionEnvelopeResult(
 	if (result.caseDatabasePatch === undefined) {
 		return canonical;
 	}
+	const patch = result.caseDatabasePatch;
+	const projected =
+		patch.propertyTypes === undefined
+			? patch
+			: restoreRetainedCaseClocks(patch);
 	return {
 		...canonical,
 		caseDatabasePatch: {
-			...result.caseDatabasePatch,
-			rows: result.caseDatabasePatch.rows.map((row) => ({
+			...projected,
+			rows: projected.rows.map((row) => ({
 				...row,
 				opened_on: receiptTimestamp(row.opened_on),
 				modified_on: receiptTimestamp(row.modified_on),
@@ -596,6 +614,30 @@ function hasInvalidCaseDatabasePropertyTypes(patch: unknown): boolean {
 		typeof propertyTypes !== "object" ||
 		propertyTypes === null ||
 		Array.isArray(propertyTypes)
+	);
+}
+
+function hasInvalidUnchangedCaseIds(patch: unknown): boolean {
+	if (
+		typeof patch !== "object" ||
+		patch === null ||
+		!("unchangedCaseIds" in patch)
+	)
+		return false;
+	if (!("rows" in patch) || !Array.isArray(patch.rows)) return true;
+	const rows = patch.rows;
+	if (patch.unchangedCaseIds === "all") return rows.length === 0;
+	if (!Array.isArray(patch.unchangedCaseIds)) return true;
+	const held = new Set(
+		rows.map((row: unknown) => {
+			if (typeof row === "object" && row !== null && "case_id" in row)
+				return row.case_id;
+			return undefined;
+		}),
+	);
+	return (
+		new Set(patch.unchangedCaseIds).size !== patch.unchangedCaseIds.length ||
+		patch.unchangedCaseIds.some((id) => typeof id !== "string" || !held.has(id))
 	);
 }
 

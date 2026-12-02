@@ -287,26 +287,28 @@ export function columnRawText(
 }
 
 /** A column reads the value the device holds for the row. In a device's case
- * database both system dates are the worker's day (Core's `DateData`). In HQ's
+ * database the source already holds both system calendar dates. In HQ's
  * search results `date_opened` is the UTC day and `last_modified` HQ's instant
  * text (`casexml/apps/case/xml/generator.py::date_to_xml_string`,
- * `::datetime_to_xml_string`). The raw row accessor stays unchanged: it also
- * serves stored data. */
+ * `::datetime_to_xml_string`). */
 function caseListDisplaySourceValue(
 	row: CaseRowWithCalculated,
 	field: string,
 	reading: Extract<CaseReading, "casedb" | "results"> = "casedb",
 ) {
 	const source = caseRowDisplaySourceValue(row, field, reading);
-	if (!isCalendarCaseProperty(field) || source === null || source === undefined)
+	if (
+		reading === "casedb" ||
+		!isCalendarCaseProperty(field) ||
+		source === null ||
+		source === undefined
+	)
 		return source;
 	const date = source instanceof Date ? source : new Date(String(source));
 	if (Number.isNaN(date.getTime())) return source;
-	if (reading === "results")
-		return field === "date_opened"
-			? date.toISOString().slice(0, 10)
-			: hqInstantText(date.getTime());
-	return XPathDate.localDateOf(date.getTime()).toISOString();
+	return field === "date_opened"
+		? date.toISOString().slice(0, 10)
+		: hqInstantText(date.getTime());
 }
 
 /**

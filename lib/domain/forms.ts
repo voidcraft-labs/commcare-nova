@@ -654,6 +654,8 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		action: z.literal("create"),
 		typeCalculation: caseTypeCalculationSchema.optional(),
 		typeChoice: caseTypeChoiceSchema.optional(),
+		/** Computes the new case's actual type when the editor has no fixed type. */
+		typeExpression: valueSchema.optional(),
 		ownerCondition: conditionSchema.optional(),
 		ownerAfterCreate: ownerAfterCreateSchema.optional(),
 		closeAfter: z.literal(true).optional(),
@@ -722,6 +724,7 @@ export function canSetOwnerAfterCreate(
 		operation.closeCondition === undefined &&
 		operation.typeCalculation === undefined &&
 		operation.typeChoice === undefined &&
+		operation.typeExpression === undefined &&
 		operation.ownerCondition === undefined &&
 		operation.ownerOnlyIfChanged === undefined &&
 		(operation.links?.length ?? 0) === 0
@@ -823,6 +826,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	caseType: string;
 	typeCalculation?: CaseTypeCalculation;
 	typeChoice?: CaseTypeChoice;
+	typeExpression?: Expression;
 	/** Keep the root Text answer in this imported create’s submission. */
 	keepNameText?: true;
 	target: CaseTarget;
@@ -946,6 +950,8 @@ export const formSchema = z.strictObject({
 	shadowOf: sharedFormSchema.optional(),
 	computedDatums: z.array(computedEntryValueSchema).optional(),
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
+	/** Adopted assignments keep their saved map order when questions move. */
+	heldOpeningOrder: z.literal(true).optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */

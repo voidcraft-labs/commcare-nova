@@ -1,3 +1,4 @@
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
@@ -77,6 +78,7 @@ import type {
 	CaseRow,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
+	EnvelopeCaseOperation,
 	LookupTableSchemas,
 	OpeningReadSet,
 	OperationScopeIterations,
@@ -102,7 +104,9 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import { basicOwnTextOverlap } from "@/lib/commcare/placement";
+import { basicOwnTextOverlap, planPlacements } from "@/lib/commcare/placement";
+import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
+import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
@@ -2816,6 +2820,35 @@ export function buildCaseOperationProgramFromDoc(args: {
 	);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
+	const sharedLeaves =
+		own !== undefined &&
+		(ordinaryAction.kind === "followup" || ordinaryAction.kind === "close") &&
+		ordinaryAction.selection.kind === "multiple"
+			? sharedCaseUpdateLeaves(
+					doc,
+					formUuid,
+					own,
+					planGeneratedNodes(doc, formUuid),
+				)
+			: undefined;
+	const caseWire = planFormCaseWire(doc, formUuid);
+	const advancedPlacements =
+		caseWire.kind === "advanced"
+			? planPlacements(doc, formUuid).placements
+			: undefined;
+	const advancedLoads = new Map(
+		caseWire.kind === "advanced"
+			? caseWire.actions.load_update_cases.map(
+					(load) => [load.case_tag, load] as const,
+				)
+			: [],
+	);
+	const ownSaveToCase =
+		own !== undefined &&
+		caseWire.saveToCase.some(
+			({ subject }) =>
+				subject.kind === "operation" && subject.operationUuid === own.uuid,
+		);
 	const ownCaseType = record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
@@ -2894,11 +2927,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (
-				write.fromLinkedRecord ||
-				(write.via && (args.opening || args.testOpening))
-			)
-				return true;
+			if (write.via !== undefined) return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -2924,6 +2953,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			? operation
 			: { ...operation, writes };
 	};
+	let relationCatalog: ReturnType<typeof appCaseRelationCatalog> | undefined;
 	const envelopeOperations = operations.map((committedOperation) => {
 		const actualType = entryOperationCaseType(
 			doc,
@@ -3008,14 +3038,54 @@ export function buildCaseOperationProgramFromDoc(args: {
 			actualType,
 			blueprint.caseTypes ?? [],
 		);
+		const linkedRecordTypes = new Map<string, Set<string>>();
+		for (const write of operation.writes ?? []) {
+			if (!actualType || !write.fromLinkedRecord || !write.via) continue;
+			relationCatalog ??= appCaseRelationCatalog(doc);
+			const { identifier } = write.via[0];
+			linkedRecordTypes.set(
+				identifier,
+				new Set(
+					relationCatalog
+						.edges(actualType, identifier)
+						.map((edge) => edge.targetType),
+				),
+			);
+		}
+
+		const placement = advancedPlacements?.get(operation.uuid)?.placement;
+		const load =
+			placement?.kind === "advanced"
+				? advancedLoads.get(placement.tag)
+				: undefined;
+		const loadKeys =
+			load === undefined ? [] : Object.keys(load.case_properties);
+		const advancedLoadBlock: EnvelopeCaseOperation["advancedLoadBlock"] =
+			load === undefined
+				? undefined
+				: loadKeys.some((key) => !key.includes("/"))
+					? "update"
+					: loadKeys.length > 0 || load.close_condition.type !== "never"
+						? "childless"
+						: "omitted";
 		return {
 			operation,
 			guardConditions,
+			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
+			...(operation.action === "own" && sharedLeaves),
+			...(boundOperation.action === "own" &&
+				(ownSaveToCase ||
+					boundOperation.name !== undefined ||
+					boundOperation.owner !== undefined ||
+					boundOperation.writes?.some((write) => write.via === undefined)) && {
+					declaresOwnUpdate: true as const,
+				}),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
 			},
 			...(viaCaseTypes.size > 0 && { viaCaseTypes }),
+			...(linkedRecordTypes.size > 0 && { linkedRecordTypes }),
 			...(calendarName !== undefined && { basicOwnNameDay: true as const }),
 			...(dateOverwrite !== undefined &&
 				(dateOverwrite.mayBeEmpty
@@ -3154,7 +3224,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					...(args.opening.submittedCaseIds?.length && {
 						submittedCaseIds: args.opening.submittedCaseIds,
 					}),
-					cases: restoreOpeningCases(args.opening.cases),
+					cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
 					locations: args.opening.cases.locations ?? [],
 				},
 			}),

@@ -63,6 +63,7 @@ import {
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CaseReading,
@@ -101,8 +102,7 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { javaLocalTimestamp } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
+import { legacyWallClockText } from "./restoredCaseText";
 
 // ---------------------------------------------------------------
 // Public types
@@ -445,6 +445,8 @@ export function compileTerm(
 				ctx,
 			);
 		case "literal":
+			if (ctx.reading === "casedb" && term.data_type === "time")
+				return eb.cast(eb.val(term.value), "text");
 			return compileLiteral(term);
 		case "input":
 			return compileBoundRef(
@@ -971,10 +973,8 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: both `date_opened` and `last_modified` are the viewer's
- *   calendar date of the stored instant, as Core's casedb holds `DateData`
- *   (`CaseInstanceTreeElement` builds both from the case's `Date` fields),
- *   read as `java.util.TimeZone` reads the zone (`javaLocalTimestamp`).
+ * - `casedb`: a calendar day as HQ restores it. The signed submission
+ *   projection supplies the device's date when that case was edited locally.
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -987,15 +987,8 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	if (ctx.reading !== "casedb")
-		return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
-	return eb.cast(
-		javaLocalTimestamp(
-			resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
-			value,
-		),
-		"date",
-	);
+	// Both dates in a fresh device snapshot derive from HQ's UTC restore.
+	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 
 /** Whether a reading holds this standard property as a calendar date. */
@@ -1219,6 +1212,8 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
+	// A Time question parses its answer. The custom case leaf stays text
+	// until a typed consumer reads it, including when another case copies it.
 	if (read === "stored-text")
 		return casePropertyText(
 			sourceAlias,
@@ -1241,8 +1236,7 @@ function jsonbColumnRead(args: {
 			args.types,
 		);
 		if (dataType === "int" || dataType === "decimal") {
-			const [number] = coreSortNumber(text, "decimal", args.viewerTimeZone);
-			return sql`nullif(${number}, 'NaN'::double precision)`;
+			return compileDeviceCaseNumber(text, args.viewerTimeZone);
 		}
 		if (dataType === "multi_select")
 			return sql`to_jsonb(string_to_array(${text}, ' '))`;
@@ -1274,12 +1268,17 @@ function jsonbColumnRead(args: {
 	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
-	// Typed numeric reads use the stored JSON value. The restored decimal
-	// spelling is for text slots, where Java's 7.0 is worker-visible.
 	const jsonRead =
-		readOperator === "->>" && dataType !== "int" && dataType !== "decimal"
+		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
+	// Core's case instance holds untyped text for a custom numeric leaf.
+	// Convert it as a device reads it, while HQ Search uses its own index.
+	if (
+		args.reading === "casedb" &&
+		(dataType === "int" || dataType === "decimal")
+	)
+		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
 	if (dataType === "int" || dataType === "decimal") {
 		// CommCare retypes leave text untouched. Only read that text as a
 		// number here. Lexical consumers still read the original JSON value.
@@ -1292,10 +1291,23 @@ function jsonbColumnRead(args: {
 			dataType === "decimal" ? eb.cast(retained, "numeric") : retained;
 		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
 	}
+	if (args.reading === "casedb" && dataType === "time") return jsonRead;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
-	if (dataType === "date" || dataType === "time")
+	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
+	if (
+		dataType === "date" ||
+		dataType === "time"
+	)
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
+}
+
+function compileDeviceCaseNumber(
+	text: AliasableExpression<unknown>,
+	viewerTimeZone: string | undefined,
+): AliasableExpression<unknown> {
+	const [number] = coreSortNumber(text, "decimal", viewerTimeZone);
+	return sql`nullif(${number}, 'NaN'::double precision)`;
 }
 
 /**
@@ -1378,6 +1390,8 @@ type DeviceTextTypes = Pick<
 
 /** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
  * with its own special slots for a case's ID and user. */
+const STORED_DECIMAL_SCHEMA = JSON.stringify(schemaForDataType("decimal"));
+
 function casePropertyText(
 	alias: string,
 	property: string,
@@ -1411,14 +1425,14 @@ function casePropertyText(
 	const caseType = scalarColumnRef(alias, "case_type");
 	const isDecimal =
 		types.devicePropertyTypes === undefined
-			? sql`(select coalesce(field->>'type', field->'anyOf'->0->>'type') = 'number'
-			from case_type_schemas decl
-			cross join lateral (select decl.schema->'properties'->${key}::text as field) prop
-			where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
+			? sql`(select (decl.schema->'properties'->${key}::text) in
+    ('{"type":"number"}'::jsonb, ${sql.lit(STORED_DECIMAL_SCHEMA)}::jsonb)
+			from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
 			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
 	value = sql`case when jsonb_typeof(${json}) = 'number' and
 		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
-		then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
+		then public.nova_device_decimal_text((${json})::float8)
+		else coalesce(${legacyWallClockText(alias, key, json)}, ${value}) end`;
 	if (owner) {
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;

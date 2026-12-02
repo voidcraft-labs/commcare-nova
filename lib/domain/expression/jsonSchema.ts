@@ -107,11 +107,19 @@ type NonemptyCasePropertySchema =
 	| { type: "number" }
 	| { type: "array"; items: { type: "string" } };
 
+export const SUBMITTED_DECIMAL_FORMAT = "nova-submitted-decimal";
+
 /** A present empty leaf is distinct from an absent property in HQ's search index. */
 export type CaseTypePropertyJsonSchema =
 	| NonemptyCasePropertySchema
 	| {
-			anyOf: [NonemptyCasePropertySchema, { const: "" }];
+			anyOf:
+				| [NonemptyCasePropertySchema, { const: "" }]
+				| [
+						{ type: "number" },
+						{ type: "string"; format: typeof SUBMITTED_DECIMAL_FORMAT },
+						{ const: "" },
+				  ];
 	  };
 
 /**
@@ -189,7 +197,13 @@ export function schemaForDataType(
 				],
 			};
 		case "decimal":
-			return { anyOf: [{ type: "number" }, { const: "" }] };
+			return {
+				anyOf: [
+					{ type: "number" },
+					{ type: "string", format: SUBMITTED_DECIMAL_FORMAT },
+					{ const: "" },
+				],
+			};
 		case "date":
 			// An empty native date leaf is a present JSON string. Typed
 			// readers cast only nonempty dates and retain the raw presence.

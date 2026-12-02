@@ -871,6 +871,17 @@ name through `rename` on an update, or through `name` on the own arm of a
 follow-up or close form, because CommCare accepts `case_name` in an existing
 case's `<update>`.
 
+An explicit create can hold a text expression as its case type. The expression
+and its inputs belong to the committed document. Preview evaluates them for
+each submission scope in the same transaction as the case writes. A result
+that names a declared type uses that type's schema. Otherwise the form's
+operation supplies the writable text properties for that case, without
+adding a catalog entry or a schema row. HQ keeps the formula in the
+Save to Case block’s type calculation and leaves its editor type label empty.
+HQ receives the submitted type text. Core trims boundary code units when it
+writes the device row, and Preview uses that spelling in its device receipt
+and restored case instance.
+
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim
 owned by the worker with a `host` extension index to each chosen case, as HQ's
@@ -3729,9 +3740,11 @@ introduce `nova_count_*` columns. No blueprint migration is needed.
 Core's `CaseChildElement` exposes `date_opened` and `last_modified` with
 `DateData`, which rounds to a calendar date before suite Results/Details
 expressions read them. Nova retains real datetime storage and server-search
-semantics. Portable case-list reads use the worker timezone for calendar
-projection, shared by Preview, disposable journeys and calculated SQL columns.
-Calculated sorting uses the same context. A custom business-event datetime is
+semantics. A fresh restore reads both calendar days from HQ's UTC wire dates.
+For an unsynced device transaction the opening day of a newly created case
+and the last modification day come from the local submission date. A signed
+Preview continuation carries these dates into the next form until a fresh
+restore supplies them. Calculated sorting uses the same reading as its list. A custom business-event datetime is
 required when a workflow needs visible time of day; changing a metadata
 column's format cannot recover a discarded clock.
 

@@ -14,10 +14,8 @@
  *   typed writer of the first property it saves to. Writers that agree on no
  *   one type, a Hidden Value whose results do not, or Hidden Values that do
  *   not fit what the property's other writers agree on, are saved as text
- *   where every type is one text holds (`ruleSets.ts::joinsAsText`) and no
- *   question that opens on the property's value casts it (a casting reader:
- *   a field whose starting value is the property's value, `fieldPreload`,
- *   under an answer class in `CASTING_PROPERTY_TYPES`).
+ *   where every type is one text holds (`ruleSets.ts::joinsAsText`).
+ *   A receiving question casts the particular value it opens on.
  * - `O`: each case-operation write's opinion: its destination's type when the
  *   value is write-assignable to it (`ruleSets.ts::isWriteAssignable`), else
  *   the value's type.
@@ -60,6 +58,7 @@ import {
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
 import { caseDataTypeForFieldKind } from "../caseTypes";
+import { caseWriteCalendarDayRead } from "../caseWriteViews";
 import { formOfField } from "../fieldForm";
 import type { Field, HiddenField } from "../fields";
 import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
@@ -178,9 +177,8 @@ export interface PropertyAgreement {
 	 * their own. */
 	readonly writersDisagree?: true;
 	/** The question whose starting value is this property's value under an
-	 * answer class that casts it, which kept writers that agree on no one
-	 * type from being saved as text: that question would stop on the
-	 * others' values. */
+	 * answer class that casts it. Its cast can fail on a particular value
+	 * even when the property's writers can share text storage. */
 	readonly castBy?: CastingReader;
 }
 
@@ -663,6 +661,7 @@ interface FieldWriter {
 	readonly field: Field;
 	readonly caseType: string;
 	readonly property: string;
+	readonly projectedType?: "date" | "text";
 }
 interface HiddenWriterSite {
 	readonly field: HiddenField;
@@ -850,16 +849,28 @@ class Inference {
 						caseType: write.caseType,
 						property: write.property,
 					};
-					const field = writerOfValue(doc, write.value);
+					const day = caseWriteCalendarDayRead(doc, write.value);
+					const field = writerOfValue(doc, day ?? write.value);
 					// A question's whole value saved as is: its kind types the
 					// property. A Hidden Value is the typed writer of the first
 					// property it saves to.
 					if (
 						field !== undefined &&
-						(field.kind !== "hidden" || !hiddenWrites.has(field.uuid))
+						(day !== undefined ||
+							field.kind !== "hidden" ||
+							!hiddenWrites.has(field.uuid))
 					) {
-						if (field.kind === "hidden") hiddenWrites.set(field.uuid, target);
-						fieldWriters.push({ field, ...target });
+						if (field.kind === "hidden" && day === undefined)
+							hiddenWrites.set(field.uuid, target);
+						fieldWriters.push({
+							field,
+							...target,
+							...(day !== undefined && {
+								projectedType: isWritableStandardCaseProperty(write.property)
+									? "text"
+									: "date",
+							}),
+						});
 						this.written.set(key, target);
 						continue;
 					}
@@ -1441,10 +1452,10 @@ class Inference {
 			if (!byType.has(type)) byType.set(type, origin);
 		};
 		for (const writer of this.fieldWriters)
-			if (writer.field.kind !== "hidden")
+			if (writer.field.kind !== "hidden" || writer.projectedType !== undefined)
 				add(
 					propertyKey(writer.caseType, writer.property),
-					caseDataTypeForFieldKind(writer.field.kind),
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind),
 					{ kind: "field", field: writer.field.uuid },
 				);
 		this.operationWrites.forEach((write, index) => {
@@ -1480,26 +1491,20 @@ class Inference {
 			entry.fields.push(site.field.uuid);
 		}
 		const result = new Map<string, PropertyAgreement>();
-		/** The text its writers' types join on, or the casting reader that
-		 * keeps them apart; undefined where text holds no one of them. */
+		/** Storage keeps the text each writer submits. A receiving question
+		 * does its own cast against the particular value it opens on. */
 		const join = (
 			key: string,
 			types: Iterable<CasePropertyDataType>,
-		):
-			| { readonly joined: PropertyAgreement }
-			| { readonly castBy: CastingReader }
-			| undefined => {
+		): PropertyAgreement | undefined => {
 			const named = [...new Set(types)];
 			if (!joinsAsText(named)) return undefined;
 			const castBy = this.castingReader(key, previous);
-			return castBy !== undefined
-				? { castBy }
-				: {
-						joined: {
-							type: "text",
-							origin: { kind: "joined", types: [...named].sort() },
-						},
-					};
+			return {
+				type: "text",
+				origin: { kind: "joined", types: [...named].sort() },
+				...(castBy && { castBy }),
+			};
 		};
 		const resolve = (caseType: string, property: string): void => {
 			const key = propertyKey(caseType, property);
@@ -1534,14 +1539,11 @@ class Inference {
 					const joined = join(key, opinions.keys());
 					result.set(
 						key,
-						joined !== undefined && "joined" in joined
-							? joined.joined
-							: {
-									type: undefined,
-									origin: undefined,
-									writersDisagree: true,
-									...(joined === undefined ? {} : { castBy: joined.castBy }),
-								},
+						joined ?? {
+							type: undefined,
+							origin: undefined,
+							writersDisagree: true,
+						},
 					);
 					return;
 				}
@@ -1571,12 +1573,7 @@ class Inference {
 					}
 					const joined = join(key, every);
 					if (joined !== undefined) {
-						result.set(
-							key,
-							"joined" in joined
-								? joined.joined
-								: { type: agreed, origin, castBy: joined.castBy },
-						);
+						result.set(key, joined);
 						return;
 					}
 				}
@@ -1596,14 +1593,7 @@ class Inference {
 			}
 			const joined =
 				hiddenEntry === undefined ? undefined : join(key, hiddenEntry.types);
-			result.set(
-				key,
-				joined === undefined
-					? { type: undefined, origin: undefined }
-					: "joined" in joined
-						? joined.joined
-						: { type: undefined, origin: undefined, castBy: joined.castBy },
-			);
+			result.set(key, joined ?? { type: undefined, origin: undefined });
 		};
 		for (const { caseType, property } of this.written.values())
 			resolve(caseType, property);
@@ -1748,13 +1738,17 @@ class Inference {
 			if (type !== undefined) types.add(type);
 		};
 		for (const writer of this.fieldWriters) {
-			if (writer.field.kind !== "hidden") {
+			if (
+				writer.field.kind !== "hidden" ||
+				writer.projectedType !== undefined
+			) {
 				// A visible question's kind is its opinion, and the property's
 				// agreed type where that type stores it, as an operation's is: an
 				// integer question beside a decimal property adds `decimal`, and
 				// one beside a property its writers are saved to as text adds
 				// `text`.
-				const kindType = caseDataTypeForFieldKind(writer.field.kind);
+				const kindType =
+					writer.projectedType ?? caseDataTypeForFieldKind(writer.field.kind);
 				const destination = state.properties.get(
 					propertyKey(writer.caseType, writer.property),
 				)?.type;

@@ -8,6 +8,7 @@ import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
+	isConditionArm,
 	isExpression,
 	isRelationPath,
 	type Literal,
@@ -294,10 +295,13 @@ export function queryPrinter(context: QueryPrintContext) {
 				if (value.fn === "cond")
 					return call(
 						value.fn,
-						...value.args.map((arg, i) =>
-							i % 2 === 1 || i === value.args.length - 1
-								? expression(arg)
-								: predicate(arg),
+						...value.args.map((argument, index) =>
+							index % 2 === 0 &&
+							index < value.args.length - 1 &&
+							(isConditionArm(argument) ||
+								(argument.kind === "call" && argument.fn === "boolean"))
+								? predicate(argument)
+								: expression(argument),
 						),
 					);
 				if (value.fn === "position" || value.fn === "string-length")

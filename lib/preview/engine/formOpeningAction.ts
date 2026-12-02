@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
+import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
@@ -514,6 +515,7 @@ async function readOpening(
 			 * each of those submissions' committed patches, read from this
 			 * actor's own receipts, laid over it in order. */
 			let restored = restore;
+			let visibleCaseIds: ReadonlySet<string> | undefined;
 			const carryScope = openingCarryScope(audience);
 			for (const entryKey of args.afterSubmission ?? []) {
 				const submitted = await context.store.readSubmittedCaseDatabasePatch({
@@ -522,8 +524,31 @@ async function readOpening(
 					openingCarryScope: carryScope,
 				});
 				if (submitted === undefined) return reopen;
-				restored = overlayCaseDatabasePatch(restored, submitted);
-				for (const row of submitted.rows) submittedCaseIds.add(row.case_id);
+				const unchanged = new Set(
+					submitted.unchangedCaseIds === "all"
+						? submitted.rows.map((row) => row.case_id)
+						: submitted.unchangedCaseIds,
+				);
+				const retained = restoreRetainedCaseClocks(submitted, doc.caseTypes);
+				let patch = retained;
+				if (unchanged.size > 0) {
+					const visible =
+						visibleCaseIds ?? new Set(restore.rows.map((row) => row.case_id));
+					visibleCaseIds = visible;
+					const excluded = new Set(
+						[...unchanged].filter((caseId) => !visible.has(caseId)),
+					);
+					patch = {
+						...retained,
+						rows: retained.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: retained.indices.filter(
+							(edge) => !excluded.has(edge.case_id),
+						),
+					};
+				}
+				restored = overlayCaseDatabasePatch(restored, patch);
+				for (const row of patch.rows)
+					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
 			}
 			const cases = appReadsPlaces(doc)
 				? {
@@ -554,7 +579,7 @@ async function readOpening(
 				complete: false,
 			};
 		}
-		const snapshot = restoreOpeningCases(prior.cases);
+		const snapshot = restoreOpeningCases(prior.cases, doc.caseTypes);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 		const lookupData = restoreOpeningLookup(prior.lookup);
 		const session = previewSessionValues(context.identity, context.device);

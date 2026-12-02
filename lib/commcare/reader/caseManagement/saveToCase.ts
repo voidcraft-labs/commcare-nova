@@ -42,9 +42,11 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
 	actingUser,
 	and,
+	dateCoerce,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
@@ -193,6 +195,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	linkBindLost: refuse(`${Q}/savetocase-link-bind-lost-on-save`, ROLE),
 	caseTypeXPath: refuse(`${Q}/savetocase-case-type-given-as-an-xpath`, MUG),
+	calculatedCreateType: take(`${Q}/savetocase-calculated-create-type`, MUG),
 	chosenTypeWithPrimaryLabel: take(
 		`${Q}/a-case-type-choice-with-its-original-editor-guard-label`,
 		MUG,
@@ -801,6 +804,7 @@ interface ProposedRow {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
+				readonly calendarDay?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -837,6 +841,7 @@ export interface ProposedBlock {
 	readonly action: "own" | "create" | "update" | "close";
 	readonly caseType: string;
 	readonly editorCaseType?: string;
+	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
 	/** The segments its path's wrappers say, then `block`. */
 	readonly segments: readonly SaveToCaseBlockSegment[];
@@ -863,6 +868,7 @@ export interface ProposedBlock {
 	};
 	readonly retype?: string;
 	readonly typeCalculation?: CaseTypeCalculation;
+	readonly typeExpression?: { readonly text: string; readonly site: ClaimSite };
 	readonly typeChoice?: {
 		readonly text: string;
 		readonly site: ClaimSite;
@@ -1725,29 +1731,23 @@ function readBlock(
 			block,
 			primaryType.value,
 		);
-		const undeclared = names.find(
-			(type) =>
-				caseOperationCaseTypeNameProblem(type) !== undefined ||
-				(primaryLabelGuard === undefined && !isDeclared(type)),
-		);
-		if (undeclared !== undefined)
-			return fail(
-				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: undeclared, reason: "undeclared-output" },
-				typeBind,
-			);
-		choiceType = {
-			type: primaryType.value,
-			otherwise: alternateType.value,
-			...(primaryLabelGuard === "restore" && {
-				reapplyPrimaryAtEnd: true as const,
-			}),
-			...(primaryLabelGuard === "chosen" && {
-				keepPrimaryGuardLabel: true as const,
-			}),
-			text: createTypeText.slice(caseCondition.from, caseCondition.to),
-			site: { element: typeBind, attribute: "calculate" },
-		};
+		if (
+			names.every((type) => caseOperationCaseTypeNameProblem(type) === undefined) &&
+			(primaryLabelGuard !== undefined || names.every(isDeclared))
+		) {
+			choiceType = {
+				type: primaryType.value,
+				otherwise: alternateType.value,
+				...(primaryLabelGuard === "restore" && {
+					reapplyPrimaryAtEnd: true as const,
+				}),
+				...(primaryLabelGuard === "chosen" && {
+					keepPrimaryGuardLabel: true as const,
+				}),
+				text: createTypeText.slice(caseCondition.from, caseCondition.to),
+				site: { element: typeBind, attribute: "calculate" },
+			};
+		}
 	}
 
 	// Vellum removes the declared type when the create's type is an XPath.
@@ -1755,20 +1755,28 @@ function readBlock(
 	// before asking for that static metadata.
 	const typeCalculation =
 		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
-	if (
+	const typeExpression =
+		declaredType === "" &&
+		typeBind !== undefined &&
 		createTypeText !== undefined &&
 		literalType === undefined &&
 		typeCalculation === undefined &&
 		choiceType === undefined &&
 		syntax !== undefined
-	)
-		return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+			? {
+					text: createTypeText,
+					site: { element: typeBind, attribute: "calculate" } as const,
+				}
+			: undefined;
 	const fixedType =
 		typeCalculation === undefined
 			? undefined
 			: fixedCaseTypeOf(typeCalculation);
 	const caseType = choiceType?.type ?? fixedType ?? declaredType;
-	if (caseType === undefined || (caseType === "" && fixedType === undefined))
+	if (
+		caseType === undefined ||
+		(caseType === "" && typeExpression === undefined)
+	)
 		return { ok: false };
 	// The worker's record is a case a block only updates: a create, a close or
 	// a link of it, and any block of HQ's owner mapping, is the reserved entry.
@@ -1781,7 +1789,10 @@ function readBlock(
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
 	// row's and a link's.
-	if (caseOperationCaseTypeNameProblem(caseType) !== undefined)
+	if (
+		typeExpression === undefined &&
+		caseOperationCaseTypeNameProblem(caseType) !== undefined
+	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
 	if (bindAt("")?.attribs.relevant !== undefined)
@@ -1833,7 +1844,10 @@ function readBlock(
 	// The target.
 	let target: ProposedTarget;
 	if (creates) {
-		const createType = choiceType?.type ?? fixedType ?? literalType;
+		const createType =
+			typeExpression !== undefined
+				? caseType
+				: (choiceType?.type ?? fixedType ?? literalType);
 		if (createType === undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 		if (createType !== caseType) return { ok: false };
@@ -2245,6 +2259,18 @@ function readBlock(
 						);
 			const readsField =
 				valuePath === undefined ? undefined : fieldAt(xform, valuePath);
+			const rawDay =
+				!fixedText &&
+				readsField?.kind === "datetime" &&
+				sameXPathText(text, value.text, { ruleSet: "form" });
+			const directDay = rawDay
+				? {
+						kind: "answer" as const,
+						field: readsField,
+						calendarDay: true as const,
+						site: { element: bind, attribute: "calculate" as const },
+					}
+				: undefined;
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
 				presenceMayApply &&
@@ -2279,7 +2305,7 @@ function readBlock(
 				) {
 					writes.push({
 						property,
-						value: {
+						value: directDay ?? {
 							kind: "answer",
 							field: readsField,
 							site: { element: bind, attribute: "calculate" },
@@ -2290,12 +2316,13 @@ function readBlock(
 			}
 			writes.push({
 				property,
-				value: value.value ?? {
-					kind: "text",
-					text: value.text,
-					site: { element: bind, attribute: "calculate" },
-					...(readsField !== undefined && { readsField }),
-				},
+				value: value.value ??
+					directDay ?? {
+						kind: "text",
+						text: value.text,
+						site: { element: bind, attribute: "calculate" },
+						...(readsField !== undefined && { readsField }),
+					},
 				...(condition !== undefined && {
 					condition: {
 						text: condition,
@@ -2467,6 +2494,7 @@ function readBlock(
 			...(rename !== undefined && { rename }),
 			...(retype !== undefined && { retype }),
 			...(typeCalculation !== undefined && { typeCalculation }),
+			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
 			writes,
 			links,
@@ -3097,6 +3125,28 @@ export function readSaveToCaseBlocks(
 				: afterRootRetype(root, proposal, proposed),
 		});
 	}
+	for (const candidate of proposed) {
+		const { read } = candidate;
+		if (read.kind !== "create") continue;
+		const binds = bindsUnder(xform, read.block.path);
+		const raw = (key: string) => {
+			const value = binds.get(key)?.attribs.calculate;
+			return value !== undefined && !untrimmed(value).trimmed;
+		};
+		const rawName = raw("case/create/case_name");
+		const rawOwner = raw("case/create/owner_id");
+		const noTextGuard = !guardKindsBeside(read.block, guards).includes("text");
+		if (rawName || rawOwner || noTextGuard)
+			candidate.read = {
+				...read,
+				createScalars: {
+					...(rawName && { rawName: true }),
+					...(rawOwner && { rawOwner: true }),
+					...(noTextGuard && { noTextGuard: true }),
+				},
+			};
+	}
+
 	for (const proposal of [...proposed]) {
 		const { read } = proposal;
 		if (!keyedRetypeWithoutGuardTarget(xform, read, guards, proposed)) continue;
@@ -3618,6 +3668,7 @@ function claimAccepted(
 		note(one.closeCondition?.site);
 		note(one.ownerCondition?.site);
 		note(one.typeChoice?.site);
+		note(one.typeExpression?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
 		for (const write of one.writes) {
@@ -4035,6 +4086,7 @@ function caseSlot(
 		| "case_operation_name"
 		| "case_operation_owner"
 		| "case_operation_type_condition"
+		| "case_operation_type_expression"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4107,6 +4159,15 @@ function registerTexts(
 				caseSlot(form.uuid, "case_operation_owner", op),
 				one.owner.text,
 				one.owner.site,
+				one.place,
+				CALC,
+			);
+		if (one.typeExpression !== undefined)
+			register(
+				`${op} type expression`,
+				caseSlot(form.uuid, "case_operation_type_expression", op),
+				one.typeExpression.text,
+				one.typeExpression.site,
 				one.place,
 				CALC,
 			);
@@ -4344,6 +4405,9 @@ function operationOf(
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
+		...(one.createScalars !== undefined && {
+			createScalars: one.createScalars,
+		}),
 	};
 	const writes: CaseOperationWrite[] = [];
 	for (const write of one.writes) {
@@ -4358,7 +4422,10 @@ function operationOf(
 		if (value === undefined) return undefined;
 		writes.push({
 			property: write.property,
-			value,
+			value:
+				write.value.kind === "answer" && write.value.calendarDay
+					? dateCoerce(value)
+					: value,
 			...(write.condition !== undefined && {
 				condition: placeholder("condition"),
 			}),
@@ -4460,6 +4527,9 @@ function operationOf(
 			caseType: one.caseType,
 			...(one.typeCalculation !== undefined && {
 				typeCalculation: one.typeCalculation,
+			}),
+			...(one.typeExpression !== undefined && {
+				typeExpression: placeholder("value"),
 			}),
 			...(one.typeChoice !== undefined && {
 				typeChoice: {
@@ -5251,6 +5321,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 						SAVE_TO_CASE_CLAIMS.keyedRepeatBesideClose,
 						[MUG],
 					);
+				if (operation.typeExpression !== undefined)
+					xform.cursor.within(
+						{ element: block.element },
+						SAVE_TO_CASE_CLAIMS.calculatedCreateType,
+						[MUG],
+					);
 				if (operation.typeChoice?.keepPrimaryGuardLabel)
 					xform.cursor.within(
 						{ element: block.element },
@@ -5437,8 +5513,11 @@ function settleProposals(
 
 /** Whether a write's value is a question's answer as it is, which the own
  *  arm's row leads with the question's presence and an update's does not. */
-function writesAnswerAsIs(write: CaseOperationWrite): boolean {
-	const value = write.value;
+function writesAnswerAsIs(
+	doc: BlueprintDoc,
+	write: CaseOperationWrite,
+): boolean {
+	const value = caseWriteCalendarDayRead(doc, write.value) ?? write.value;
 	return (
 		value.kind === "term" &&
 		((value.term.kind === "field" &&
@@ -5506,7 +5585,7 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					one.ownerCondition !== undefined ||
 					one.forEach !== undefined ||
 					one.retype !== undefined ||
-					(one.writes ?? []).some(writesAnswerAsIs)
+					(one.writes ?? []).some((write) => writesAnswerAsIs(doc, write))
 				)
 					return false;
 				const placement = placements.get(one.uuid)?.placement;

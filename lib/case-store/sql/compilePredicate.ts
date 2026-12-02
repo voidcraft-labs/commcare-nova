@@ -652,6 +652,23 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "casedb") {
+		const a = numericDeviceCaseLeaf(left, ctx);
+		const b = numericDeviceCaseLeaf(right, ctx);
+		if (a && b) {
+			// Core compares two case leaves as strings before numeric conversion.
+			const text = (leaf: typeof a) =>
+				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+			return eb(text(a), "=", text(b));
+		}
+		const other = a ? right : b ? left : undefined;
+		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
+			const sqlCtx = expressionContextFor(ctx);
+			const x = compileExpression(left, sqlCtx);
+			const y = compileExpression(right, sqlCtx);
+			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
+		}
+	}
 	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
@@ -664,6 +681,15 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+function numericDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (type === "int" || type === "decimal") return expr.term;
 }
 
 /**
@@ -1106,7 +1132,8 @@ function readsAsDeviceText(
 	ctx: PredicateCompileContext,
 ): boolean {
 	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	if (type === "date" || type === "datetime" || type === "time") return false;
+	if (type === "date" || type === "datetime") return false;
+	if (type === "time") return ctx.reading === "casedb";
 	if (expr.kind === "term" && expr.term.kind === "prop") return true;
 	return type !== "int" && type !== "decimal" && type !== "boolean";
 }
@@ -2126,37 +2153,16 @@ function compilePropertyAbsenceCheck(
 		);
 	}
 
-	if (
-		(ctx.reading === "casedb" ||
-			(ctx.reading === "results" && propertyName === "owner_id")) &&
-		reservedColumnFor(propertyName, ctx)?.blankable !== false
-	) {
-		return blankText(compileStoredText(property, ctx));
-	}
-
-	// Reserved scalars live outside the JSONB document. A non-blankable one
-	// (a timestamp column) collapses to `IS NULL`: `''` is not a value the
-	// column can hold, and comparing a timestamp with `''` is a Postgres type
-	// error, not `false`.
-	const sourceAlias = ctx.anchorAlias;
+	// A timestamp facet cannot hold an empty string. Custom properties use
+	// the same lexical projection as other reads, including empty selections.
 	const reserved = reservedColumnFor(propertyName, ctx);
-	if (reserved !== undefined) {
-		const columnRef = (eb as DynamicExprBuilder).ref(
-			`${sourceAlias}.${reserved.column}`,
+	if (reserved?.blankable === false) {
+		const column = (eb as DynamicExprBuilder).ref(
+			`${ctx.anchorAlias}.${reserved.column}`,
 		);
-		if (!reserved.blankable) {
-			return eb(columnRef, "is", null);
-		}
-		return blankText(columnRef);
+		return eb(column, "is", null);
 	}
-
-	// JSONB-document property: absent, JSON `null`, or empty text. `->>` reads
-	// all three as SQL `NULL` or `''`, so one coalesce keeps the check
-	// two-valued.
-	const textRead = (eb as DynamicExprBuilder)
-		.ref(`${sourceAlias}.properties`, "->>")
-		.key(propertyName);
-	return blankText(textRead);
+	return blankText(compileStoredText(property, ctx));
 }
 
 /** `coalesce(text, '') = ''`: true or false, never unknown. */

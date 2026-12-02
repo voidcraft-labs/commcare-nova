@@ -22,9 +22,9 @@
 //     from `parentRefs`; orphan case types produce `null`.
 
 import Ajv2020 from "ajv/dist/2020";
-import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
+import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import { caseTypeToJsonSchema } from "@/lib/domain/expression/jsonSchema";
 import { proseText } from "@/lib/domain/prose";
 import type { JsonObject } from "../../sql/database";
@@ -349,8 +349,7 @@ describe("HeuristicCaseGenerator", () => {
 		});
 
 		expect(rows).toHaveLength(30);
-		const ajv = new Ajv2020({ strict: false });
-		addFormats(ajv);
+		const ajv = createCasePropertyValidator();
 		const schema = caseTypeToJsonSchema(PATIENT_CASE_TYPE);
 		const validate = ajv.compile(schema);
 
@@ -731,8 +730,7 @@ describe("HeuristicCaseGenerator property-name heuristic", () => {
 		const second = generator.generate(args);
 		expect(first).toEqual(second);
 
-		const ajv = new Ajv2020({ strict: false });
-		addFormats(ajv);
+		const ajv = createCasePropertyValidator();
 		const validate = ajv.compile(caseTypeToJsonSchema(caseType));
 		for (const row of first) {
 			const props = row.properties as JsonObject;

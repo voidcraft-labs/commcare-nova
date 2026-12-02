@@ -1,5 +1,8 @@
 import type { CaseIndexRow } from "@/lib/case-store";
-import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/case-store/restoredCaseValue";
 import {
 	coveringFixtureColumn,
 	fixtureUsesIdSpans,
@@ -47,9 +50,10 @@ import type {
 	XPathInstance,
 	XPathNode,
 } from "@/lib/preview/xpath/runtimeValues";
-import { XPathDate, type XPathValue } from "@/lib/preview/xpath/types";
+import type { XPathValue } from "@/lib/preview/xpath/types";
 import type { CaseRow, JsonValue } from "./caseDataBindingTypes";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
+import { deviceCaseDate } from "./deviceCaseDate";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
@@ -61,6 +65,7 @@ export interface CaseDatabaseSnapshot {
 	readonly workerGroups?: readonly import("@/lib/domain/workerGroups").WorkerGroupRow[];
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	readonly legacyTimeTagsKnown?: true;
 	/** Stored-schema types survive case-type retirement and let Preview preserve
 	 * the exact Java lexical form of typed JSONB values. */
 	readonly propertyTypes?: Readonly<
@@ -405,16 +410,6 @@ class StaticXPathNode implements XPathNode {
 	}
 }
 
-function caseDateValue(value: Date | string | null): XPathValue {
-	if (value === null) return "";
-	const parsed = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(parsed.getTime())) return "";
-	/* Core exposes both casedb values through DateData. DateData.getValue()
-	 * rounds its backing Date before XPath sees it, so these are calendar dates,
-	 * not DateTimeData values carrying the database timestamp. */
-	return XPathDate.localDateOf(parsed.getTime());
-}
-
 const CASE_ATTRIBUTE_TEMPLATES = [
 	"case_id",
 	"case_type",
@@ -476,7 +471,10 @@ function caseElement(
 				name === "case-id"
 					? row.case_id
 					: normalizeCaseScalarTextValue(
-							restoredCasePropertyText(value, propertyTypes.get(name)),
+							restoredCasePropertyText(
+								restoredLegacyWallClock(row, name, value),
+								propertyTypes.get(name),
+							),
 						),
 		}),
 	);
@@ -495,6 +493,13 @@ function caseElement(
 	};
 	// Core stores the restored owner under Case.USER_ID_KEY. A later
 	// <update><userid> writes that same entry in the device case map.
+	const externalId = row.external_id;
+	const hasExternalId =
+		externalId !== null &&
+		(externalId !== "" || row.deviceEmptyExternalId === true);
+	const hasLocationId =
+		typeof row.location_id === "string" &&
+		(row.location_id !== "" || row.deviceEmptyLocationId === true);
 	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
 	const restoreOwner = row.owner_id || row.modified_by;
 	const deviceOwner = normalizeCaseScalarTextValue(
@@ -513,40 +518,43 @@ function caseElement(
 		childTemplates: ["*"],
 		attributes: {
 			case_id: row.case_id,
-			case_type: row.case_type,
+			case_type: normalizeCaseScalarTextValue(row.case_type),
 			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null
+			...(!hasExternalId
 				? {}
-				: { external_id: normalizeCaseScalarTextValue(row.external_id) }),
+				: { external_id: normalizeCaseScalarTextValue(externalId) }),
 			...metadata("category", "patient_type"),
 			...metadata("state", "current_status"),
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
 			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
-			{ name: "date_opened", value: caseDateValue(row.opened_on) },
+			{
+				name: "date_opened",
+				value: deviceCaseDate(row.opened_on, row.deviceLocalOpenedOn) ?? "",
+			},
 			{
 				name: "last_modified",
-				value: caseDateValue(row.modified_on),
+				value: deviceCaseDate(row.modified_on, row.deviceLocalModifiedOn) ?? "",
 			},
 			...(!hasStoredUserId && restoreOwner != null
 				? [{ name: "userid", value: deviceOwner }]
 				: []),
 			// Core also copies external_id from Case.data into a child element.
-			...(row.external_id === null
+			...(!hasExternalId
 				? []
 				: [
 						{
 							name: "external_id",
-							value: normalizeCaseScalarTextValue(row.external_id),
+							value: normalizeCaseScalarTextValue(externalId),
 						},
 					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
-			...(typeof row.location_id === "string" && row.location_id !== ""
+			...(hasLocationId
 				? [
 						{
 							name: "location_id",

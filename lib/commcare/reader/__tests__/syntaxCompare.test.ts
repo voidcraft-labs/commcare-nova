@@ -92,6 +92,9 @@ describe("the closed table of spellings Core reads alike", () => {
 		expect(sameXPathText("cond(a, 'x')", "if(a, 'x')", RECORD)).toBe(false);
 		// The print side never holds `cond`, so it is compared as written.
 		expect(sameXPathText(nested, cond, RECORD)).toBe(false);
+		const caseWrite = { ...RECORD, preserveCond: true } as const;
+		expect(sameXPathText(cond, cond, caseWrite)).toBe(true);
+		expect(sameXPathText(cond, nested, caseWrite)).toBe(false);
 	});
 
 	it("reads is-selected as selected in every slot, on the source side alone", () => {
