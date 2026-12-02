@@ -631,11 +631,43 @@ function sharedRowSibling(
 		return holds("url")
 			? captureUrlNodePath(generatedNodes, source.field, location.path)
 			: undefined;
-	if (isCaseScalarTextProperty(row.property) && holds("trimmed"))
+	if (sharedRowReadsTrimmedNode(generatedNodes, row.property, source.field))
 		return trimmedValuePath(generatedNodes, source.field, location.path);
 	if (row.day !== true && holds("datetime"))
 		return datetimeCaseValuePath(generatedNodes, source.field, location.path);
 	return undefined;
+}
+
+function sharedRowReadsTrimmedNode(
+	generated: GeneratedNodePlan,
+	property: string,
+	field: Uuid,
+): boolean {
+	return (
+		isCaseScalarTextProperty(property) &&
+		generated.nodes.some(
+			(node) => node.purpose === "trimmed" && node.owner === field,
+		)
+	);
+}
+
+/** Rows whose presence check in the several-case update reads a trimmed generated value. */
+export function sharedCaseUpdateTrimmedProperties(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	own: CaseOperation,
+	generated: GeneratedNodePlan,
+): ReadonlySet<string> {
+	return new Set(
+		sharedOwnRows(doc, formUuid, own, null).flatMap((row) => {
+			const source = caseWriteValueField(row.value);
+			return source !== undefined &&
+				!source.link &&
+				sharedRowReadsTrimmedNode(generated, row.property, source.field)
+				? [row.property]
+				: [];
+		}),
+	);
 }
 
 /**

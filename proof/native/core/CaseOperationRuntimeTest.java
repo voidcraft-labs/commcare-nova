@@ -748,6 +748,37 @@ public class CaseOperationRuntimeTest {
                 new ByteArrayInputStream(emptyId.getBytes(StandardCharsets.UTF_8))));
     }
 
+    @Test public void openingDateChangesFromTheLocalCreateDayToTheRestoredCalendarDay() throws Exception {
+        String source;
+        try (InputStream input = getClass().getResourceAsStream("/case-order/optional-case-action.xml")) {
+            assertNotNull(input);
+            source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        Instant instant = Instant.parse("2026-01-02T03:00:00Z");
+        clockZone("America/New_York", instant);
+        try {
+            String localStamp = DateUtils.formatDateTime(Date.from(instant), DateUtils.FORMAT_ISO8601);
+            assertTrue(localStamp, localStamp.startsWith("2026-01-01T22:00:00"));
+            String block = "<case xmlns='http://commcarehq.org/case/transaction/v2' "
+                + "case_id='new-case' date_modified='%s' user_id='u-1'>"
+                + "<create><case_name>New</case_name><case_type>person</case_type></create>%s</case>";
+            for (boolean restore : new boolean[]{false, true}) {
+                String stamp = restore ? "2026-01-02T03:00:00Z" : localStamp;
+                String extra = restore ? "<update><date_opened>2026-01-02</date_opened></update>" : "";
+                MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+                String xml = source.replace("<!--case-block-->", String.format(block, stamp, extra));
+                XmlFormRecordProcessor.process(sandbox,
+                    new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+                Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "new-case");
+                String expectedDay = restore ? "2026-01-02" : "2026-01-01";
+                assertEquals(expectedDay, DateUtils.formatDate(saved.getDateOpened(), DateUtils.FORMAT_ISO8601));
+                assertEquals(expectedDay, DateUtils.formatDate(saved.getLastModified(), DateUtils.FORMAT_ISO8601));
+            }
+        } finally {
+            DateUtils.resetTimezoneProvider();
+        }
+    }
+
     @Test public void dynamicLinkTargetRefusals() throws Exception {
         Run good = run("link");
         good.answer("/data/destination", "patient-2");
