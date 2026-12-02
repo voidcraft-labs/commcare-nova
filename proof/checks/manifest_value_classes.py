@@ -12593,7 +12593,17 @@ def case_itemset_survey_readiness(use):
     if dict(form.declared_instances).get("casedb") != "jr://instance/casedb":
         return False
     children = [(_local(child), child.get("ref")) for child in _children(itemset)]
-    if children == [("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name")]:
+    projections = dict(children)
+    authored_columns = children == [
+        ("label", "survey_phase"), ("value", "@case_id"), ("sort", "case_name"),
+    ]
+    restored_external_id = (
+        [tag for tag, _ in children] == ["label", "value", "sort"]
+        and projections["value"] == "@case_id"
+        and projections["label"] in ("external_id", "@external_id")
+        and projections["sort"] in ("external_id", "@external_id")
+    )
+    if authored_columns or restored_external_id:
         return expression_tree(itemset.get("nodeset") or "") == expression_tree(
             "instance('casedb')/casedb/case[survey_ready = 'yes']"
         )
