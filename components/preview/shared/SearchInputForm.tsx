@@ -147,6 +147,7 @@ function AddressSearchRow({
 	) => Promise<boolean>;
 }) {
 	const label = useId();
+	const [blankChecked, setBlankChecked] = useState(false);
 	return (
 		<Field>
 			<FieldLabel id={label}>{input.label}</FieldLabel>
@@ -159,6 +160,13 @@ function AddressSearchRow({
 			/>
 			{input.hint !== undefined && (
 				<FieldDescription>{input.hint}</FieldDescription>
+			)}
+			{input.allowBlank && (
+				<SearchBlankCheckbox
+					input={input}
+					checked={blankChecked}
+					onChange={setBlankChecked}
+				/>
 			)}
 		</Field>
 	);
@@ -919,29 +927,47 @@ interface SearchInputRowProps {
  */
 function SearchInputRow(props: SearchInputRowProps) {
 	const { input, draft, setKey, offerBlank } = props;
-	const { language } = useBuilderLanguage();
-	const blankId = useId();
 	const widget = <SearchInputWidget {...props} />;
 	if (!offerBlank || input.allowBlank !== true) return widget;
 	const blankKey = searchForBlankKey(input.name);
 	return (
 		<div className="flex flex-col gap-2">
 			{widget}
-			<label
-				htmlFor={blankId}
-				className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
-			>
-				<Checkbox
-					id={blankId}
-					data-search-for-blank={input.name}
-					checked={draft.get(blankKey) === "true"}
-					onCheckedChange={(next) => setKey(blankKey, next ? "true" : "")}
-				/>
-				{runtimeMessage(language, "searchForBlank", {
-					label: input.label || input.name,
-				})}
-			</label>
+			<SearchBlankCheckbox
+				input={input}
+				checked={draft.get(blankKey) === "true"}
+				onChange={(checked) => setKey(blankKey, checked ? "true" : "")}
+			/>
 		</div>
+	);
+}
+
+function SearchBlankCheckbox({
+	input,
+	checked,
+	onChange,
+}: {
+	readonly input: Pick<SearchInputDef, "name" | "label">;
+	readonly checked: boolean;
+	readonly onChange: (checked: boolean) => void;
+}) {
+	const { language } = useBuilderLanguage();
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
+		>
+			<Checkbox
+				id={id}
+				data-search-for-blank={input.name}
+				checked={checked}
+				onCheckedChange={onChange}
+			/>
+			{runtimeMessage(language, "searchForBlank", {
+				label: input.label || input.name,
+			})}
+		</label>
 	);
 }
 
