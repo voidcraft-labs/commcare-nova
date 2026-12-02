@@ -1768,14 +1768,34 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 			)
 			.map(({ uuid }) => uuid),
 	);
-	let claimedBase = B;
+	// A historical source sorted its starting-value maps. For those forms
+	// the deployed Nova revision is the baseline for what Nova held, while
+	// the current HQ read supplies the order to review and adopt.
+	let claimedBase = readings.unrecordedPreloadForms?.length
+		? UNFROZEN.produce(B, (draft) => {
+				for (const uuid of readings.unrecordedPreloadForms ?? []) {
+					const form = draft.forms[uuid];
+					const previous = ref.forms[uuid];
+					if (!form || !previous) continue;
+					for (const key of [
+						"openingAssignments",
+						"heldOpeningOrder",
+						"heldBasicOpening",
+					] as const) {
+						const value = previous[key];
+						if (value === undefined) delete form[key];
+						else Object.assign(form, { [key]: value });
+					}
+				}
+			})
+		: B;
 	if (omitted.size) {
-		const { installationProfiles, ...settings } = B.appSettings;
+		const { installationProfiles, ...settings } = claimedBase.appSettings;
 		const retained = Object.entries(installationProfiles ?? {}).filter(
 			([, profile]) => !omitted.has(profile.uuid),
 		);
 		claimedBase = {
-			...B,
+			...claimedBase,
 			appSettings: {
 				...settings,
 				...(retained.length && {

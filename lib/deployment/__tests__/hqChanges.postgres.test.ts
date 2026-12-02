@@ -103,8 +103,12 @@ import {
 } from "@/lib/publish/hqChangesCopy";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { downloadAssetBytes } from "@/lib/storage/media";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+} from "@/lib/utils/canonicalJson";
 import { TargetPeer } from "@/proof/corpus/targetPeer";
+import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import {
 	migrateTranslationFolds,
 	scanTranslationFolds,
@@ -114,7 +118,10 @@ import { bringInHqChanges } from "../hqChanges/bringIn";
 import { reviewHqChanges } from "../hqChanges/review";
 import type { HqChangesReview } from "../hqChanges/types";
 import type { HqMediaRecord } from "../hqMedia";
-import { normalizeHqAppSource } from "../hqSourceBaseline";
+import {
+	normalizeHqAppSource,
+	ORDERED_PRELOAD_BASELINE_KEY,
+} from "../hqSourceBaseline";
 import { readPreviewDeploymentAnswer } from "../previewSpace";
 import {
 	adoptFixtureApp,
@@ -4116,6 +4123,84 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 			return { outcome, requests, imported };
 		});
 	}
+
+	it("recovers an older deployment's starting-value order before publishing to the same HQ app", async () => {
+		const doc = independentChoicesBlueprint("earlier-starting-order", true);
+		const served = emission(doc, 2);
+		const appId = await broughtIn(doc, served);
+		type CaseLoad = { preload: Record<string, string> };
+		function twoStartingValues(body: Record<string, unknown>): CaseLoad {
+			const menus = body.modules as {
+				forms: { actions: { load_update_cases?: CaseLoad[] } }[];
+			}[];
+			const load = menus
+				.flatMap((menu) => menu.forms)
+				.flatMap((form) => form.actions.load_update_cases ?? [])
+				.find((load) => Object.keys(load.preload).length === 2);
+			if (!load)
+				throw new Error("The visit has two assignments from one load.");
+			return load;
+		}
+		const prior = retainedBodyJson(served.source);
+		const expected = ["/data/first_record", "/data/starting_record"];
+		expect(Object.keys(twoStartingValues(prior).preload)).toEqual(
+			[...expected].reverse(),
+		);
+		const native = changedAnswer(served.source, (body) => {
+			const load = twoStartingValues(body);
+			load.preload = Object.fromEntries(
+				expected.map((path) => [path, load.preload[path]]),
+			);
+			return body;
+		});
+		const source = normalizeHqAppSource(retainedBodyJson(native));
+		if ("malformed" in source) throw new Error(source.malformed);
+		const legacy = { ...(source.normalized as Record<string, unknown>) };
+		delete legacy[ORDERED_PRELOAD_BASELINE_KEY];
+		const legacyText = canonicalJsonText(legacy);
+		await h
+			.db()
+			.updateTable("app_deployment_baselines")
+			.set({
+				source_gzip: gzipSync(legacyText),
+				source_bytes: Buffer.byteLength(legacyText),
+				source_digest: canonicalTextDigest(legacyText),
+			})
+			.where(
+				"deployment_id",
+				"in",
+				h
+					.db()
+					.selectFrom("app_deployments")
+					.select("id")
+					.where("app_id", "=", appId),
+			)
+			.execute();
+		const blocked = await publishOver(appId, native, false, native, 2);
+		const change = blocked.outcome.refusal?.remoteChanges?.[0];
+		expect(change).toMatchObject({
+			kind: "app",
+			requiresReview: true,
+			parts: expect.arrayContaining([
+				expect.stringContaining("Starting values"),
+			]),
+		});
+		expect(blocked.imported).toEqual([]);
+
+		const { listed, outcome } = await reviewAndBringIn(appId, doc, {
+			...served,
+			source: native,
+		});
+		expect(listed.hqChanges.length).toBeGreaterThan(0);
+		expect(outcome.kind).toBe("brought-in");
+
+		const published = await publishOver(appId, native, true, native, 2);
+		expect(published.outcome.landed).toBe(true);
+		expect(published.imported).toHaveLength(1);
+		expect(
+			Object.keys(twoStartingValues(published.imported[0]).preload),
+		).toEqual(expected);
+	}, 30_000);
 
 	function movedFormIds(
 		doc: BlueprintDoc,
