@@ -150,6 +150,7 @@ import {
 	ownCaseOperationHasEffects,
 	type PersistableDoc,
 	parentUserWriteCaseTypes,
+	searchInputRequestKey,
 	searchInputRuntimeValueType,
 	suppliedCreationIssue,
 	TIME_SINCE_UNIT_DAYS,
@@ -1073,10 +1074,8 @@ function composeQueryPredicate(
 	let hasWorkerConstraint = parameters?.some((p) => p.readsAnswers) ?? false;
 	/* A field the request matches by its own key, or whose prompt a default
 	 * search left out of it, adds no clause of its own here. */
-	const sentKeys = new Set([
-		...(parameters?.map((p) => p.key) ?? []),
-		...unsentPrompts,
-	]);
+	const sentKeys = new Set(parameters?.map(({ key }) => key));
+	const unsentNames = new Set(unsentPrompts);
 	if (parentCase !== undefined) {
 		hasAuthoredConstraint = true;
 	}
@@ -1158,7 +1157,11 @@ function composeQueryPredicate(
 	if (inputValues !== undefined && answeredInputs.length > 0) {
 		const runtimeFilter = effectiveFilterForEmission(
 			composeRuntimeFilter(
-				answeredInputs.filter((input) => !sentKeys.has(input.name)),
+				answeredInputs.filter(
+					(input) =>
+						!sentKeys.has(searchInputRequestKey(input)) &&
+						!unsentNames.has(input.name),
+				),
 				inputValues,
 				caseType,
 				caseTypeSchemas,
