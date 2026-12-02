@@ -459,6 +459,33 @@ def test_hq_keeps_the_later_modified_time_across_an_older_update_and_close(hq):
             assert closed.closed and utc_stamp(closed.closed_on) == earlier and utc_stamp(closed.modified_on) == later
 
 
+def test_hq_restores_the_opening_timestamp_as_a_calendar_day(hq):
+    from datetime import datetime, timezone
+    from lxml.etree import Element
+
+    from casexml.apps.case.mock import CaseBlock
+    from casexml.apps.case.xml.generator import V2CaseXMLGenerator
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+    from proof.hq import redis as hq_redis
+
+    opening_time = datetime(2026, 1, 2, 3, tzinfo=timezone.utc)
+    with hq_check(Configuration()) as (state, _):
+        with hq_redis.shared(None), state.committing(), state.operation("restore opening day", b"opening day"):
+            created = CaseBlock(case_id="case", date_modified=opening_time, create=True,
+                                case_type="patient", case_name="Patient")
+            submit_case_blocks([created.as_text()], state.domain, user_id="worker", device_id="proof")
+            case = CommCareCase.objects.get_case("case", state.domain)
+            case.opened_on = opening_time
+            case.modified_on = opening_time
+            case.save(update_fields=["opened_on", "modified_on"])
+            generator = V2CaseXMLGenerator(case)
+            restored = Element("update")
+            generator.add_custom_properties(restored)
+            assert restored.findtext("date_opened") == "2026-01-02"
+            assert generator.get_root_element().get("date_modified") == "2026-01-02T03:00:00.000000Z"
+
+
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
     """An update clears a previously indexed parent on the real case receiver.
     The blank reverse-index criterion and the blank ordinary property in a

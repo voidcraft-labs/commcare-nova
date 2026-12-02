@@ -1422,10 +1422,16 @@ it.each([false, true])(
 		const carried = await readFormOpeningAction(next, device);
 		if (carried.kind !== "opening")
 			throw new Error(`Expected a continuing opening, got ${carried.kind}`);
-		expect(
-			carried.projection.cases.rows.find((row) => row.case_id === caseId)
-				?.modified_on,
-		).toBe((heldUpdate ? history.rows[0].modified_on : before).toISOString());
+		const deviceCase = carried.projection.cases.rows.find(
+			(row) => row.case_id === caseId,
+		);
+		expect(deviceCase?.modified_on).toBe(
+			(heldUpdate ? history.rows[0].modified_on : before).toISOString(),
+		);
+		expect(deviceCase?.deviceLocalModifiedOn).toBe(
+			heldUpdate ? true : undefined,
+		);
+		expect(deviceCase?.deviceLocalOpenedOn).toBeUndefined();
 		expect(carried.projection.submittedCaseIds ?? []).toEqual(
 			heldUpdate ? [caseId] : [],
 		);

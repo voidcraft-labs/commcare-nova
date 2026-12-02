@@ -748,6 +748,47 @@ public class CaseOperationRuntimeTest {
                 new ByteArrayInputStream(emptyId.getBytes(StandardCharsets.UTF_8))));
     }
 
+    @Test public void openingDateChangesFromTheLocalCreateDayToTheRestoredCalendarDay() throws Exception {
+        String source;
+        try (InputStream input = getClass().getResourceAsStream("/case-order/optional-case-action.xml")) {
+            assertNotNull(input);
+            source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        String block = "<case xmlns='http://commcarehq.org/case/transaction/v2' "
+            + "case_id='new-case' date_modified='%s' user_id='u-1'>"
+            + "<create><case_name>New</case_name><case_type>person</case_type></create>%s</case>";
+        try {
+            for (String[] witness : new String[][]{
+                {"America/New_York", "2026-01-02T03:00:00Z"},
+                {"Pacific/Kiritimati", "2026-01-01T17:00:00Z"},
+                {"America/Los_Angeles", "2026-03-09T06:30:00Z"}
+            }) {
+                String zone = witness[0];
+                Instant instant = Instant.parse(witness[1]);
+                String restoredDay = instant.atZone(ZoneId.of("UTC")).toLocalDate().toString();
+                String localDay = instant.atZone(ZoneId.of(zone)).toLocalDate().toString();
+                assertNotEquals(restoredDay, localDay);
+                clockZone(zone, instant);
+                String localStamp = DateUtils.formatDateTime(Date.from(instant), DateUtils.FORMAT_ISO8601);
+                assertTrue(localStamp, localStamp.startsWith(localDay));
+                for (boolean restore : new boolean[]{false, true}) {
+                    String stamp = restore ? witness[1].replace("Z", ".000000Z") : localStamp;
+                    String extra = restore ? "<update><date_opened>" + restoredDay + "</date_opened></update>" : "";
+                    MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+                    String xml = source.replace("<!--case-block-->", String.format(block, stamp, extra));
+                    XmlFormRecordProcessor.process(sandbox,
+                        new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+                    Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "new-case");
+                    String expectedDay = restore ? restoredDay : localDay;
+                    assertEquals(zone, expectedDay, DateUtils.formatDate(saved.getDateOpened(), DateUtils.FORMAT_ISO8601));
+                    assertEquals(zone, expectedDay, DateUtils.formatDate(saved.getLastModified(), DateUtils.FORMAT_ISO8601));
+                }
+            }
+        } finally {
+            DateUtils.resetTimezoneProvider();
+        }
+    }
+
     @Test public void dynamicLinkTargetRefusals() throws Exception {
         Run good = run("link");
         good.answer("/data/destination", "patient-2");

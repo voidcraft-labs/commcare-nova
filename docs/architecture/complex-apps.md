@@ -3694,9 +3694,11 @@ introduce `nova_count_*` columns. No blueprint migration is needed.
 Core's `CaseChildElement` exposes `date_opened` and `last_modified` with
 `DateData`, which rounds to a calendar date before suite Results/Details
 expressions read them. Nova retains real datetime storage and server-search
-semantics. Portable case-list reads use the worker timezone for calendar
-projection, shared by Preview, disposable journeys and calculated SQL columns.
-Calculated sorting uses the same context. A custom business-event datetime is
+semantics. A fresh restore reads both calendar days from HQ's UTC wire dates.
+For an unsynced device transaction the opening day of a newly created case
+and the last modification day come from the local submission date. A signed
+Preview continuation carries these dates into the next form until a fresh
+restore supplies them. Calculated sorting uses the same reading as its list. A custom business-event datetime is
 required when a workflow needs visible time of day; changing a metadata
 column's format cannot recover a discarded clock.
 

@@ -158,6 +158,8 @@ export interface EnvelopeCaseOperation {
 	/** The own case has a physical update element even if none of its
 	 * declared writes survives submission relevance. */
 	readonly declaresOwnUpdate?: true;
+	/** Several-case group presence uses the generated trimmed value for these leaves. */
+	readonly sharedTrimmedProperties?: ReadonlySet<string>;
 	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */

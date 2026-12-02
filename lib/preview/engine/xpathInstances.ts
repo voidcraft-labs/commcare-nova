@@ -39,9 +39,10 @@ import type {
 	XPathInstance,
 	XPathNode,
 } from "@/lib/preview/xpath/runtimeValues";
-import { XPathDate, type XPathValue } from "@/lib/preview/xpath/types";
+import type { XPathValue } from "@/lib/preview/xpath/types";
 import type { CaseRow, JsonValue } from "./caseDataBindingTypes";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
+import { deviceCaseDate } from "./deviceCaseDate";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
 import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
@@ -363,16 +364,6 @@ class StaticXPathNode implements XPathNode {
 	}
 }
 
-function caseDateValue(value: Date | string | null): XPathValue {
-	if (value === null) return "";
-	const parsed = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(parsed.getTime())) return "";
-	/* Core exposes both casedb values through DateData. DateData.getValue()
-	 * rounds its backing Date before XPath sees it, so these are calendar dates,
-	 * not DateTimeData values carrying the database timestamp. */
-	return XPathDate.localDateOf(parsed.getTime());
-}
-
 const CASE_ATTRIBUTE_TEMPLATES = [
 	"case_id",
 	"case_type",
@@ -471,10 +462,13 @@ function caseElement(
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
 			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
-			{ name: "date_opened", value: caseDateValue(row.opened_on) },
+			{
+				name: "date_opened",
+				value: deviceCaseDate(row.opened_on, row.deviceLocalOpenedOn) ?? "",
+			},
 			{
 				name: "last_modified",
-				value: caseDateValue(row.modified_on),
+				value: deviceCaseDate(row.modified_on, row.deviceLocalModifiedOn) ?? "",
 			},
 			...(!hasStoredUserId && restoreOwner != null
 				? [{ name: "userid", value: deviceOwner }]

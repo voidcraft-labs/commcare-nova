@@ -13,6 +13,7 @@ import {
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
 import type { XPathInstance } from "../../xpath/runtimeValues";
 import { XPathDate } from "../../xpath/types";
@@ -61,6 +62,50 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 		resolveXPathInstance: (id: string) => instances.get(id),
 	};
 }
+
+it("reads restored case dates and an unsynced device's transaction dates", () => {
+	const stamp = new Date("2026-01-02T03:00:00Z");
+	const cases = [
+		row({ case_id: "restored", opened_on: stamp, modified_on: stamp }),
+		row({
+			case_id: "local",
+			opened_on: stamp,
+			modified_on: stamp,
+			deviceLocalOpenedOn: true,
+			deviceLocalModifiedOn: true,
+		}),
+		row({
+			case_id: "local-update",
+			opened_on: stamp,
+			modified_on: stamp,
+			deviceLocalModifiedOn: true,
+		}),
+	];
+	for (const [caseId, opened, modified] of [
+		["restored", "2026-01-02", "2026-01-02"],
+		["local", "2026-01-01", "2026-01-01"],
+		["local-update", "2026-01-02", "2026-01-01"],
+	]) {
+		for (const [property, expected] of [
+			["date_opened", opened],
+			["last_modified", modified],
+		]) {
+			const observed = evaluateInDeviceZone("America/New_York", () => {
+				const instance = caseDatabaseXPathInstance({
+					rows: cases,
+					indices: [],
+				});
+				return String(
+					evaluate(
+						`string(instance('casedb')/casedb/case[@case_id='${caseId}']/${property})`,
+						context(new Map([["casedb", instance]])),
+					),
+				);
+			});
+			expect(observed).toBe(expected);
+		}
+	}
+});
 
 function regionsLookup(tag = "regions") {
 	const tableId = lookupTableIdSchema.parse(
