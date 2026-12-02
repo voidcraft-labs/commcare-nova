@@ -524,10 +524,19 @@ function authoredCasePlacement(
 		.map((segment) => segment.name);
 	const [first, ...rest] = names;
 	if (first === undefined) return undefined;
+	const held = f.operations.find((op) => op.uuid === operationUuid)?.placement;
 	return {
 		kind: "save-to-case",
 		...(located.repeat !== undefined && { repeat: located.repeat }),
 		path: [first, ...rest],
+		...(held?.kind === "save-to-case" && {
+			...(held.editorCaseType !== undefined && {
+				editorCaseType: held.editorCaseType,
+			}),
+			...(held.createScalars !== undefined && {
+				createScalars: held.createScalars,
+			}),
+		}),
 	};
 }
 
@@ -1028,7 +1037,8 @@ function corePlan(
 					(operation) =>
 						(operation.action === "create" &&
 							(operation.typeCalculation !== undefined ||
-								operation.typeChoice !== undefined)) ||
+								operation.typeChoice !== undefined ||
+								operation.typeExpression !== undefined)) ||
 						operation.closeAfter === true ||
 						operation.closeCondition !== undefined ||
 						operation.ownerCondition !== undefined ||

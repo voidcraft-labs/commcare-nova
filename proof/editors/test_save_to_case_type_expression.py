@@ -296,3 +296,227 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
                 result = operations.process_case_blocks(state, payload)
                 assert result.refusal is None
                 assert result.touched[effect.get("case_id")].case.case_json.get("head", "") == expected
+
+
+def test_hq_keeps_a_calculated_retype_and_preserves_the_previous_case_value(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        xform = etree.fromstring(_source(form.xmlns, "'visit'", guard=True).encode())
+        create, = xform.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        initial = etree.SubElement(create, f"{{{CASE}}}update")
+        etree.SubElement(initial, f"{{{CASE}}}legacy_value")
+        model, = xform.xpath("//*[local-name()='model']")
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/legacy_value", calculate="'007'")
+        change, = xform.xpath("//*[local-name()='scalar_guard']")
+        change.set(f"{{{VELLUM}}}case_type", "visit")
+        bind, = model.xpath("*[@nodeset='/data/scalar_guard/case/update/case_type']")
+        bind.set("calculate", "/data/selection")
+        _patched(state, app_id, form.unique_id, etree.tostring(xform, encoding="unicode"), "calculated retype")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
+        opened = etree.fromstring(saved.stored_source.encode())
+        assert opened.xpath(
+            "//*[local-name()='scalar_guard']/@*[local-name()='case_type']"
+        ) == ["visit"]
+        assert opened.xpath(
+            "//*[local-name()='bind' and @nodeset='/data/scalar_guard/case/update/case_type']/@calculate"
+        ) == ["/data/selection"]
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            observed = []
+            for answer in ("outreach-followup", "late_arrival"):
+                table = load_answer_table()
+                table["novaKinds"]["retype-answer"] = [answer]
+                trace = core_runner.session(
+                    admission["app"], restore=TEMPLATE_RESTORE.read_bytes(),
+                    answer_table=table, question_kinds={"/data/selection": "retype-answer"},
+                )
+                (run, step), = (
+                    (run, step) for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"
+                )
+                create, retype = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+                case_id = create.get("case_id")
+                assert case_id and retype.get("case_id") == case_id
+                assert create.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == "visit"
+                assert retype.findtext(f"{{{CASE}}}update/{{{CASE}}}case_type") == answer
+                (device,) = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_id}']")
+                submission, generated = unmarked_submission(run)
+                result = operations.process_case_blocks(state, submission)
+                assert result.refusal is None
+                server = result.touched[generated.get(case_id, case_id)].case
+                assert device.get("case_type") == server.type == answer
+                assert device.findtext("legacy_value") == server.case_json["legacy_value"] == "007"
+                observed.append({"answer": answer, "type": server.type, "legacyValue": server.case_json["legacy_value"]})
+            write_evidence("calculated-retype-keeps-the-case", observed)
+
+
+def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_path):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        _saved_form(state, app_id, editor_driver, form, "/data/selection", expected_metadata="")
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            observed = []
+            for value in ("x" * 255, "x" * 256, "  visit  ", "east region", "équipe", "   ", ""):
+                table = load_answer_table()
+                table["novaKinds"]["worker-type-boundary"] = [value]
+                trace = core_runner.session(
+                    admission["app"],
+                    restore=TEMPLATE_RESTORE.read_bytes(),
+                    answer_table=table,
+                    question_kinds={"/data/selection": "worker-type-boundary"},
+                )
+                (run, step), = (
+                    (run, step) for run in trace["runs"]
+                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns
+                )
+                effect = {"input": value, "end": run["end"], "deviceRefusal": run.get("refusal")}
+                if run["end"] == "submitted":
+                    submission, generated = unmarked_submission(run)
+                    block, = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+                    original_id = block.get("case_id")
+                    (device,) = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{original_id}']")
+                    result = operations.process_case_blocks(state, submission)
+                    effect.update({
+                        "emitted": block.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type"),
+                        "deviceType": device.get("case_type"),
+                        "receivedType": result.touched[generated.get(original_id, original_id)].case.type
+                            if not result.refusal else None,
+                        "hqRefusal": type(result.refusal).__name__ if result.refusal else None,
+                    })
+                observed.append(effect)
+            write_evidence("computed-case-type-boundaries", observed)
+            assert observed[0]["receivedType"] == observed[0]["deviceType"] == "x" * 255
+            assert observed[1]["end"] != "submitted"
+            for sample, emitted, on_device in zip(
+                observed[2:],
+                ("  visit  ", "east region", "équipe", "   ", ""),
+                ("visit", "east region", "équipe", "", ""),
+                strict=True,
+            ):
+                assert (sample["end"], sample["emitted"], sample["receivedType"], sample["deviceType"]) == (
+                    "submitted", emitted, emitted, on_device,
+                )
+
+
+def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from corehq import privileges
+
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+
+    with hq_check(CONFIGURATION) as (state, record):
+        author = Authoring(state, {}, "save-to-case-open-case-type", editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Outreach visits")
+        _pages.new_survey_module(author, app_id, name="Visits")
+
+        def identities():
+            return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                    for module in operations.held_app(state, app_id).modules]
+
+        original = identities()
+        form_id, xmlns = original[0][1][0]
+        form = operations.held_app(state, app_id).get_form(form_id)
+        source = etree.fromstring(_source(xmlns, "/data/selection").encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        update = etree.SubElement(case, f"{{{CASE}}}update")
+        etree.SubElement(update, f"{{{CASE}}}source_category")
+        model, = source.xpath("//*[local-name()='model']")
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/source_category",
+                         calculate="concat('Category: ', /data/selection)")
+        _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
+
+        def reopen():
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            source = etree.fromstring(saved.stored_source.encode())
+            (block,) = source.xpath("//*[local-name()='make_case']")
+            assert block.get(f"{{{VELLUM}}}case_type") == ""
+            assert source.xpath("//*[local-name()='bind' and @nodeset='/data/make_case/case/create/case_type']/@calculate") == ["/data/selection"]
+            return saved.stored_source
+
+        def worker(stage):
+            rows = []
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                for answer in ("outreach-followup", "late_arrival"):
+                    emitted, device, stored, name, owner_id, closed, properties = _observe(
+                        state, core_runner, admission["app"], form, answer,
+                    )
+                    assert (emitted, device, stored) == (answer, answer, answer)
+                    assert name == "Case from calculation" and owner_id and not closed
+                    assert properties["source_category"] == f"Category: {answer}"
+                    rows.append({"answer": answer, "deviceType": device, "storedType": stored,
+                                 "savedCategory": properties["source_category"]})
+            write_evidence(f"open-case-type-{stage}-effects", rows)
+
+        reopen()
+        worker("hq-source")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("open-case-type-api-reader"):
+                api_user = operations.seed_api_user(state, "open-case-type@example.invalid", edit_locations=True)
+
+        def read(stage, **extra):
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                captured = retain.app_reads(author, app_id, api_user)
+                project, media = retain.project_data_reads(author, app_id, api_user)
+            inputs = retain.reading_input(captured, project, media, registry.base("hq-case-management"), claims="full")
+            if stage == "source":
+                write_evidence("open-case-type-reader-source", inputs)
+            [read] = retain.run_bundle([{
+                "id": f"open-case-type-{stage}", "mode": "first-read", "input": inputs,
+                "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            }])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, read
+
+        doc, _ = read("source")
+        [field] = [key for key, question in doc["fields"].items() if question["id"] == "selection"]
+        edit = "Which type should this visit create?"
+        _, edited = read("native-edit", emitApplication={
+            "appId": app_id,
+            "domain": state.domain,
+            "mutations": [{
+                "kind": "updateField", "uuid": field, "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            }],
+        })
+        application = edited["application"]
+        with author.step("publish-open-case-type"):
+            sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        assert edit in reopen()
+        assert identities() == original
+        worker("nova-reopened")
+
+        published, _ = read("published")
+        later = "Which type should this outreach visit create?"
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id, edit={
+            "way": "builder-model", "path": "/data/selection", "label": later,
+        })
+        assert saved.loaded and saved.saved and not saved.page_errors
+        _, review = read("later-HQ-edit", expected=published, reviewChanges=True)
+        assert review["review"]["kind"] == "changes", review["review"]
+        assert review["review"]["target"]["fields"][field]["label"] == {
+            "parts": [{"kind": "text", "text": later}],
+        }

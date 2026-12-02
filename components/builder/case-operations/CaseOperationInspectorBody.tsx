@@ -377,11 +377,15 @@ export function CaseOperationInspectorBody({
 				<Row
 					title="Kind of case"
 					description={
-						operation.action === "create" && operation.typeChoice !== undefined
-							? operation.typeChoice.reapplyPrimaryAtEnd
-								? "The imported form applies this case type after creation. Choosing a different type replaces the imported calculation."
-								: `The imported condition chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
-							: "The type of case this change acts on."
+						operation.action === "create" &&
+						operation.typeExpression !== undefined
+							? "The formula in this case change chooses its type. Choosing a named type replaces the formula."
+							: operation.action === "create" &&
+									operation.typeChoice !== undefined
+								? operation.typeChoice.reapplyPrimaryAtEnd
+									? "The imported form applies this case type after creation. Choosing a different type replaces the imported calculation."
+									: `The imported condition chooses between ${humanizeId(operation.caseType)} and ${humanizeId(operation.typeChoice.otherwise)}. Choosing a different type replaces the condition.`
+								: "The type of case this change acts on."
 					}
 				>
 					<CaseTypePicker

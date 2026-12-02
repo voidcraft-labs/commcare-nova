@@ -871,6 +871,17 @@ name through `rename` on an update, or through `name` on the own arm of a
 follow-up or close form, because CommCare accepts `case_name` in an existing
 case's `<update>`.
 
+An explicit create can hold a text expression as its case type. The expression
+and its inputs belong to the committed document. Preview evaluates them for
+each submission scope in the same transaction as the case writes. A result
+that names a declared type uses that type's schema. Otherwise the form's
+operation supplies the writable text properties for that case, without
+adding a catalog entry or a schema row. HQ keeps the formula in the
+Save to Case block’s type calculation and leaves its editor type label empty.
+HQ receives the submitted type text. Core trims boundary code units when it
+writes the device row, and Preview uses that spelling in its device receipt
+and restored case instance.
+
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim
 owned by the worker with a `host` extension index to each chosen case, as HQ's
