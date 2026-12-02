@@ -63,6 +63,7 @@ import {
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CaseReading,
@@ -1278,6 +1279,8 @@ type DeviceTextTypes = Pick<
 
 /** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
  * with its own special slots for a case's ID and user. */
+const STORED_DECIMAL_SCHEMA = JSON.stringify(schemaForDataType("decimal"));
+
 function casePropertyText(
 	alias: string,
 	property: string,
@@ -1309,7 +1312,8 @@ function casePropertyText(
 	const caseType = scalarColumnRef(alias, "case_type");
 	const isDecimal =
 		types.devicePropertyTypes === undefined
-			? sql`(select (decl.schema->'properties'->${key}::text->>'type') = 'number'
+			? sql`(select (decl.schema->'properties'->${key}::text) in
+    ('{"type":"number"}'::jsonb, ${sql.lit(STORED_DECIMAL_SCHEMA)}::jsonb)
 			from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
 			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
 	value = sql`case when jsonb_typeof(${json}) = 'number' and
