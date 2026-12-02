@@ -425,6 +425,17 @@ export function platformFeatureUses(
 			const formUses: PlatformFeatureUse[] = [];
 			if (wanted("form-submit-wording") && form.submitLabel !== undefined)
 				formUses.push(slotUse("form-submit-wording", formOwner, "submitLabel"));
+			if (
+				wanted("form-submission-confirmation") &&
+				form.submissionConfirmation !== undefined
+			)
+				formUses.push(
+					slotUse(
+						"form-submission-confirmation",
+						formOwner,
+						"submissionConfirmation",
+					),
+				);
 			if (checksAutomaticLists && menuEmittedAdvanced(doc, moduleUuid)) {
 				for (const [index, choice] of formCaseSelections(
 					doc,

@@ -40,6 +40,7 @@ export const FORM_LINKS_SEED = {
 		formName: "Visit",
 		noteFieldUuid: asUuid("9c3d4e5f-6a7b-4c8d-9e0f-2a3b4c5d6e7f"),
 		noteFieldLabel: "Visit note",
+		confirmation: "Visit and note saved.",
 		operationUuid: asUuid("9d4e5f6a-7b8c-4d9e-8f0a-3b4c5d6e7f8a"),
 	},
 	followUp: {
@@ -175,6 +176,9 @@ export function buildFormLinksBlueprint(appId = "test-app"): BlueprintDoc {
 			...doc.forms,
 			[FORM_LINKS_SEED.visit.formUuid]: {
 				...visit,
+				submissionConfirmation: {
+					text: `**${FORM_LINKS_SEED.visit.confirmation}**`,
+				},
 				caseOperations: [
 					{
 						uuid: FORM_LINKS_SEED.visit.operationUuid,

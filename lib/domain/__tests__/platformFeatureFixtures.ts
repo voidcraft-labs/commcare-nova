@@ -682,6 +682,21 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => caseApp(),
 		use: slotUse("form-submit-wording", FORM_OWNER, "submitLabel"),
 	},
+	"form-submission-confirmation": {
+		with: () => {
+			const doc = caseApp();
+			doc.forms[FIXTURE_FORM].submissionConfirmation = {
+				text: "Visit recorded.",
+			};
+			return doc;
+		},
+		without: () => caseApp(),
+		use: slotUse(
+			"form-submission-confirmation",
+			FORM_OWNER,
+			"submissionConfirmation",
+		),
+	},
 	"auto-select-confirm": {
 		with: () => {
 			const doc = caseApp();
