@@ -336,4 +336,73 @@ test("converts existing App Test copies and includes their new values in the rec
 		requires_new_reader: 2,
 	});
 	await expect(down(db)).rejects.toThrow("forward recovery");
+}, 20_000);
+
+test("requires the new reader for retained worker clocks after the live case is gone", async ({
+	db,
+}) => {
+	const app = "forms-with-retained-device-clock";
+	const project = "clock-project";
+	const testId = "ce9af6b9-de4d-4a22-9ce4-a0208bb1d257";
+	const previousText = "10:00:00.000Z";
+	const deviceState = {
+		legacyTimeTagsKnown: true,
+		propertyTypes: { person: { answer: "time", note: "text" } },
+		rows: [
+			{
+				case_id: "removed-person",
+				case_type: "person",
+				properties: { answer: previousText, note: previousText },
+				legacy_time_tags: {},
+			},
+		],
+		indices: [],
+	};
+	await sql`insert into public.apps (id, owner, project_id, app_name, app_name_lower)
+		values (${app}, 'worker', ${project}, 'Clock app', 'clock app')`.execute(
+		db,
+	);
+	const receipt = JSON.stringify({ caseDatabasePatch: deviceState });
+	await sql`insert into public.form_submission_intents
+		(app_id, project_id, created_by, entry_key, form_uuid, app_mutation_seq, request_digest, result)
+		values (${app}, ${project}, 'worker', 'entry', '65eb5bd2-5e15-4a02-afc8-aab7384e2ddf', 1, 'digest', ${receipt}::jsonb)`.execute(
+		db,
+	);
+	const testState = JSON.stringify({ screen: { entryCases: deviceState } });
+	await sql`insert into public.app_test_sessions
+		(id, app_id, project_id, created_by, request_id, request_digest, blueprint_seq,
+		 blueprint_digest, runtime_version, snapshot, state)
+		values (${testId}::uuid, ${app}, ${project}, 'worker', 'request', 'digest', 1,
+		 'digest', 21, '{}'::jsonb, ${testState}::jsonb)`.execute(db);
+
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 2,
+		requires_new_reader: 2,
+	});
+	await expect(down(db)).rejects.toThrow("forward recovery");
+
+	await sql`update public.app_test_sessions set expires_at = statement_timestamp() - interval '1 second'
+		where id = ${testId}::uuid`.execute(db);
+	await sql`update public.form_submission_intents set result =
+		jsonb_set(result, '{caseDatabasePatch,rows,0,legacy_time_tags,answer}', to_jsonb(${previousText}::text))
+		where app_id = ${app}`.execute(db);
+	await sql`update public.form_submission_intents set result =
+		jsonb_set(result, '{caseDatabasePatch,propertyTypes,person,answer}', '"text"'::jsonb)
+		where app_id = ${app}`.execute(db);
+	// Soft-deleted apps can still be restored with their submission receipts.
+	await sql`update public.apps set deleted_at = statement_timestamp() where id = ${app}`.execute(
+		db,
+	);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 1,
+		requires_new_reader: 1,
+	});
+	await sql`update public.form_submission_intents set result =
+		result #- '{caseDatabasePatch,rows,0,legacy_time_tags,answer}' where app_id = ${app}`.execute(
+		db,
+	);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 0,
+		requires_new_reader: 0,
+	});
 });
