@@ -352,10 +352,10 @@ function declareDays(
 	}
 }
 
-/** The specific mixed writes whose Basic case leaf stores a local day or a whole number.
- * A date conversion keeps the day separate from the source clock. The ordinary writer
- * inference can then join it with the number as text only when no typed opening reads it. */
-function retainBasicDaysBesideNumbers(
+/** A direct Basic Date and Time write contributes the device's calendar day.
+ * Make that conversion explicit when another writer may save a different
+ * shape, then let the ordinary property inference settle all the writers. */
+function retainMixedBasicDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
 ): ReadonlySet<string> {
@@ -364,17 +364,7 @@ function retainBasicDaysBesideNumbers(
 		const day = write.basicOwnDay;
 		if (day === undefined) continue;
 		const others = writersOf(writes, write);
-		if (
-			!others.some(
-				(other) => other.field?.kind === "int" && other.linked !== true,
-			) ||
-			others.some(
-				(other) =>
-					other.linked === true ||
-					(other.basicOwnDay === undefined && other.field?.kind !== "int"),
-			)
-		)
-			continue;
+		if (others.every(writesDay)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
@@ -390,8 +380,6 @@ function retainBasicDaysBesideNumbers(
 	}
 	return converted;
 }
-
-const RETAINED_BASIC_DAYS = new WeakMap<ReadContext, ReadonlySet<string>>();
 
 /** Each property a date-and-time question's day is saved straight to beside
  *  a writer that gives it no day: a pair of writers no one type holds
@@ -805,8 +793,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		declareToldTypes(draft, ctx.input.knownCaseTypes, writes);
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
-	const retainedBasicDays = retainBasicDaysBesideNumbers(ctx, writes);
-	RETAINED_BASIC_DAYS.set(ctx, retainedBasicDays);
+	const retainedBasicDays = retainMixedBasicDays(ctx, writes);
 	for (const mixed of mixedDays(writes)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
 		if (retainedBasicDays.has(key)) continue;
@@ -918,11 +905,7 @@ export function settleWriterTypes(
 		for (const [property, types] of byProperty) {
 			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
 			const agreement = inference.propertyTypes.get(caseType)?.get(property);
-			if (
-				agreement?.origin?.kind === "joined" &&
-				RETAINED_BASIC_DAYS.get(ctx)?.has(JSON.stringify([caseType, property]))
-			)
-				continue;
+			if (agreement?.origin?.kind === "joined") continue;
 			const cast = agreement?.castBy;
 			let integerOpeningReadsFreeText = false;
 			if (
