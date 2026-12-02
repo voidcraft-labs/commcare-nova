@@ -1109,6 +1109,12 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 												...(options.status !== undefined && {
 													status: options.status,
 												}),
+												...(options.labelProperty !== undefined && {
+													labelProperty: options.labelProperty,
+												}),
+												...(options.sortProperty !== undefined && {
+													sortProperty: options.sortProperty,
+												}),
 											}
 										: {
 												kind: "cases",
@@ -1323,6 +1329,20 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		expect(refused.atQuestion).toEqual([
 			`${Q("itemset-over-casedb-or-another-instance-advanced-data-source")} `,
 		]);
+	});
+
+	it.each([false, true])("reads external ID attributes on case choices with an all-type source: %s", async (allCases) => {
+		const { outcome, atQuestion } = await questionFindings("region = 'north'", {
+			...(allCases && { allCases: true as const }),
+			labelProperty: "external_id",
+			sortProperty: "external_id",
+			xml: (xml) =>
+				xml.replaceAll('ref="external_id"', 'ref="@external_id"'),
+		});
+		expect(atQuestion).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("Expected a read form");
+		expect(Object.values(outcome.draft.doc.fields).find((field) => field.id === "clinic"))
+			.toMatchObject({ optionsSource: { labelProperty: "external_id", sortProperty: "external_id" }});
 	});
 
 	it("leaves a second label and value of a case choices itemset unclaimed", async () => {

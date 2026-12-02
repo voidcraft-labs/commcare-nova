@@ -3095,8 +3095,6 @@ async function resolveOperationProgram(
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
 				const numericComparison =
-					!isScalarColumnWrite(write.property) &&
-					!isFacetWriteThroughIndex(write) &&
 					(source === undefined ||
 						(!source.link &&
 							program.formFieldHeld?.get(source.field) === "number")) &&

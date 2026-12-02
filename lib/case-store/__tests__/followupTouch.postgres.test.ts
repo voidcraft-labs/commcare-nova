@@ -385,19 +385,23 @@ describe("a follow-up that writes nothing", () => {
 		expect(fields(cleared.caseDatabasePatch)).toEqual(["", [""], [ALICE]]);
 	});
 
-	it("preserves a later decimal edit when the first worker submits the opening answer unchanged", async () => {
+	it.each(["weight", "external_id"] as const)(
+		"preserves a later edit to %s when the first worker submits an unchanged decimal",
+		async (property) => {
 		const store = makeStore();
 		await seedPatient(store, ALICE, "Alice");
 		const db = dbHandle.db as Kysely<Database>;
-		const changeWeight = (weight: number) =>
-			sql`UPDATE cases SET properties = properties || jsonb_build_object('weight', ${weight}::float8)
+		const save = (value: number, externalId: string) =>
+			sql`UPDATE cases
+			SET properties = properties || jsonb_build_object('weight', ${value}::float8),
+				external_id = ${externalId}
 			WHERE app_id = ${APP_ID} AND case_id = ${ALICE}`.execute(db);
-		await changeWeight(7);
+		await save(7, "007");
 		const cases = await store.readDeviceCaseDatabase({
 			appId: APP_ID,
 			restoreScope: { ownerIds: [ACTOR] },
 		});
-		await changeWeight(8);
+		await save(8, "replacement");
 		const declared = {
 			kind: "followup",
 			caseType: "patient",
@@ -418,7 +422,7 @@ describe("a follow-up that writes nothing", () => {
 						action: "own",
 						writes: [
 							{
-								property: "weight",
+								property,
 								value: { kind: "term", term: { kind: "field", uuid: weight } },
 								onlyIfChanged: true,
 							},
@@ -440,10 +444,11 @@ describe("a follow-up that writes nothing", () => {
 		});
 		const row = await db
 			.selectFrom("cases")
-			.select("properties")
+			.select(["properties", "external_id"])
 			.where("case_id", "=", ALICE)
 			.executeTakeFirstOrThrow();
 		expect(row.properties.weight).toBe(8);
+		expect(row.external_id).toBe("replacement");
 	});
 
 	it("moves its case's modified_on when its only writes are child cases", async () => {
