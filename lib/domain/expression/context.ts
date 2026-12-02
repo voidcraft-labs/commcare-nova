@@ -1232,6 +1232,7 @@ export function slotContext(
 				slot.slot === "case_operation_owner_condition" ||
 				slot.slot === "case_operation_later_owner_condition" ||
 				slot.slot === "case_operation_type_condition" ||
+				slot.slot === "case_operation_retype_condition" ||
 				slot.slot === "case_operation_write_condition";
 			const target =
 				(slot.slot === "case_operation_target_expression" &&

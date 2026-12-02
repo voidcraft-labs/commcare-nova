@@ -84,15 +84,41 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
+const recordedTypeAnswer = "  east region  ";
 it.each([
-	"open-case-type-from-answer",
-	"open-case-retype-from-answer",
-] as const)(
-	"runs an HQ type formula in signed Preview and keeps the received spelling (%s)",
+	{
+		fixture: "open-case-type-from-answer",
+		answer: recordedTypeAnswer,
+		storedType: recordedTypeAnswer,
+	},
+	{
+		fixture: "open-case-retype-from-answer",
+		answer: recordedTypeAnswer,
+		storedType: recordedTypeAnswer,
+	},
+	{
+		fixture: "open-case-same-block-from-answer",
+		answer: recordedTypeAnswer,
+		storedType: recordedTypeAnswer,
+	},
+	{
+		fixture: "open-case-conditional-from-answer",
+		answer: recordedTypeAnswer,
+		storedType: recordedTypeAnswer,
+		note: "Still saved",
+	},
+	{
+		fixture: "open-case-conditional-from-answer",
+		answer: "same",
+		storedType: "visit",
+		note: "Still saved",
+	},
+])(
+	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async (fixture) => {
+	async ({ fixture, answer, storedType, note }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -171,7 +197,7 @@ it.each([
 		const { projection, evidence } = opened;
 		const readCases = async () => {
 			const { rows } = await pool.query(
-				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category
+				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category, properties->>'retype_note' AS note
 			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 				[app, project],
 			);
@@ -202,7 +228,6 @@ it.each([
 					openingLookup: restoreOpeningLookup(projection.lookup),
 				},
 			);
-			const answer = "  east region  ";
 			expect(await engine.setValueAtAsync("/data/selection", answer)).toBe(
 				true,
 			);
@@ -228,7 +253,7 @@ it.each([
 			);
 			if (result.kind !== "survey") throw new Error(JSON.stringify(result));
 			expect(result.caseDatabasePatch?.rows).toMatchObject([
-				{ case_type: "east region", case_name: "Case from calculation" },
+				{ case_type: storedType.trim(), case_name: "Case from calculation" },
 			]);
 			const stored = await readCases();
 			expect(stored.filter((row) => row.case_type === "commcare-user")).toEqual(
@@ -238,9 +263,10 @@ it.each([
 				[
 					{
 						case_id: result.caseDatabasePatch?.rows[0]?.case_id,
-						case_type: answer,
+						case_type: storedType,
 						case_name: "Case from calculation",
 						category: `Category: ${answer}`,
+						note: note ?? null,
 					},
 				],
 			);

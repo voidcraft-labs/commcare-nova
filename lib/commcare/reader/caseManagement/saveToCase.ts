@@ -842,6 +842,7 @@ export interface ProposedBlock {
 	readonly caseType: string;
 	readonly editorCaseType?: string;
 	readonly noRetypeKeyGuard?: true;
+	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
 	/** The segments its path's wrappers say, then `block`. */
@@ -869,6 +870,10 @@ export interface ProposedBlock {
 	};
 	readonly retype?: string;
 	readonly retypeExpression?: {
+		readonly text: string;
+		readonly site: ClaimSite;
+	};
+	readonly retypeCondition?: {
 		readonly text: string;
 		readonly site: ClaimSite;
 	};
@@ -2065,7 +2070,9 @@ function readBlock(
 	// The update rows.
 	let rename: ProposedBlock["rename"];
 	let retype: string | undefined;
+	let retypeIndex: number | undefined;
 	let retypeExpression: ProposedBlock["retypeExpression"];
+	let retypeCondition: ProposedBlock["retypeCondition"];
 	const writes: ProposedRow[] = [];
 	const update = parts.get("update");
 	// The worker's record always takes the presence conjunct; the session's
@@ -2086,7 +2093,7 @@ function readBlock(
 	let ownerLed = false;
 	if (update !== undefined) {
 		const rows = children(update);
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			const property = row.name;
 			const key = `case/update/${property}`;
 			const bind = bindAt(key);
@@ -2095,9 +2102,15 @@ function readBlock(
 			if (property === "case_type" && target.kind === "worker-record")
 				return fail(SAVE_TO_CASE_CLAIMS.workerKey, { name: property });
 			if (property === "case_type") {
+				retypeIndex = index;
+				const relevant = bind.attribs.relevant;
+				if (relevant !== undefined)
+					retypeCondition = {
+						text: relevant,
+						site: { element: bind, attribute: "relevant" },
+					};
 				const literal = literalOf(text);
 				if (literal === undefined) {
-					if (creates) return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 					retypeExpression = {
 						text,
 						site: { element: bind, attribute: "calculate" },
@@ -2106,8 +2119,13 @@ function readBlock(
 				}
 				if (caseOperationCaseTypeNameProblem(literal) !== undefined)
 					return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
-				if (literal !== caseType) retype = literal;
-				else if (rows.length > 1) retype = literal;
+				if (
+					literal !== caseType ||
+					creates ||
+					rows.length > 1 ||
+					retypeCondition !== undefined
+				)
+					retype = literal;
 				continue;
 			}
 			const keyClaim = refusedRowKey(property, target.kind === "worker-record");
@@ -2515,6 +2533,9 @@ function readBlock(
 			...(rename !== undefined && { rename }),
 			...(retype !== undefined && { retype }),
 			...(retypeExpression !== undefined && { retypeExpression }),
+			...(retypeCondition !== undefined && { retypeCondition }),
+			...(retypeIndex !== undefined &&
+				retypeIndex !== (rename === undefined ? 0 : 1) && { retypeIndex }),
 			...(typeCalculation !== undefined && { typeCalculation }),
 			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
@@ -3700,6 +3721,7 @@ function claimAccepted(
 		note(one.typeChoice?.site);
 		note(one.typeExpression?.site);
 		note(one.retypeExpression?.site);
+		note(one.retypeCondition?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
 		for (const write of one.writes) {
@@ -4119,6 +4141,7 @@ function caseSlot(
 		| "case_operation_type_condition"
 		| "case_operation_type_expression"
 		| "case_operation_retype_expression"
+		| "case_operation_retype_condition"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4211,6 +4234,15 @@ function registerTexts(
 				one.retypeExpression.site,
 				one.place,
 				CALC,
+			);
+		if (one.retypeCondition !== undefined)
+			register(
+				`${op} retype condition`,
+				caseSlot(form.uuid, "case_operation_retype_condition", op),
+				one.retypeCondition.text,
+				one.retypeCondition.site,
+				one.place,
+				RELEVANT,
 			);
 		if (one.typeChoice !== undefined)
 			register(
@@ -4449,6 +4481,7 @@ function operationOf(
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),
+		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
 		...(one.createScalars !== undefined && {
 			createScalars: one.createScalars,
 		}),
@@ -4569,6 +4602,13 @@ function operationOf(
 				},
 			}),
 			caseType: one.caseType,
+			...(one.retype !== undefined && { retype: one.retype }),
+			...(one.retypeExpression !== undefined && {
+				retypeExpression: placeholder("value"),
+			}),
+			...(one.retypeCondition !== undefined && {
+				retypeCondition: placeholder("condition"),
+			}),
 			...(one.typeCalculation !== undefined && {
 				typeCalculation: one.typeCalculation,
 			}),
@@ -4639,6 +4679,10 @@ function operationOf(
 		...(one.action === "update" &&
 			one.retypeExpression !== undefined && {
 				retypeExpression: placeholder("value"),
+			}),
+		...(one.action === "update" &&
+			one.retypeCondition !== undefined && {
+				retypeCondition: placeholder("condition"),
 			}),
 		...(one.action === "update" && links.length > 0 && { links }),
 		...(one.condition !== undefined && { condition: placeholder("condition") }),

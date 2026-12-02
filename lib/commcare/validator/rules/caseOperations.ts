@@ -890,6 +890,32 @@ function validateOperation(
 
 	// A retype of the worker's record is refused as a facet it can't carry
 	// (`workerRecordFindings`), so no retype plan is asked of it.
+	if (operation.retypeCondition !== undefined && !workerRecord) {
+		if (
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a new case type for this condition.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeCondition,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_condition",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
 	if (operation.retypeExpression !== undefined && !workerRecord) {
 		if (operation.retype !== undefined)
 			errors.push(
@@ -2341,6 +2367,7 @@ const WORKER_RECORD_FACETS = [
 	["closeAfter", "close it"],
 	["retype", "change its type"],
 	["retypeExpression", "change its type"],
+	["retypeCondition", "choose when its type changes"],
 	["links", "link it to another case"],
 	["condition", "run on a condition"],
 	["forEach", "run for each row of a repeat"],

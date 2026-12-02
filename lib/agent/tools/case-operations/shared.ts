@@ -345,8 +345,49 @@ function uniqueMemberNames(
 	}
 }
 
+const retypeInputShape = {
+	retype: caseTypeInputSchema.optional(),
+	retypeExpression: valueSchema
+		.optional()
+		.describe(
+			"Calculate the case’s new type. Keep caseType as the initial type. Use retype or retypeExpression.",
+		),
+	retypeCondition: conditionSchema
+		.optional()
+		.describe(
+			"Change the type only when this condition holds. Other effects still run.",
+		),
+};
+
+function validateRetypeInput(
+	value: {
+		retype?: string;
+		retypeExpression?: unknown;
+		retypeCondition?: unknown;
+	},
+	ctx: z.RefinementCtx,
+): void {
+	if (value.retype !== undefined && value.retypeExpression !== undefined)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeExpression"],
+			message: "Choose a named new case type or a calculation.",
+		});
+	if (
+		value.retypeCondition !== undefined &&
+		value.retype === undefined &&
+		value.retypeExpression === undefined
+	)
+		ctx.addIssue({
+			code: "custom",
+			path: ["retypeCondition"],
+			message: "Choose a new case type for this condition.",
+		});
+}
+
 const createOperationInputSchema = z
 	.strictObject({
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("create"),
 		closeAfter: z
@@ -391,6 +432,7 @@ const createOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		validateRetypeInput(value, ctx);
 		if (Boolean(value.caseType) === (value.typeExpression !== undefined)) {
 			ctx.addIssue({
 				code: "custom",
@@ -405,6 +447,7 @@ const createOperationInputSchema = z
 
 const updateOperationInputSchema = z
 	.strictObject({
+		...retypeInputShape,
 		id: operationIdInputSchema,
 		action: z.literal("update"),
 		closeAfter: z
@@ -432,12 +475,6 @@ const updateOperationInputSchema = z
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		rename: valueSchema.optional(),
 		renameOnlyIfChanged: renameOnlyIfChangedInputSchema,
-		retype: caseTypeInputSchema.optional(),
-		retypeExpression: valueSchema
-			.optional()
-			.describe(
-				"Calculate the case’s new type from text. Keep caseType as the type of the case this change opens. Choose retype or retypeExpression.",
-			),
 		writes: z
 			.array(
 				z.union([
@@ -453,12 +490,7 @@ const updateOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
-		if (value.retype !== undefined && value.retypeExpression !== undefined)
-			ctx.addIssue({
-				code: "custom",
-				path: ["retypeExpression"],
-				message: "Choose a named new case type or a calculation.",
-			});
+		validateRetypeInput(value, ctx);
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
@@ -583,6 +615,15 @@ export function resolveCaseOperationInput(
 		id: input.id,
 		caseType: input.caseType ?? "",
 		...(input.condition !== undefined && { condition: input.condition }),
+		...(input.action !== "close" && {
+			...(input.retype !== undefined && { retype: input.retype }),
+			...(input.retypeExpression !== undefined && {
+				retypeExpression: input.retypeExpression,
+			}),
+			...(input.retypeCondition !== undefined && {
+				retypeCondition: input.retypeCondition,
+			}),
+		}),
 		...(input.closeCondition !== undefined && {
 			closeCondition: input.closeCondition,
 		}),
@@ -628,10 +669,6 @@ export function resolveCaseOperationInput(
 				...(input.rename !== undefined && { rename: input.rename }),
 				...(input.renameOnlyIfChanged !== undefined && {
 					renameOnlyIfChanged: input.renameOnlyIfChanged,
-				}),
-				...(input.retype !== undefined && { retype: input.retype }),
-				...(input.retypeExpression !== undefined && {
-					retypeExpression: input.retypeExpression,
 				}),
 				...(input.links !== undefined && { links: input.links }),
 			});
