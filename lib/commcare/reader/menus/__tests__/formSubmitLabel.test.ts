@@ -10,6 +10,7 @@ import {
 	makeTranslationUnitId,
 	snapshotTranslationUnits,
 } from "@/lib/domain";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { inSpanish, readMenusOf } from "./menuReading";
 
 it.each([
@@ -80,3 +81,117 @@ it.each([
 		}
 	},
 );
+
+it.each<[Record<string, string>, string | undefined]>([
+	[{ en: "**Sent.**", es: "" }, "**Sent.**"],
+	[{ en: "Sent.", es: "Guardado." }, "Guardado."],
+	[{ es: "Guardado.", fra: "Enregistré." }, "Guardado."],
+	[{ en: "" }, undefined],
+])(
+	"keeps sparse submission confirmations and resolves the account/default languages (%j)",
+	async (held, expected) => {
+		const doc = inSpanish(
+			buildDoc({
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [f({ kind: "text", id: "note", label: "Note" })],
+							},
+						],
+					},
+				],
+			}),
+			new Map(),
+		);
+		const read = await readMenusOf(doc, (app) => {
+			const form = app.modules[0]?.forms[0];
+			if (!form) throw new Error("Missing visit form");
+			form.submit_notification_label = held;
+		});
+		expect(read.findings).toEqual([]);
+		if (!read.doc) throw new Error("The visit form could not be read");
+		const form = Object.values(read.doc.forms)[0];
+		if (!form) throw new Error("The visit form disappeared");
+		const formUuid = form.uuid;
+		expect(formSubmissionConfirmation(read.doc, formUuid, "spa")).toBe(
+			expected,
+		);
+		const fromRead = resourcedDocument(read.doc, "spa");
+		const fromSaved = produce(read.doc, (draft) => {
+			applyMutations(draft, [
+				{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
+			]);
+		});
+		const afterRemovingTranslationLanguage = produce(read.doc, (draft) => {
+			applyMutations(draft, [{ kind: "removeLanguage", code: "spa" }]);
+		});
+		const afterRestoringTranslationLanguage = produce(
+			afterRemovingTranslationLanguage,
+			(draft) => {
+				applyMutations(draft, [
+					{
+						kind: "addLanguage",
+						language: { language: "spa" },
+						wireCode: "es",
+					},
+				]);
+			},
+		);
+		expect(
+			afterRestoringTranslationLanguage.forms[formUuid].submissionConfirmation
+				?.otherAccountLanguages?.es,
+		).toBeUndefined();
+		expect(
+			formSubmissionConfirmation(
+				afterRestoringTranslationLanguage,
+				formUuid,
+				"spa",
+			),
+		).toBe(expected);
+		for (const candidate of [
+			read.doc,
+			fromRead,
+			fromSaved,
+			afterRemovingTranslationLanguage,
+			afterRestoringTranslationLanguage,
+		]) {
+			expect(formSubmissionConfirmation(candidate, formUuid, "eng")).toBe(
+				held.en || undefined,
+			);
+			expect(
+				expandDoc(candidate).modules[0]?.forms[0]?.submit_notification_label,
+			).toEqual(held);
+		}
+	},
+);
+
+it("uses the last shared form's whole receipt for every entry with its submission identity", () => {
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Primary visits",
+				forms: [{ name: "Visit", type: "survey", fields: [] }],
+			},
+			{
+				name: "Outreach",
+				forms: [{ name: "Outreach visit", type: "survey", fields: [] }],
+			},
+		],
+	});
+	const [primary, outreach] = doc.moduleOrder;
+	const [source] = doc.formOrder[primary];
+	const [shared] = doc.formOrder[outreach];
+	doc.forms[source].submissionConfirmation = { text: "Visit recorded." };
+	doc.forms[shared].shadowOf = { form: source, selections: [] };
+	expect(formSubmissionConfirmation(doc, source, "eng")).toBeUndefined();
+	expect(formSubmissionConfirmation(doc, shared, "eng")).toBeUndefined();
+	doc.forms[shared].submissionConfirmation = { text: "Outreach recorded." };
+	for (const form of [source, shared])
+		expect(formSubmissionConfirmation(doc, form, "eng")).toBe(
+			"Outreach recorded.",
+		);
+});
