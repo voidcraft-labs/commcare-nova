@@ -297,6 +297,7 @@ public class CaseOperationRuntimeTest {
         run.answer("/data/visible_at", "");
         run.apply();
         assertEquals("An active blank answer clears its saved datetime", "", run.record("patient-1").getPropertyString("visible_at"));
+        assertTrue("The explicitly cleared datetime child still exists", run.record("patient-1").getProperties().containsKey("visible_at"));
         run.answer("/data/visible_at", "2030-01-01T12:34:56Z");
         run.answer("/data/enabled", "no");
         run.apply();
@@ -497,15 +498,47 @@ public class CaseOperationRuntimeTest {
         sandbox.getCaseStorage().write(known);
         String prefix = "<data><case xmlns='" + CASE_NAMESPACE
                 + "' case_id=' record-7 ' date_modified='2026-04-17T00:00:00Z' user_id='worker'><update>";
-        for (boolean clear : new boolean[]{false, true}) {
-            String submitted = prefix + (clear ? "<userid/><case-id/>" : "<notes>Visit</notes>") + "</update></case></data>";
+        for (String[] submittedLeaves : new String[][]{
+            {"<notes>Visit</notes>", "7.0"},
+            {"<owner_id>changed-owner</owner_id>", "changed-owner"},
+            {"<userid>21</userid>", "21"},
+            {"<userid>21.0</userid>", "21.0"},
+            {"<userid/><case-id/>", ""},
+        }) {
+            String submitted = prefix + submittedLeaves[0] + "</update></case></data>";
             XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
             Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, " record-7 ");
-            assertEquals(clear ? "" : "7.0", saved.getUserId());
-            assertEquals(clear, saved.getProperties().containsKey("case-id"));
+            assertEquals(submittedLeaves[1], saved.getUserId());
+            assertEquals(submittedLeaves[1], saved.getPropertyString("userid"));
+            assertEquals(submittedLeaves[1].isEmpty(), saved.getProperties().containsKey("case-id"));
             assertEquals(" record-7 ", saved.getProperty("case-id"));
         }
     }
+    @Test public void aKeyedCreateKeepsOnlyTheCasesOwnDeviceHistory() throws Exception {
+        String caseId = "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:parallel-key";
+        String submitted = "<data><case xmlns='" + CASE_NAMESPACE + "' case_id='" + caseId
+                + "' date_modified='2026-04-17T00:00:00Z' user_id='worker'>"
+                + "<create><case_name>My second visit</case_name><case_type>visit</case_type></create></case></data>";
+        for (boolean holdsEarlierCase : new boolean[]{false, true}) {
+            MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+            if (holdsEarlierCase) {
+                Case prior = new Case("Other worker's visit", "visit");
+                prior.setCaseId(caseId);
+                prior.setUserId("worker");
+                prior.setProperty("outcome", "First worker's answer");
+                prior.setExternalId("other-external");
+                prior.setIndex(new CaseIndex("parent", "patient", "parent"));
+                sandbox.getCaseStorage().write(prior);
+            }
+            XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
+            Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, caseId);
+            assertEquals("My second visit", saved.getName());
+            assertEquals(holdsEarlierCase ? "First worker's answer" : null, saved.getProperty("outcome"));
+            assertEquals(holdsEarlierCase ? "other-external" : null, saved.getExternalId());
+            assertEquals(holdsEarlierCase ? 1 : 0, saved.getIndices().size());
+        }
+    }
+
     @Test public void parsedCaseTextTrimsPaddedInstantsAndBlankLinks() throws Exception {
         MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
         String instant = "2026-01-02T04:30:00Z";

@@ -3003,6 +3003,7 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 				deviceExternalIds,
 				deviceOwners,
+				openedWrittenRows,
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
 				locallyOpenedIds,
@@ -3014,6 +3015,7 @@ export class PostgresCaseStore implements CaseStore {
 				openedWrittenRows,
 				opening?.indices ?? [],
 				deviceWrites,
+				opening === undefined ? undefined : this.requireOwnerId(),
 			);
 			const combined =
 				fromOpening.length === 0 && openedWrittenRows.size === 0
@@ -6156,10 +6158,36 @@ function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
  * might know newer values and edges the worker will learn on the next sync. */
 function mergeSignedDeviceWrites(
 	patch: DeviceCaseDatabase,
-	opening: ReadonlyMap<string, CaseRow>,
+	openedRows: ReadonlyMap<string, CaseRow>,
 	indices: DeviceCaseDatabase["indices"],
 	changes: ReadonlyMap<string, DeviceCaseWrites>,
+	deviceWorker?: string,
 ): DeviceCaseDatabase {
+	const opening = new Map(openedRows);
+	if (deviceWorker !== undefined)
+		for (const row of patch.rows) {
+			const writes = changes.get(row.case_id);
+			if (writes?.created === undefined || opening.has(row.case_id)) continue;
+			// HQ can merge a keyed create onto a case it received after entry.
+			// Core creates a fresh record if this device has never seen its ID.
+			opening.set(row.case_id, {
+				case_id: row.case_id,
+				app_id: row.app_id,
+				case_type: row.case_type,
+				case_name: row.case_name,
+				owner_id: deviceWorker,
+				modified_by: null,
+				status: "open",
+				opened_on: row.opened_on,
+				modified_on: row.modified_on,
+				closed_on: null,
+				external_id: null,
+				location_id: null,
+				parent_case_id: null,
+				properties: {},
+				deviceLocalOpenedOn: true,
+			});
+		}
 	if (!opening.size) return patch;
 	const preservesEdge = ({
 		case_id,
@@ -6194,7 +6222,10 @@ function mergeSignedDeviceWrites(
 			for (const key of writes.properties) {
 				if (Object.hasOwn(after.properties, key))
 					properties[key] = after.properties[key];
-				else delete properties[key];
+				else if (key === "userid") delete properties[key];
+				// The SQL schema can clear a typed storage value. Core still
+				// records the submitted empty element as a present empty key.
+				else properties[key] = "";
 			}
 			return {
 				...before,
@@ -6226,6 +6257,7 @@ function devicePatch(
 	patch: DeviceCaseDatabase,
 	deviceExternalIds: ReadonlyMap<string, string | null>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
+	opening: ReadonlyMap<string, CaseRow>,
 	deviceCaseIdLeaves: ReadonlySet<string>,
 	deviceModifiedIds: ReadonlySet<string>,
 	locallyOpenedIds: ReadonlySet<string>,
@@ -6265,6 +6297,10 @@ function devicePatch(
 				owner &&
 				(owner.storedUser !== undefined ||
 					owner.value === "" ||
+					Object.hasOwn(
+						(opening.get(row.case_id) ?? row).properties,
+						"userid",
+					) ||
 					Object.hasOwn(row.properties, "userid"));
 			return {
 				...row,

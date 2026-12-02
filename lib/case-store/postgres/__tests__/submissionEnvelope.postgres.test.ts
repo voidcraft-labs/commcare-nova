@@ -691,6 +691,75 @@ describe("authored create identity", () => {
 		expect(visits[0]?.properties).not.toHaveProperty("external_id");
 	});
 
+	it("creates a distinct device record when the server already has a newly shared keyed case", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store);
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const caseId = `${PINNED_VECTOR_PREFIX}parallel-key`;
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: caseId,
+				case_type: "visit",
+				case_name: "Other worker's visit",
+				parent_case_id: SESSION_CASE_ID,
+				status: "open",
+				external_id: "other-external",
+				properties: JSON.stringify({ outcome: "First worker's answer" }),
+			},
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...rootProgram(
+					[
+						envOp(
+							operation({
+								uuid: VECTOR_OP_UUID,
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new", idFrom: KEY_FIELD },
+								name: term(literal("My second visit")),
+							}),
+						),
+					],
+					{ formFields: [[KEY_FIELD, "parallel-key"]], sessionCaseId: null },
+				),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const projected = result.caseDatabasePatch;
+		expect(projected?.rows).toEqual([
+			expect.objectContaining({
+				case_id: caseId,
+				case_name: "My second visit",
+				status: "open",
+				external_id: null,
+				parent_case_id: null,
+				properties: {},
+				deviceLocalOpenedOn: true,
+				deviceLocalModifiedOn: true,
+			}),
+		]);
+		expect(projected?.indices).toEqual([]);
+		const [stored] = await store.query({
+			appId: APP_ID,
+			reading: SEARCH_READING,
+			caseType: "visit",
+			caseIds: [caseId],
+		});
+		expect(stored).toMatchObject({
+			case_name: "My second visit",
+			parent_case_id: SESSION_CASE_ID,
+			external_id: "other-external",
+			properties: { outcome: "First worker's answer" },
+		});
+	});
+
 	it("carries a non-UUID authored id through update, link, and close", async () => {
 		const store = makeStore();
 		await seedSessionPatient(store);
@@ -2976,6 +3045,44 @@ describe("blank writes", () => {
 		const row = await patientRow(store, SESSION_CASE_ID);
 		expect(row?.properties).toMatchObject({ notes: "still here" });
 		expect(row?.properties).not.toHaveProperty("age");
+	});
+
+	it("keeps a signed submission's empty datetime leaf at the device after SQL clears it", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, {
+			notes: "Original",
+			seen_at: "2026-04-17T18:00:00.000000Z",
+		});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: {
+				...ownProgram(
+					"followup",
+					[
+						ownOp({
+							writes: [
+								{ property: "seen_at", value: term(formField(FLAG_FIELD)) },
+							],
+						}),
+					],
+					{ formFields: [[FLAG_FIELD, ""]] },
+				),
+				formFieldTypes: new Map([[FLAG_FIELD, "datetime"]]),
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		});
+		expect(result.caseDatabasePatch?.rows[0]?.properties).toEqual({
+			notes: "Original",
+			seen_at: "",
+		});
+		expect((await patientRow(store, SESSION_CASE_ID))?.properties).toEqual({
+			notes: "Original",
+		});
 	});
 
 	it("a blank write on a fresh create never mints the key", async () => {
