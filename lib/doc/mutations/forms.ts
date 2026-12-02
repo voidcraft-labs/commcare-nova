@@ -356,10 +356,14 @@ export function applyFormMutation(
 							delete prospective.typeChoice;
 						if (
 							prospective.action !== "create" ||
-							(prospective.caseType !== current.caseType && !Object.hasOwn(patch, "typeExpression"))
-						) delete prospective.typeExpression;
+							(prospective.caseType !== current.caseType &&
+								!Object.hasOwn(patch, "typeExpression"))
+						)
+							delete prospective.typeExpression;
 						if (prospective.action !== "create")
 							delete prospective.ownerAfterCreate;
+						if (prospective.action !== "update")
+							delete prospective.retypeExpression;
 						// Saving a name or owner only when changed means nothing once
 						// the patch stops saving that name or owner. A flag the patch
 						// itself sets stays for the gate to judge.

@@ -375,6 +375,7 @@ function describeUserPropertyReference(
 				"condition to change the owner after creation",
 			case_operation_type_condition: "case type condition",
 			case_operation_type_expression: "case type calculation",
+			case_operation_retype_expression: "new case type calculation",
 			case_operation_write_value: "case property calculation",
 			case_operation_write_condition: "case property condition",
 			case_operation_link_target_expression: "linked-case target calculation",

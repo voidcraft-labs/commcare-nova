@@ -882,6 +882,13 @@ HQ receives the submitted type text. Core trims boundary code units when it
 writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
 
+An update can instead calculate the new type in the existing Save to Case
+block. The block's editor type still describes the case it opens. Its update
+changes the type of the same case ID and carries forward its stored properties,
+including text from types the destination has never declared. The case's type
+on HQ and the submitting device follow the same spelling rules as a calculated
+create.
+
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim
 owned by the worker with a `host` extension index to each chosen case, as HQ's

@@ -862,6 +862,10 @@ export interface ProposedBlock {
 		readonly answer?: DraftField;
 	};
 	readonly retype?: string;
+	readonly retypeExpression?: {
+		readonly text: string;
+		readonly site: ClaimSite;
+	};
 	readonly typeCalculation?: CaseTypeCalculation;
 	readonly typeExpression?: { readonly text: string; readonly site: ClaimSite };
 	readonly typeChoice?: {
@@ -1727,7 +1731,9 @@ function readBlock(
 			primaryType.value,
 		);
 		if (
-			names.every((type) => caseOperationCaseTypeNameProblem(type) === undefined) &&
+			names.every(
+				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
+			) &&
 			(primaryLabelGuard !== undefined || names.every(isDeclared))
 		) {
 			choiceType = {
@@ -2053,6 +2059,7 @@ function readBlock(
 	// The update rows.
 	let rename: ProposedBlock["rename"];
 	let retype: string | undefined;
+	let retypeExpression: ProposedBlock["retypeExpression"];
 	const writes: ProposedRow[] = [];
 	const update = parts.get("update");
 	// The worker's record always takes the presence conjunct; the session's
@@ -2083,8 +2090,14 @@ function readBlock(
 				return fail(SAVE_TO_CASE_CLAIMS.workerKey, { name: property });
 			if (property === "case_type") {
 				const literal = literalOf(text);
-				if (literal === undefined)
-					return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+				if (literal === undefined) {
+					if (creates) return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+					retypeExpression = {
+						text,
+						site: { element: bind, attribute: "calculate" },
+					};
+					continue;
+				}
 				if (caseOperationCaseTypeNameProblem(literal) !== undefined)
 					return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 				if (literal !== caseType) retype = literal;
@@ -2477,7 +2490,14 @@ function readBlock(
 		proposal: {
 			kind: creates
 				? "create"
-				: closes && !hasUpdateOnlyCaseFacets({ rename, retype, owner, links })
+				: closes &&
+						!hasUpdateOnlyCaseFacets({
+							rename,
+							retype,
+							retypeExpression,
+							owner,
+							links,
+						})
 					? "close"
 					: "update",
 			caseType,
@@ -2488,6 +2508,7 @@ function readBlock(
 			...(owner !== undefined && { owner }),
 			...(rename !== undefined && { rename }),
 			...(retype !== undefined && { retype }),
+			...(retypeExpression !== undefined && { retypeExpression }),
 			...(typeCalculation !== undefined && { typeCalculation }),
 			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
@@ -3107,6 +3128,7 @@ export function readSaveToCaseBlocks(
 			block.authoredScopeLength === undefined &&
 			proposal.condition === undefined &&
 			proposal.retype === undefined &&
+			proposal.retypeExpression === undefined &&
 			proposal.owner === undefined &&
 			proposal.rename === undefined &&
 			proposal.links.length === 0;
@@ -3248,6 +3270,7 @@ export function readSaveToCaseBlocks(
 						read.block.repeat !== null ||
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
+						read.retypeExpression !== undefined ||
 						read.ownerCondition !== undefined
 					)
 						return false;
@@ -3280,7 +3303,8 @@ export function readSaveToCaseBlocks(
 						read.kind === "update" &&
 						read.caseType === menuType &&
 						read.block.repeat === null &&
-						read.retype === undefined,
+						read.retype === undefined &&
+						read.retypeExpression === undefined,
 				)
 			: undefined;
 	// The own arm of a registration whose own case takes no slot of Case
@@ -3664,6 +3688,7 @@ function claimAccepted(
 		note(one.ownerCondition?.site);
 		note(one.typeChoice?.site);
 		note(one.typeExpression?.site);
+		note(one.retypeExpression?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
 		for (const write of one.writes) {
@@ -4082,6 +4107,7 @@ function caseSlot(
 		| "case_operation_owner"
 		| "case_operation_type_condition"
 		| "case_operation_type_expression"
+		| "case_operation_retype_expression"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4163,6 +4189,15 @@ function registerTexts(
 				caseSlot(form.uuid, "case_operation_type_expression", op),
 				one.typeExpression.text,
 				one.typeExpression.site,
+				one.place,
+				CALC,
+			);
+		if (one.retypeExpression !== undefined)
+			register(
+				`${op} retype expression`,
+				caseSlot(form.uuid, "case_operation_retype_expression", op),
+				one.retypeExpression.text,
+				one.retypeExpression.site,
 				one.place,
 				CALC,
 			);
@@ -4587,6 +4622,10 @@ function operationOf(
 			one.rename !== undefined && { rename: placeholder("value") }),
 		...(one.action === "update" &&
 			one.retype !== undefined && { retype: one.retype }),
+		...(one.action === "update" &&
+			one.retypeExpression !== undefined && {
+				retypeExpression: placeholder("value"),
+			}),
 		...(one.action === "update" && links.length > 0 && { links }),
 		...(one.condition !== undefined && { condition: placeholder("condition") }),
 		...(forEach !== undefined && { forEach }),
