@@ -40,6 +40,7 @@ import {
 import {
 	searchGroupLabelIn,
 	searchGroupLabels,
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 } from "@/lib/domain/translationUnits";
 import { planLanguageWire } from "./languageWire";
@@ -80,9 +81,12 @@ export interface CommCareLocalization {
 	formSubmissionConfirmations(
 		uuid: import("@/lib/domain").Uuid,
 	): WireLanguageMap;
-	searchGroupLabelMap(group: SearchInputGroup): WireLanguageMap;
+	searchGroupTextMap(
+		group: SearchInputGroup,
+		slot: "label" | "hint",
+	): WireLanguageMap;
 	/** The base text of a Search heading in a named or default locale. */
-	searchGroupLabelText(
+	searchGroupText(
 		wireCode: string,
 		unitId: TranslationUnitId,
 		forDefault: boolean,
@@ -133,9 +137,12 @@ export function commCareLocalization(
 	const units = snapshotTranslationUnits(doc);
 	const searchGroupByUnit = new Map(
 		Object.values(doc.modules).flatMap((module) =>
-			(module.caseListConfig?.searchInputGroups ?? []).map(
-				(group) => [searchInputGroupLabelUnitId(group.uuid), group] as const,
-			),
+			(module.caseListConfig?.searchInputGroups ?? []).flatMap((group) => [
+				[searchInputGroupLabelUnitId(group.uuid), group] as const,
+				...(group.hint === undefined
+					? []
+					: [[searchInputGroupHintUnitId(group.uuid), group] as const]),
+			]),
 		),
 	);
 	const requireUnit = (unitId: TranslationUnitId) => {
@@ -267,8 +274,12 @@ export function commCareLocalization(
 			}
 			return Object.fromEntries(entries);
 		},
-		searchGroupLabelMap(group) {
-			const unit = requireUnit(searchInputGroupLabelUnitId(group.uuid));
+		searchGroupTextMap(group, slot) {
+			const unit = requireUnit(
+				slot === "hint"
+					? searchInputGroupHintUnitId(group.uuid)
+					: searchInputGroupLabelUnitId(group.uuid),
+			);
 			return Object.fromEntries(
 				[...searchGroupLabels(doc, group, unit)].flatMap(([tag, label]) => {
 					const code = effective.wireCodes[tag];
@@ -276,10 +287,16 @@ export function commCareLocalization(
 				}),
 			);
 		},
-		searchGroupLabelText(wireCode, unitId, forDefault) {
+		searchGroupText(wireCode, unitId, forDefault) {
 			const group = searchGroupByUnit.get(unitId);
-			if (group?.labelFallbacks === undefined) return undefined;
-			const labels = searchGroupLabels(doc, group, requireUnit(unitId));
+			if (group === undefined) return undefined;
+			const unit = requireUnit(unitId);
+			const fallbacks =
+				unit.role === "search-input-group-hint"
+					? group.hintFallbacks
+					: group.labelFallbacks;
+			if (fallbacks === undefined) return undefined;
+			const labels = searchGroupLabels(doc, group, unit);
 			return searchGroupLabelIn(
 				labels,
 				tagFor(wireCode),
