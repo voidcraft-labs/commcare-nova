@@ -343,10 +343,10 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			])
 			.executeTakeFirstOrThrow();
 	};
-	// A device's casedb holds both as the worker's day: 22:00 on 1 January
-	// in New York.
+	// The restored date_opened has the calendar day written by HQ, even
+	// when the original instant was on the previous day in New York.
 	expect(await read("casedb")).toEqual({
-		opened: "2026-01-01",
+		opened: "2026-01-02",
 		openedType: "date",
 		modifiedType: "date",
 	});
@@ -362,8 +362,8 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect((await read("search")).modifiedType).toBe("timestamp with time zone");
 
 	// Against an instant, a casedb day is its midnight in the viewer's zone:
-	// 1 January 00:00 in New York is 05:00 UTC.
-	const viewerMidnight = term(datetimeLiteral("2026-01-01T05:00:00Z"));
+	// 2 January 00:00 in New York is 05:00 UTC.
+	const viewerMidnight = term(datetimeLiteral("2026-01-02T05:00:00Z"));
 	const verdicts = await db
 		.selectFrom("cases as c")
 		.where("c.case_id", "=", caseId)
@@ -385,7 +385,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect(verdicts).toEqual({
 		atOrAfter: true,
 		after: false,
-		instantAfter: true,
+		instantAfter: false,
 	});
 
 	const closed = term(prop("visit", "closed_on"));

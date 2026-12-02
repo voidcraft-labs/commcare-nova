@@ -13,6 +13,7 @@ import {
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
 import type { XPathInstance } from "../../xpath/runtimeValues";
 import { XPathDate } from "../../xpath/types";
@@ -61,6 +62,24 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 		resolveXPathInstance: (id: string) => instances.get(id),
 	};
 }
+
+it("reads the restored opening calendar day and the new case's local day", () => {
+	const stamp = new Date("2026-01-02T03:00:00Z");
+	const cases = [
+		row({ case_id: "restored", opened_on: stamp }),
+		row({ case_id: "local", opened_on: stamp, deviceLocalOpenedOn: true }),
+	];
+	for (const [id, day] of [["restored", "2026-01-02"], ["local", "2026-01-01"]]) {
+		const observed = evaluateInDeviceZone("America/New_York", () => {
+			const instance = caseDatabaseXPathInstance({ rows: cases, indices: [] });
+			return String(evaluate(
+				`string(instance('casedb')/casedb/case[@case_id='${id}']/date_opened)`,
+				context(new Map([["casedb", instance]])),
+			));
+		});
+		expect(observed).toBe(day);
+	}
+});
 
 function regionsLookup(tag = "regions") {
 	const tableId = lookupTableIdSchema.parse(

@@ -41,6 +41,7 @@ import type {
 } from "@/lib/preview/xpath/runtimeValues";
 import { XPathDate, type XPathValue } from "@/lib/preview/xpath/types";
 import type { CaseRow, JsonValue } from "./caseDataBindingTypes";
+import { caseOpenedDateOnDevice } from "./caseOpenedDate";
 import type { PreviewDataRefusalReason } from "./dataRefusal";
 import type { PreviewSearchSessionValues } from "./identity";
 import type { PreviewLookupData } from "./lookupEvaluation";
@@ -373,6 +374,7 @@ function caseDateValue(value: Date | string | null): XPathValue {
 	return XPathDate.localDateOf(parsed.getTime());
 }
 
+/** A restore sends a calendar date; a device-created case starts with its local day. */
 const CASE_ATTRIBUTE_TEMPLATES = [
 	"case_id",
 	"case_type",
@@ -471,7 +473,7 @@ function caseElement(
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
 			{ name: "case_name", value: normalizeCaseScalarTextValue(row.case_name) },
-			{ name: "date_opened", value: caseDateValue(row.opened_on) },
+			{ name: "date_opened", value: caseOpenedDateOnDevice(row) ?? "" },
 			{
 				name: "last_modified",
 				value: caseDateValue(row.modified_on),

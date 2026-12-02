@@ -123,6 +123,8 @@ export type CaseRow = Omit<
 	readonly modified_by?: string | null;
 	/** Properties holding numeric JSON that the device renders as Java decimals. */
 	readonly decimalProperties?: readonly string[];
+	/** The device created this row and has yet to receive HQ's calendar-date restore. */
+	readonly deviceLocalOpenedOn?: true;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the

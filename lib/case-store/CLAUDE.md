@@ -120,9 +120,10 @@ operations records each child as `{ authoredChildIndex, parentCaseId, caseId }`
 (`CreatedChildCaseReceipt`), and one older still holds only flat child ids;
 both remain replayable for provenance. No live consumer reconstructs an
 identity from a flat array position. The result carries the post-effect device
-patch and its direct index edges. An empty update changes the submitted device
-timestamp on the signed opening row. A childless block leaves that row and its
-edges as they were when the form opened. HQ can still record history for either
+patch and its direct index edges. Signed submissions apply only their submitted
+leaves, edges, and timestamp to the opening row. An empty update changes just
+the device timestamp. A childless block leaves that row and its edges as they
+were when the form opened. HQ can still record history for either
 block and retains a later modification time it already holds. An omitted load
 creates no case history. A receipt marks rows with no device case action so
 they can carry forward only while the worker can still restore them. A receipt
