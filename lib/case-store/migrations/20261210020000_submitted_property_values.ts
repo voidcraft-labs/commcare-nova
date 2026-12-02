@@ -17,7 +17,7 @@ const conversions = previous.map((before) => ({
 				? { type: "string", format: "iso-time" }
 				: before,
 			...(before.type === "number"
-				? [{ type: "string", pattern: `^${decimalToken}$` }]
+				? [{ type: "string", format: "nova-submitted-decimal" }]
 				: []),
 			{ const: "" },
 		],

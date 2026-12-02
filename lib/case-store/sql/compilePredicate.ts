@@ -2076,37 +2076,16 @@ function compilePropertyAbsenceCheck(
 		);
 	}
 
-	if (
-		(ctx.reading === "casedb" ||
-			(ctx.reading === "results" && propertyName === "owner_id")) &&
-		reservedColumnFor(propertyName, ctx)?.blankable !== false
-	) {
-		return blankText(compileStoredText(property, ctx));
-	}
-
-	// Reserved scalars live outside the JSONB document. A non-blankable one
-	// (a timestamp column) collapses to `IS NULL`: `''` is not a value the
-	// column can hold, and comparing a timestamp with `''` is a Postgres type
-	// error, not `false`.
-	const sourceAlias = ctx.anchorAlias;
+	// A timestamp facet cannot hold an empty string. Custom properties use
+	// the same lexical projection as other reads, including empty selections.
 	const reserved = reservedColumnFor(propertyName, ctx);
-	if (reserved !== undefined) {
-		const columnRef = (eb as DynamicExprBuilder).ref(
-			`${sourceAlias}.${reserved.column}`,
+	if (reserved?.blankable === false) {
+		const column = (eb as DynamicExprBuilder).ref(
+			`${ctx.anchorAlias}.${reserved.column}`,
 		);
-		if (!reserved.blankable) {
-			return eb(columnRef, "is", null);
-		}
-		return blankText(columnRef);
+		return eb(column, "is", null);
 	}
-
-	// JSONB-document property: absent, JSON `null`, or empty text. `->>` reads
-	// all three as SQL `NULL` or `''`, so one coalesce keeps the check
-	// two-valued.
-	const textRead = (eb as DynamicExprBuilder)
-		.ref(`${sourceAlias}.properties`, "->>")
-		.key(propertyName);
-	return blankText(textRead);
+	return blankText(compileStoredText(property, ctx));
 }
 
 /** `coalesce(text, '') = ''`: true or false, never unknown. */

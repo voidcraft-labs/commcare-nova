@@ -570,6 +570,16 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			caseType: "patient",
 			caseTypeSchemas: buildSchemaMap(initial),
 		});
+		const existingId = testUuid("integer-before-decimal");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: existingId,
+				case_type: "patient",
+				case_name: "Existing integer",
+				properties: { weight: 21 },
+			},
+		});
 		const before = await readCaseExpressionIndexes(dbHandle.pool);
 		expect(before).toEqual([]);
 
@@ -607,8 +617,117 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			appId: APP_ID,
 			caseType: "patient",
 		});
-		expect(rows).toHaveLength(1);
-		expect(rows[0]?.properties.weight).toBe(17.01);
+		expect(rows).toHaveLength(2);
+		expect(
+			rows.find((row) => row.case_id === existingId)?.properties.weight,
+		).toBe("21");
+		expect(rows.find((row) => row.case_id === caseId)?.properties.weight).toBe(
+			17.01,
+		);
+	});
+
+	it.each([
+		["int", "text", ""],
+		["single_select", "multi_select", []],
+		["multi_select", "int", ""],
+	] as const)(
+		"preserves an explicit empty leaf from %s to %s",
+		async (from, to, expected) => {
+			const store = makeStore(OWNER_A);
+			const type = (data_type: typeof from | typeof to): CaseType => ({
+				name: "patient",
+				properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+			});
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(from)),
+			});
+			const present = testUuid("present-empty");
+			const absent = testUuid("absent-empty");
+			for (const [case_id, properties] of [
+				[present, { answer: from === "multi_select" ? [] : "" }],
+				[absent, {}],
+			] satisfies [string, Record<string, string | string[]>][]) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id,
+						case_type: "patient",
+						case_name: case_id,
+						properties: { ...properties },
+					},
+				});
+			}
+			const report = await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap(type(to)),
+			});
+			expect(report.parkedIds).toEqual([]);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			expect(rows.find((row) => row.case_id === present)?.properties).toEqual({
+				answer: expected,
+			});
+			expect(rows.find((row) => row.case_id === absent)?.properties).toEqual(
+				{},
+			);
+		},
+	);
+
+	it("keeps unsafe decimal text parked when a reviewer tries to put it back", async () => {
+		const store = makeStore(OWNER_A);
+		const type = (data_type: "text" | "decimal"): CaseType => ({
+			name: "patient",
+			properties: [{ name: "answer", label: proseText("Answer"), data_type }],
+		});
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildSchemaMap(type("text")),
+		});
+		for (const answer of ["1e150000", "1e500"]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: testUuid(answer),
+					case_type: "patient",
+					case_name: answer,
+					properties: { answer },
+				},
+			});
+		}
+		const { parkedIds } = await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildSchemaMap(type("decimal")),
+		});
+		expect(parkedIds).toHaveLength(2);
+		expect(
+			await store.listParkedValues({ appId: APP_ID, caseType: "patient" }),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					originalValue: "1e150000",
+					standing: "blocked",
+				}),
+				expect.objectContaining({
+					originalValue: "1e500",
+					standing: "blocked",
+				}),
+			]),
+		);
+		expect(
+			await store.restoreParkedValues({ appId: APP_ID, ids: parkedIds }),
+		).toEqual({
+			restored: 0,
+			kept: 2,
+			displaced: 0,
+		});
 	});
 
 	it("retyping parks incompatible values and commits the new schema", async () => {
