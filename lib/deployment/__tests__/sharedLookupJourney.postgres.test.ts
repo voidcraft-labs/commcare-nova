@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import AdmZip from "adm-zip";
 import type { MockAgent } from "undici";
@@ -854,6 +854,10 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		expect(JSON.stringify(received.source)).toContain(
 			"Which service did the person visit?",
 		);
+		const output = process.env.NOVA_SERVICE_VISIT_RECEIPT;
+		if (!output) throw new Error("The service-visit workflow needs an artifact path.");
+		const payload = await publishedApplication(peer, remoteAppId);
+		writeFileSync(output, JSON.stringify(payload, null, 2) + "\n");
 		expect(received.tables).toEqual([lookup]);
 		expect(peer.unexpected).toEqual([]);
 	});
