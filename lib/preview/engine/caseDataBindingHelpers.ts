@@ -3580,10 +3580,14 @@ export function schemaHealingCaseStore(
 ): CaseStore {
 	const heal = <T>(run: () => Promise<T>): Promise<T> =>
 		withSchemaHeal(args, run);
+	const createPreviewSelection = store.createPreviewSelection?.bind(store);
 	return {
 		query: (a) => heal(() => store.query(a)),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
-		createPreviewSelection: (...args) => heal(() => store.createPreviewSelection(...args)),
+		...(createPreviewSelection && {
+			createPreviewSelection: (...input: Parameters<typeof createPreviewSelection>) =>
+				heal(() => createPreviewSelection(...input)),
+		}),
 		queryAutomaticSelection: (...args) =>
 			heal(() => store.queryAutomaticSelection(...args)),
 		// Un-healed: this raw restore read does not consult a case-type schema,

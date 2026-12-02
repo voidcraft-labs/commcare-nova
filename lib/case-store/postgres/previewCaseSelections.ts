@@ -139,7 +139,7 @@ export async function editPreviewSelection(
 				await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = offered_ordinal
 					WHERE selection_id = ${id}`.execute(tx);
 			count = checked ? row.offered_count : 0;
-			next = BigInt(count) + 1n;
+			next = BigInt(count) + BigInt(1);
 		} else if (edit.kind === "choose-page") {
 			const choices = await sql<{ case_id: string; selected_ordinal: string | null }>`
 				SELECT i.case_id, i.selected_ordinal FROM unnest(${edit.caseIds}::text[]) WITH ORDINALITY AS request(id, n)
@@ -164,7 +164,7 @@ export async function editPreviewSelection(
 			await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = ${edit.checked ? next.toString() : null}
 				WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
 			count += edit.checked ? 1 : -1;
-			if (edit.checked) next += 1n;
+			if (edit.checked) next += BigInt(1);
 		}
 		const updated = await sql<SelectionHeader>`UPDATE public.preview_case_selections
 			SET selected_count = ${count}, next_selection_ordinal = ${next.toString()}
