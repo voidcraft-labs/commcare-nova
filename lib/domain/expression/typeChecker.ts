@@ -804,6 +804,14 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
+/** The native value class used by an untyped case-write leaf. */
+export function heldTypeOf(
+	expression: Expression,
+	ctx: RecordQueryContext,
+): NodeType["held"] | undefined {
+	return infer(expression, ctx, undefined, true).type?.held;
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -815,8 +823,30 @@ export function checkExpression(
 		expectation.kind === "condition" ? "condition" : "value",
 		true,
 	);
+	const branchErrors = outcome.errors.filter(
+		({ code }) => code === "branch-values",
+	);
+	const lexicalOutputs: CheckPath[] = [];
+	if (
+		branchErrors.length > 0 &&
+		ctx.slot.slot === "case_operation_write_value" &&
+		expectation.kind === "assignment" &&
+		expectation.destinations.length > 0 &&
+		expectation.destinations.every((type) => type === "text")
+	)
+		visitAssignmentOutputs(expression, [], (_, path) =>
+			lexicalOutputs.push(path),
+		);
 	const errors = [
-		...outcome.errors,
+		...outcome.errors.filter(
+			(error) =>
+				error.code !== "branch-values" ||
+				!lexicalOutputs.some(
+					(path) =>
+						error.path.length <= path.length &&
+						error.path.every((step, index) => path[index] === step),
+				),
+		),
 		...searchRuntimeFindings(expression, ctx),
 		...csqlFindings(expression, ctx),
 	];
@@ -1463,6 +1493,12 @@ function admission(
 			(["call", "project", "worker-groups"].includes(expression.kind) &&
 				!choiceLengthOperand &&
 				!searchDefaultNumber(expression, profile) &&
+				!(
+					expression.kind === "call" &&
+					expression.fn === "cond" &&
+					ctx.slot.slot === "case_operation_write_value" &&
+					position !== "condition"
+				) &&
 				!effectiveBooleanOfAnswer(expression, position)) ||
 			(!tabCollection &&
 				(expression.kind === "cases" || expression.kind === "table-rows")) ||
@@ -3162,8 +3198,31 @@ function inferNode(
 		case "call": {
 			const spec = FUNCTION_REGISTRY.get(expression.fn);
 			const ordered = ORDERED_NODESET_FUNCTIONS.has(expression.fn);
+			const branches =
+				spec?.returnsBranch && spec.passThrough?.(expression.args.length);
 			const argumentNodes = expression.args.map((argument, index) => {
-				const type = read(argument, ["call", "args", index]);
+				const path = ["call", "args", index];
+				const recordTest =
+					branches && ctx.ruleSet === "record" && !branches.has(index);
+				// Core's cond() takes any scalar it can unpack and convert
+				// to a boolean. A record's outer predicate slot stays typed.
+				const scalarTest =
+					recordTest &&
+					expression.fn === "cond" &&
+					(!("profile" in ctx) ||
+						ctx.slot.slot === "case_operation_write_value") &&
+					!effectiveBooleanOfAnswer(argument, "condition");
+				const type = scalarTest
+					? inferAt(argument, ctx, errors, path)
+					: read(
+							argument,
+							path,
+							recordTest
+								? "condition"
+								: branches && ctx.ruleSet === "record"
+									? position
+									: undefined,
+						);
 				if (spec?.paramTypes?.[index] === "number")
 					numericLiteral(argument, ["call", "args", index], errors);
 				if (ordered && readsSearchResults(argument))
@@ -3173,10 +3232,9 @@ function inferNode(
 					});
 				return type;
 			});
-			if (spec?.returnsBranch === true) {
-				const branches = spec.passThrough?.(expression.args.length);
+			if (branches) {
 				return branchResult(
-					argumentNodes.filter((_, index) => branches?.has(index) === true),
+					argumentNodes.filter((_, index) => branches.has(index)),
 					ctx,
 					errors,
 					["call"],

@@ -1835,6 +1835,9 @@ export function compareOptionsFor(
 	const structure = formStructure(doc, form);
 	return {
 		ruleSet,
+		...(pending.ref.slot === "case_operation_write_value" && {
+			preserveCond: true,
+		}),
 		instanceId: (id) => {
 			const bound = instanceForRead(id, sources);
 			switch (bound?.kind) {

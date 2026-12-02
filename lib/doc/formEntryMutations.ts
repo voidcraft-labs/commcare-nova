@@ -171,6 +171,7 @@ export function applyFormEntryChange(
 			else {
 				delete form.openingAssignments;
 				delete form.heldBasicOpening;
+				delete form.heldOpeningOrder;
 			}
 			return;
 		}
