@@ -200,7 +200,7 @@ describe("configureCaseSelection", () => {
 		);
 	});
 
-	it("removes only the incompatible persistent form tile setting", async () => {
+	it("preserves the persistent tile setting for single-case forms", async () => {
 		const doc = followupDoc();
 		const config = doc.modules[MOD_A].caseListConfig;
 		if (config === undefined) throw new Error("fixture config missing");
@@ -230,8 +230,11 @@ describe("configureCaseSelection", () => {
 
 		const completed = completedResult(result.result);
 		expect(completed.outcome).toBe("applied");
-		expect(completed.clearedPersistentTile).toBe(true);
-		expect(h.currentDoc().modules[MOD_A].caseListConfig?.tile).toEqual({});
+		expect(completed.clearedPersistentTile).toBe(false);
+		expect(completed.willHidePersistentTile).toBe(true);
+		expect(h.currentDoc().modules[MOD_A].caseListConfig?.tile).toEqual({
+			persistOnForms: true,
+		});
 	});
 
 	it("refuses a survey module with no case list without mutating it", async () => {
@@ -325,6 +328,7 @@ describe("configureCaseSelection", () => {
 				moduleName: "Patient",
 				selection: { kind: "multiple", maximum: 8 },
 				clearedPersistentTile: false,
+				willHidePersistentTile: false,
 				reasons: [{ kind: "form-link", linkUuid: FORM_LINK }],
 			},
 			{
@@ -332,6 +336,7 @@ describe("configureCaseSelection", () => {
 				moduleName: "Patient review",
 				selection: { kind: "multiple", maximum: 8 },
 				clearedPersistentTile: false,
+				willHidePersistentTile: false,
 				reasons: [{ kind: "form-link", linkUuid: FORM_LINK }],
 			},
 		]);
@@ -385,7 +390,8 @@ describe("configureCaseSelection", () => {
 		expect(retry.result.confirmationToken).not.toBe(
 			first.result.confirmationToken,
 		);
-		expect(retry.result.clearedPersistentTile).toBe(true);
+		expect(retry.result.clearedPersistentTile).toBe(false);
+		expect(retry.result.willHidePersistentTile).toBe(true);
 	});
 
 	it("returns UUID-located blockers without mutating", async () => {

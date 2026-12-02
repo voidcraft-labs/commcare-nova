@@ -1473,8 +1473,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`An item on ${q(modName(e))}'s tile crosses the group header boundary. Move or resize it so it sits fully inside the header or fully below it.`,
 	CASE_LIST_TILE_GROUP_HEADER_EMPTY: (e) =>
 		`Nothing sits in ${q(modName(e))}'s group header, so every group would open with an empty band. Move a field the group shares into the header, or give the header fewer rows.`,
-	MULTI_SELECT_PERSISTENT_TILE: (e) =>
-		`${q(modName(e))} lets people choose several cases, so its Results tile can't stay above a form. Turn off “Keep tile visible in forms.”`,
 	MULTI_SELECT_SEARCH_ON_CLEAR: (e) =>
 		`${q(modName(e))} can choose matching cases automatically once Search on clear is off.`,
 	MULTI_SELECT_NO_BATCH_CONSUMER: (e) =>

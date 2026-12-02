@@ -72,14 +72,18 @@ export interface CaseSelectionTransitionResult {
 	readonly moduleUuid: Uuid;
 	readonly moduleName: string;
 	readonly selection: CaseSelection | null;
-	readonly clearedPersistentTile: boolean;
+	/** @deprecated Selection changes preserve the stored tile setting. */
+	readonly clearedPersistentTile: false;
+	readonly willHidePersistentTile: boolean;
 	readonly reasons: readonly CaseSelectionTransitionReason[];
 }
 
 export interface ConfigureCaseSelectionSuccess {
 	readonly outcome: "applied" | "unchanged";
 	readonly selection: CaseSelection | null;
-	readonly clearedPersistentTile: boolean;
+	/** @deprecated Selection changes preserve the stored tile setting. */
+	readonly clearedPersistentTile: false;
+	readonly willHidePersistentTile: boolean;
 	readonly transitions: readonly CaseSelectionTransitionResult[];
 	readonly summary: ToolCallSummary;
 }
@@ -91,7 +95,9 @@ export interface ConfigureCaseSelectionNeedsConfirmation {
 	readonly requiredConfirmedModuleUuids: readonly Uuid[];
 	readonly confirmationToken: string;
 	readonly coordinatedChanges: readonly CaseSelectionTransitionResult[];
-	readonly clearedPersistentTile: boolean;
+	/** @deprecated Selection changes preserve the stored tile setting. */
+	readonly clearedPersistentTile: false;
+	readonly willHidePersistentTile: boolean;
 	readonly blockers: readonly [];
 	readonly summary: ToolCallSummary;
 }
@@ -132,7 +138,8 @@ function transitionResult(
 		moduleUuid: transition.moduleUuid,
 		moduleName: transition.moduleName,
 		selection: transition.selection ?? null,
-		clearedPersistentTile: transition.clearsPersistentTile,
+		clearedPersistentTile: false,
+		willHidePersistentTile: transition.willHidePersistentTile,
 		reasons: transition.reasons,
 	};
 }
@@ -178,7 +185,8 @@ function needsConfirmationResult(args: {
 				args.transitions,
 			),
 			coordinatedChanges,
-			clearedPersistentTile: sourceChange?.clearsPersistentTile ?? false,
+			clearedPersistentTile: false,
+			willHidePersistentTile: sourceChange?.willHidePersistentTile ?? false,
 			blockers: [],
 			summary: { location: args.moduleName },
 		},
@@ -187,7 +195,7 @@ function needsConfirmationResult(args: {
 
 export const configureCaseSelectionTool = {
 	description:
-		"Choose single or multiple record selection. If linked modules need coordinated changes, the tool returns their effects and a confirmation token for an atomic retry. Enabling multiple selection removes an incompatible tile-above-form setting while preserving its layout.",
+		"Choose single or multiple record selection. If linked modules need coordinated changes, the tool returns their effects and a confirmation token for an atomic retry. A tile above forms appears with one-case selection. Multiple selection keeps that setting for when one-case selection returns.",
 	inputSchema: configureCaseSelectionInputSchema,
 	async execute(
 		input: ConfigureCaseSelectionInput,
@@ -310,15 +318,10 @@ export const configureCaseSelectionTool = {
 					outcome,
 
 					selection: input.selection,
-					clearedPersistentTile:
-						sourceTransition?.clearsPersistentTile ?? false,
-					transitions: plan.transitions.map((transition) => ({
-						moduleUuid: transition.moduleUuid,
-						moduleName: transition.moduleName,
-						selection: transition.selection ?? null,
-						clearedPersistentTile: transition.clearsPersistentTile,
-						reasons: transition.reasons,
-					})),
+					clearedPersistentTile: false,
+					willHidePersistentTile:
+						sourceTransition?.willHidePersistentTile ?? false,
+					transitions: plan.transitions.map(transitionResult),
 					summary: { location: mod.name },
 				},
 			};
