@@ -324,6 +324,71 @@ test("uses JSON numbers for a typed read before a decimal schema becomes an inte
 	).toEqual({ value: 7 });
 });
 
+test("compares restored numeric leaves by text until the XPath operator requests a number", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "1.0E-4",
+				submitted: "7",
+				legacy: 7,
+			}),
+		})
+		.where("case_id", "=", CHILD)
+		.execute();
+	await db
+		.updateTable("cases")
+		.set({
+			properties: JSON.stringify({
+				small: "0.0001",
+				submitted: "7",
+				legacy: "7",
+			}),
+		})
+		.where("case_id", "=", SECOND)
+		.execute();
+	const caseTypeSchemas = new Map<string, CaseType>([
+		[
+			"visit",
+			{
+				name: "visit",
+				properties: ["small", "submitted", "legacy"].map((name) => ({
+					name,
+					label: proseText(name),
+					data_type: "decimal",
+				})),
+			},
+		],
+	]);
+	const ids = async (
+		predicate: Parameters<typeof compilePredicate>[0],
+		reading: CaseReading,
+	) => {
+		const compiled = compilePredicate(predicate, {
+			...context(db, "UTC", reading),
+			caseTypeSchemas,
+		});
+		const rows = await db
+			.selectFrom("cases as c")
+			.select("case_id")
+			.where("case_type", "=", "visit")
+			.where(compiled)
+			.orderBy("case_id")
+			.execute();
+		return rows.map(({ case_id }) => case_id);
+	};
+	const small = prop("visit", "small");
+	const submitted = prop("visit", "submitted");
+	const legacy = prop("visit", "legacy");
+	expect(await ids(gt(small, literal(0)), "casedb")).toEqual([SECOND]);
+	expect(await ids(gt(small, literal(0)), "search")).toEqual([CHILD, SECOND]);
+	expect(await ids(eq(submitted, legacy), "casedb")).toEqual([SECOND]);
+	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
