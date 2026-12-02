@@ -11,7 +11,11 @@ import {
 } from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
-import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import {
+	APP_TEST_RECORD_LIMIT,
+	previewCaseSelectionMaximum,
+} from "@/lib/domain/caseSelectionLimits";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
 	type GeneratedWordingRole,
 	generatedWordingId,
@@ -1041,7 +1045,14 @@ async function advanceAutomaticChoices(
 			selection?.autoSelect &&
 			appTestCanContinue(context, screen)
 		) {
-			const maximum = previewCaseSelectionMaximum(selection.maximum);
+			const flat = authoredBoundedFlatSelection(
+				context.doc,
+				screen.moduleUuid,
+				context.doc.formOrder[screen.moduleUuid]?.[0],
+			);
+			const maximum = flat
+				? previewCaseSelectionMaximum(selection.maximum)
+				: Math.min(selection.maximum, APP_TEST_RECORD_LIMIT);
 			const read = await appTestRecords(
 				context,
 				scope,
@@ -1826,8 +1837,17 @@ async function advanceAppTestOnScreen(
 			);
 			context = { ...context, identity: saved.identity };
 			next = saved.state;
+			const submissionConfirmation =
+				saved.effects !== undefined && context.rules.submitLabel === "submit"
+					? formSubmissionConfirmation(
+							context.doc,
+							screen.formUuid,
+							context.language,
+						)
+					: undefined;
 			extra = {
 				savedInTest: saved.effects !== undefined,
+				...(submissionConfirmation !== undefined && { submissionConfirmation }),
 				effects: saved.effects,
 				evidence: {
 					collectionScope: "disposable-case-store",

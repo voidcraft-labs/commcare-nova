@@ -293,6 +293,9 @@ export const PLATFORM_CELLS: Readonly<
 	"expressions-and-data/companion-lookup-count@web-apps": expression(
 		"case-list-lookup-count",
 	),
+	"expressions-and-data/companion-lookup-values@web-apps": stated(
+		"case-list-lookup-values",
+	),
 	"expressions-and-data/session-data-stringquery@web-apps": expression(
 		"case-list-search-text",
 	),
