@@ -412,7 +412,11 @@ outcome and preserves intervening edits.
 
 The migration also installs the immutable `public.nova_device_decimal_text`
 function before rollout. SQL reads, case-list choices, and form preloads render
-numeric JSON according to the actual case type’s decimal declaration. Text
+numeric JSON according to the stored case type’s decimal declaration. Case
+list rows and relations read their declarations in the same database snapshot
+as their values. SQL numeric comparisons use the stored numeric value. The
+owner attribute and the `userid` child use the same restored text, including
+space-separated values from a multiple-choice property. Text
 copied from a case keeps its spelling. Both migrations leave existing case
 values in place. An application rollback can retain the column and function.
 

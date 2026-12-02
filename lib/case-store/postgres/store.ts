@@ -78,7 +78,6 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
-import type { RelationPath } from "@/lib/domain/expression/types";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -1221,8 +1220,14 @@ export class PostgresCaseStore implements CaseStore {
 		const population = args.searchPopulation;
 		const request = population?.request;
 		if (population === undefined || request === undefined) {
-			const db = transaction ?? this.db;
-			return read(this.buildCaseSelect(args, db), db);
+			const readRows = (db: Kysely<Database>) =>
+				read(this.buildCaseSelect(args, db), db);
+			if (transaction !== undefined) return readRows(transaction);
+			// A case row and the declaration that formats its numbers must
+			// describe the same committed schema, including during retypes.
+			return args.reading.columns === "casedb"
+				? this.dataTransaction(readRows, true)
+				: readRows(this.db);
 		}
 		const resolve = async (tx: Transaction<Database>) => {
 			const ids = await this.resolveServerSearchIds(
@@ -3982,15 +3987,23 @@ export class PostgresCaseStore implements CaseStore {
 		return Number(row.claims);
 	}
 
-	async traverse(args: {
-		appId: string;
-		caseId: string;
-		via: RelationPath;
-	}): Promise<CaseRow[]> {
+	async traverse(
+		args: Parameters<CaseStore["traverse"]>[0],
+	): Promise<CaseRow[]> {
+		return this.dataTransaction(
+			(db) => this.traverseInSnapshot(db, args),
+			true,
+		);
+	}
+
+	private async traverseInSnapshot(
+		db: Kysely<Database>,
+		args: Parameters<CaseStore["traverse"]>[0],
+	): Promise<CaseRow[]> {
 		// Self-paths return the anchor row directly; synthesizing a
 		// join-on-self would just duplicate the read.
 		if (args.via.kind === "self") {
-			const rows = await this.db
+			const rows = await db
 				.selectFrom("cases as c")
 				.selectAll("c")
 				.where("c.app_id", "=", args.appId)
@@ -4000,7 +4013,7 @@ export class PostgresCaseStore implements CaseStore {
 			// Strip the bound-tenant key off the `selectAll` rows — the
 			// non-self arms below already omit it via explicit projection.
 			return this.restoreDecimalMetadata(
-				this.db,
+				db,
 				args.appId,
 				rows.map(publicCaseRow),
 				"casedb",
@@ -4012,7 +4025,7 @@ export class PostgresCaseStore implements CaseStore {
 		// on every joined `cases` row inside its subquery; the outer
 		// scan adds the anchor's Project filter.
 		const compiled = compileRelationPath(args.via, {
-			db: this.db,
+			db: db,
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			anchorAlias: "c",
@@ -4030,7 +4043,7 @@ export class PostgresCaseStore implements CaseStore {
 		// through to `undefined` at runtime even though the type-cast
 		// below narrows to `CaseRow`.
 		const leafAlias = compiled.leafAlias;
-		const rows = await this.db
+		const rows = await db
 			.selectFrom("cases as c")
 			.innerJoin(compiled.buildLeafSubquery(), (jb) =>
 				jb.onRef(`${leafAlias}.anchor_case_id`, "=", "c.case_id"),
@@ -4060,7 +4073,7 @@ export class PostgresCaseStore implements CaseStore {
 		// type. The projection above pulls each `CaseRow` field by
 		// name; the runtime shape matches exactly.
 		return this.restoreDecimalMetadata(
-			this.db,
+			db,
 			args.appId,
 			rows as unknown as CaseRow[],
 			"casedb",
