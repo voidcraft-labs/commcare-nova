@@ -3092,9 +3092,12 @@ async function resolveOperationProgram(
 							: restoredCaseValue(stored, write.property, storedValue)),
 				);
 
-				// HQ compares the casedb's untyped text with the question's
-				// typed node before its untyped case leaf renders the answer.
+				// Ordinary numeric questions compare as typed nodes. The case
+				// name, owner, external ID and location guards instead give
+				// Case Management a trimmed text sibling to compare and save.
 				const numericComparison =
+					!isScalarColumnWrite(write.property) &&
+					!isFacetWriteThroughIndex(write) &&
 					(source === undefined ||
 						(!source.link &&
 							program.formFieldHeld?.get(source.field) === "number")) &&

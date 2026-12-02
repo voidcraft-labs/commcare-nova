@@ -133,7 +133,7 @@ export function projectColumnDisplay(
 		case "link": {
 			// The cell: authored wording for a web link, the visible raw
 			// fallback otherwise, and nothing for blank data.
-			const value = columnDisplayText(column, row, context.reading);
+			const value = columnRawText(column, row, context.reading);
 			/* The column's display expression: blank in, blank out, else
 			 * `[text](value)` (`linkColumnDisplayXpath`). */
 			if (context.linkColumnInList === "raw-text")
