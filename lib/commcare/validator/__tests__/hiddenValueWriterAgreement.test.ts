@@ -446,11 +446,10 @@ describe("one finding per writer, its consequence told by the property's type", 
 	// a case operation's write of it is judged.
 	it.each([
 		{ calculate: "1 + 1", type: "single_select", refused: "wrong-kind" },
-		// A date is saved to text as the day a device submits; a date and
-		// time is not.
+		// Text retains the spelling the untyped case leaf writes.
 		{ calculate: "today()", type: "text", refused: undefined },
-		{ calculate: "now()", type: "text", refused: "wrong-kind" },
-		{ calculate: "#form/tags", type: "text", refused: "wrong-kind" },
+		{ calculate: "now()", type: "text", refused: undefined },
+		{ calculate: "#form/tags", type: "text", refused: undefined },
 		{
 			calculate: "if(#form/flag = 'yes', 1, 'high')",
 			type: "text",
@@ -579,7 +578,7 @@ describe("Hidden Values that alone type a property", () => {
 		).toBe("text");
 	});
 
-	it("leaves a several-choice copy beside text untyped, which every reader takes as text", () => {
+	it("declares text for a shared property written from ordered choices and free text", () => {
 		const tags = f({
 			kind: "multi_select",
 			id: "tags",
@@ -602,7 +601,7 @@ describe("Hidden Values that alone type a property", () => {
 				.caseTypes.find((type) => type.name === "patient")
 				?.properties.find((property) => property.name === "stage_note")
 				?.data_type,
-		).toBeUndefined();
+		).toBe("text");
 		// One writer's own several-choice and text results, the same way.
 		const own = doc({
 			register: [
@@ -700,35 +699,21 @@ describe("Hidden Values that alone type a property", () => {
 		expect(errors).toEqual([]);
 	});
 
-	it("reports a writer whose own results disagree once, as its own disagreement", () => {
-		const errors = validate(
-			doc({
-				register: [
-					hidden(
-						"mixed",
-						{ calculate: "if(#form/flag = 'yes', 1, now())" },
-						"score",
-					),
-				],
-			}),
-		);
-		expect(errors).toEqual([
-			expect.objectContaining({
-				code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				location: expect.objectContaining({ fieldUuid: uuid("mixed") }),
-				details: expect.objectContaining({
-					reason: "hidden-disagreement",
-					disagreement: "own",
-					paths: JSON.stringify([
-						["if", "then"],
-						["if", "else"],
-					]),
-				}),
-			}),
-		]);
-		expect(errors[0].message).toBe(
-			'Hidden value "mixed" in "Register" saves a whole number or a date and time to "score" on "patient" from different results, so the property has no one type. A form that fills a question from "score" can\'t know what it holds. You can make every result of the calculation give the same kind of value, or save it to another property.',
-		);
+	it("retains numbers and clock values from the branches of one Hidden Value", () => {
+		const built = doc({
+			register: [
+				hidden(
+					"mixed",
+					{ calculate: "if(#form/flag = 'yes', 1, now())" },
+					"score",
+				),
+			],
+		});
+		expect(validate(built)).toEqual([]);
+		expect(
+			inferExpressionTypes(built).propertyTypes.get("patient")?.get("score")
+				?.type,
+		).toBe("text");
 	});
 
 	it("admits a writer copying the property it writes, which stays unknown", () => {
