@@ -110,7 +110,7 @@ import {
 	basicWorkerTextOverlap,
 	planPlacements,
 } from "@/lib/commcare/placement";
-import { sharedCaseUpdateTrimmedProperties } from "@/lib/commcare/xform/caseOps";
+import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -2808,11 +2808,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 	);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
-	const sharedTrimmedProperties =
+	const sharedLeaves =
 		own !== undefined &&
 		(ordinaryAction.kind === "followup" || ordinaryAction.kind === "close") &&
 		ordinaryAction.selection.kind === "multiple"
-			? sharedCaseUpdateTrimmedProperties(
+			? sharedCaseUpdateLeaves(
 					doc,
 					formUuid,
 					own,
@@ -3085,8 +3085,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			operation,
 			guardConditions,
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
-			...(operation.action === "own" &&
-				sharedTrimmedProperties !== undefined && { sharedTrimmedProperties }),
+			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||
 					boundOperation.name !== undefined ||

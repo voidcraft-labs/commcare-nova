@@ -1601,7 +1601,8 @@ export interface DeviceCaseWrites {
 		| "closed_on"
 		| "parent_case_id"
 	>;
-	readonly properties: Set<string>;
+	/** The written dynamic leaves, including any number's submitted spelling. */
+	readonly properties: Map<string, string | undefined>;
 	readonly indices: Set<string>;
 	created?: "fresh" | "existing";
 }
@@ -1631,23 +1632,26 @@ export async function executeSubmissionEnvelope(
 		if (previous !== undefined) return previous;
 		const writes: DeviceCaseWrites = {
 			columns: new Set(),
-			properties: new Set(),
+			properties: new Map(),
 			indices: new Set(),
 		};
 		deviceWrites.set(caseId, writes);
 		return writes;
 	};
-	const noteLeaf = (caseId: string, property: string) => {
+	const noteLeaf = (caseId: string, property: string, value?: JsonValue) => {
 		const writes = writesFor(caseId);
 		if (property === "owner_id" || property === "userid") {
 			// Core exposes the same data slot as an attribute and a child.
 			writes.columns.add("owner_id");
 			writes.columns.add("modified_by");
-			writes.properties.add("userid");
+			writes.properties.set("userid", undefined);
 		} else if (property === "case_name" || isScalarColumnWrite(property)) {
 			writes.columns.add(property);
 		} else {
-			writes.properties.add(property);
+			writes.properties.set(
+				property,
+				typeof value === "number" ? storedText(value) : undefined,
+			);
 		}
 	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
@@ -1711,7 +1715,7 @@ export async function executeSubmissionEnvelope(
 					columns.add("closed_on");
 				}
 				for (const write of entry.writes)
-					noteLeaf(entry.caseId, write.property);
+					noteLeaf(entry.caseId, write.property, write.value);
 				for (const link of entry.links) {
 					const writes = writesFor(entry.caseId);
 					// Core moves an updated index to the back of the case's list.
@@ -1723,7 +1727,7 @@ export async function executeSubmissionEnvelope(
 			}
 			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
-				noteLeaf(write.caseId, write.property);
+				noteLeaf(write.caseId, write.property, write.value);
 			}
 			for (const id of entry.emptyLinkedCaseIds ?? [])
 				reachedWriteCaseIds.add(id);
@@ -3655,6 +3659,11 @@ async function applyOperationEffects(
 			if (write.property === "userid")
 				deviceOwners.set(entry.caseId, { value: storedText(write.value) });
 		}
+		if (
+			entry.instance.envelope.sharedOwnerFollowsUserId &&
+			entry.preparedOwner !== undefined
+		)
+			deviceOwners.set(entry.caseId, { value: entry.preparedOwner });
 		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
 			deviceOwners.set(entry.caseId, { value: entry.preparedLaterOwner });
 

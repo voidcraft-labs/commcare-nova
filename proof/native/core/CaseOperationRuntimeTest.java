@@ -503,7 +503,9 @@ public class CaseOperationRuntimeTest {
             {"<owner_id>changed-owner</owner_id>", "changed-owner"},
             {"<userid>21</userid>", "21"},
             {"<userid>21.0</userid>", "21.0"},
-            {"<userid/><case-id/>", ""},
+            {"<userid>old</userid><owner_id>new</owner_id>", "new"},
+            {"<owner_id>old</owner_id><userid>newer</userid>", "newer"},
+            {"<userid/><case-id/><external_id/><location_id/><weight>21</weight>", ""},
         }) {
             String submitted = prefix + submittedLeaves[0] + "</update></case></data>";
             XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
@@ -512,6 +514,12 @@ public class CaseOperationRuntimeTest {
             assertEquals(submittedLeaves[1], saved.getPropertyString("userid"));
             assertEquals(submittedLeaves[1].isEmpty(), saved.getProperties().containsKey("case-id"));
             assertEquals(" record-7 ", saved.getProperty("case-id"));
+            if (submittedLeaves[1].isEmpty()) {
+                assertEquals("", saved.getExternalId());
+                assertTrue(saved.getProperties().containsKey("location_id"));
+                assertEquals("", saved.getPropertyString("location_id"));
+                assertEquals("21", saved.getPropertyString("weight"));
+            }
         }
     }
     @Test public void aKeyedCreateKeepsOnlyTheCasesOwnDeviceHistory() throws Exception {

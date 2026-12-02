@@ -3004,13 +3004,14 @@ export class PostgresCaseStore implements CaseStore {
 				deviceExternalIds,
 				deviceOwners,
 				openedWrittenRows,
+				deviceWrites,
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
 				locallyOpenedIds,
 				submittedOn,
 				deviceUnchangedTimes,
 			);
-			const caseDatabasePatch = mergeSignedDeviceWrites(
+			const caseDatabasePatch = projectDeviceWrites(
 				storedPatch,
 				openedWrittenRows,
 				opening?.indices ?? [],
@@ -6154,9 +6155,9 @@ function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 		throw new FlatClosePayloadTooLargeError();
 }
 
-/** Apply only submitted leaves to each signed device record. The server
+/** Apply the submitted leaves to the device record, using the signed opening when supplied. The server
  * might know newer values and edges the worker will learn on the next sync. */
-function mergeSignedDeviceWrites(
+function projectDeviceWrites(
 	patch: DeviceCaseDatabase,
 	openedRows: ReadonlyMap<string, CaseRow>,
 	indices: DeviceCaseDatabase["indices"],
@@ -6188,7 +6189,6 @@ function mergeSignedDeviceWrites(
 				deviceLocalOpenedOn: true,
 			});
 		}
-	if (!opening.size) return patch;
 	const preservesEdge = ({
 		case_id,
 		identifier,
@@ -6215,12 +6215,13 @@ function mergeSignedDeviceWrites(
 	return {
 		...patch,
 		rows: patch.rows.map((after) => {
-			const before = opening.get(after.case_id);
 			const writes = changes.get(after.case_id);
-			if (before === undefined || writes === undefined) return after;
+			if (writes === undefined) return after;
+			const before = opening.get(after.case_id) ?? after;
 			const properties = { ...before.properties };
-			for (const key of writes.properties) {
-				if (Object.hasOwn(after.properties, key))
+			for (const [key, submittedText] of writes.properties) {
+				if (submittedText !== undefined) properties[key] = submittedText;
+				else if (Object.hasOwn(after.properties, key))
 					properties[key] = after.properties[key];
 				else if (key === "userid") delete properties[key];
 				// The SQL schema can clear a typed storage value. Core still
@@ -6233,6 +6234,12 @@ function mergeSignedDeviceWrites(
 					[...writes.columns].map((key) => [key, after[key]]),
 				),
 				modified_on: after.modified_on,
+				...(after.deviceEmptyExternalId && {
+					deviceEmptyExternalId: true as const,
+				}),
+				...(after.deviceEmptyLocationId && {
+					deviceEmptyLocationId: true as const,
+				}),
 				...(after.deviceLocalModifiedOn && {
 					deviceLocalModifiedOn: true as const,
 				}),
@@ -6258,6 +6265,7 @@ function devicePatch(
 	deviceExternalIds: ReadonlyMap<string, string | null>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
 	opening: ReadonlyMap<string, CaseRow>,
+	changes: ReadonlyMap<string, DeviceCaseWrites>,
 	deviceCaseIdLeaves: ReadonlySet<string>,
 	deviceModifiedIds: ReadonlySet<string>,
 	locallyOpenedIds: ReadonlySet<string>,
@@ -6277,6 +6285,7 @@ function devicePatch(
 		rows: patch.rows.map((row) => {
 			const owner = deviceOwners.get(row.case_id);
 			const external = deviceExternalIds.get(row.case_id);
+			const columns = changes.get(row.case_id)?.columns;
 			const needsCaseId =
 				deviceCaseIdLeaves.has(row.case_id) &&
 				!Object.hasOwn(row.properties, "case-id");
@@ -6314,6 +6323,14 @@ function devicePatch(
 						deviceLocalModifiedOn: true as const,
 					}),
 				...(external !== undefined && { external_id: external }),
+				...(columns?.has("external_id") &&
+					(external === undefined ? row.external_id : external) === "" && {
+						deviceEmptyExternalId: true as const,
+					}),
+				...(columns?.has("location_id") &&
+					row.location_id === "" && {
+						deviceEmptyLocationId: true as const,
+					}),
 				...(owner && {
 					owner_id: owner.value,
 					...(!owner.value && { modified_by: null }),
