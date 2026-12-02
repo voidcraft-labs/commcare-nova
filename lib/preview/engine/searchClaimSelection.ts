@@ -1,3 +1,4 @@
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
@@ -60,13 +61,17 @@ async function selectionMembership(
 	const searching = source.answers !== undefined;
 	if (searching && !effectiveCaseSearchConfig(mod))
 		throw new SearchChoiceUnavailable();
+	const fields = mod.caseListConfig?.searchInputs ?? [];
+	const names = new Set(fields.map(({ name }) => name));
 	const keys = searchInputAnswerKeys(
-		mod.caseListConfig?.searchInputs ?? [],
+		fields,
 		previewPlatformRules(world.device.platform),
 	);
 	const answers = source.defaultSearch
 		? undefined
-		: source.answers?.filter((input) => keys.has(input.name));
+		: source.answers?.filter((input) =>
+				keys.has(readSearchAnswerKey(input.name, names)),
+			);
 	const prepared = await serverRecordsRead(
 		world,
 		{ moduleUuid: source.moduleUuid, answers },
