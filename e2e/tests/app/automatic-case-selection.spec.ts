@@ -80,6 +80,16 @@ test("submits a bounded 101-record selection from manual pages and automatic sel
 			const preview = page.locator("main[data-preview-scroll-container]");
 			await preview.getByRole("button", { name: /^Member records/ }).click();
 			const form = preview.getByRole("button", { name: formName, exact: true });
+			const savedSelections = async () =>
+				(
+					await db.query<{ selected_count: number; sealed: boolean }>(
+						`SELECT selected_count, sealed_revision IS NOT NULL AS sealed
+					FROM preview_case_selections WHERE app_id = $1
+					ORDER BY id`,
+						[appId],
+					)
+				).rows;
+
 			if (!autoSelect) {
 				const chooseShown = preview.getByRole("button", {
 					name: "Choose all cases shown",
@@ -87,11 +97,19 @@ test("submits a bounded 101-record selection from manual pages and automatic sel
 				const pages = preview.getByRole("navigation", {
 					name: "Results pages",
 				});
-				await chooseShown.click();
-				await pages.getByRole("button", { name: "Next", exact: true }).click();
-				await chooseShown.click();
-				await pages.getByRole("button", { name: "Next", exact: true }).click();
-				await chooseShown.click();
+				for (const count of [50, 100, 101]) {
+					await chooseShown.click();
+					await expect(
+						preview.getByText(`${count} cases selected`, { exact: true }),
+					).toBeVisible();
+					expect(await savedSelections()).toEqual([
+						{ selected_count: count, sealed: false },
+					]);
+					if (count !== 101)
+						await pages
+							.getByRole("button", { name: "Next", exact: true })
+							.click();
+				}
 				await preview
 					.getByRole("button", { name: "Continue", exact: true })
 					.click();
@@ -99,6 +117,14 @@ test("submits a bounded 101-record selection from manual pages and automatic sel
 			await expect(
 				preview.getByRole("heading", { name: "101 cases selected" }),
 			).toBeVisible();
+			expect(await savedSelections()).toEqual(
+				autoSelect
+					? [{ selected_count: 101, sealed: true }]
+					: [
+							{ selected_count: 101, sealed: false },
+							{ selected_count: 101, sealed: true },
+						],
+			);
 			await form.click();
 			const submit = preview.getByRole("button", {
 				name: "Submit",

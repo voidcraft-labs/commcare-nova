@@ -9,7 +9,7 @@
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	formFieldPath,
@@ -574,6 +574,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 	),
 	"companion-lookup-count": take(
 		"expressions-and-data/companion-lookup-count",
+		"session-path:session/data/fingerprintquery",
+	),
+	"companion-lookup-counts": take(
+		"expressions-and-data/companion-lookup-counts",
 		"session-path:session/data/fingerprintquery",
 	),
 	"bare-fingerprint-query-without-a-supplier": refuse(
@@ -1442,6 +1446,22 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/sort-calculation-without-a-typed-value",
 		"schema:SortElement.sort_calculation",
 	),
+	"lookup-extras-global-calculations": take(
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-extra-expression-other": refuse(
+		"menus-and-case-lists/lookup-extras-key-value",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-case-row-result-expression": take(
+		"menus-and-case-lists/lookup-case-row-result-expression",
+		"schema:Detail.lookup_field_template",
+	),
+	"lookup-result-column-expression-other": refuse(
+		"menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",
+		"schema:Detail.lookup_field_template",
+	),
 	"usexpathexpression-field-xpath-lifting-into-valueexpression": take(
 		"menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"schema:DetailColumn.field",
@@ -2041,6 +2061,14 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["calculated-order"].entry,
 		C["calculated-order-untyped"].entry,
 	),
+	device_lookup_extra_value: fixed(
+		C["lookup-extras-global-calculations"].entry,
+		C["lookup-extra-expression-other"].entry,
+	),
+	device_lookup_result_key: fixed(
+		C["lookup-case-row-result-expression"].entry,
+		C["lookup-result-column-expression-other"].entry,
+	),
 	case_list_column_expression: fixed(
 		C["usexpathexpression-field-xpath-lifting-into-valueexpression"].entry,
 		C["usexpathexpression-field-xpath-outside-valueexpression"].entry,
@@ -2594,13 +2622,24 @@ function questionContext(
 
 const fingerprintPath =
 	"instance('commcaresession')/session/data/fingerprintquery";
-const singletonFingerprintRead = readFormSyntax(
-	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
-);
-function bareLookupCountCalculate(
+const fingerprintCount = readFormSyntax(`count(${fingerprintPath})`);
+const fingerprintResult = readFormSyntax(fingerprintPath);
+
+function ungroupFingerprintSyntax(
+	node: FormSyntax | undefined,
+): FormSyntax | undefined {
+	while (node?.kind === "group") node = node.value;
+	return node;
+}
+
+export function bareLookupCountCalculate(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
-	form: FormDeclarations,
+	form: Pick<
+		FormDeclarations,
+		"directEntryWithoutSupplier" | "instanceSources"
+	>,
+	syntax?: FormSyntax,
 ): boolean {
 	const ref = pending.ref;
 	if (
@@ -2611,32 +2650,47 @@ function bareLookupCountCalculate(
 		form.instanceSources.get("commcaresession") !== "jr://instance/session"
 	)
 		return false;
-	const parsed = readFormSyntax(pending.text);
-	if (!parsed.ok) return false;
-	let node = parsed.node;
-	while (node?.kind === "group") node = node.value;
-	let fallback = node?.kind === "call" ? node.args[1] : undefined;
-	while (fallback?.kind === "group") fallback = fallback.value;
+	let node = syntax;
+	if (node === undefined) {
+		const parsed = readFormSyntax(pending.text);
+		if (!parsed.ok) return false;
+		node = parsed.node;
+	}
+	node = ungroupFingerprintSyntax(node);
 	if (
 		node?.kind === "call" &&
 		node.name === "if" &&
 		node.args.length === 3 &&
-		fallback?.kind === "string" &&
 		questionContext(doc, pending, "data")?.length === 2 &&
-		singletonFingerprintRead.ok &&
-		singletonFingerprintRead.node !== undefined &&
-		sameSyntax(
-			{
-				...node,
-				args: [node.args[0], { ...fallback, value: "" }, node.args[2]],
-			},
-			singletonFingerprintRead.node,
-			{ ruleSet: "form" },
-		)
+		fingerprintCount.ok &&
+		fingerprintResult.ok
 	) {
-		// The absent count never equals one. Core enters the branch that reads
-		// the missing second result and stops the form.
-		return true;
+		const test = ungroupFingerprintSyntax(node.args[0]);
+		if (test?.kind === "binary" && test.op === "=") {
+			const value = ungroupFingerprintSyntax(test.right);
+			if (
+				value?.kind === "number" &&
+				fingerprintCount.node !== undefined &&
+				sameSyntax(test.left, fingerprintCount.node, { ruleSet: "form" })
+			) {
+				const entered = ungroupFingerprintSyntax(
+					node.args[value.value === 0 ? 1 : 2],
+				);
+				const read =
+					entered?.kind === "call" &&
+					(entered.name === "string" || entered.name === "number") &&
+					entered.args.length === 1
+						? ungroupFingerprintSyntax(entered.args[0])
+						: entered;
+				const base = read?.kind === "filter" ? read.base : read;
+				if (
+					base !== undefined &&
+					fingerprintResult.node !== undefined &&
+					sameSyntax(base, fingerprintResult.node, { ruleSet: "form" })
+				)
+					return true;
+			}
+		}
 	}
 	for (const name of ["fingerprintquery", "data", "session"]) {
 		if (
@@ -3293,7 +3347,7 @@ function nonAscii(name: string): boolean {
 }
 
 /** The refusal of a tree that names a case property outside
- *  `AUTHORED_CASE_PROPERTY_NAME_PATTERN`, or a relation's index identifier
+ *  the readable case property grammar, or a relation's index identifier
  *  outside `XML_ELEMENT_NAME_PATTERN`, the two grammars Nova keeps such names
  *  in unchanged: a property name that holds a character past ASCII claims the
  *  entry for a key holding one, and every other name the slot's default.
@@ -3320,10 +3374,7 @@ export function nameGrammarEntry(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
-			if (
-				found === undefined &&
-				!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(term.property)
-			)
+			if (found === undefined && !isReadableCasePropertyName(term.property))
 				found = {
 					entryId: nonAscii(term.property)
 						? C["update-key-holding-a-non-ascii-core-name-character"].entry
