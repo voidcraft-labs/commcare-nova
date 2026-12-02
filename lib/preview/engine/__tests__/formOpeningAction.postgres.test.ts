@@ -1501,7 +1501,15 @@ it.each([false, true])(
 		const app = "signed-childless-case";
 		const doc = buildDoc({
 			appId: app,
-			caseTypes: [{ name: "person", properties: [] }],
+			caseTypes: [
+				{
+					name: "person",
+					properties: [
+						{ name: "old_clock", label: "Old clock", data_type: "time" },
+						{ name: "utc_clock", label: "UTC clock", data_type: "time" },
+					],
+				},
+			],
 			modules: [
 				{
 					name: "Visits",
@@ -1552,8 +1560,10 @@ it.each([false, true])(
 		const before = new Date("2025-09-30T10:00:00Z");
 		const caseId = "training-childless";
 		await pool.query(
-			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,modified_on,properties)
-		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,'{}')`,
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,modified_on,properties,legacy_time_tags)
+		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,
+			'{"old_clock":"10:00:00.000Z","utc_clock":"10:00:00.000Z"}',
+			'{"old_clock":"10:00:00.000Z"}')`,
 			[app, project, caseId, member.id, before],
 		);
 		const blueprintDigest = await blueprintRevisionDigest(doc);
@@ -1612,6 +1622,24 @@ it.each([false, true])(
 			heldUpdate ? true : undefined,
 		);
 		expect(deviceCase?.deviceLocalOpenedOn).toBeUndefined();
+		expect(carried.projection.cases.legacyTimeTagsKnown).toBe(true);
+		const restored = restoreOpeningCases(
+			carried.projection.cases,
+			doc.caseTypes,
+		);
+		const clocks = restored.rows.find((row) => row.case_id === caseId);
+		if (!clocks)
+			throw new Error("The next form should keep its worker's case.");
+		expect(clocks.properties).toEqual({
+			old_clock: "10:00:00.000Z",
+			utc_clock: "10:00:00.000Z",
+		});
+		expect(
+			restoredCaseValue(clocks, "old_clock", clocks.properties.old_clock),
+		).toBe("10:00:00.000");
+		expect(
+			restoredCaseValue(clocks, "utc_clock", clocks.properties.utc_clock),
+		).toBe("10:00:00.000Z");
 		expect(carried.projection.submittedCaseIds ?? []).toEqual(
 			heldUpdate ? [caseId] : [],
 		);

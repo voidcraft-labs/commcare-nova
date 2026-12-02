@@ -1721,7 +1721,12 @@ export class PostgresCaseStore implements CaseStore {
 		const projectId = this.requireProjectId();
 		const caseIds = [...new Set(args.caseIds)];
 		if (caseIds.length === 0)
-			return { rows: [], indices: [], propertyTypes: {} };
+			return {
+				rows: [],
+				indices: [],
+				propertyTypes: {},
+				legacyTimeTagsKnown: true,
+			};
 		return this.dataTransaction(
 			(trx) =>
 				this.readCaseDatabasePatchInTransaction(trx, {
@@ -1877,7 +1882,12 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<DeviceCaseDatabase> {
 		const caseIds = [...new Set(args.caseIds)];
 		if (caseIds.length === 0)
-			return { rows: [], indices: [], propertyTypes: {} };
+			return {
+				rows: [],
+				indices: [],
+				propertyTypes: {},
+				legacyTimeTagsKnown: true,
+			};
 		const caseRows = trx
 			.selectFrom("cases as c")
 			.selectAll("c")
