@@ -329,6 +329,30 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (!scope.reading && node.name === "case-list-lookup-counts") {
+			const first = node.args[0];
+			const position = first?.kind === "number" ? first.value : undefined;
+			if (
+				node.args.length > 1 ||
+				(first !== undefined &&
+					(position === undefined ||
+						!Number.isInteger(position) ||
+						position < 1 ||
+						position > 2_147_483_647))
+			)
+				refuse(
+					"syntax",
+					node,
+					"Use a whole-number lookup position from 1 to 2,147,483,647.",
+				);
+			return remember(
+				{
+					kind: "case-list-lookup-counts",
+					...(position !== undefined && { position }),
+				},
+				node,
+			);
+		}
 		if (!scope.reading && node.name === "case-list-lookup-count") {
 			const module = ctx.caseListLookupCountSource;
 			if (node.args.length !== 0 || module === undefined)
