@@ -609,3 +609,56 @@ def test_web_apps_keeps_the_selected_case_above_forms_and_expands_the_chosen_det
                     assert [row["value"] for row in run.screens[1]["detail"]["rows"]] == expanded
                 assert run.page_errors == []
     evidence("selected-case-above-form", observed)
+
+
+def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datum(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from lxml import etree
+
+    from proof.hq import operations
+    from proof.observe.visit_layout_data import visits
+    from proof.webapps.observe import MULTI_SELECT_CONTINUE
+
+    database = visits()
+    case_ids = [case.case_id for case in database.cases]
+    observed = {}
+    with webapps_hq.project(webapps_documents[DOCUMENT], "maximum") as project:
+        for multiple in (False, True):
+            app = operations.held_app(project.unit, project.app_id)
+            short = app.modules[0].case_details.short
+            short.persist_tile_on_forms = True
+            short.multi_select = multiple
+            app.save()
+            with project.released(
+                formplayer_runner, database=database, saves=((pages.CASE_LIST, project.module_id(0)),),
+                driver=editor_driver, label=f"persistent-tile-with-many-{multiple}",
+            ) as release:
+                saved = _tile_columns(release)
+                assert len(saved) == 3
+                stored = release.doc["modules"][0]["case_details"]["short"]
+                assert stored["persist_tile_on_forms"] is True and bool(stored["multi_select"]) == multiple
+                build = operations.held_app(project.unit, release.build_id)
+                suite = etree.fromstring(build.fetch_attachment("files/suite.xml"))
+                datum_kind = "instance-datum" if multiple else "datum"
+                assert suite.xpath(f".//entry/session/{datum_kind}/@detail-persistent") == ["m0_case_short"]
+                for count in (1, 2) if multiple else (1,):
+                    if multiple:
+                        select = [step for case_id in case_ids[:count]
+                                  for step in steps.click(f"#menu-region [id='row-{case_id}'] .select-row-checkbox",
+                                                          within=steps.WITHIN_MS)]
+                        select.extend(steps.navigate(MULTI_SELECT_CONTINUE, steps.arrive(form=True), visible=True))
+                    else:
+                        select = steps.select_case(case_ids[0])
+                    actions = [*TO_THE_LIST, *select, steps.SCREEN,
+                               {"call": "webapps/case_layout", "arg": {"surface": "form"}}]
+                    run = Session(release, editor_driver).run(actions, deadline=45)
+                    screen = run.screens[-1]
+                    tile = run.value(len(actions) - 1)
+                    observed[f"{datum_kind}-{count}"] = {"tile": tile, "screen": screen}
+                    assert not run.page_errors and not run.dialogs, observed
+                    assert screen["form"]["title"] == "Record visit"
+                    assert ([cell["value"] for cell in tile["cells"]] if tile else []) == (
+                        [] if multiple else ["Amina", "West", "Monday"]
+                    ), observed
+    evidence("persistent-tile-on-scalar-and-collection-entries", observed)
