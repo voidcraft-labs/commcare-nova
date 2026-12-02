@@ -556,6 +556,9 @@ export function* expandDocSteps(
 			}
 			if (form.submitLabel !== undefined)
 				formShellObj.submit_label = localization.formSubmitLabels(formUuid);
+			if (form.submissionConfirmation !== undefined)
+				formShellObj.submit_notification_label =
+					localization.formSubmissionConfirmations(formUuid);
 			// Whether the form's entry asks for a case first: a basic form's
 			// `requires`, and for an advanced form whether its plan holds a
 			// load that is not the worker's (`AdvancedForm.requires`).
