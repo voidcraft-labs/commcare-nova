@@ -16,12 +16,14 @@ import {
 	and,
 	anyRelationPath,
 	arith,
+	concat,
 	count as countOf,
 	eq,
 	exists,
 	gt,
 	literal,
 	neq,
+	or,
 	prop,
 	relationStep,
 	subcasePath,
@@ -54,7 +56,16 @@ const schemas = new Map<string, CaseType>([
 		"household",
 		{
 			name: "household",
-			properties: [],
+			properties: [
+				{
+					name: "village",
+					label: { parts: [{ kind: "text", text: "Village" }] },
+				},
+				{
+					name: "district",
+					label: { parts: [{ kind: "text", text: "District" }] },
+				},
+			],
 		},
 	],
 	[
@@ -62,7 +73,16 @@ const schemas = new Map<string, CaseType>([
 		{
 			name: "patient",
 			parent_type: "household",
-			properties: [],
+			properties: [
+				{
+					name: "village",
+					label: { parts: [{ kind: "text", text: "Village" }] },
+				},
+				{
+					name: "district",
+					label: { parts: [{ kind: "text", text: "District" }] },
+				},
+			],
 		},
 	],
 ]);
@@ -136,6 +156,68 @@ async function addEdge(args: {
 const RESTORE = { ownerIds: [WORKER] } as const;
 
 describe("the outer scan", () => {
+	it("uses the reached host scalar in either operand and in composed restored conditions", async () => {
+		for (const [id, village] of [
+			["host-north", "north"],
+			["host-south", "south"],
+		])
+			await addCase({ id, caseType: "household", village, owner: WORKER });
+		for (const [id, village] of [
+			["first", "south"],
+			["second", "south"],
+			["wrong-index", "north"],
+			["missing-index", "north"],
+		])
+			await addCase({ id, caseType: "patient", village, owner: WORKER });
+		await addCase({
+			id: "other-worker",
+			caseType: "patient",
+			village: "north",
+			owner: OTHER,
+		});
+		for (const [caseId, ancestorId, identifier, relationship] of [
+			["first", "host-north", "host", "extension"],
+			["second", "host-south", "host", "child"],
+			["wrong-index", "host-north", "parent", "child"],
+		] as const)
+			await addEdge({ caseId, ancestorId, identifier, relationship });
+		const host = {
+			...prop("patient", "village", ancestorPath(relationStep("host"))),
+			readReached: true as const,
+		};
+		const field = prop("patient", "village");
+		const records = store();
+		for (const [predicate, visible] of [
+			[neq(host, literal("north")), ["missing-index", "second", "wrong-index"]],
+			[eq(host, literal("")), ["missing-index", "wrong-index"]],
+			[eq(field, host), ["second"]],
+			[
+				or(
+					eq(host, literal("north")),
+					and(eq(field, literal("north")), eq(host, literal(""))),
+				),
+				["first", "missing-index", "wrong-index"],
+			],
+			[
+				eq(concat(term(host), term(literal("!"))), literal("south!")),
+				["second"],
+			],
+		] as const) {
+			const args = {
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: schemas,
+				reading: CASEDB_READING,
+				restoreScope: RESTORE,
+				predicate,
+			};
+			expect(
+				(await records.query(args)).map(({ case_id }) => case_id).sort(),
+			).toEqual(visible);
+			expect(await records.count(args)).toBe(visible.length);
+		}
+	});
+
 	it("restores an unassigned dependency with the last modifying worker", async () => {
 		await addCase({ id: "child", caseType: "patient", owner: WORKER });
 		for (const id of ["parent", "unrelated"])
@@ -285,6 +367,98 @@ describe("the outer scan", () => {
 		expect(
 			counts.map((row) => Number(row.calculated?.["different-text"])),
 		).toEqual([2, 2, 2, 2, 2]);
+	});
+
+	it("uses the restored row scope for filtered counts across types and preserves Core's zero division", async () => {
+		const records = store();
+		await addCase({ id: "alice", caseType: "patient", owner: WORKER });
+		await addCase({ id: "bob", caseType: "patient", owner: WORKER });
+		await addCase({
+			id: "elsewhere",
+			caseType: "household",
+			owner: OTHER,
+			village: "e!",
+			district: "e",
+		});
+		const byType = (caseType: string) =>
+			eq({ kind: "case-row-type" }, { kind: "case-type", caseType });
+		const patients = countOf({
+			kind: "cases",
+			source: "casedb",
+			where: [byType("patient")],
+		});
+		const households = countOf({
+			kind: "cases",
+			source: "casedb",
+			where: [
+				eq(
+					prop("household", "village"),
+					concat(term(prop("household", "district")), term(literal("!"))),
+				),
+				byType("household"),
+			],
+		});
+		const args = {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: schemas,
+			restoreScope: RESTORE,
+		};
+		const offered = (dividend: number) =>
+			records.count({
+				...args,
+				predicate: gt(
+					patients,
+					arith("div", term(literal(dividend)), households),
+				),
+			});
+		await expect(offered(2)).resolves.toBe(0);
+		await expect(offered(0)).resolves.toBe(0);
+		await expect(offered(-2)).resolves.toBe(2);
+		const infinity = arith("div", term(literal(1)), households);
+		await expect(
+			records.count({ ...args, predicate: eq(infinity, infinity) }),
+		).resolves.toBe(0);
+		await expect(
+			records.count({
+				...args,
+				predicate: gt(
+					arith("*", infinity, term(literal(0))),
+					term(literal(-1)),
+				),
+			}),
+		).resolves.toBe(0);
+		await addCase({
+			id: "matches",
+			caseType: "household",
+			owner: WORKER,
+			village: "e!",
+			district: "e",
+		});
+		await addCase({
+			id: "misses",
+			caseType: "household",
+			owner: WORKER,
+			village: "west",
+			district: "w",
+		});
+		await expect(offered(2)).resolves.toBe(0);
+		await addCase({
+			id: "also-matches",
+			caseType: "household",
+			owner: WORKER,
+			village: "n!",
+			district: "n",
+		});
+		await expect(offered(2)).resolves.toBe(2);
+		const rows = await records.query({
+			...args,
+			calculated: [
+				{ uuid: "others", expression: households, deviceText: true },
+			],
+		});
+		expect(rows.map((row) => Number(row.calculated?.others))).toEqual([2, 2]);
 	});
 
 	it.each([false, true])(

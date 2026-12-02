@@ -529,6 +529,7 @@ AUTOMATIC_MULTI = "menus-and-case-lists/detail-auto-select-multi-select"
 LOCATION_WRITE = "forms-and-case-writes/update-keys-location-id-hq-user-id"
 LOCATION_UPDATE_KEY = "schema:UpdateCaseAction.update"
 PASSIVE_LABEL_WRITE = "forms-and-case-writes/an-advanced-follow-up-update-from-its-root-passive-label"
+EARLIER_OR_OPEN_PASSIVE_LABEL = "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action"
 OTHER_ADVANCED_LABEL = "forms-and-case-writes/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or"
 LABEL_WRITE_PATH = "schema:ConditionalCaseUpdate.question_path"
 HYPHEN_TAG = "forms-and-case-writes/case-tag-holding-a-hyphen"
@@ -871,6 +872,65 @@ def _automatic_multiple_case_selection(use):
             and pair.get("short") is at.owner and at.owner.get("multi_select") is True and at.value is True)
 
 
+def _advanced_earlier_or_open_passive_label(use):
+    at = use.at
+    if not isinstance(at, manifest_usage.JsonAt):
+        return False
+    form = at.nearest("AdvancedForm")
+    if form is None:
+        return False
+    load, opened = at.nearest("LoadUpdateAction"), at.nearest("AdvancedOpenCaseAction")
+    actions = form.get("actions") or {}
+    loads = actions.get("load_update_cases") or ()
+    chosen = [row for row in loads if isinstance(row, dict) and not row.get("auto_select")]
+    if load is not None:
+        if (not chosen or chosen[-1] is load or load.get("auto_select")
+                or load.get("case_type") in (None, "", "commcare-user")):
+            return False
+    elif opened is None or opened.get("repeat_context"):
+        return False
+    if use.key == "schema:AdvancedOpenCaseAction.name_update":
+        path = at.value.get("question_path") if isinstance(at.value, dict) else None
+    else:
+        owner = load if load is not None else opened
+        prop = next((key for key, value in (owner.get("case_properties") or {}).items() if value is at.owner), None)
+        if (prop is None or "/" in prop or prop in HQ_CASE_RESERVED_WORDS
+                or prop in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
+                or at.owner.get("update_mode") != "always"):
+            return False
+        path = at.value
+    form_source = at.app.xform(form)
+    if not isinstance(path, str) or form_source is None:
+        return False
+    source = form_source.node(path)
+    controls = form_source.controls.get(path, ())
+    if (source is None or isinstance(source, tuple) or source.getparent() is not form_source.data_root
+            or len(controls) != 1):
+        return False
+    (control,) = controls
+    preloads = [(row, prop)
+                for row in loads if isinstance(row, dict)
+                for preload, prop in (row.get("preload") or {}).items()
+                if source is form_source.node(preload)]
+    if preloads:
+        earlier = chosen[0] if len(loads) == len(chosen) == 2 else None
+        picked = chosen[-1] if chosen else None
+        sources = [row for row, _ in preloads]
+        if (len(sources) == 1 and sources[0] is not earlier and sources[0] is not picked
+                or len(sources) != 1 and not (len(sources) == 2
+                                              and sources[0] is earlier and sources[1] is picked)):
+            return False
+        if any(not isinstance(prop, str) or "/" in prop or prop in HQ_CASE_RESERVED_WORDS
+               or prop in {"name", "owner_id", "case_name", "external_id", "location_id", "hq_user_id"}
+               for _, prop in preloads):
+            return False
+    return (control.tag.endswith("}trigger") and control.getparent().tag.endswith("}body")
+            and control.get("appearance") in {"minimal", "selectable"}
+            and not (source.text or "").strip()
+            and not any(element.tag.endswith("}setvalue") and element.get("ref") == path
+                        for element in form_source.model.iter()))
+
+
 def _advanced_own_label_write(use):
     """Judge the direct root trigger on the form's own ordinary chosen case."""
     at = use.at
@@ -974,7 +1034,7 @@ def _forms_variant_uses(found, held, entries):
         PARENT_USER_WRITE, FIRST_ADVANCED_PARENT_WRITE, *UNBOUND_WRITES.values(), ORDERED_LINK_WRITE,
         *REGISTRATION_ENTRIES, *RETYPE_ENTRIES,
         CONDITIONAL_WORKER_UPDATE, REPEATED_WORKER_UPDATE, HELD_REPEATED_WORKER_UPDATE, LATER_OWNER_ON_FRESH_CREATE,
-        PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
+        PASSIVE_LABEL_WRITE, EARLIER_OR_OPEN_PASSIVE_LABEL, OTHER_ADVANCED_LABEL, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
     }.intersection(entries)
     if not wanted:
         return
@@ -985,6 +1045,10 @@ def _forms_variant_uses(found, held, entries):
         if (UNICODE_PRIMARY_ROOT in wanted and use.key == "xform:model/instance/*"
                 and _unicode_primary_root(use, held)):
             yield Decided(use, manifest_usage.HELD, (by_id[UNICODE_PRIMARY_ROOT],))
+        if (EARLIER_OR_OPEN_PASSIVE_LABEL in wanted
+                and use.key in (LABEL_WRITE_PATH, "schema:AdvancedOpenCaseAction.name_update")
+                and _advanced_earlier_or_open_passive_label(use)):
+            yield Decided(use, manifest_usage.HELD, (by_id[EARLIER_OR_OPEN_PASSIVE_LABEL],))
         if wanted.intersection((PASSIVE_LABEL_WRITE, OTHER_ADVANCED_LABEL)) and use.key == LABEL_WRITE_PATH:
             if (entry := _advanced_own_label_write(use)) in wanted:
                 status = manifest_usage.HELD if entry == PASSIVE_LABEL_WRITE else manifest_usage.HELD_NEW

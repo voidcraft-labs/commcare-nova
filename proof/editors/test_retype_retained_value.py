@@ -124,6 +124,7 @@ def _prepare(unit, document, direction, editor_driver, *, change_source=None):
     change = {
         "date-to-text": "save_to_case_date_as_text",
         "text-to-number": "save_to_case_retype_keeps_numeric_text",
+        "text-to-date-with-guard": "save_to_case_retype_converts_with_a_conditional_write",
         "choice-to-decimal": "save_to_case_choice_to_decimal",
         "text-to-choice": "save_to_case_text_to_choice",
         "choice-to-text": "save_to_case_choice_to_text",
@@ -221,6 +222,67 @@ def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_i
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
             }
         write_evidence("retype-numeric-property-conditional-write", receipt)
+
+
+def test_retype_keeps_text_until_a_conditional_date_is_submitted(
+    hq, editor_driver, formplayer_runner,
+):
+    from corehq import privileges
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.author import READER
+
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-date-with-guard", editor_driver)
+        before = operations.held_app(unit, app_id).modules[0]
+        menu_id, form_id, xmlns = before.unique_id, before.forms[0].unique_id, before.forms[0].xmlns
+        author = Authoring(unit, {document.id: document}, base=document.id, operation=unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("retype-date:api"):
+                credential = operations.seed_api_user(unit, READER)
+            answers = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, data, media, registry.base(document.id), claims="full")
+            [read] = retain.run_bundle([{
+                "id": "retain-text-on-date-property",
+                "mode": "first-read",
+                "input": source,
+                "emitApplication": {"appId": app_id, "domain": unit.domain},
+            }])
+            assert read["kind"] == "read", read.get("findings")
+            application = read["application"]
+            with author.step("retype-date:publish"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        after = operations.held_app(unit, app_id).modules[0]
+        assert (after.unique_id, after.forms[0].unique_id, after.forms[0].xmlns) == (menu_id, form_id, xmlns)
+        receipt["published"] = {"app": app_id, "menu": menu_id, "form": form_id, "xmlns": xmlns}
+        for original, age, date in [
+            ("blue", 18, "2025-12-01"),
+            ("2025-10-31", 17, "2025-12-01"),
+            ("blue", 19, "2025-12-01"),
+            ("blue", 20, None),
+        ]:
+            run = _submitted(unit, document, app_id, formplayer_runner,
+                             full_name=original, visit_date=date, age=age)
+            receipt[f"{original}-{age}"] = run
+            write_evidence("retype-date-property-conditional-write", receipt)
+            assert run["changes"]["mk"]["kept"] == [original]
+            assert run["changes"]["again"]["kept"] == ([date or ""] if age > 18 else [])
+            assert run["final"] == {
+                "type": "visit",
+                "properties": {"kept": (date or "") if age > 18 else original},
+            }
+            assert run["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
+            }
 
 
 def test_untyped_case_update_from_a_clock_preserves_presence_and_time_spelling(
