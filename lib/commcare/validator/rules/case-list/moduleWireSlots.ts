@@ -59,6 +59,7 @@ export type ModuleWireSlotSurface =
 	| "detail-tab"
 	| "case-form-context"
 	| "calculated-column"
+	| "lookup-result-key"
 	| "mapping-condition"
 	| "calculated-sort"
 	| "search-input-default"
@@ -218,6 +219,23 @@ export function collectModuleWireSlotFindings(
 			}),
 		);
 	}
+
+	const lookupResult = mod.caseListConfig?.deviceLookup?.resultFormula;
+	if (lookupResult !== undefined)
+		collect(
+			judge.judgeExpression(lookupResult, {
+				mod,
+				moduleUuid,
+				slot: "caseListConfig.deviceLookup.resultFormula",
+				ref: {
+					entity: "module",
+					uuid: moduleUuid,
+					slot: "device_lookup_result_key",
+				},
+				slotLabel: "the Android lookup result key",
+				surface: "lookup-result-key",
+			}),
+		);
 
 	const columns = mod.caseListConfig?.columns ?? [];
 	for (let index = 0; index < columns.length; index += 1) {

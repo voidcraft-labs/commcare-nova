@@ -613,6 +613,23 @@ const LOOKUP_PROPERTY_CONFIDENCE_KEYS = defineClaims(
 		),
 	},
 );
+const LOOKUP_FORMULA_CONFIDENCE_KEYS = defineClaims(
+	"caseList.details.lookupFormulaConfidence",
+	{
+		lookup_display_results: take(
+			`${A}lookup-case-row-result-expression`,
+			"schema:Detail.lookup_display_results",
+		),
+		lookup_field_header: take(
+			`${A}lookup-case-row-result-expression`,
+			"schema:Detail.lookup_field_header",
+		),
+		lookup_field_template: take(
+			`${A}lookup-case-row-result-expression`,
+			"schema:Detail.lookup_field_template",
+		),
+	},
+);
 const LOOKUP_AFFIXED_CONFIDENCE_KEYS = defineClaims(
 	"caseList.details.lookupAffixedConfidence",
 	{
@@ -733,7 +750,11 @@ function lookupResultKey(template: string): LookupResultKey | undefined {
 	};
 }
 
-type LookupRead = { lookup: CaseListDeviceLookup; heading?: HeldTexts };
+type LookupRead = {
+	lookup: CaseListDeviceLookup;
+	heading?: HeldTexts;
+	resultFormulaText?: string;
+};
 
 function textDeviceLookup(
 	ctx: ReadContext,
@@ -822,13 +843,14 @@ function textDeviceLookup(
 	}
 	let heading: HeldTexts | undefined;
 	let resultKey: LookupResultKey | undefined;
+	let resultFormulaText: string | undefined;
 	if (results === true) {
 		const template = detail.peek("lookup_field_template");
 		if (detail.peek("case_tile_template") || typeof template !== "string")
 			return undefined;
 		resultKey = lookupResultKey(template);
-		if (resultKey === undefined) return undefined;
-		if (resultKey.resultProperty !== undefined) {
+		if (resultKey === undefined) resultFormulaText = template;
+		if (resultKey?.resultProperty !== undefined) {
 			const search = module.json.peek("search_config");
 			const additional = isJsonObject(search)
 				? search.additional_case_types
@@ -859,9 +881,12 @@ function textDeviceLookup(
 			resultHeading: sourceText(ctx, heading.texts),
 		}),
 		...resultKey,
+		...(resultFormulaText !== undefined && {
+			resultFormula: pendingPlaceholder("value"),
+		}),
 	});
 	if (!value.success) return undefined;
-	return { lookup: value.data, heading };
+	return { lookup: value.data, heading, resultFormulaText };
 }
 
 /** HQ writes an empty width-zero header for an empty map. Core requires a text child there. */
@@ -1757,17 +1782,35 @@ function readDetailKeys(
 			}
 			ok = false;
 		} else if (wording && parsedLookup !== undefined) {
-			const { lookup, heading } = parsedLookup;
+			const { lookup, heading, resultFormulaText } = parsedLookup;
 			wording.lookup = heading;
+			if (resultFormulaText !== undefined)
+				ctx.pending.register(
+					{
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "device_lookup_result_key",
+						},
+						text: resultFormulaText,
+						mode: { target: "hq-json", interpolation: "none" },
+						place: detail.place,
+						key: "schema:Detail.lookup_field_template",
+					},
+					{ json: detail, key: "lookup_field_template" },
+				);
 			const confidenceKeys =
-				lookup.resultKeyAffixes !== undefined
-					? LOOKUP_AFFIXED_CONFIDENCE_KEYS
-					: lookup.resultProperty === undefined
-						? LOOKUP_CONFIDENCE_KEYS
-						: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
+				resultFormulaText !== undefined
+					? LOOKUP_FORMULA_CONFIDENCE_KEYS
+					: lookup.resultKeyAffixes !== undefined
+						? LOOKUP_AFFIXED_CONFIDENCE_KEYS
+						: lookup.resultProperty === undefined
+							? LOOKUP_CONFIDENCE_KEYS
+							: LOOKUP_PROPERTY_CONFIDENCE_KEYS;
 			const storedResultKey = detail.peek("lookup_field_template");
 			if (
 				heading !== undefined &&
+				resultFormulaText === undefined &&
 				typeof storedResultKey === "string" &&
 				!sameXPathText(
 					storedResultKey,
@@ -1809,6 +1852,8 @@ function readDetailKeys(
 				}
 			}
 			for (const key of CALLOUT_KEYS) {
+				if (key === "lookup_field_template" && resultFormulaText !== undefined)
+					continue;
 				const resultClaim =
 					heading !== undefined &&
 					(key === "lookup_display_results" ||

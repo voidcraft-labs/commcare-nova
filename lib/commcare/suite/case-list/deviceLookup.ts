@@ -1,11 +1,18 @@
 import type { Element } from "domhandler";
+import type { Expression } from "@/lib/domain/expression/types";
 import type {
+	CaseListDeviceLookup,
 	DeviceLookupExtra,
 	LookupResultKeyAffixes,
 } from "@/lib/domain/modules";
 import { el, type WireElementContext, xel } from "../../elementBuilders";
+import type { ModuleExpressionContexts } from "../../expressionContext";
+import {
+	identityLookupWireNaming,
+	type LookupWireNaming,
+} from "../../lookup/naming";
 import { w } from "../../xpath/wire/builders";
-import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
 import type { WireExpr } from "../../xpath/wire/tree";
 
 export const lookupEvaluateExtrasControl = {
@@ -64,11 +71,45 @@ export function lookupCaseKeyWire(
 			]);
 }
 
+/** The response column runs with each candidate row as its case context. */
+export function deviceLookupResultFormulaWire(
+	formula: Expression,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	return toWire(formula, {
+		target,
+		types: expressions({ slot: "device_lookup_result_key" }),
+		bindings: {
+			lookup: {
+				naming: naming ?? identityLookupWireNaming(),
+				instanceScope: "suite",
+			},
+		},
+	});
+}
+
+export function deviceLookupResultWire(
+	lookup: CaseListDeviceLookup,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	return lookup.resultFormula === undefined
+		? lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes)
+		: deviceLookupResultFormulaWire(
+				lookup.resultFormula,
+				expressions,
+				target,
+				naming,
+			);
+}
+
 export function lookupConfidenceColumn(
 	moduleIndex: number,
 	wire: WireElementContext,
-	resultProperty?: string,
-	resultKeyAffixes?: LookupResultKeyAffixes,
+	key: WireExpr,
 ): Element {
 	return el("field", {}, [
 		el("header", {}, [
@@ -82,7 +123,7 @@ export function lookupConfidenceColumn(
 					"xpath",
 					{
 						xpath: {
-							function: lookupCaseKeyWire(resultProperty, resultKeyAffixes),
+							function: key,
 						},
 					},
 					wire,

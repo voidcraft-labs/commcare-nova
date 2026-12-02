@@ -218,6 +218,8 @@ function moduleReadSite(
 								],
 					);
 		}
+		case "device_lookup_result_key":
+			return site(list, ["deviceLookup", "resultFormula"]);
 		case "case_list_column_expression": {
 			const column = (list?.columns ?? []).findIndex(
 				(candidate) => candidate.uuid === ref.member.columnUuid,

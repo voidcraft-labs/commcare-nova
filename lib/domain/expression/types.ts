@@ -1364,6 +1364,7 @@ export type ModuleExpressionSlotRef =
 				| "module_badge"
 				| "case_list_filter"
 				| "case_list_action_condition"
+				| "device_lookup_result_key"
 				| "case_form_context_line"
 				| "case_search_filter"
 				| "search_button_display_condition"

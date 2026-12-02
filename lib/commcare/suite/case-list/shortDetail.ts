@@ -148,6 +148,7 @@ import {
 } from "./detailTexts";
 import {
 	deviceLookupExtraWire,
+	deviceLookupResultWire,
 	lookupConfidenceColumn,
 	lookupConfidenceLocaleId,
 	lookupEvaluateExtrasControl,
@@ -731,8 +732,12 @@ function buildDetailShell(
 								lookupConfidenceColumn(
 									moduleIndex,
 									wire,
-									deviceLookup.resultProperty,
-									deviceLookup.resultKeyAffixes,
+									deviceLookupResultWire(
+										deviceLookup,
+										expressions,
+										"suite",
+										lookupNaming,
+									),
 								),
 							]),
 				],
