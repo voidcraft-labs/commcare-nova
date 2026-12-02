@@ -1,0 +1,60 @@
+"""Case-list filters evaluate arithmetic over the worker's own restored cases."""
+
+from dataclasses import replace
+
+import pytest
+
+from proof.editors import pages
+from proof.formplayer import apps
+from proof.formplayer.walk import screen_kind
+from proof.hq import operations
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases.case_lists import save_list
+from proof.observe import casedata
+from proof.webapps import hq as webapps_hq
+
+
+PATIENTS = "count(instance('casedb')/casedb/case[@case_type = 'patient'])"
+VISITS = "count(instance('casedb')/casedb/case[@case_type = 'visit'])"
+
+
+@pytest.mark.parametrize(("quantity", "visits", "offered"), [
+    (2, 0, False),
+    (2, 1, False),
+    (2, 2, True),
+    (0, 0, False),
+    (-2, 0, True),
+])
+def test_hq_keeps_a_case_filter_using_another_restored_types_count(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, quantity, visits, offered,
+):
+    document = formplayer_documents["hq-case-lists"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "patient")
+    patients = tuple(replace(sample, case_id=f"count-patient-{i}") for i in range(2))
+    others = tuple(replace(sample, case_id=f"count-visit-{i}", case_type="visit") for i in range(visits))
+    database = replace(database, cases=patients + others)
+    expression = f"{PATIENTS} > {quantity} div {VISITS}"
+    with webapps_hq.authored_project(document, "A") as project:
+        app = operations.held_app(project.unit, project.app_id)
+        list_view = app.get_module(0).case_details.short
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        save_list(
+            author, project.app_id, 0, columns=[column.to_json() for column in list_view.columns],
+            sort_elements=[], filter=expression,
+        )
+        with project.released(
+            formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
+            database=database,
+        ) as release, release.run("restored-count"):
+            assert release.doc["modules"][0]["case_details"]["short"]["filter"] == expression
+            web = apps.web(formplayer_runner, release)
+            top = web.navigate()
+            titles = [command["displayText"] for command in top["commands"]]
+            response = web.navigate([str(titles.index("Patients"))])
+            if screen_kind(response) == "commands":
+                response = web.navigate([*response["selections"], str(len(response["commands"]) - 1)])
+            assert screen_kind(response) == "entities", response
+            ids = {entity["id"] for entity in response.get("entities") or []}
+            evidence("restored-type-count", {"expression": expression, "visits": visits, "ids": sorted(ids)})
+            assert ids == ({case.case_id for case in patients} if offered else set())

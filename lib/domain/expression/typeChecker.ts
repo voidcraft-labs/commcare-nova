@@ -88,14 +88,12 @@ import {
 	ANY_TYPE,
 	accumulateBranchType,
 	coercedEquality,
-	countsOwnRestoredType,
 	describe,
 	type EqualityOperand,
 	isAnswerWriteAssignable,
 	isDateOrDatetime,
 	isNumeric,
-	isRestoredCaseTypeQuery,
-	isRestoredColumnCaseQuery,
+	isRestoredCaseCountSource,
 	isSearchRequiredCaseQuery,
 	isValueStorageAssignable,
 	isWriteAssignable,
@@ -106,13 +104,9 @@ import {
 	ordersSearchText,
 	positionedRestoredSearchProperty,
 	type RecordPosition,
-	readsRestoredCaseTypeQuery,
 	recordPositionVerdict,
 	restoredCasePropertyMatch,
-	restoredColumnCountMatch,
 	restoredSearchIndexMatch,
-	sameTypeRestoredScaledComparison,
-	sameTypeRestoredThreshold,
 	TEXT_SHAPED_TYPES,
 	TIME_ORDERING_MESSAGE,
 	typesCompatible,
@@ -170,7 +164,8 @@ export type ScalarHeld = Exclude<Held, object | "sequence">;
 /** Why a node-set holds several values by the app's shape. */
 export type StructuralSource =
 	| { readonly reason: "repeat"; readonly repeat: Uuid }
-	| { readonly reason: "selected-cases"; readonly module: Uuid };
+	| { readonly reason: "selected-cases"; readonly module: Uuid }
+	| { readonly reason: "lookup-counts" };
 export interface NodeType {
 	readonly data: ExpressionType;
 	readonly held: Held;
@@ -700,7 +695,9 @@ function manyValuesError(
 		message:
 			source.reason === "repeat"
 				? `This reads an answer from every entry of the repeat "${repeat ?? "repeat"}" where it needs one value. You can count or join the entries, or read just one of them.`
-				: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
+				: source.reason === "lookup-counts"
+					? "This reads every lookup count where it needs one value. You can count the results or choose a position."
+					: "This reads every case chosen in its menu where it needs one value. You can count or join them.",
 	};
 }
 /** Apply the consumption rule to a node's recorded children: refuse a
@@ -965,23 +962,32 @@ export function checkExpression(
 		}
 	}
 	if (
-		slot.slot === "case_list_filter" &&
-		readsRestoredCaseTypeQuery(expression) &&
-		!errors.some((error) => error.code === "arm-unavailable")
+		slot.slot === "case_list_filter" ||
+		slot.slot === "case_list_column_expression"
 	) {
-		const row = ctx.rows[0];
-		const caseType = row?.kind === "case" ? row.caseType : undefined;
-		if (
-			sameTypeRestoredThreshold(expression, caseType) === undefined &&
-			!sameTypeRestoredScaledComparison(expression, caseType)
-		)
-			errors.push(
-				refusal(
-					"arm-unavailable",
-					"A case list can compare its restored case count with a nonnegative whole number, a multiple of the same count, or a nonnegative whole number divided by that count.",
-					"device-list-restored-type-presence",
-				),
-			);
+		const projections = new Set<string>();
+		walkExpression(expression, {
+			visitExpression(node, path) {
+				if (
+					node.kind === "project" &&
+					(restoredPropertyById(node) || chosenCaseProject(node, ctx))
+				)
+					projections.add(JSON.stringify([...path, "project", "of"]));
+				if (
+					isRestoredCaseCountSource(node) &&
+					!(path.at(-2) === "count" && path.at(-1) === "via") &&
+					!projections.has(JSON.stringify(path))
+				)
+					errors.push({
+						...refusal(
+							"arm-unavailable",
+							"Use count to read the number of restored cases here, or read a property of one case by its ID.",
+							"device-list-restored-rows",
+						),
+						path,
+					});
+			},
+		});
 	}
 
 	const isDeclaredRestoredText = (
@@ -994,29 +1000,6 @@ export function checkExpression(
 			?.properties.some(
 				(one) => one.name === property && (one.data_type ?? "text") === "text",
 			) === true;
-	if (
-		slot.slot === "case_list_column_expression" &&
-		readsRestoredCaseTypeQuery(expression, isRestoredColumnCaseQuery)
-	) {
-		const row = ctx.rows[0];
-		const caseType = row?.kind === "case" ? row.caseType : undefined;
-		const match = restoredColumnCountMatch(expression, caseType);
-		if (
-			!countsOwnRestoredType(expression, caseType) &&
-			(match === undefined ||
-				!isDeclaredRestoredText(caseType, match.property) ||
-				(match.match.kind === "property" &&
-					!isDeclaredRestoredText(caseType, match.match.value)))
-		)
-			errors.push(
-				refusal(
-					"arm-unavailable",
-					"This column can count restored cases of its own type, optionally matching a text property.",
-					"device-column-restored-type-count",
-				),
-			);
-	}
-
 	if (slot.slot === "search_input_required_when") {
 		walkExpression(expression, {
 			visitExpression(node, path) {
@@ -1308,6 +1291,15 @@ function admission(
 				"case-list-lookup-count-source",
 			);
 	}
+	if (
+		expression.kind === "case-list-lookup-counts" &&
+		!profile.caseListSearchText
+	)
+		return refusal(
+			"arm-unavailable",
+			"You can read the companion lookup counts in a form question.",
+			"case-list-lookup-count-slot",
+		);
 	if (expression.kind === "case-list-search-text") {
 		const refused = caseListSearchTextAdmission(ctx);
 		if (refused !== undefined) return refused;
@@ -1490,11 +1482,10 @@ function admission(
 		const restoredQuery =
 			ctx.slot.slot === "search_input_required_when"
 				? isSearchRequiredCaseQuery
-				: ctx.slot.slot === "case_list_column_expression"
-					? isRestoredColumnCaseQuery
-					: ctx.slot.slot === "case_list_filter"
-						? isRestoredCaseTypeQuery
-						: undefined;
+				: ctx.slot.slot === "case_list_column_expression" ||
+						ctx.slot.slot === "case_list_filter"
+					? isRestoredCaseCountSource
+					: undefined;
 		if (
 			restoredQuery !== undefined &&
 			(restoredQuery(expression) ||
@@ -3432,6 +3423,12 @@ function inferNode(
 			return scalar("text");
 		case "case-list-lookup-count":
 			return scalar("int");
+		case "case-list-lookup-counts":
+			return expression.position === undefined
+				? severalNodes(nodes("int", "string", "many"), {
+						reason: "lookup-counts",
+					})
+				: nodes("int", "string", "one");
 		case "value-list":
 			for (const [index, item] of expression.items.entries())
 				read(item, ["items", index]);
@@ -4415,6 +4412,11 @@ function propertyType(
 	fail: (code: CheckErrorCode, message: string) => undefined,
 	root?: string,
 ): NodeType | undefined {
+	if ("profile" in ctx && !isPortableName(property, ctx.platforms))
+		return fail(
+			"operation-context-value",
+			`A worker platform for this app cannot read the case property "${property}".`,
+		);
 	const type = ctx.facts.caseTypes.find(
 		(candidate) => candidate.name === caseType,
 	);

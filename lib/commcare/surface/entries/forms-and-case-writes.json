@@ -2073,16 +2073,19 @@
 			"schema:AdvancedForm.submit_notification_label",
 			"schema:ShadowForm.submit_notification_label"
 		],
-		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ emits it as an app string (`app_strings.py::_create_forms_app_strings`) that no runtime reads",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The released form supplies its submission confirmation in the worker’s account language, then in the build’s default language. Android shows its standard receipt.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / IGNORED (standard receipt)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "standard receipt" }
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "The per-language form submission confirmation in submit_notification_label",
+			"markers": []
 		},
+		"slotChanges": [],
 		"gates": []
 	},
 	{
@@ -3675,6 +3678,33 @@
 		],
 		"platforms": { "kind": "none", "cell": "—" },
 		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/advanced-case-property-unicode-name",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "An Advanced Case Management action saves a property with a Unicode name Android reads",
+		"surfaceKeys": [
+			"schema:LoadUpdateAction.case_properties",
+			"schema:AdvancedOpenCaseAction.case_properties"
+		],
+		"valueClass": "advanced-android-unicode-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD** when Android can address the exact property name and Advanced Case Management keeps the write.",
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": {
+				"reading": "unavailable",
+				"note": "Formplayer decodes the generated submission instance as ASCII."
+			},
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "Keep the exact action key and generate the same case property.",
+			"markers": []
+		},
 		"gates": []
 	},
 	{
@@ -6867,6 +6897,81 @@
 		},
 		"emission": {
 			"cell": "`case_properties` on the selected case’s load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a root passive label on an earlier load or an open action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-earlier-or-open-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A root passive label can supply a custom text property on an earlier manually selected case. It can also name or write a custom text property on a case the form opens outside a repeat. The label can start from a direct property of the selected records.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in a group on an advanced case action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-grouped-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in a group or Question List outside a repeat can supply the same case property or name as a passive label at the form root. The action retains its path to the submitted label.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the grouped label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in an advanced case opening's repeat",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-repeated-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in the repeat of an advanced case opening can supply a name or ordinary case property from the current row. An ordinary passive label outside the repeat can supply a value shared across rows.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original open action, with the repeated label as its question",
 			"markers": []
 		},
 		"gates": []

@@ -12,8 +12,7 @@ import {
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
 	navigationMediaOverride,
-	ordinaryNavigationAsset,
-	otherLanguageFormPacksMenuFile,
+	navigationAssetPackaged,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -386,6 +385,10 @@ function ordinarySourcePaths(ctx: ReadContext) {
 				for (const form of module.forms) addCarrier(form);
 		}
 	for (const ref of [...ctx.facts.mediaReferences, ...ctx.facts.pendingMedia]) {
+		// HQ's ModuleMediaMixin includes the active short list's lookup
+		// icon without consulting the installation's language.
+		if (ref.slot === "case_list_lookup_icon")
+			for (const visible of paths.values()) visible.add(ref.path);
 		if (ref.slot === "image_map_mapping")
 			for (const code of ref.shownLanguages ?? [])
 				paths.get(code)?.add(ref.path);
@@ -549,51 +552,22 @@ function menuFileOutsideInstallation(
 	);
 }
 
-/** HQ packs an ordinary basic form file when its language is installed.
- * A menu locale may use that file if every relevant profile includes it. */
-function menuMediaPackagedByAnotherLanguage(
+/** Source paths are checked before resolving assets, since files at two
+ * paths can share the same verified media object but be packaged differently. */
+function navigationPathPackaged(
 	ctx: ReadContext,
 	path: string,
-	code: string,
-	role: "icon" | "audioLabel",
+	overrideCode: string,
 ): boolean {
+	const paths = ordinarySourcePaths(ctx);
+	const carriesPath = (codes: readonly string[]) =>
+		codes.some((code) => paths.get(code)?.has(path));
 	const source = ctx.input.source;
-	const modules = source.raw.modules;
-	if (!mappedNavigationFile(ctx, path, role) || !Array.isArray(modules))
-		return false;
-	const key = role === "icon" ? "media_image" : "media_audio";
-	const carrierCodes = new Set<string>();
-	for (const menu of modules) {
-		if (
-			!isJsonObject(menu) ||
-			menu.doc_type !== "Module" ||
-			!Array.isArray(menu.forms)
-		)
-			continue;
-		for (const form of menu.forms) {
-			if (
-				!isJsonObject(form) ||
-				form.doc_type !== "Form" ||
-				form[FOR_ALL[key]] === true
-			)
-				continue;
-			const files = form[key];
-			if (!isJsonObject(files)) continue;
-			for (const [language, value] of Object.entries(files))
-				if (
-					value === path &&
-					language !== code &&
-					source.langs.includes(language)
-				)
-					carrierCodes.add(language);
-		}
-	}
 	return (
-		carrierCodes.size > 0 &&
+		carriesPath(source.langs) &&
 		source.buildProfiles.every(
 			(profile) =>
-				!profile.langs.includes(code) ||
-				profile.langs.some((language) => carrierCodes.has(language)),
+				!profile.langs.includes(overrideCode) || carriesPath(profile.langs),
 		)
 	);
 }
@@ -615,18 +589,7 @@ export function accountNavigationMediaOverride(
 		override.carrierClass === "Module" &&
 		override.role === "audioLabel" &&
 		localAudioPath.test(override.path);
-	const otherLanguageCarrier =
-		(localMenuIcon || localMenuAudio) &&
-		menuMediaPackagedByAnotherLanguage(
-			ctx,
-			override.path,
-			held.language,
-			override.role,
-		);
-	if (
-		!ordinarySourcePaths(ctx).get(held.language)?.has(override.path) &&
-		!otherLanguageCarrier
-	) {
+	if (!navigationPathPackaged(ctx, override.path, held.language)) {
 		let claim = generatedMediaNotPackaged;
 		if (localMenuIcon && override.pending?.resolution === "no-entry")
 			claim = generatedMenuIconWithoutMapping;
@@ -688,23 +651,13 @@ export function accountNavigationMediaOverride(
 					: navigationMediaOverride(carrier, role, language);
 		if (
 			carrierAsset !== assetId ||
-			(!ordinaryNavigationAsset(
+			!navigationAssetPackaged(
 				doc,
 				effectiveAppLocalization(doc.localization),
 				role,
 				language,
 				assetId,
-			) &&
-				!(
-					otherLanguageCarrier &&
-					otherLanguageFormPacksMenuFile(
-						doc,
-						effectiveAppLocalization(doc.localization),
-						role,
-						language,
-						assetId,
-					)
-				))
+			)
 		) {
 			held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
 			return true;

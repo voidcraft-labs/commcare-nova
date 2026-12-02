@@ -486,6 +486,10 @@ The runtime holds the SDK's `android.jar`, Google Play services and Firebase
 libraries, so it is kept in the repository's Actions cache and is in no
 image the lane publishes.
 
+Use the `caseLookupReturnsByDetail` request field to supply controlled companion
+replies to named short details in one walk. A reply is used when Android reaches
+that detail. Omit the detail to exercise a selection with no companion reply.
+
 ## Checks
 
 Three sets of tests hold the reader, each where it can run.

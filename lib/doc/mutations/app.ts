@@ -8,6 +8,7 @@ import {
 	type CaseType,
 	effectiveAppLocalization,
 	languageTag,
+	makeTranslationUnitId,
 } from "@/lib/domain";
 import { compareCaseRelations } from "@/lib/domain/caseRelations";
 import {
@@ -17,8 +18,10 @@ import {
 import {
 	editableLanguageEntries,
 	reboundLanguageCodes,
+	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
+import { recordFromEntries } from "@/lib/domain/records";
 import {
 	reviewedTranslationValueMode,
 	translationUnitsById,
@@ -200,6 +203,30 @@ export function applyAppMutation(
 			localization.languageOrder.push(tag);
 			localization.translations[tag] = {};
 			localization.wireCodes[tag] = mut.wireCode;
+			for (const form of Object.values(draft.forms)) {
+				const confirmation = form.submissionConfirmation;
+				const other = confirmation?.otherAccountLanguages;
+				const value = other?.[mut.wireCode];
+				if (typeof value !== "string" || other === undefined) continue;
+				const unit = makeTranslationUnitId(
+					"form",
+					form.uuid,
+					"submission-confirmation",
+				);
+				localization.translations[tag][unit] = {
+					value,
+					sourceFingerprint: translationSourceFingerprint(
+						"text",
+						confirmation?.text ?? "",
+					),
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: localization.sourceLanguage,
+				};
+				delete other[mut.wireCode];
+				if (confirmation !== undefined && !Object.keys(other).length)
+					delete confirmation.otherAccountLanguages;
+			}
 			return;
 		}
 		case "removeLanguage": {
@@ -227,6 +254,21 @@ export function applyAppMutation(
 				localization.defaultLanguage,
 				localization.defaultLanguage,
 			);
+			const code = localization.wireCodes[mut.code];
+			for (const form of Object.values(draft.forms)) {
+				if (form.submissionConfirmation === undefined) continue;
+				const unit = makeTranslationUnitId(
+					"form",
+					form.uuid,
+					"submission-confirmation",
+				);
+				const value = localization.translations[mut.code]?.[unit]?.value;
+				if (typeof value !== "string") continue;
+				form.submissionConfirmation.otherAccountLanguages ??= recordFromEntries(
+					[],
+				);
+				form.submissionConfirmation.otherAccountLanguages[code] = value;
+			}
 			delete localization.translations[mut.code];
 			delete localization.wireCodes[mut.code];
 			if (localization.rtlProjectLanguages) {

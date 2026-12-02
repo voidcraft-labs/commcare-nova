@@ -3216,19 +3216,20 @@ export function CaseListScreen({
 		step: PreviewChoiceStep,
 		replaceList = false,
 		recordSelection?: SealedPreviewSelection,
+		selectedCount = choices.length,
 	) => {
 		if (!choiceStands(step)) return;
 		/* Read the live limit at the final effect boundary. The async caller's
 		 * render may predate a collaborator lowering it, and preserving the exact
 		 * selected set is safer than silently trimming cases to make it fit. */
 		const currentSelectionBlocker = previewCaseSelectionMessage(
-			choices.length,
+			selectedCount,
 			selectionConfigurationRef.current.maximum,
 			language.language,
 		);
 		if (currentSelectionBlocker !== undefined) {
 			announceSelectionBlocker(
-				choices.length,
+				selectedCount,
 				selectionConfigurationRef.current.maximum,
 			);
 			return;
@@ -3340,6 +3341,26 @@ export function CaseListScreen({
 			!choiceStands(position)
 		)
 			return;
+		const collection = {
+			id: opened.selection.id,
+			revision: sealed.selection.revision,
+		};
+		// A requested local form can open directly from the server's ordered
+		// selection. Other routes still need cases for their menu or Search
+		// claim until those consumers accept the selection handle as well.
+		if (
+			!openedFromCaseListMenuItem &&
+			!selectsForMenu &&
+			!claimsAtResult &&
+			!formsReadSearch &&
+			(retainedFormUuid ?? seededFormUuid) !== undefined
+		) {
+			return {
+				choices: [],
+				collection,
+				selectedCount: sealed.selection.selected,
+			};
+		}
 		const choices: PreviewCaseChoice[] = [];
 		for (let after = 0; after < sealed.selection.offered; after += 100) {
 			const page = await opened.update({ kind: "page", after, size: 100 });
@@ -3359,10 +3380,8 @@ export function CaseListScreen({
 		if (choices.length !== sealed.selection.selected) return;
 		return {
 			choices,
-			collection: {
-				id: opened.selection.id,
-				revision: sealed.selection.revision,
-			},
+			collection,
+			selectedCount: sealed.selection.selected,
 		};
 	};
 	advanceAutoBatch.current = (rows) => {
@@ -3371,13 +3390,18 @@ export function CaseListScreen({
 		const continueWhenReady = async () => {
 			const selected = usesStoredSelection
 				? await loadAutomaticChoices(run)
-				: { choices: rows.map(previewCaseChoiceOf), collection: undefined };
+				: {
+						choices: rows.map(previewCaseChoiceOf),
+						collection: undefined,
+						selectedCount: rows.length,
+					};
 			if (!selected) return;
 			await finishSelectedCaseNavigation(
 				selected.choices,
 				run,
 				step === "browse" && !openedFromCaseListMenuItem,
 				selected.collection,
+				selected.selectedCount,
 			);
 		};
 		void continueWhenReady().then(
