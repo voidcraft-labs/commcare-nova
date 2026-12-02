@@ -187,7 +187,7 @@ export const configureCaseListInputSchema = z
 			)
 			.optional()
 			.describe(
-				"Replace the Search headings and their fields, in display order. Use each field UUID exactly once. Keep an existing heading’s UUID to preserve its translations. Pass an empty array for a flat list.",
+				"Replace the Search headings and their fields in display order. Use a field UUID at most once. Unassigned fields stay before the headings. Android shows them. Web Apps leaves them out when a later prompt has a heading. Keep an existing heading’s UUID to preserve its translations. Pass an empty array for a flat list.",
 			),
 		searchInputOrder: z
 			.array(uuidInputSchema)

@@ -100,7 +100,7 @@ export function useSearchInputRunState(args: {
 	/** The platform Preview plays; defaults to an app's default platform. */
 	readonly rules?: Pick<
 		PreviewPlatformRules,
-		"hiddenSearchField" | "searchAddressPicker"
+		"hiddenSearchField" | "searchAddressPicker" | "searchFieldGroups"
 	>;
 	/** The lookup data failed to load, so the screen opens over what the
 	 *  data it holds covers rather than waiting for data that will not
@@ -224,7 +224,9 @@ export function useSearchInputRunState(args: {
 		widgetAnswers: desired.widgetAnswers,
 		requestAnswers: (draft, automatic) =>
 			Object.fromEntries([
-				...[...draft].filter(([key]) => !desired.hiddenWidgetKeys?.has(key)),
+				...[...draft].filter(
+					([key]) => desired.allowedKeys.has(key) && !desired.hiddenWidgetKeys?.has(key),
+				),
 				...desired.resolveHidden(automatic, draft),
 			]),
 		changeDraft: (next) =>

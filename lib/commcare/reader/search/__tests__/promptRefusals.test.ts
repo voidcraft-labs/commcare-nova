@@ -1523,6 +1523,29 @@ describe("a Search field Nova cannot hold", () => {
 		]);
 	});
 
+	it("preserves a field before the first Search heading and its position", async () => {
+		const { doc } = await documentOf((body) => {
+			const prompts = promptsOf(body);
+			prompts[0].group_key = "";
+			for (const prompt of prompts.slice(1)) prompt.group_key = "group_header_1";
+			prompts.splice(1, 0, {
+				name: "group_header_1",
+				label: { en: "Group" },
+				is_group: true,
+				group_key: "group_header_1",
+			});
+		});
+		const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		const group = config?.searchInputGroups?.[0];
+		expect(group?.label).toBe("Group");
+		expect(config?.searchInputs[0].group).toBeUndefined();
+		expect(config?.searchInputs.slice(1).every((input) => input.group === group?.uuid)).toBe(true);
+		const [first, heading, member] = promptsOf(exportedBody(doc));
+		expect(first).toMatchObject({ group_key: "" });
+		expect(heading).toMatchObject({ name: "group_header_1", group_key: "group_header_1", is_group: true });
+		expect(member).toMatchObject({ group_key: "group_header_1" });
+	});
+
 	it("keeps a grouped address picker linked to its receiving field", async () => {
 		const { doc } = await documentOf((body) => {
 			const prompts = promptsOf(body);

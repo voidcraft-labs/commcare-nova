@@ -515,9 +515,10 @@ export function SearchCanvas({
 								aria-labelledby="search-fields-heading"
 								className="mt-2 flex list-none flex-col gap-2 p-0"
 							>
-								{searchGroups.length === 0
-									? orderedInputs.map(renderInput)
-									: searchGroups.map((group, index) => (
+								{orderedInputs.map((input, index) =>
+									input.group === undefined ? renderInput(input, index) : null,
+								)}
+								{searchGroups.map((group, index) => (
 											<Fragment key={group.uuid}>
 												<li>
 													<SearchGroupHeading

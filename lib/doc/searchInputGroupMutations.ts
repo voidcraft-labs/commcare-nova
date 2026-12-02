@@ -11,6 +11,7 @@ export function planSearchInputGroups(
 	moduleUuid: Uuid,
 	config: CaseListConfig,
 	sections: readonly SearchGroupLayout[],
+	ungrouped?: readonly Uuid[],
 ): { mutations: Mutation[] } | { error: string } {
 	const before = config.searchInputs.map((input) => input.uuid);
 	if (sections.length && !before.length)
@@ -20,16 +21,22 @@ export function planSearchInputGroups(
 			section.inputs.map((input) => [input, section.uuid] as const),
 		),
 	);
+	const beforeHeadings =
+		ungrouped ??
+		config.searchInputs
+			.filter((input) => !sectionsByField.has(input.uuid))
+			.map((input) => input.uuid);
 	const order = sections.length
-		? sections.flatMap((section) => section.inputs)
+		? [...beforeHeadings, ...sections.flatMap((section) => section.inputs)]
 		: before;
+	const assigned = new Set(order);
 	if (
 		sections.length &&
 		(order.length !== before.length ||
-			sectionsByField.size !== before.length ||
-			before.some((id) => !sectionsByField.has(id)))
+			assigned.size !== before.length ||
+			before.some((id) => !assigned.has(id)))
 	) {
-		return { error: "Put every Search field under one heading." };
+		return { error: "Place each Search field once, before the headings or under one heading." };
 	}
 
 	const searchGroupAssignments = config.searchInputs.flatMap((input) => {

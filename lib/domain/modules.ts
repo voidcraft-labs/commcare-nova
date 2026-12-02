@@ -4104,7 +4104,7 @@ export const caseListConfigSchema = z
 		}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
-			if (!groupOrder.size && input.group === undefined) continue;
+			if (lastGroup === -1 && input.group === undefined) continue;
 			const position =
 				input.group === undefined ? undefined : groupOrder.get(input.group);
 			if (position === undefined || position < lastGroup) {
@@ -4113,7 +4113,7 @@ export const caseListConfigSchema = z
 					path: ["searchInputs", index, "group"],
 					message:
 						position === undefined
-							? "Choose a heading in this Search for every field."
+							? "Choose a heading in this Search or put the field before all headings."
 							: "Keep each heading's fields together and in heading order.",
 				});
 			} else {

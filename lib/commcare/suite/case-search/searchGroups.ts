@@ -11,7 +11,7 @@ export function groupedSearchWire(
 	searchInputs: readonly SearchInputDef[],
 	searchInputGroups: readonly SearchInputGroup[] | undefined,
 ) {
-	let row = 0;
+	let row = searchInputs.filter((input) => input.group === undefined).length;
 	return searchInputGroupsWithMembers({ searchInputs, searchInputGroups }).map(
 		(group) => {
 			const key = `group_header_${row}`;

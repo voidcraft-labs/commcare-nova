@@ -1668,11 +1668,14 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			excludeFromRequest: true,
 		});
 	};
-	const updateSearchGroups = (groups: readonly SearchGroupLayout[]) => {
+	const updateSearchGroups = (
+		groups: readonly SearchGroupLayout[],
+		ungrouped?: readonly Uuid[],
+	) => {
 		const uuid = requireRetainedModuleUuid(moduleUuid);
 		const current = docApi.getState().modules[uuid]?.caseListConfig;
 		if (current === undefined) return;
-		const change = planSearchInputGroups(uuid, current, groups);
+		const change = planSearchInputGroups(uuid, current, groups, ungrouped);
 		if ("mutations" in change) inline.commitMany(change.mutations);
 	};
 	const moveInput = (uuid: SearchInputDef["uuid"], toIndex: number) => {
@@ -1701,6 +1704,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 					.filter((input) => input.group === group.uuid)
 					.map((input) => input.uuid),
 			})),
+			reordered.filter((input) => input.group === undefined).map(({ uuid }) => uuid),
 		);
 	};
 	const updateSearchFilter = useCallback(

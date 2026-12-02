@@ -107,9 +107,18 @@ export function webSearchOpeningState(
 	inputs: readonly SearchInputDef[],
 	opened: SearchRunState,
 ): SearchRunState {
-	const hiddenWidgets = inputs.filter((input) => input.kind === "hidden");
+	const grouped = webSearchHasGroupedPrompts(inputs);
+	const widgets = grouped ? inputs.filter((input) => input.group !== undefined) : inputs;
+	const hiddenWidgets = widgets.filter((input) => input.kind === "hidden");
 	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
 	const keyShapes = new Map(opened.keyShapes);
+	if (grouped) {
+		const omitted = new Set(
+			inputs.filter((input) => input.group === undefined).map((input) => input.name),
+		);
+		for (const key of keyShapes.keys())
+			if (omitted.has(key.split(":", 1)[0])) keyShapes.delete(key);
+	}
 	for (const input of hiddenWidgets)
 		keyShapes.set(input.name, input.uuid + ":hidden");
 	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
@@ -127,11 +136,15 @@ export function webSearchOpeningState(
 	};
 	return {
 		...opened,
+		revision: JSON.stringify([opened.revision, [...keyShapes.keys()]]),
 		keyShapes,
 		allowedKeys: new Set(keyShapes.keys()),
 		hiddenWidgetKeys,
 		widgetAnswers,
-		draft: webSearchOpeningValues(inputs, opened.draft),
+		draft: webSearchOpeningValues(
+			widgets,
+			grouped ? retainAllowed(opened.draft, new Set(keyShapes.keys())) : opened.draft,
+		),
 		resolveHidden: (automatic, draft = new Map()) => {
 			if (automatic) {
 				const manager = new Map(opened.resolveHidden());
@@ -484,21 +497,29 @@ export function searchForBlankAnswerRefusal(
 	return undefined;
 }
 
-/** The inputs a Search screen draws on a platform: Web Apps hides a hidden
- *  value and a field marked hidden; Android draws each as an editable
- *  field holding its value. */
+type SearchDrawingRules = Pick<
+	PreviewPlatformRules,
+	"hiddenSearchField" | "searchAddressPicker" | "searchFieldGroups"
+>;
+
+function webSearchHasGroupedPrompts(inputs: readonly SearchInputDef[]): boolean {
+	return inputs.some((input) => input.group !== undefined);
+}
+
 export function drawnSearchInputs(
 	searchInputs: readonly SearchInputDef[],
-	rules: Pick<
-		PreviewPlatformRules,
-		"hiddenSearchField" | "searchAddressPicker"
-	>,
+	rules: SearchDrawingRules,
 ): readonly SearchInputDef[] {
-	return searchInputs.filter((input) =>
-		input.kind === "address"
-			? rules.searchAddressPicker
-			: rules.hiddenSearchField === "editable" ||
-				(input.kind !== "hidden" && input.hidden !== true),
+	// Web Apps drops the initial ungrouped run when the next prompt has
+	// a heading. A manual query supplies no answer for those prompts.
+	const grouped = rules.searchFieldGroups && webSearchHasGroupedPrompts(searchInputs);
+	return searchInputs.filter(
+		(input) =>
+			(!grouped || input.group !== undefined) &&
+			(input.kind === "address"
+				? rules.searchAddressPicker
+				: rules.hiddenSearchField === "editable" ||
+					(input.kind !== "hidden" && input.hidden !== true)),
 	);
 }
 
@@ -508,10 +529,7 @@ export function drawnSearchInputs(
  *  starting value the search sends as it stands. */
 export function undrawnSearchAnswerKeys(
 	searchInputs: readonly SearchInputDef[],
-	rules: Pick<
-		PreviewPlatformRules,
-		"hiddenSearchField" | "searchAddressPicker"
-	>,
+	rules: SearchDrawingRules,
 ): Set<string> {
 	const drawn = new Set(drawnSearchInputs(searchInputs, rules));
 	return searchInputAnswerKeys(
@@ -527,10 +545,7 @@ export function undrawnSearchAnswerKeys(
  *  it, and takes the answer. */
 export function undrawnSearchAnswerRefusal(
 	searchInputs: readonly SearchInputDef[],
-	rules: Pick<
-		PreviewPlatformRules,
-		"hiddenSearchField" | "searchAddressPicker"
-	>,
+	rules: SearchDrawingRules,
 	key: string,
 ): string | undefined {
 	if (!undrawnSearchAnswerKeys(searchInputs, rules).has(key)) return undefined;

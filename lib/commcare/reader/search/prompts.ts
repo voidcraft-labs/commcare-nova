@@ -749,6 +749,13 @@ function readSearchGroups(
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
 	const memberships = new Map<JsonCursor, Uuid>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
+	const ungrouped = new Set<JsonCursor>();
+	const firstHeading = prompts.findIndex((row) => row.peek("is_group") === true);
+	if (firstHeading > 0)
+		for (const row of prompts.slice(0, firstHeading)) {
+			const key = row.peek("group_key");
+			if (key === undefined || key === null || key === "") ungrouped.add(row);
+		}
 	const keys = new Set<string>();
 	let refused = false;
 	for (const [index, row] of prompts.entries()) {
@@ -871,11 +878,15 @@ function readSearchGroups(
 		groups,
 		memberships,
 		headingRefusals,
+		ungrouped,
 		refused:
 			refused ||
 			(grouped &&
 				prompts.some(
-					(row) => row.peek("is_group") !== true && !memberships.has(row),
+					(row) =>
+						row.peek("is_group") !== true &&
+						!memberships.has(row) &&
+						!ungrouped.has(row),
 				)),
 		grouped,
 	};
@@ -979,13 +990,15 @@ export function readSearchPrompts(
 		const headingRefusal = groupReading.headingRefusals.get(prompt);
 		if (headingRefusal !== undefined)
 			ctx.accounting.cover({ json: prompt, key: "group_key" }, headingRefusal);
+		const ungrouped = groupReading.ungrouped.has(prompt);
+		if (ungrouped) prompt.take("group_key", P.groupKey, String).value;
 		const reading = readPrompt(
 			ctx,
 			module,
 			prompt,
 			place,
 			defaultFilterNames,
-			groupReading.grouped && headingRefusal === undefined,
+			groupReading.grouped && headingRefusal === undefined && !ungrouped,
 			groupReading.memberships.get(prompt),
 			suiteSources,
 			projectService,

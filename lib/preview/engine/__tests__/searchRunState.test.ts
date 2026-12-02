@@ -35,6 +35,7 @@ import {
 	buildSearchRunState,
 	changeSearchRunDraft,
 	clearSearchRun,
+	drawnSearchInputs,
 	openSearchRunState,
 	reconcileSearchRunState,
 	refreshSearchChoices,
@@ -73,6 +74,28 @@ const initial = (value = "Alice", scope = "module-a") =>
 	);
 const answers = (name: string) => new Map([["name", name]]);
 afterEach(() => vi.useRealTimers());
+
+it("keeps defaults for automatic Search and omits the Web Apps fields before a heading from a manual Search", () => {
+	const leading = input("A name");
+	const group = testUuid("search-heading");
+	const grouped = {
+		...simpleSearchInputDef(testUuid("grouped-prompt"), "region", "Region", "text", "case_name", {
+			default: term(literal("East")),
+		}),
+		group,
+	};
+	const fields = [leading, grouped];
+	const manager = openSearchRunState("module-a", fields, SESSION, runEnvironment(fields));
+	const widgets = webSearchOpeningState(fields, manager);
+	const web = { hiddenSearchField: "hidden", searchAddressPicker: true, searchFieldGroups: true } as const;
+	const android = { hiddenSearchField: "editable", searchAddressPicker: false, searchFieldGroups: false } as const;
+	expect(drawnSearchInputs(fields, web)).toEqual([grouped]);
+	expect(drawnSearchInputs(fields, android)).toEqual(fields);
+	expect(widgets.defaults.get("name")).toBe("A name");
+	expect([...widgets.draft]).toEqual([["region", "East"]]);
+	const manual = changeSearchRunDraft(widgets, widgets, new Map(widgets.defaults), true);
+	expect([...manual.submitted]).toEqual([["region", "East"]]);
+});
 
 it.each([
 	["#,#north", "north"],
