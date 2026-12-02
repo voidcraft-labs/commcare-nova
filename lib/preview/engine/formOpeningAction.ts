@@ -391,8 +391,18 @@ async function readOpening(
 					openingCarryScope: carryScope,
 				});
 				if (submitted === undefined) return reopen;
-				restored = overlayCaseDatabasePatch(restored, submitted);
-				for (const row of submitted.rows) submittedCaseIds.add(row.case_id);
+				const unchanged = new Set(submitted.unchangedCaseIds);
+				const visible = new Set(restored.rows.map((row) => row.case_id));
+				const rows = submitted.rows.filter((row) =>
+					!unchanged.has(row.case_id) || visible.has(row.case_id),
+				);
+				const carried = new Set(rows.map((row) => row.case_id));
+				restored = overlayCaseDatabasePatch(restored, {
+					...submitted, rows,
+					indices: submitted.indices.filter((edge) => carried.has(edge.case_id)),
+				});
+				for (const row of rows)
+					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
 			}
 			const cases = appReadsPlaces(doc)
 				? {

@@ -2883,7 +2883,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			return operation;
 		const writes = operation.writes.filter((write) => {
 			// HQ emits the linked case block even if its answer leaf is absent.
-			if (write.fromLinkedRecord) return true;
+			if (write.via !== undefined) return true;
 			const day = externalIdDayValue(operation, write);
 			if (day !== undefined) return !absentRootFields.has(day.field);
 			if (
@@ -3036,6 +3036,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 		return {
 			operation,
 			guardConditions,
+			...(boundOperation.action === "own" &&
+				(boundOperation.name !== undefined ||
+					boundOperation.owner !== undefined ||
+					boundOperation.writes?.some((write) => write.via === undefined)) && {
+					declaresOwnUpdate: true as const,
+				}),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
