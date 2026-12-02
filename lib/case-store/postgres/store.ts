@@ -1709,6 +1709,7 @@ export class PostgresCaseStore implements CaseStore {
 				rows: withSnapshotDecimals(rows, propertyTypes),
 				indices,
 				propertyTypes,
+				...(rows.length > 0 && { legacyTimeTagsKnown: true }),
 			};
 		}, true);
 	}
@@ -1948,6 +1949,7 @@ export class PostgresCaseStore implements CaseStore {
 			rows: withSnapshotDecimals(rows, propertyTypes),
 			indices,
 			propertyTypes,
+			legacyTimeTagsKnown: true,
 		};
 	}
 
@@ -3055,7 +3057,10 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
-				caseDatabasePatch: patch,
+				caseDatabasePatch: {
+					...patch,
+					...(patch.rows.length > 0 && { legacyTimeTagsKnown: true }),
+				},
 			};
 			if (args.webActivity !== undefined)
 				await recordWebFormActivity(
@@ -3545,14 +3550,17 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		let mergedProperties: Record<string, unknown> | undefined;
+		let writtenProperties: string[] = [];
 		if (args.patch.properties !== undefined) {
+			const incoming = parseJsonbInput(args.patch.properties);
+			writtenProperties = Object.keys(incoming);
 			const inherited: Record<string, unknown> = {};
 			for (const [key, value] of Object.entries(existing.properties)) {
 				if (validator.declared.has(key)) inherited[key] = value;
 			}
 			mergedProperties = {
 				...inherited,
-				...parseJsonbInput(args.patch.properties),
+				...incoming,
 			};
 			this.assertValidProperties(validator, {
 				appId: args.appId,
@@ -3612,7 +3620,10 @@ export class PostgresCaseStore implements CaseStore {
 				modified_by: this.requireOwnerId(),
 				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
-					? { properties: JSON.stringify(mergedProperties) }
+					? {
+							properties: JSON.stringify(mergedProperties),
+							legacy_time_tags: sql<string>`c.legacy_time_tags - ${writtenProperties}::text[]`,
+						}
 					: {}),
 			})
 			.where("c.app_id", "=", args.appId)
@@ -4001,6 +4012,7 @@ export class PostgresCaseStore implements CaseStore {
 				`${leafAlias}.location_id as location_id`,
 				`${leafAlias}.parent_case_id as parent_case_id`,
 				`${leafAlias}.properties as properties`,
+				`${leafAlias}.legacy_time_tags as legacy_time_tags`,
 			])
 			.execute();
 		// Cast through `unknown` because Kysely's typed builder over
@@ -4010,7 +4022,7 @@ export class PostgresCaseStore implements CaseStore {
 		return this.restoreDecimalMetadata(
 			db,
 			args.appId,
-			rows as unknown as CaseRow[],
+			(rows as unknown as CaseRow[]).map(publicCaseRow),
 			"casedb",
 		);
 	}
@@ -4163,7 +4175,7 @@ export class PostgresCaseStore implements CaseStore {
 			.execute();
 		const caseRows = await tx
 			.selectFrom("cases")
-			.select(["case_id", "case_type", "properties"])
+			.select(["case_id", "case_type", "properties", "legacy_time_tags"])
 			.where("app_id", "=", args.appId)
 			.where("case_type", "in", caseTypes)
 			.orderBy("case_type")
@@ -4274,36 +4286,49 @@ export class PostgresCaseStore implements CaseStore {
 		const caseUpdates: Array<{
 			caseId: string;
 			properties: JsonObject;
+			legacyTimeTags: Record<string, string>;
 		}> = [];
 		for (const row of caseRows) {
 			const renames = entriesByCaseType.get(row.case_type) ?? [];
 			if (
-				!renames.some((rename) => Object.hasOwn(row.properties, rename.from))
+				!renames.some(
+					(rename) =>
+						Object.hasOwn(row.properties, rename.from) ||
+						Object.hasOwn(row.legacy_time_tags, rename.from),
+				)
 			) {
 				continue;
 			}
 			const sources = new Set(renames.map((rename) => rename.from));
 			const properties: JsonObject = {};
+			const legacyTimeTags = Object.fromEntries(
+				Object.entries(row.legacy_time_tags).filter(
+					([key]) => !sources.has(key),
+				),
+			);
 			for (const [key, value] of Object.entries(row.properties)) {
 				if (!sources.has(key)) properties[key] = value;
 			}
 			for (const rename of renames) {
 				if (Object.hasOwn(row.properties, rename.from)) {
 					properties[rename.to] = row.properties[rename.from] as JsonValue;
+					delete legacyTimeTags[rename.to];
+					if (Object.hasOwn(row.legacy_time_tags, rename.from))
+						legacyTimeTags[rename.to] = row.legacy_time_tags[rename.from];
 				}
 			}
-			caseUpdates.push({ caseId: row.case_id, properties });
+			caseUpdates.push({ caseId: row.case_id, properties, legacyTimeTags });
 		}
 		if (caseUpdates.length > 0) {
 			const values = caseUpdates.map(
 				(row) =>
-					sql`(${row.caseId}::text, ${JSON.stringify(row.properties)}::jsonb)`,
+					sql`(${row.caseId}::text, ${JSON.stringify(row.properties)}::jsonb, ${JSON.stringify(row.legacyTimeTags)}::jsonb)`,
 			);
 			const updated = await sql`
 				UPDATE cases
-				SET properties = incoming.properties
+				SET properties = incoming.properties, legacy_time_tags = incoming.legacy_time_tags
 				FROM (VALUES ${sql.join(values)})
-					AS incoming(case_id, properties)
+					AS incoming(case_id, properties, legacy_time_tags)
 				WHERE cases.app_id = ${args.appId}
 				  AND cases.case_id = incoming.case_id
 			`.execute(tx);
@@ -5140,6 +5165,7 @@ export class PostgresCaseStore implements CaseStore {
 						caseType: row.case_type,
 						property: retype.property,
 						value,
+						legacyTimeTag: row.legacy_time_tags[retype.property] === value,
 						reason,
 						fromType: retype.fromType,
 						toType: retype.toType,
@@ -5236,6 +5262,7 @@ export class PostgresCaseStore implements CaseStore {
 				caseType: row.case_type,
 				property: args.property,
 				value: rawValue,
+				legacyTimeTag: row.legacy_time_tags[args.property] === rawValue,
 				reason,
 				fromType: selectType,
 				toType: selectType,
@@ -5286,21 +5313,26 @@ export class PostgresCaseStore implements CaseStore {
 		trx: Transaction<Database>,
 		args: {
 			appId: string;
-			rows: ReadonlyArray<{ caseId: string; newProperties: JsonObject }>;
+			rows: ReadonlyArray<{
+				caseId: string;
+				newProperties: JsonObject;
+				legacyTimeTags?: Readonly<Record<string, string>>;
+			}>;
 		},
 	): Promise<void> {
 		// `VALUES (...)` carries `(case_id, new_props)` pairs; each
 		// pair stringifies + casts to JSONB so the SET side flows as
 		// a typed JSONB value.
 		const entries = args.rows.map(
-			({ caseId, newProperties }) =>
-				sql`(${caseId}::text, ${JSON.stringify(newProperties)}::jsonb)`,
+			({ caseId, newProperties, legacyTimeTags }) =>
+				sql`(${caseId}::text, ${JSON.stringify(newProperties)}::jsonb, ${legacyTimeTags === undefined ? null : JSON.stringify(legacyTimeTags)}::jsonb)`,
 		);
 		await sql`
 			UPDATE cases
 			   SET properties = data.new_props,
+			       legacy_time_tags = coalesce(data.legacy_time_tags, cases.legacy_time_tags),
 			       modified_on = now()
-			  FROM (VALUES ${sql.join(entries)}) AS data(case_id, new_props)
+			  FROM (VALUES ${sql.join(entries)}) AS data(case_id, new_props, legacy_time_tags)
 			 WHERE cases.case_id = data.case_id
 			   AND cases.app_id = ${args.appId}
 		`.execute(trx);
@@ -5329,6 +5361,7 @@ export class PostgresCaseStore implements CaseStore {
 					case_type: entry.caseType,
 					property: entry.property,
 					original_value: JSON.stringify(entry.value),
+					legacy_time_tag: entry.legacyTimeTag,
 					reason: entry.reason,
 					from_type: entry.fromType,
 					to_type: entry.toType,
@@ -5395,7 +5428,7 @@ export class PostgresCaseStore implements CaseStore {
 
 		const rows = await trx
 			.selectFrom("cases as c")
-			.select(["c.case_id", "c.properties"])
+			.select(["c.case_id", "c.properties", "c.legacy_time_tags"])
 			.where("c.app_id", "=", args.appId)
 			.where(
 				"c.case_id",
@@ -5405,12 +5438,16 @@ export class PostgresCaseStore implements CaseStore {
 			.forUpdate()
 			.execute();
 		const rowByCaseId = new Map(rows.map((row) => [row.case_id, row]));
-		const nextByCaseId = new Map<string, JsonObject>();
+		const nextByCaseId = new Map<string, RestoringProperties>();
 		const restoredIds: string[] = [];
 		for (const entry of candidates) {
 			const row = rowByCaseId.get(entry.case_id);
 			if (row === undefined) continue;
-			const current = nextByCaseId.get(entry.case_id) ?? row.properties;
+			const next = nextByCaseId.get(entry.case_id) ?? {
+				newProperties: row.properties,
+				legacyTimeTags: row.legacy_time_tags,
+			};
+			const current = next.newProperties;
 			if (
 				Object.hasOwn(current, entry.property) &&
 				current[entry.property] !== null &&
@@ -5418,19 +5455,16 @@ export class PostgresCaseStore implements CaseStore {
 			) {
 				continue; // a real value occupies the key — the entry stays
 			}
-			nextByCaseId.set(entry.case_id, {
-				...current,
-				[entry.property]: entry.original_value,
-			});
+			nextByCaseId.set(entry.case_id, restoreParkedProperty(next, entry));
 			restoredIds.push(entry.id);
 		}
 
 		if (nextByCaseId.size > 0) {
 			await this.bulkUpdateProperties(trx, {
 				appId: args.appId,
-				rows: [...nextByCaseId.entries()].map(([caseId, newProperties]) => ({
+				rows: [...nextByCaseId.entries()].map(([caseId, restored]) => ({
 					caseId,
-					newProperties,
+					...restored,
 				})),
 			});
 		}
@@ -5527,7 +5561,7 @@ export class PostgresCaseStore implements CaseStore {
 		);
 		const rows = await trx
 			.selectFrom("cases as c")
-			.select(["c.case_id", "c.properties"])
+			.select(["c.case_id", "c.properties", "c.legacy_time_tags"])
 			.where("c.app_id", "=", appId)
 			.where(
 				"c.case_id",
@@ -5540,13 +5574,14 @@ export class PostgresCaseStore implements CaseStore {
 
 		// Group per row so several restored properties on one case
 		// compose into a single rewrite.
-		const nextByCaseId = new Map<string, JsonObject>();
+		const nextByCaseId = new Map<string, RestoringProperties>();
 		const restoredIds: string[] = [];
 		const displaced: Array<{
 			caseId: string;
 			caseType: string;
 			property: string;
 			value: JsonValue;
+			legacyTimeTag: boolean;
 		}> = [];
 		let kept = 0;
 		for (const entry of entries) {
@@ -5558,7 +5593,11 @@ export class PostgresCaseStore implements CaseStore {
 				kept++;
 				continue;
 			}
-			const current = nextByCaseId.get(entry.case_id) ?? row.properties;
+			const next = nextByCaseId.get(entry.case_id) ?? {
+				newProperties: row.properties,
+				legacyTimeTags: row.legacy_time_tags,
+			};
+			const current = next.newProperties;
 			const occupant = Object.hasOwn(current, entry.property)
 				? current[entry.property]
 				: undefined;
@@ -5577,27 +5616,30 @@ export class PostgresCaseStore implements CaseStore {
 				kept++;
 				continue;
 			}
-			if (occupied && !occupantRedundant(occupant, entry.original_value)) {
+			const legacyTimeTag = next.legacyTimeTags[entry.property] === occupant;
+			if (
+				occupied &&
+				(legacyTimeTag !== entry.legacy_time_tag ||
+					!occupantRedundant(occupant, entry.original_value))
+			) {
 				displaced.push({
 					caseId: entry.case_id,
 					caseType: entry.case_type,
 					property: entry.property,
 					value: occupant as JsonValue,
+					legacyTimeTag,
 				});
 			}
-			nextByCaseId.set(entry.case_id, {
-				...current,
-				[entry.property]: entry.original_value,
-			});
+			nextByCaseId.set(entry.case_id, restoreParkedProperty(next, entry));
 			restoredIds.push(entry.id);
 		}
 
 		if (nextByCaseId.size > 0) {
 			await this.bulkUpdateProperties(trx, {
 				appId,
-				rows: [...nextByCaseId.entries()].map(([caseId, newProperties]) => ({
+				rows: [...nextByCaseId.entries()].map(([caseId, restored]) => ({
 					caseId,
-					newProperties,
+					...restored,
 				})),
 			});
 		}
@@ -5624,6 +5666,7 @@ export class PostgresCaseStore implements CaseStore {
 						case_type: d.caseType,
 						property: d.property,
 						original_value: JSON.stringify(d.value),
+						legacy_time_tag: d.legacyTimeTag,
 						reason: `displaced when the reviewed value was put back under '${d.property}'`,
 						from_type: currentTypeOf(d.caseType, d.property) ?? "text",
 						to_type: currentTypeOf(d.caseType, d.property) ?? "text",
@@ -6193,7 +6236,9 @@ function projectDeviceWrites(
 			if (writes === undefined) return after;
 			const before = opening.get(after.case_id) ?? after;
 			const properties = { ...before.properties };
+			const legacyTimeTags = { ...before.legacy_time_tags };
 			for (const key of writes.properties) {
+				delete legacyTimeTags[key];
 				if (Object.hasOwn(after.properties, key))
 					properties[key] = after.properties[key];
 				else if (key === "userid") delete properties[key];
@@ -6217,6 +6262,9 @@ function projectDeviceWrites(
 					deviceLocalModifiedOn: true as const,
 				}),
 				properties,
+				...(before.legacy_time_tags !== undefined && {
+					legacy_time_tags: legacyTimeTags,
+				}),
 			};
 		}),
 		indices: [
@@ -6333,14 +6381,29 @@ function devicePatch(
  * relation-walk arms, `compileRelationPath`'s leaf builders) already omit
  * `project_id` by listing columns.
  */
-function publicCaseRow<T extends object>(row: T): Omit<T, PrivateCaseColumn> {
+function publicCaseRow<T extends object>(
+	row: T,
+): Omit<T, PrivateCaseColumn | "legacy_time_tags"> &
+	Pick<CaseRow, "legacy_time_tags"> {
 	const {
 		project_id: _project,
 		index_history_complete: _complete,
 		cleared_index_identifiers: _clears,
+		legacy_time_tags,
 		...visible
-	} = row as T & Partial<Record<PrivateCaseColumn, unknown>>;
-	return visible;
+	} = row as T &
+		Partial<Record<PrivateCaseColumn, unknown>> &
+		Pick<CaseRow, "legacy_time_tags">;
+	const properties = (row as { properties?: JsonObject }).properties;
+	const liveClockTags = Object.entries(legacy_time_tags ?? {}).filter(
+		([key, value]) => properties?.[key] === value,
+	);
+	return {
+		...visible,
+		...(liveClockTags.length > 0 && {
+			legacy_time_tags: Object.fromEntries(liveClockTags),
+		}),
+	};
 }
 
 /**
@@ -6619,6 +6682,7 @@ interface ParkEntry {
 	caseType: string;
 	property: string;
 	value: JsonValue;
+	legacyTimeTag: boolean;
 	reason: string;
 	/**
 	 * The transition the park happened under, captured here because
@@ -6627,6 +6691,31 @@ interface ParkEntry {
 	 */
 	fromType: CasePropertyDataType;
 	toType: CasePropertyDataType;
+}
+
+interface RestoringProperties {
+	readonly newProperties: JsonObject;
+	readonly legacyTimeTags: Record<string, string>;
+}
+
+function restoreParkedProperty(
+	next: RestoringProperties,
+	entry: Pick<
+		Selectable<ParkedCaseValuesTable>,
+		"property" | "original_value" | "legacy_time_tag"
+	>,
+): RestoringProperties {
+	const { property, original_value, legacy_time_tag } = entry;
+	const legacyTimeTags = { ...next.legacyTimeTags };
+	if (legacy_time_tag && typeof original_value === "string") {
+		legacyTimeTags[property] = original_value;
+	} else {
+		delete legacyTimeTags[property];
+	}
+	return {
+		newProperties: { ...next.newProperties, [property]: original_value },
+		legacyTimeTags,
+	};
 }
 
 /** A shallow copy of `source` without `key` — the row-side half of a park/drop. */
