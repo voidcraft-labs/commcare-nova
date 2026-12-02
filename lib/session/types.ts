@@ -125,6 +125,7 @@ export interface PreviewEntryChoice extends PreviewCaseChoice {
 
 export interface PreviewCaseTarget {
 	recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	recordSelectionCount?: number;
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
@@ -373,6 +374,7 @@ export interface PreviewSelectedCase {
  */
 export interface PreviewMenuCaseSelection {
 	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	readonly recordSelectionCount?: number;
 	/** The menu that supplied a physical selection before the frame's first
 	 * command, when another menu consumes that same datum. */
 	readonly firstMenuSupplier?: Uuid;

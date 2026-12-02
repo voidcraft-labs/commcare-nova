@@ -1053,9 +1053,11 @@ A change that holds one removes its line.
   (`caseManagement/saveToCase.ts::readBlock`). CommCare keeps a name and an external id as the case's
   own value, and the gate holds a link only in a property of its own
   (`CAPTURE_CASE_WRITE_STANDARD_PROPERTY`).
-- **An Advanced follow-up with two manual case choices** can use a direct property of the
-  earlier case to fill one passive root label. A write from that label stays with the later
-  selected case. Competing starting values on the same label keep the specific finding.
+- **Labels on Advanced case actions** use their submitted value. Starting values run in the
+  order HQ saves and the case action keeps its own selection, connection, and close condition.
+  An independently loaded case can update a custom property on the loaded case or follow a
+  saved connection from it. The written label can be passive or a root confirmation. With the
+  edited-only project setting enabled, the write compares with the property's opening value.
 - **A Save to Case create that can reuse a case ID** keeps an explicit always-true owner
   condition. A condition that can omit the owner receives the dedicated runtime refusal.
   HQ preserves an existing owner and Core assigns the submitting worker when the same

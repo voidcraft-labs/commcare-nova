@@ -827,6 +827,15 @@ each repeat iteration. Multiple-selection submissions run form-level operations
 once, then session-targeted operations per selected case; choosing only one row
 does not change that mode. Both evaluate expressions before applying effects.
 
+A signed opening can carry a sealed selection across a linked form. Its
+authorization holds the source menu, case order, worker, Project and app.
+The destination applies its own selection limit when the opening is verified.
+A form's activity notice uses the same verified selection and contributes
+one activity event for the submission. A separate form evaluation that takes
+case IDs directly retains its input bound. The submission transaction checks
+current access before writing any selected case. An error on the last write
+rolls back the whole batch.
+
 Pre-effect ordering does not establish current-at-submit reads. Preview operation
 record expressions use the current submission transaction while form-answer
 bindings retain the submitted entry's values. Native expressions can retain an
@@ -1025,6 +1034,12 @@ share HQ-authored sources, the multipart updates sent to their original app, and
 source returned after a later HQ editor save. Each exercises the copied values
 `007` and `blue`, a newly answered `21`, and a calculated fallback of `12`. The HQ
 proof observes each submitted transaction, the retyped case and its unchanged neighbors.
+
+A case type change also keeps existing Date-property text in its submitted
+spelling. A false write condition leaves that text on the case. A relevant
+new Date answer replaces it using the form's ordinary Date validation. An
+optional Date question can submit a present empty leaf. Postgres and
+pinned Formplayer submissions cover these outcomes and keep nearby records intact.
 
 ### Case identity storage
 
@@ -1715,7 +1730,7 @@ changes the field sequence with it in one mutation batch. The heading never
 becomes a Search request parameter.
 
 CommCare HQ's Case List editor derives a group key from the heading's physical
-row position. Nova emits the same keys and restores a populated heading by
+row position. Nova allocates those keys around active field names and restores a populated heading by
 its member field identity when HQ reorders the screen. Generated wording
 follows that heading when several saved keys move at the same time. A dormant
 translation at the new key cannot replace the heading's live wording.
@@ -1723,8 +1738,19 @@ Imported heading labels distinguish a missing translation from a saved blank.
 A named locale reads the label in the app's language order. The installation's
 default locale uses the profile's language order. Nova preserves the source
 label map when it publishes and follows the same fallback in Preview. Web
-Apps renders collapsible headings and keeps their answers when collapsed.
-Android renders the fields in the same order.
+Apps renders named groups as collapsible headings and keeps their answers when
+collapsed. A blank heading keeps the fields visible without a collapse control.
+An imported heading sharing a label key with a field keeps that link by the
+field's identity. HQ takes the ordinary label from the later physical row and
+uses the same generated wording for both controls. The HQ editor applies
+the winning label and hint to both rows on save. If a retained source
+holds distinct copy before that save, its two authored labels
+remain available to their respective editors. Android renders the fields in
+the same order.
+
+HQ can save a field without a group on either side of a heading. Its release
+validator refuses the app and names that field. Nova checks the same layout
+before committing it.
 
 #### Starting dates on a Search field
 
