@@ -16,6 +16,9 @@ const conversions = previous.map((before) => ({
 			before.format === "time"
 				? { type: "string", format: "iso-time" }
 				: before,
+			...(before.type === "number"
+				? [{ type: "string", pattern: `^${decimalToken}$` }]
+				: []),
 			{ const: "" },
 		],
 	},

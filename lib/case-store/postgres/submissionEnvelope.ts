@@ -1592,8 +1592,8 @@ export interface DeviceCaseWrites {
 		| "closed_on"
 		| "parent_case_id"
 	>;
-	/** The written dynamic leaves, including any number's submitted spelling. */
-	readonly properties: Map<string, string | undefined>;
+	/** The dynamic leaves present in the transaction. */
+	readonly properties: Set<string>;
 	readonly indices: Set<string>;
 	created?: "fresh" | "existing";
 }
@@ -1623,26 +1623,23 @@ export async function executeSubmissionEnvelope(
 		if (previous !== undefined) return previous;
 		const writes: DeviceCaseWrites = {
 			columns: new Set(),
-			properties: new Map(),
+			properties: new Set(),
 			indices: new Set(),
 		};
 		deviceWrites.set(caseId, writes);
 		return writes;
 	};
-	const noteLeaf = (caseId: string, property: string, value?: JsonValue) => {
+	const noteLeaf = (caseId: string, property: string) => {
 		const writes = writesFor(caseId);
 		if (property === "owner_id" || property === "userid") {
 			// Core exposes the same data slot as an attribute and a child.
 			writes.columns.add("owner_id");
 			writes.columns.add("modified_by");
-			writes.properties.set("userid", undefined);
+			writes.properties.add("userid");
 		} else if (property === "case_name" || isScalarColumnWrite(property)) {
 			writes.columns.add(property);
 		} else {
-			writes.properties.set(
-				property,
-				typeof value === "number" ? storedText(value) : undefined,
-			);
+			writes.properties.add(property);
 		}
 	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
@@ -1706,7 +1703,7 @@ export async function executeSubmissionEnvelope(
 					columns.add("closed_on");
 				}
 				for (const write of entry.writes)
-					noteLeaf(entry.caseId, write.property, write.value);
+					noteLeaf(entry.caseId, write.property);
 				for (const link of entry.links) {
 					const writes = writesFor(entry.caseId);
 					// Core moves an updated index to the back of the case's list.
@@ -1718,7 +1715,7 @@ export async function executeSubmissionEnvelope(
 			}
 			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
-				noteLeaf(write.caseId, write.property, write.value);
+				noteLeaf(write.caseId, write.property);
 			}
 			for (const id of entry.emptyLinkedCaseIds ?? [])
 				reachedWriteCaseIds.add(id);
@@ -3208,6 +3205,11 @@ async function resolveOperationProgram(
 					dataType,
 					program.viewerTimeZone ?? "UTC",
 				);
+				// The wire carries the untyped bind's spelling through HQ storage
+				// and back into the next device's restore. A JSON number alone
+				// loses this distinction from a restored Java Decimal value.
+				if (dataType === "decimal" && typeof value === "number")
+					value = numericAnswerText(value);
 				// HQ indexes an emitted empty leaf. A skipped leaf never reaches this
 				// write, including a blank skipped by an only-if-changed condition.
 				if (value === undefined) value = dataType === "multi_select" ? [] : "";
@@ -3359,10 +3361,18 @@ async function resolveOperationProgram(
 			...(preparedLaterOwner === undefined ? {} : { preparedLaterOwner }),
 			writes,
 			links,
-			// HQ submits one block per named path, in lexical order. Two paths
-			// can reach the same case, so both projections use this same order.
+			// HQ orders the blocks by link path and the leaves by property.
+			// In one case's device record the later owner spelling wins.
 			viaWrites: viaWrites.sort((a, b) =>
-				a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+				a.path < b.path
+					? -1
+					: a.path > b.path
+						? 1
+						: a.property < b.property
+							? -1
+							: a.property > b.property
+								? 1
+								: 0,
 			),
 			...(targetTypes.size && { linkedTargetTypes: targetTypes }),
 			...(emptyBlocks.size && { emptyLinkedCaseIds: [...emptyBlocks] }),

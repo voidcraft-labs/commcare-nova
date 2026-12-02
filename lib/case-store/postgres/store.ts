@@ -6217,9 +6217,8 @@ function projectDeviceWrites(
 			if (writes === undefined) return after;
 			const before = opening.get(after.case_id) ?? after;
 			const properties = { ...before.properties };
-			for (const [key, submittedText] of writes.properties) {
-				if (submittedText !== undefined) properties[key] = submittedText;
-				else if (Object.hasOwn(after.properties, key))
+			for (const key of writes.properties) {
+				if (Object.hasOwn(after.properties, key))
 					properties[key] = after.properties[key];
 				else if (key === "userid") delete properties[key];
 				// The SQL schema can clear a typed storage value. Core still
