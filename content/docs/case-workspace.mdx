@@ -516,6 +516,12 @@ entered. Android shows the same fields in order and omits the headings.
 
 ### Search filters and project space matching
 
+A choice field can use the project space’s matching to find cases by an
+ordinary property on a connected parent or host. When the field allows several
+choices, a case matches if the connected record has any of those values.
+Results and Details can show the answers from that search even when the worker
+has since started changing the fields.
+
 A Search brought in from HQ can include an explicit filter that matches every record. Nova keeps each such row in its saved position. Other filters still choose which records the worker sees.
 
 Use **Add search filter** when you want to send a value with every search. You

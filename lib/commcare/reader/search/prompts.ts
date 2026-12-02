@@ -1133,7 +1133,10 @@ function parentPathPromptBinding(prompt: JsonCursor):
 						P.fourthParentDateName,
 					][parts.length - 1]
 				: P.fifthParentDateName
-			: !widget
+			: !widget ||
+					widget === "select1" ||
+					widget === "select" ||
+					widget === "checkbox"
 				? PARENT_PROMPT_CLAIMS[
 						Math.min(parts.length, PARENT_PROMPT_CLAIMS.length) - 1
 					]

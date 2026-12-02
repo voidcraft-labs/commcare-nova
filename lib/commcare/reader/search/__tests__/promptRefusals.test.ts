@@ -1473,6 +1473,24 @@ describe("a plain native parent Search field", () => {
 	);
 });
 
+it("keeps an address appearance when an old input spells the same widget", async () => {
+	const { doc, respelled } = await documentOf((body) => {
+		sharedAddress(body);
+		first(body).input_ = "address";
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0].kind,
+	).toBe("address");
+	const published = first(exportedBody(doc));
+	expect(published.appearance).toBe("address");
+	expect(published.input_).toBeFalsy();
+	expect(respelled).toContainEqual([
+		`${S}address-picker-redundant-input`,
+		"/modules/0/search_config/properties/0/input_",
+		"list-settings-respelled",
+	]);
+});
+
 describe("a Search field Nova cannot hold", () => {
 	it("is no finding where nothing was edited", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(PROMPTS)));
