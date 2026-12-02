@@ -18,7 +18,10 @@ import type {
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { RelationPath } from "@/lib/domain/expression/types";
-import { makeTranslationUnitId } from "@/lib/domain/localization";
+import {
+	type LanguageTag,
+	makeTranslationUnitId,
+} from "@/lib/domain/localization";
 import { sameLookupRead } from "@/lib/domain/lookupRead";
 import {
 	DEFAULT_SEARCH_MODE_KIND,
@@ -35,7 +38,11 @@ import {
 	savedSearchAddressDefaultSchema,
 	UNMATCHED_ADDRESS_TOPIC_PATTERN,
 } from "@/lib/domain/modules";
-import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	NO_ENTRIES,
+	ownRecordValue,
+	recordFromEntries,
+} from "@/lib/domain/records";
 import type { SearchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import {
 	searchInputGroupLabelUnitId,
@@ -66,6 +73,7 @@ import {
 } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { serializeWire } from "../../xpath/wire/serialize";
+import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import {
 	appCodes,
@@ -815,12 +823,30 @@ function readSearchGroups(
 		row.take("name", P.groupName, String).value;
 		row.take("group_key", P.groupKey, String).value;
 		row.take("label", P.groupLabel, languageMap).value;
-		ctx.translations.set(
-			searchInputGroupLabelUnitId(uuid),
-			"text",
-			translatedTexts(ctx, copy.texts),
-		);
-		groups.push({ uuid, label });
+		const stored = languageMap(row.peek("label"));
+		const tags = applicationReading(ctx)?.languages.tagOf;
+		const labelFallbacks: NonNullable<SearchInputGroup["labelFallbacks"]> = {};
+		const explicit = new Map<LanguageTag, string>();
+		const original = sourceCode(ctx);
+		for (const code of codes) {
+			const tag = tags?.get(code);
+			if (tag === undefined) continue;
+			const raw = ownRecordValue(stored, code);
+			if (raw === undefined || raw === "") {
+				labelFallbacks[tag] = raw === "" ? "blank" : "inherit";
+			} else if (code !== original) {
+				const text = copy.texts[code];
+				if (text !== undefined) explicit.set(tag, text);
+			}
+		}
+		const unit = searchInputGroupLabelUnitId(uuid);
+		ctx.translations.set(unit, "text", explicit);
+		for (const tag of explicit.keys()) ctx.translations.own(unit, tag);
+		groups.push({
+			uuid,
+			label,
+			...(Object.keys(labelFallbacks).length > 0 && { labelFallbacks }),
+		});
 		if (key !== `group_header_${index}`) {
 			for (const owningRow of [row, ...members])
 				sameState(

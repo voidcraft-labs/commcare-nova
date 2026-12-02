@@ -435,7 +435,7 @@ export function generatedWordingUnits(
 		if (mod.caseListConfig)
 			for (const group of searchInputGroupsWithMembers(mod.caseListConfig)) {
 				add(
-					!search || group.inputs.length === 0,
+					!search,
 					{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
 					group.uuid,
 					"searchGroupHeading",

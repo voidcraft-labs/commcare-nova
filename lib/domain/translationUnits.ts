@@ -43,6 +43,7 @@ import {
 	isSelectSearchInput,
 	type Module,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
+	type SearchInputGroup,
 	searchScreenTitleText,
 } from "./modules";
 import {
@@ -1589,6 +1590,24 @@ export function defaultWording(
 	const base =
 		unit.generated?.base &&
 		snapshotTranslationUnits(doc).get(unit.generated.base);
+	if (base && base.owner.kind === "search-input-group") {
+		const owner = base.owner;
+		const group = doc.modules[
+			owner.moduleUuid
+		]?.caseListConfig?.searchInputGroups?.find(
+			(candidate) => candidate.uuid === owner.groupUuid,
+		);
+		if (group?.labelFallbacks !== undefined) {
+			const localization = effectiveAppLocalization(doc.localization);
+			const labels = searchGroupLabels(doc, group, base);
+			return searchGroupLabelIn(
+				labels,
+				language,
+				localization.languageOrder,
+				localization.wireCodes,
+			);
+		}
+	}
 	const value = base
 		? storedTranslation(doc, language, base).effective
 		: unit.source;
@@ -1667,6 +1686,53 @@ export function storedTranslationValue(
 	unitValue: TranslationUnit,
 ): LocalizedValue {
 	return storedTranslation(doc, language, unitValue).effective;
+}
+
+/** The ordinary labels written on a Search heading. Imported omissions are
+ * kept distinct from saved blank strings and from explicit translations. */
+export function searchGroupLabels(
+	doc: BlueprintDoc,
+	group: SearchInputGroup,
+	unit: TranslationUnit,
+): ReadonlyMap<LanguageTag, string> {
+	const localization = effectiveAppLocalization(doc.localization);
+	const labels = new Map<LanguageTag, string>();
+	for (const language of localization.languageOrder) {
+		const state = group.labelFallbacks?.[language];
+		const stored = storedTranslation(doc, language, unit);
+		if (
+			stored.explicit !== undefined &&
+			stored.status !== "out-of-date" &&
+			typeof stored.effective === "string"
+		) {
+			labels.set(language, stored.effective);
+		} else if (state === "blank") {
+			labels.set(language, "");
+		} else if (state === undefined) {
+			labels.set(language, group.label);
+		}
+	}
+	return labels;
+}
+
+/** The requested language wins, followed by the installation order. If
+ * neither names a saved label, CommCare uses the first saved wire code. */
+export function searchGroupLabelIn(
+	labels: ReadonlyMap<LanguageTag, string>,
+	language: LanguageTag,
+	order: readonly LanguageTag[],
+	codes: Readonly<Partial<Record<LanguageTag, string>>>,
+): string {
+	for (const tag of [language, ...order]) {
+		const label = labels.get(tag);
+		if (label !== undefined) return label;
+	}
+	const first = [...labels.keys()].sort((left, right) => {
+		const a = codes[left] ?? left;
+		const b = codes[right] ?? right;
+		return a === b ? 0 : a < b ? -1 : 1;
+	})[0];
+	return (first === undefined ? undefined : labels.get(first)) ?? "";
 }
 
 /**

@@ -44,7 +44,17 @@ export function planSearchInputGroups(
 			uuid: moduleUuid,
 			patch: {
 				searchInputGroups: sections.length
-					? sections.map(({ uuid, label }) => ({ uuid, label }))
+					? sections.map(({ uuid, label }) => {
+							const previous = config.searchInputGroups?.find(
+								(group) => group.uuid === uuid,
+							);
+							if (
+								previous?.labelFallbacks === undefined ||
+								label !== previous.label
+							)
+								return { uuid, label };
+							return { uuid, label, labelFallbacks: previous.labelFallbacks };
+						})
 					: null,
 				...(searchGroupAssignments.length > 0 && { searchGroupAssignments }),
 			},
