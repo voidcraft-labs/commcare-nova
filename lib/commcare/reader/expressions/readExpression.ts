@@ -80,6 +80,10 @@ import {
 import { detailBindings } from "../../suite/case-list/detailBindings";
 import { detailTabConditionWire } from "../../suite/case-list/detailTabCondition";
 import { detailRowExpressionWire } from "../../suite/case-list/detailTabRows";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import { mappingCondition } from "../../suite/case-list/mappingCondition";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../../suite/case-list/nodesetFilter";
 import {
@@ -165,7 +169,7 @@ import {
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
 import type { SlotPrint } from "./canonical";
-import { visitSyntax } from "./findings";
+import { bareLookupCountCalculate, visitSyntax } from "./findings";
 import {
 	core,
 	EXPRESSION_FOLDS,
@@ -612,12 +616,12 @@ function reachedSlot(
 	const module = doc.modules[ref.uuid];
 	if (module === undefined || effectiveCaseSearchConfig(module) !== undefined)
 		return undefined;
-	if (ref.slot === "case_list_column_expression") return "column";
+	if (ref.slot === "case_list_column_expression") return true;
 	return ref.slot === "case_list_filter" &&
 		ordinaryDeviceCaseList(doc, ref.uuid) &&
 		mode.target === "hq-json" &&
 		mode.interpolation === "case"
-		? "host-filter"
+		? true
 		: undefined;
 }
 
@@ -1316,6 +1320,25 @@ function printSlotWith(
 						searchInstanceOf(mod),
 						naming,
 						caseListStepDatumId(doc, ref.uuid),
+					),
+				);
+			case "device_lookup_extra_value":
+				return text(
+					deviceLookupExtraFormulaWire(
+						expression,
+						ref.member.extraUuid,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
+			case "device_lookup_result_key":
+				return text(
+					deviceLookupResultFormulaWire(
+						expression,
+						expressions,
+						"hq-json",
+						naming,
 					),
 				);
 			case "case_list_column_expression": {
@@ -2143,6 +2166,34 @@ export function bindSlot(
 				spans: new Map(),
 			},
 		};
+	const form = slotForm(doc, pending.ref);
+	if (
+		form !== undefined &&
+		form === env.directFormWithoutSessionSupplier &&
+		bareLookupCountCalculate(
+			doc,
+			pending,
+			{
+				directEntryWithoutSupplier: true,
+				instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
+			},
+			prepared.syntax,
+		)
+	)
+		return {
+			kind: "refused",
+			cause: {
+				kind: "parse",
+				issues: [
+					{
+						code: "unknown-datum",
+						message: "This direct form opens without a companion lookup count.",
+						from: prepared.syntax.from,
+						to: prepared.syntax.to,
+					},
+				],
+			},
+		};
 	const sites: FoldSites = {
 		used: new Set(),
 		spans: new Map(),
@@ -2163,8 +2214,11 @@ export function bindSlot(
 		native.localIds,
 	);
 	const parsed = bindFormSyntax(prepared.text, scope, native.syntax);
-	if (!parsed.ok)
-		return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
+	if (!parsed.ok) {
+        if (pending.text.includes("fingerprintquery"))
+            console.error("COUNT_BIND", JSON.stringify({text: prepared.text, issues: parsed.issues, native: native.syntax, instances: [...(instanceSourcesOf(doc, pending, env) ?? [])]}));
+        return { kind: "refused", cause: { kind: "parse", issues: parsed.issues } };
+    }
 	if (parsed.expression === undefined)
 		return { kind: "refused", cause: { kind: "syntax" } };
 	// A literal spelled as a date or a date and time is typed where its
@@ -2237,6 +2291,9 @@ export function judgeSlot(
 	);
 	if (difference === undefined)
 		return { kind: "bound", candidate, source, print, equal: true, foldSites };
+    if (pending.text.includes("fingerprintquery"))
+        console.error("COUNT_DIFF", JSON.stringify({text: pending.text, candidate, print, difference}));
+
 	let withdraw: string | undefined;
 	let width = Number.POSITIVE_INFINITY;
 	for (const site of foldSites) {

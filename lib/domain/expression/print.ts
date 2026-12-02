@@ -662,6 +662,9 @@ function printWith(
 			case "case-list-lookup-count":
 				emit("case-list-lookup-count()");
 				return;
+			case "case-list-lookup-counts":
+				emit(`case-list-lookup-counts(${node.position ?? ""})`);
+				return;
 			case "case-list-search-text":
 				emit(CASE_LIST_SEARCH_TEXT_PATH);
 				break;
