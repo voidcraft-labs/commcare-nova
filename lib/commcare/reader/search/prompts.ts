@@ -21,12 +21,14 @@ import type { RelationPath } from "@/lib/domain/expression/types";
 import {
 	type LanguageTag,
 	makeTranslationUnitId,
+	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { sameLookupRead } from "@/lib/domain/lookupRead";
 import {
 	DEFAULT_SEARCH_MODE_KIND,
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
+	isSearchAddressFieldName,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
 	type SavedSearchAddressDefault,
@@ -45,6 +47,7 @@ import {
 } from "@/lib/domain/records";
 import type { SearchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import {
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 	type TranslationUnitRole,
 } from "@/lib/domain/translationUnits";
@@ -218,6 +221,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
 		"schema:CaseSearchProperty.appearance",
 	),
+	addressLeadingDigit: refuse(
+		`${S}address-picker-name-begins-with-a-digit`,
+		"schema:CaseSearchProperty.appearance",
+	),
 	addressRequired: refuse(
 		`${S}appearance-address-with-required-or-validations`,
 		"schema:CaseSearchProperty.appearance",
@@ -318,11 +325,13 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}input-no-runtime-names`,
 		"schema:CaseSearchProperty.input_",
 	),
-	/** `input_: address`, which HQ's build writes as the prompt's `input` as it does an address
-	 *  appearance (`remote_requests.py::build_query_prompts`). */
+	addressDuplicateInput: drop(
+		`${S}address-picker-redundant-input`,
+		"schema:CaseSearchProperty.input_",
+	),
 	inputAddress: refuse(
-		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-		"parser:QueryPromptParser/prompt@input",
+		`${S}legacy-address-input-without-address-appearance`,
+		"schema:CaseSearchProperty.input_",
 	),
 	itemsetRichLabel: take(
 		`${S}itemset-refs-to-item-attributes-attr-or-property-qualified`,
@@ -463,12 +472,9 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 	group: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.is_group"),
 	groupName: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.name"),
 	groupLabel: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.label"),
+	groupHint: take(`${S}is-group-group-key`, "schema:CaseSearchProperty.hint"),
 	groupLayout: refuse(
 		`${S}search-group-layout-unreadable`,
-		"schema:CaseSearchProperty.group_key",
-	),
-	groupDisplayKey: refuse(
-		`${S}search-group-shares-its-display-key-with-a-field`,
 		"schema:CaseSearchProperty.group_key",
 	),
 	groupHeading: refuse(
@@ -622,7 +628,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/.exec(
+		? /^([A-Za-z0-9_\u0080-\u{10FFFF}]+)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/u.exec(
 				source,
 			)
 		: null;
@@ -747,6 +753,7 @@ function readSearchGroups(
 	const groups: SearchInputGroup[] = [];
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
+	const sharedLabels = new Map<Uuid, string>();
 	const memberships = new Map<JsonCursor, Uuid>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
 	const keys = new Set<string>();
@@ -776,17 +783,6 @@ function readSearchGroups(
 			}
 			members.push(member);
 		}
-		// HQ writes headings and prompt labels to the same locale table by
-		// their exact saved names. A populated heading can share a value with
-		// a field in any group, even without a stored translation override.
-		if (fieldNames.has(key) && members.length > 0) {
-			const detail = { name: key };
-			row.refuseWhole(P.groupDisplayKey, detail);
-			const finding = manifestFindingOf(P.groupDisplayKey, place, detail);
-			for (const member of members) headingRefusals.set(member, finding);
-			refused = true;
-			continue;
-		}
 		const codes = appCodes(ctx);
 		const copy = promptText(
 			ctx,
@@ -795,7 +791,7 @@ function readSearchGroups(
 			"search-input-group-label",
 		);
 		const label = sourceText(ctx, copy.texts);
-		if (copy.held === undefined || !label) {
+		if (copy.held === undefined) {
 			const detail = { name: key };
 			row.refuseWhole(P.groupHeading, detail);
 			const finding = manifestFindingOf(P.groupHeading, place, detail);
@@ -823,31 +819,36 @@ function readSearchGroups(
 		row.take("name", P.groupName, String).value;
 		row.take("group_key", P.groupKey, String).value;
 		row.take("label", P.groupLabel, languageMap).value;
-		const stored = languageMap(row.peek("label"));
-		const tags = applicationReading(ctx)?.languages.tagOf;
-		const labelFallbacks: NonNullable<SearchInputGroup["labelFallbacks"]> = {};
-		const explicit = new Map<LanguageTag, string>();
-		const original = sourceCode(ctx);
-		for (const code of codes) {
-			const tag = tags?.get(code);
-			if (tag === undefined) continue;
-			const raw = ownRecordValue(stored, code);
-			if (raw === undefined || raw === "") {
-				labelFallbacks[tag] = raw === "" ? "blank" : "inherit";
-			} else if (code !== original) {
-				const text = copy.texts[code];
-				if (text !== undefined) explicit.set(tag, text);
-			}
-		}
-		const unit = searchInputGroupLabelUnitId(uuid);
-		ctx.translations.set(unit, "text", explicit);
-		for (const tag of explicit.keys()) ctx.translations.own(unit, tag);
+		const labelFallbacks = readGroupWording(
+			ctx,
+			row.peek("label"),
+			copy,
+			codes,
+			searchInputGroupLabelUnitId(uuid),
+		);
+		const hint = row.used("hint")
+			? promptText(ctx, row.peek("hint"), codes, "search-input-group-hint")
+			: undefined;
+		if (hint !== undefined) claimText(row, "hint", P.groupHint, hint);
+		const hintFallbacks =
+			hint?.held === undefined
+				? undefined
+				: readGroupWording(
+						ctx,
+						row.peek("hint"),
+						hint,
+						codes,
+						searchInputGroupHintUnitId(uuid),
+					);
 		groups.push({
 			uuid,
 			label,
-			...(Object.keys(labelFallbacks).length > 0 && { labelFallbacks }),
+			...(labelFallbacks !== undefined && { labelFallbacks }),
+			...(hint?.held !== undefined && { hint: sourceText(ctx, hint.texts) }),
+			...(hintFallbacks !== undefined && { hintFallbacks }),
 		});
-		if (key !== `group_header_${index}`) {
+		if (fieldNames.has(key)) sharedLabels.set(uuid, key);
+		else if (key !== `group_header_${index}`) {
 			for (const owningRow of [row, ...members])
 				sameState(
 					ctx,
@@ -869,6 +870,7 @@ function readSearchGroups(
 	);
 	return {
 		groups,
+		sharedLabels,
 		memberships,
 		headingRefusals,
 		refused:
@@ -879,6 +881,34 @@ function readSearchGroups(
 				)),
 		grouped,
 	};
+}
+
+function readGroupWording(
+	ctx: ReadContext,
+	value: unknown,
+	copy: PromptText,
+	codes: readonly string[],
+	unit: TranslationUnitId,
+): SearchInputGroup["labelFallbacks"] {
+	const stored = languageMap(value);
+	const tags = applicationReading(ctx)?.languages.tagOf;
+	const fallbacks: NonNullable<SearchInputGroup["labelFallbacks"]> = {};
+	const explicit = new Map<LanguageTag, string>();
+	const original = sourceCode(ctx);
+	for (const code of codes) {
+		const tag = tags?.get(code);
+		if (tag === undefined) continue;
+		const raw = ownRecordValue(stored, code);
+		if (raw === undefined || raw === "") {
+			fallbacks[tag] = raw === "" ? "blank" : "inherit";
+		} else if (code !== original) {
+			const text = copy.texts[code];
+			if (text !== undefined) explicit.set(tag, text);
+		}
+	}
+	ctx.translations.set(unit, "text", explicit);
+	for (const tag of explicit.keys()) ctx.translations.own(unit, tag);
+	return Object.keys(fallbacks).length > 0 ? fallbacks : undefined;
 }
 
 export function readSearchPrompts(
@@ -1027,7 +1057,16 @@ export function readSearchPrompts(
 	});
 	return {
 		prompts: linkedPrompts,
-		groups: groupReading.groups,
+		groups: groupReading.groups.map((group) => {
+			const name = groupReading.sharedLabels.get(group.uuid);
+			const field =
+				name === undefined
+					? undefined
+					: linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
+			return field === undefined
+				? group
+				: { ...group, sharedLabelWith: field.uuid };
+		}),
 		groupRefused: groupReading.refused,
 	};
 }
@@ -1084,12 +1123,11 @@ function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const itemset = prompt.peek("itemset");
 	return (
 		typeof prompt.peek("name") === "string" &&
-		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
+		isSearchAddressFieldName(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
 		prompt.peek("appearance") === "address" &&
-		!prompt.peek("input_") &&
+		(!prompt.peek("input_") || prompt.peek("input_") === "address") &&
 		prompt.peek("hidden") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
 		!prompt.peek("receiver_expression") &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
@@ -1441,7 +1479,7 @@ function readPrompt(
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	if (allowsBlank && !hidden && !exclude && name === "owner_id")
+	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -1460,7 +1498,11 @@ function readPrompt(
 	} else if (appearance === "address" && !inputOverAddress && !address)
 		addressRefused = refuseWith(
 			"appearance",
-			checked ? P.addressRequired : P.address,
+			checked
+				? P.addressRequired
+				: /^[0-9]/.test(name)
+					? P.addressLeadingDigit
+					: P.address,
 		);
 	const validations = prompt.peek("validations");
 	// An address field's checks are the address finding's, which names them: HQ's Case List page
@@ -1841,11 +1883,19 @@ function readPrompt(
 				}
 			}
 		} else if (input === "address") {
-			// HQ's build writes it as the prompt's `input`, as it does an address appearance: the
-			// address field's finding, once where the appearance already gave it.
-			if (addressRefused !== undefined)
+			if (address) {
+				prompt.drop("input_", P.addressDuplicateInput);
+				sameState(
+					ctx,
+					P.addressDuplicateInput.entry,
+					`${prompt.pointer}/input_`,
+					"list-settings-respelled",
+				);
+			} else if (addressRefused !== undefined) {
 				cover(prompt, ["input_", "itemset"], addressRefused);
-			else cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			} else {
+				cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			}
 		} else if (input === undefined || input === null)
 			prompt.takeDefault("input_", P.text);
 		else if (input !== "")
@@ -2247,6 +2297,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
+			...(allowBlank && { allowBlank: true as const }),
 			...(exclude && { excludeFromRequest: true }),
 			...(defaultIndex !== undefined && {
 				default: pendingPlaceholder("value"),

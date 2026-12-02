@@ -338,7 +338,7 @@ def test_a_filtered_large_batch_closes_every_case_hq_put_in_the_datum(
 
 
 
-@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only"])
+@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-shared-write"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,
 ):
@@ -354,10 +354,11 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     from proof.observe import casedata, publish
 
     followup = kind != "close"
+    writes_cases = kind == "large-shared-write"
     conditional = kind == "required-match"
     visibility = kind == "visibility"
     witness = json.loads((Path(__file__).parent / "fixtures" / "bounded-flat-close-case-list.json").read_text())
-    if kind == "large-read-only":
+    if kind in ("large-read-only", "large-shared-write"):
         witness.update(selectedCount=501, overflowCount=502)
     doc = formplayer_documents["hq-bounded-flat-close"]
     database = casedata.document_case_database(doc)
@@ -379,9 +380,16 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                     "required-match": "limit_101_with_conditionally_required_text",
                     "visibility": "limit_101_with_compound_visibility",
                     "large-read-only": "multi_select_web_apps_above_read_only_limit",
+                    "large-shared-write": "multi_select_web_apps_above_read_only_limit",
                 }[kind]
                 registry.named_change(change)(author, app_id)
-        if kind == "large-read-only":
+                if writes_cases:
+                    from proof.matrix import ops
+
+                    ops.set_json(author, app_id, "/modules/0/forms/0/actions/update_case/update/visit_outcome", {
+                        "question_path": "/data/outcome", "update_mode": "always", "doc_type": "ConditionalCaseUpdate",
+                    })
+        if kind in ("large-read-only", "large-shared-write"):
             from proof.editors import pages
             from proof.hq import operations
 
@@ -392,6 +400,14 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
             assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
             module = operations.held_app(unit, app_id).modules[0]
             assert module.case_details.short.max_select_value == witness["selectedCount"]
+            if writes_cases:
+                saved = pages.fresh_section_save(
+                    request.getfixturevalue("editor_driver"), unit, pages.CASE_MANAGEMENT,
+                    app_id, module.forms[0].unique_id,
+                )
+                assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+                held_action = operations.held_app(unit, app_id).modules[0].forms[0].actions.update_case
+                assert held_action.update["visit_outcome"].question_path == "/data/outcome"
         batches = [("at-maximum", witness["selectedCount"]), ("overflow", witness["overflowCount"])]
         if conditional:
             batches.insert(1, ("guard-false", witness["selectedCount"]))
@@ -444,7 +460,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                     answers[questions[1]["ix"]] = recommendation_answer
                                 else:
                                     recommendation_answer = ""
-                            if kind in ("answer", "answers", "required", "large-read-only") or conditional:
+                            if kind in ("answer", "answers", "required", "large-read-only", "large-shared-write") or conditional:
                                 questions = [node for node in page["tree"] if node.get("type") == "question"]
                                 expected = [outcome] if kind == "answer" else [outcome, recommendation_answer]
                                 answers = {question["ix"]: value for question, value in zip(questions, expected, strict=True)}
@@ -456,11 +472,22 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                             result = web.submit(page["session_id"], answers)
                             assert result["status"] == "success", result
                             (submission,) = served.hq.submissions
-                            if followup:
+                            if writes_cases:
+                                from corehq.form_processor.models import CommCareCase
+
+                                payload = etree.fromstring(submission.instance, PARSER)
+                                blocks = {node.get("case_id"): node.findtext("{*}update/{*}visit_outcome")
+                                          for node in payload.iter(CASE)}
+                                assert blocks == {case_id: outcome for case_id in ids}
+                                saved_cases = [CommCareCase.objects.get_case(case_id, served.domain)
+                                               for case_id in ids]
+                                assert all(row.case_json["visit_outcome"] == outcome and not row.closed for row in saved_cases)
+                                observations[batch] = {"caseTransactions": len(blocks), "offered": count}
+                            elif followup:
                                 payload = etree.fromstring(submission.instance, PARSER)
                                 assert not list(payload.iter(CASE))
                                 assert payload.findtext("{*}outcome") == (outcome if answers else "done")
-                                if kind in ("answers", "required", "large-read-only") or conditional or visibility:
+                                if kind in ("answers", "required", "large-read-only", "large-shared-write") or conditional or visibility:
                                     assert (payload.findtext("{*}recommendation") or "") == recommendation_answer
                                 assert _held(served.domain, sorted(ids)) == before
                                 observations[batch] = {"caseTransactions": 0, "offered": count}

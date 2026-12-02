@@ -74,6 +74,7 @@ const LOCALE_FILE_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set(
 		"case-list-lookup-result-heading",
 		"search-input-label",
 		"search-input-group-label",
+		"search-input-group-hint",
 		"search-input-hint",
 		"search-input-required-message",
 		"search-input-validation-message",

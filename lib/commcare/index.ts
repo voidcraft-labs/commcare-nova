@@ -49,6 +49,7 @@ export {
 	readPreviousTaskProjection,
 } from "./previousTaskProjection";
 export * from "./session";
+export { searchRowsWire } from "./suite/case-search/searchGroups";
 export * from "./types";
 export * from "./wireIdentity";
 export { androidAppRequest } from "./xform/androidAppRequest";

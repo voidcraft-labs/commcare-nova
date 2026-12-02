@@ -1,9 +1,13 @@
+import { searchRowsWire } from "@/lib/commcare";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import type { Column } from "@/lib/domain";
 import {
 	type BlueprintDoc,
+	type CaseListConfig,
 	effectiveCaseSearchConfig,
 	type Module,
+	searchInputGroupHintUnitId,
+	searchInputRequestKey,
 	type Uuid,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
@@ -104,6 +108,8 @@ export function projectWorkerModule(
 					input.validation.message,
 				);
 		}
+	if (mod.caseListConfig)
+		projectSearchWordingKeys(doc, language, mod.caseListConfig, profileUuid);
 	const search = effectiveCaseSearchConfig(mod);
 	const sourceSearch = effectiveCaseSearchConfig(canonical);
 	if (search) {
@@ -125,6 +131,98 @@ export function projectWorkerModule(
 		mod.caseSearchConfig = search;
 	}
 	return mod;
+}
+
+/** A generated message and a field label may read the same language-table
+ * entry. The last HQ Search row writes the installed copy for both. */
+function projectSearchWordingKeys(
+	doc: BlueprintDoc,
+	language: LanguageTag,
+	list: CaseListConfig,
+	profileUuid?: Uuid,
+) {
+	const textByKey = new Map<string, string>();
+	const consumers: (() => void)[] = [];
+	const groups = new Map(
+		list.searchInputGroups?.map((group) => [group.uuid, group]),
+	);
+	const units = snapshotTranslationUnits(doc);
+	const share = (
+		key: string,
+		text: string,
+		apply?: (value: string) => void,
+	) => {
+		textByKey.set(key, text);
+		if (apply)
+			consumers.push(() => {
+				const value = textByKey.get(key);
+				if (value !== undefined && value !== text) apply(value);
+			});
+	};
+	for (const row of searchRowsWire(list.searchInputs, list.searchInputGroups)) {
+		if (row.kind === "heading") {
+			const group = groups.get(row.group.uuid);
+			if (group === undefined) continue;
+			share(row.group.key, group.label, (text) => {
+				group.label = text;
+			});
+			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
+			const word =
+				hint && localizeTranslationUnit(doc, language, hint).effective;
+			share(
+				`${row.group.key}.hint`,
+				typeof word === "string" ? word : (group.hint ?? ""),
+			);
+			continue;
+		}
+		const { input } = row;
+		const key = searchInputRequestKey(input);
+		share(key, input.label, (text) => {
+			input.label = text;
+		});
+		if (input.kind === "hidden") {
+			share(`${key}.hint`, "");
+			continue;
+		}
+		const hint = input.hint;
+		share(
+			`${key}.hint`,
+			hint ?? "",
+			hint === undefined
+				? undefined
+				: (text) => {
+						input.hint = text;
+					},
+		);
+		const required = input.required;
+		if (required)
+			share(`${key}.required.text`, required.message ?? "", (text) => {
+				input.required = {
+					...(required.when && { when: required.when }),
+					...(text ? { message: text } : { noMessage: true }),
+				};
+			});
+		const validation = input.validation;
+		const validationText =
+			workerWording(
+				doc,
+				language,
+				generatedWordingId(input.uuid, "promptValidation"),
+				false,
+				profileUuid,
+			) ?? validation?.message;
+		if (validationText !== undefined)
+			share(
+				`${key}.validation.0.text`,
+				validationText,
+				validation?.message === undefined
+					? undefined
+					: (text) => {
+							input.validation = { ...validation, message: text };
+						},
+			);
+	}
+	for (const apply of consumers) apply();
 }
 
 /** The advanced menu's list item has an unfiltered datum. A manual form
