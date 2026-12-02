@@ -132,6 +132,7 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
+			(target?.formUuid === screen.formUuid && target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)

@@ -1047,6 +1047,7 @@ export function previewCaseListReturn(
  *  (`lib/routing/previewHeldMenu.ts`, `previewEntryRecords.ts`). */
 export interface PreviewHeldCaseListMenu {
 	readonly moduleUuid: Uuid;
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
 	readonly cases: readonly PreviewCaseChoice[];
 }
 

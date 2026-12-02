@@ -134,7 +134,8 @@ import {
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
-import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
+import { previewCaseSelectionMaximum, STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -195,8 +196,9 @@ import {
 	type ColumnDisplayContext,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
-import { loadCasesAction } from "@/lib/preview/engine/caseDataBinding";
+import { loadCasesAction, openPreviewSelectionAction, updatePreviewSelectionAction } from "@/lib/preview/engine/caseDataBinding";
 import {
+	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 	caseRowToFormPreload,
 	viewerTimeZone,
@@ -206,6 +208,7 @@ import {
 	type CaseRowWithCalculated,
 	isPreviewUnavailable,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import type { SealedPreviewSelection } from "@/lib/preview/engine/formOpeningSnapshot";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import {
 	formDisplayVisibility,
@@ -1478,14 +1481,14 @@ export function CaseListScreen({
 		selectionRevisionRef.current += 1;
 	}
 	const multipleSelection = config?.selection;
-	const selectionMaximum = previewCaseSelectionMaximum(
-		multipleSelection?.maximum ?? 1,
-	);
 	const automaticSelection =
 		previewing &&
 		canContinue &&
 		entryStep === undefined &&
 		multipleSelection?.autoSelect === true;
+	const selectionMaximum = automaticSelection
+		? previewCaseSelectionMaximum(multipleSelection?.maximum ?? 1)
+		: (multipleSelection?.maximum ?? 1);
 	const manualMultipleSelection =
 		multipleSelection !== undefined && !automaticSelection;
 	/* A collaborator can replace the live case-list configuration while an
@@ -2290,12 +2293,13 @@ export function CaseListScreen({
 	const holdFormMenu = (
 		cases: readonly PreviewCaseChoice[],
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
 	) => {
 		if (!moduleUuid) return;
 		if (routeCaseId !== undefined) explicitRouteCloseRef.current = routeCaseId;
 		setOpenCase(null);
 		navigate.holdPreviewMenu(
-			{ moduleUuid, cases },
+			{ moduleUuid, cases, ...(recordSelection && { recordSelection }) },
 			{
 				replace: replaceList || routeCaseId !== undefined,
 				session: previewSessionId,
@@ -2910,6 +2914,7 @@ export function CaseListScreen({
 		/** Where the worker stood as they made the choice. */
 		step: PreviewChoiceStep = choiceStep(),
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
 	) => {
 		if (!moduleUuid) return;
 		/* In a menu whose forms read the search the claim sits in the form's
@@ -2940,6 +2945,7 @@ export function CaseListScreen({
 		setPreviewCaseTarget({
 			formUuid,
 			cases,
+			...(recordSelection && { recordSelection }),
 			...(chosenAfterCase && {
 				formChosenAfterCase: previewCaseListMenuChoice(moduleUuid),
 			}),
@@ -3191,6 +3197,7 @@ export function CaseListScreen({
 		/** Where the worker stood as they pressed Continue. */
 		step: PreviewChoiceStep,
 		replaceList = false,
+		recordSelection?: SealedPreviewSelection,
 	) => {
 		if (!choiceStands(step)) return;
 		/* Read the live limit at the final effect boundary. The async caller's
@@ -3221,7 +3228,7 @@ export function CaseListScreen({
 		 * listed (`previewRequestedForm`). */
 		const requestedForm = retainedFormUuid ?? seededFormUuid;
 		if (requestedForm !== undefined) {
-			await openFormWithCases(requestedForm, choices, false, step, replaceList);
+			await openFormWithCases(requestedForm, choices, false, step, replaceList, recordSelection);
 			return;
 		}
 		/* Otherwise Core lists the menu, reading its form conditions once the
@@ -3230,16 +3237,68 @@ export function CaseListScreen({
 		 * menu shows in its place. */
 		const read = readPreviewScreen(() => decideMultiCaseLoadingForms());
 		if (read.kind === "refused" || read.value.length > 0)
-			holdFormMenu(choices, replaceList);
+			holdFormMenu(choices, replaceList, recordSelection);
+	};
+	const sealWorkerChoices = async (
+		choices: readonly PreviewCaseChoice[],
+		step: PreviewChoiceStep,
+	): Promise<SealedPreviewSelection | undefined> => {
+		if (!moduleUuid || !caseType || !canonicalConfig || !choiceStands(step)) return;
+		const scope = {
+			appId,
+			moduleUuid,
+			previewRun: previewSessionId,
+			blueprintDigest: await blueprintRevisionDigest(menuSource.doc),
+			personaUuid: previewPersonaUuid,
+			device: withNavigationWidth(device),
+		};
+		const opened = await openPreviewSelectionAction({
+			...scope,
+			caseType: caseType.name,
+			caseListConfig: canonicalConfig,
+			blueprint: toRscSerializableDoc(listDoc),
+			language: language.language,
+			parentCase: parentCaseConstraint,
+			search: readsSearchResults,
+			inputValues: activeSearchInputValues && Object.fromEntries(activeSearchInputValues),
+			excludedOwnerIdsExpression,
+			defaultSearch: submittedSearchOf(searchState)?.automatic === true,
+			csqlRuntime,
+			chosenCaseIds: stepSession.chosenCaseIds,
+			sortChoice,
+			viewerTimeZone: viewerTimeZone(),
+		});
+		if (opened.kind !== "selection" || !choiceStands(step)) return;
+		const selection = opened.selection.id;
+		for (let offset = 0; offset < choices.length; offset += 100) {
+			const ids = choices.slice(offset, offset + 100).map(choice => choice.caseId);
+			if (automaticSelection) {
+				const page = await updatePreviewSelectionAction({...scope, selection, operation: {kind:"page",after:offset,size:ids.length}});
+				if (page.kind !== "page" || page.items.length !== ids.length ||
+					page.items.some((item,index) => !item.checked || item.caseId !== ids[index])) return;
+			} else {
+				const updated = await updatePreviewSelectionAction({...scope, selection, operation: {kind:"choose-page",caseIds:ids}});
+				if (updated.kind !== "selection") return;
+			}
+			if (!choiceStands(step)) return;
+		}
+		const sealed = await updatePreviewSelectionAction({...scope, selection, operation:{kind:"seal"}});
+		return sealed.kind === "selection" && sealed.selection.revision &&
+			choiceStands(step) && sealed.selection.selected === choices.length
+			? {id:selection,revision:sealed.selection.revision}
+			: undefined;
 	};
 	advanceAutoBatch.current = (rows) => {
 		const run = choiceStep();
 		setAutomaticSelectionFailure(undefined);
-		void finishSelectedCaseNavigation(
-			rows.map(previewCaseChoiceOf),
-			run,
-			step === "browse" && !openedFromCaseListMenuItem,
-		).then(
+		const selected = rows.map(previewCaseChoiceOf);
+		const continueWhenReady = async () => {
+			const requiresCollection = (multipleSelection?.maximum ?? 1) > STANDARD_CASE_SELECTION_MAXIMUM;
+			const collection = requiresCollection ? await sealWorkerChoices(selected, run) : undefined;
+			if (requiresCollection && !collection) return;
+			await finishSelectedCaseNavigation(selected, run, step === "browse" && !openedFromCaseListMenuItem, collection);
+		};
+		void continueWhenReady().then(
 			() => {
 				if (choiceStands(run) && !openedFromCaseListMenuItem)
 					setAutomaticSelectionFailure(selectionScopeKey);
@@ -3267,10 +3326,19 @@ export function CaseListScreen({
 				moduleUuid,
 				menuSource.doc.formOrder[moduleUuid]?.[0],
 			);
-		if (flatClose) {
-			// Its signed opening checks the whole ordered set and uses only
-			// the bounded selected-record projection.
-			await finishSelectedCaseNavigation(selectedChoices, choiceStep());
+		if (
+			flatClose ||
+			(multipleSelection && multipleSelection.maximum > STANDARD_CASE_SELECTION_MAXIMUM)
+		) {
+			const position = choiceStep();
+			setValidatingSelection(true);
+			try {
+				const held = await sealWorkerChoices(selectedChoices, position);
+				if (held) await finishSelectedCaseNavigation(selectedChoices, position, false, held);
+				else if (choiceStands(position)) announce("selectionUnavailable");
+			} finally {
+				if (choiceStands(position)) setValidatingSelection(false);
+			}
 			return;
 		}
 		const validationToken = {
@@ -3862,7 +3930,7 @@ export function CaseListScreen({
 								type="button"
 								variant="outline"
 								onClick={() =>
-									void openFormWithCases(form.uuid, multiFormMenuChoices, true)
+									void openFormWithCases(form.uuid, multiFormMenuChoices, true, choiceStep(), false, heldMenu?.recordSelection)
 								}
 								className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
 							>

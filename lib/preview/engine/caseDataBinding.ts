@@ -961,6 +961,7 @@ const selectionPage = z.object({
 
 const selectionEdit = z.discriminatedUnion("kind", [
 	z.object({kind: z.literal("choose"), caseId: z.string().min(1).max(255), checked: z.boolean()}),
+	z.object({kind: z.literal("choose-page"), caseIds:z.array(z.string().min(1).max(255)).min(1).max(100)}),
 	z.object({kind: z.literal("all")}),
 	z.object({kind: z.literal("clear")}),
 	z.object({kind: z.literal("seal")}),

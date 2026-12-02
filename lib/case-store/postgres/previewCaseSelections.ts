@@ -100,6 +100,7 @@ export async function materializePreviewSelection(
 
 export type PreviewSelectionEdit =
 	| { readonly kind: "choose"; readonly caseId: string; readonly checked: boolean }
+	| { readonly kind: "choose-page"; readonly caseIds: readonly string[] }
 	| { readonly kind: "clear" | "all" | "seal" };
 
 /** Writers serialize on the header. The selected order is the worker's
@@ -136,6 +137,20 @@ export async function editPreviewSelection(
 					WHERE selection_id = ${id}`.execute(tx);
 			count = checked ? row.offered_count : 0;
 			next = BigInt(count) + 1n;
+		} else if (edit.kind === "choose-page") {
+			const choices = await sql<{ case_id: string; selected_ordinal: string | null }>`
+				SELECT i.case_id, i.selected_ordinal FROM unnest(${edit.caseIds}::text[]) WITH ORDINALITY AS request(id, n)
+				INNER JOIN public.preview_case_selection_items i ON i.selection_id = ${id} AND i.case_id = request.id
+				ORDER BY request.n`.execute(tx);
+			if (choices.rows.length !== edit.caseIds.length || new Set(edit.caseIds).size !== edit.caseIds.length) return;
+			const changes = choices.rows.filter(item => item.selected_ordinal === null).map(item => item.case_id);
+			if (count + changes.length > row.maximum) return;
+			await sql`UPDATE public.preview_case_selection_items i
+				SET selected_ordinal = ${next.toString()}::bigint + choice.n - 1
+				FROM unnest(${changes}::text[]) WITH ORDINALITY AS choice(case_id, n)
+				WHERE i.selection_id = ${id} AND i.case_id = choice.case_id`.execute(tx);
+			count += changes.length;
+			next += BigInt(changes.length);
 		} else if (edit.kind === "choose") {
 			const choice = await sql<{ checked: boolean }>`SELECT selected_ordinal IS NOT NULL AS checked
 				FROM public.preview_case_selection_items WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
