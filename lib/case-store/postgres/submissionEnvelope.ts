@@ -77,6 +77,7 @@ import {
 	MAX_AUTHORED_CASE_ID_LENGTH,
 	wholeNumberCaseKey,
 } from "@/lib/domain/caseOperationIdentity";
+import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
 import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
@@ -1572,6 +1573,23 @@ export interface DeviceOwner {
 	readonly storedUser?: JsonValue;
 }
 
+export interface DeviceCaseWrites {
+	readonly columns: Set<
+		| "case_name"
+		| "case_type"
+		| "owner_id"
+		| "modified_by"
+		| "external_id"
+		| "location_id"
+		| "status"
+		| "closed_on"
+		| "parent_case_id"
+	>;
+	readonly properties: Set<string>;
+	readonly indices: Set<string>;
+	created?: "fresh" | "existing";
+}
+
 export async function executeSubmissionEnvelope(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -1583,7 +1601,7 @@ export async function executeSubmissionEnvelope(
 		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
 		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly deviceModifiedIds: ReadonlySet<string>;
-		readonly devicePayloadIds: ReadonlySet<string>;
+		readonly deviceWrites: ReadonlyMap<string, DeviceCaseWrites>;
 		readonly deviceUnchangedTimes: ReadonlyMap<string, Date | null>;
 	}
 > {
@@ -1591,7 +1609,29 @@ export async function executeSubmissionEnvelope(
 	const deviceOwners = new Map<string, DeviceOwner>();
 	const deviceCaseIdLeaves = new Set<string>();
 	const deviceModifiedIds = new Set<string>();
-	const devicePayloadIds = new Set<string>();
+	const deviceWrites = new Map<string, DeviceCaseWrites>();
+	const writesFor = (caseId: string): DeviceCaseWrites => {
+		const previous = deviceWrites.get(caseId);
+		if (previous !== undefined) return previous;
+		const writes: DeviceCaseWrites = {
+			columns: new Set(),
+			properties: new Set(),
+			indices: new Set(),
+		};
+		deviceWrites.set(caseId, writes);
+		return writes;
+	};
+	const noteLeaf = (caseId: string, property: string) => {
+		const writes = writesFor(caseId);
+		if (property === "owner_id") {
+			writes.columns.add("owner_id");
+			writes.columns.add("modified_by");
+		} else if (property === "case_name" || isScalarColumnWrite(property)) {
+			writes.columns.add(property);
+		} else {
+			writes.properties.add(property);
+		}
+	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
@@ -1631,21 +1671,41 @@ export async function executeSubmissionEnvelope(
 			if (entry.deviceCaseAction) {
 				deviceModifiedIds.add(entry.caseId);
 				const operation = entry.instance.envelope.operation;
+				if (operation.action === "create" || operation.retype !== undefined)
+					writesFor(entry.caseId).columns.add("case_type");
+				if (operation.action === "create") {
+					const writes = writesFor(entry.caseId);
+					writes.created ??= entry.mergesExisting ? "existing" : "fresh";
+				}
 				if (
-					operation.action === "create" ||
-					operation.retype !== undefined ||
-					entry.closes ||
-					entry.links.length > 0 ||
-					entry.writes.length > 0 ||
-					entry.preparedRename !== undefined ||
+					entry.preparedName !== undefined ||
+					entry.preparedRename !== undefined
+				)
+					noteLeaf(entry.caseId, "case_name");
+				if (
 					entry.preparedOwner !== undefined ||
 					entry.preparedLaterOwner !== undefined
 				)
-					devicePayloadIds.add(entry.caseId);
+					noteLeaf(entry.caseId, "owner_id");
+				if (entry.closes) {
+					const { columns } = writesFor(entry.caseId);
+					columns.add("status");
+					columns.add("closed_on");
+				}
+				for (const write of entry.writes)
+					noteLeaf(entry.caseId, write.property);
+				for (const link of entry.links) {
+					const writes = writesFor(entry.caseId);
+					// Core moves an updated index to the back of the case's list.
+					writes.indices.delete(link.identifier);
+					writes.indices.add(link.identifier);
+					if (link.identifier === "parent")
+						writes.columns.add("parent_case_id");
+				}
 			}
 			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
-				devicePayloadIds.add(write.caseId);
+				noteLeaf(write.caseId, write.property);
 			}
 			for (const id of entry.emptyLinkedCaseIds ?? [])
 				reachedWriteCaseIds.add(id);
@@ -1757,7 +1817,7 @@ export async function executeSubmissionEnvelope(
 		deviceOwners,
 		deviceCaseIdLeaves,
 		deviceModifiedIds,
-		devicePayloadIds,
+		deviceWrites,
 		deviceUnchangedTimes,
 	};
 }
@@ -2844,10 +2904,19 @@ async function resolveOperationProgram(
 			!ownerKept &&
 			!(
 				instance.envelope.blankSavesNothing &&
-				blankText(evaluatedText(bag?.owner))
+				!sharedAnswerPresent(
+					instance.envelope,
+					"owner_id",
+					operation.owner,
+					bag?.owner,
+				)
 			)
 		) {
-			preparedOwner = prepareText("owner", evaluatedText(bag?.owner));
+			preparedOwner = prepareText(
+				"owner",
+				evaluatedText(bag?.owner),
+				instance.envelope.blankSavesNothing ? "allow" : "reject",
+			);
 		}
 		const preparedLaterOwner =
 			operation.ownerAfterCreate === undefined || skippedLaterOwners.has(index)
@@ -2856,12 +2925,20 @@ async function resolveOperationProgram(
 		let preparedRename =
 			operation.rename === undefined ||
 			(instance.envelope.blankSavesNothing &&
-				blankText(evaluatedText(bag?.rename)))
+				!sharedAnswerPresent(
+					instance.envelope,
+					"case_name",
+					operation.rename,
+					bag?.rename,
+				))
 				? undefined
 				: prepareText(
 						"rename",
 						evaluatedText(bag?.rename),
-						instance.envelope.basicOwnNameDay ? "allow" : "reject",
+						instance.envelope.basicOwnNameDay ||
+							instance.envelope.blankSavesNothing
+							? "allow"
+							: "reject",
 					);
 
 		// Executing writes, storage-converted against the operation's
@@ -3061,6 +3138,16 @@ async function resolveOperationProgram(
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
 			const evaluated = bag?.writes.get(writeIndex);
+			if (
+				instance.envelope.blankSavesNothing &&
+				!sharedAnswerPresent(
+					instance.envelope,
+					write.property,
+					write.value,
+					evaluated,
+				)
+			)
+				continue;
 			const source = caseWriteValueField(write.value);
 			const sourceType =
 				source && !source.link
@@ -3079,7 +3166,6 @@ async function resolveOperationProgram(
 				// operation's own rename and owner are: CommCare HQ writes the
 				// key into that case's block as its `case_name` or `owner_id`.
 				const raw = evaluatedText(bag?.writes.get(writeIndex));
-				if (instance.envelope.blankSavesNothing && blankText(raw)) continue;
 				value = prepareText(
 					write.property === "case_name" ? "rename" : "owner",
 					raw,
@@ -3134,8 +3220,6 @@ async function resolveOperationProgram(
 						});
 				}
 			}
-			if (instance.envelope.blankSavesNothing && blankText(storedText(value)))
-				continue;
 			// Saved only when the answer differs from the case's value when the
 			// form opened, as HQ's `case/update` relevance compares the casedb
 			// value with the answer. Core converts the retained direct datetime
@@ -3218,28 +3302,27 @@ async function resolveOperationProgram(
 		if (parentUserCaseId !== undefined) emptyBlocks.add(parentUserCaseId);
 		for (const write of viaWrites) emptyBlocks.delete(write.caseId);
 
-		const sharedAnswerPresent = (
-			expression: DomainExpression | undefined,
-			value: unknown,
-			scalar: boolean,
-		) => {
-			const text = evaluatedText(value);
-			return scalar &&
-				expression !== undefined &&
-				caseWriteValueField(expression)?.link === false
-				? !blankText(text)
-				: text !== "";
-		};
 		const ownUpdate = instance.envelope.blankSavesNothing
-			? sharedAnswerPresent(operation.rename, bag?.rename, true) ||
-				sharedAnswerPresent(operation.owner, bag?.owner, true) ||
+			? sharedAnswerPresent(
+					instance.envelope,
+					"case_name",
+					operation.rename,
+					bag?.rename,
+				) ||
+				sharedAnswerPresent(
+					instance.envelope,
+					"owner_id",
+					operation.owner,
+					bag?.owner,
+				) ||
 				(operation.writes ?? []).some(
 					(write, index) =>
 						write.via === undefined &&
 						sharedAnswerPresent(
+							instance.envelope,
+							write.property,
 							write.value,
-							bag?.writes?.get(index),
-							isScalarColumnWrite(write.property),
+							bag?.writes.get(index),
 						),
 				)
 			: instance.envelope.declaresOwnUpdate === true ||
@@ -4193,6 +4276,22 @@ export async function applyLinkEffect(
 // ---------------------------------------------------------------
 // Reads of the pre-submission snapshot
 // ---------------------------------------------------------------
+
+/** The shared group's and row's presence test uses its emitted source. */
+function sharedAnswerPresent(
+	envelope: ProgramStep,
+	property: string,
+	expression: DomainExpression | undefined,
+	value: unknown,
+): boolean {
+	const text = evaluatedText(value);
+	const trim =
+		envelope.sharedTrimmedProperties?.has(property) ??
+		((isCaseScalarTextProperty(property) || property === "owner_id") &&
+			expression !== undefined &&
+			caseWriteValueField(expression)?.link === false);
+	return trim ? !blankText(text) : text !== "";
+}
 
 /** Whether a value is blank once trimmed as Core trims a case scalar. */
 function blankText(value: string): boolean {

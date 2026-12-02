@@ -93,8 +93,6 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { javaLocalTimestamp } from "./javaZone";
-import { resolveViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -888,10 +886,8 @@ function compilePropertyRef(
  * The reading's class for a system date, applied outside the scalar subquery
  * so parent reads take it too:
  *
- * - `casedb`: both `date_opened` and `last_modified` are the viewer's
- *   calendar date of the stored instant, as Core's casedb holds `DateData`
- *   (`CaseInstanceTreeElement` builds both from the case's `Date` fields),
- *   read as `java.util.TimeZone` reads the zone (`javaLocalTimestamp`).
+ * - `casedb`: HQ restores `date_opened` as the UTC calendar day of the
+ *   stored instant. The restored `last_modified` is the viewer's day.
  * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
  *   text HQ's results instance carries (`json_format_date`); `last_modified`
  *   stays its instant.
@@ -904,15 +900,8 @@ function compileReadingDate(
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
 	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
-	if (ctx.reading !== "casedb")
-		return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
-	return eb.cast(
-		javaLocalTimestamp(
-			resolveViewerTimeZone(ctx.bindings.viewerTimeZone),
-			value,
-		),
-		"date",
-	);
+	// Both dates in a fresh device snapshot derive from HQ's UTC restore.
+	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
 }
 
 /** Whether a reading holds this standard property as a calendar date. */

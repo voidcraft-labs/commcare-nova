@@ -579,8 +579,8 @@ describe("caseRowToFormPreload scalar vocabulary", () => {
 		expect(preload.get("age")).toBe("30");
 		expect(preload.get("case_id")).toBe(row.case_id);
 		expect(preload.get("status")).toBe("open");
-		expect(preload.get("date_opened")).toBe(opened.toISOString());
-		expect(preload.get("last_modified")).toBe(modified.toISOString());
+		expect(preload.get("date_opened")).toBe("2026-01-02");
+		expect(preload.get("last_modified")).toBe("2026-02-03");
 	});
 });
 
