@@ -86,6 +86,63 @@ function context(
 	};
 }
 
+test("keeps the explicit offset in device reads and compares Time leaves as text", async ({
+	db,
+}) => {
+	const bare = "10:00:00.000";
+	const utc = `${bare}Z`;
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+				properties: JSON.stringify({ wall: bare, explicit: utc, legacy: utc }),
+				legacy_time_tags: JSON.stringify({ legacy: utc }),
+			}),
+		)
+		.execute();
+	const ctx = {
+		...context(db, "Asia/Kolkata"),
+		caseTypeSchemas: new Map([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: ["wall", "explicit", "legacy"].map((name) => ({
+						name,
+						label: proseText(name),
+						data_type: "time" as const,
+					})),
+				},
+			],
+		]),
+	};
+	const read = (property: string) => term(prop("visit", property));
+	const result = await db
+		.selectFrom("cases as c")
+		.where("c.case_id", "=", CHILD)
+		.select([
+			compileExpression(read("explicit"), ctx).as("explicit"),
+			compileExpression(read("legacy"), ctx).as("legacy"),
+			compilePredicate(eq(read("wall"), read("explicit")), ctx).as(
+				"utc_matches",
+			),
+			compilePredicate(eq(read("wall"), read("legacy")), ctx).as(
+				"legacy_matches",
+			),
+		])
+		.executeTakeFirstOrThrow();
+	expect(result).toEqual({
+		explicit: utc,
+		legacy: bare,
+		utc_matches: false,
+		legacy_matches: true,
+	});
+});
+
 async function seed(db: ExpressionCompileContext["db"]) {
 	await db
 		.insertInto("cases")

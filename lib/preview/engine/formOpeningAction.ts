@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
+import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	hydratePersistedBlueprint,
@@ -397,7 +398,8 @@ async function readOpening(
 						? submitted.rows.map((row) => row.case_id)
 						: submitted.unchangedCaseIds,
 				);
-				let patch = submitted;
+				const retained = restoreRetainedCaseClocks(submitted, doc.caseTypes);
+				let patch = retained;
 				if (unchanged.size > 0) {
 					const visible =
 						visibleCaseIds ?? new Set(restore.rows.map((row) => row.case_id));
@@ -406,9 +408,9 @@ async function readOpening(
 						[...unchanged].filter((caseId) => !visible.has(caseId)),
 					);
 					patch = {
-						...submitted,
-						rows: submitted.rows.filter((row) => !excluded.has(row.case_id)),
-						indices: submitted.indices.filter(
+						...retained,
+						rows: retained.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: retained.indices.filter(
 							(edge) => !excluded.has(edge.case_id),
 						),
 					};
@@ -441,7 +443,7 @@ async function readOpening(
 				complete: false,
 			};
 		}
-		const snapshot = restoreOpeningCases(prior.cases);
+		const snapshot = restoreOpeningCases(prior.cases, doc.caseTypes);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 		const lookupData = restoreOpeningLookup(prior.lookup);
 		const session = previewSessionValues(context.identity, context.device);
