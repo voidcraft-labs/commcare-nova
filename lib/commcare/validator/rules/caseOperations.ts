@@ -800,7 +800,17 @@ function validateOperation(
 		return;
 	}
 	const workerRecord = addressesWorkerRecord(ctx.form, operation);
-	if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
+	if (operation.action === "create" && operation.typeExpression !== undefined) {
+		if (operation.caseType !== "" || operation.typeCalculation || operation.typeChoice)
+			errors.push(opError(
+				ctx, operation, "CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+				"Choose a calculated case type or a named case type for this case change.",
+			));
+		validateExpressionSlot(ctx, operation, operation.typeExpression, {
+			entity: "form", uuid: ctx.formUuid, slot: "case_operation_type_expression",
+			member: { operationUuid: operation.uuid },
+		}, errors);
+	} else if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
 		validateCaseType(ctx, operation, operation.caseType, errors);
 	if (
 		operation.action === "create" &&
@@ -1494,6 +1504,7 @@ function validateWrites(
 	errors: ValidationError[],
 ): void {
 	const seenWrites: CaseOperationWrite[] = [];
+	const computesCaseType = operation.action === "create" && operation.typeExpression !== undefined;
 	for (const write of operation.writes ?? []) {
 		if (write.fromLinkedRecord && !write.via)
 			errors.push(
@@ -1578,7 +1589,7 @@ function validateWrites(
 				// to, as a field's "Saves to" always has (`effectiveCaseTypes`
 				// derives its entry from the writer); a computed value saves only
 				// to a property the catalog declares.
-				caseWriteValueField(write.value) !== undefined,
+				caseWriteValueField(write.value) !== undefined || (computesCaseType && write.via === undefined),
 				errors,
 			);
 		// The name and owner of a case above are writes through `via`
@@ -1630,7 +1641,7 @@ function validateWrites(
 					write.property,
 				),
 			);
-		const fieldOwnsAssignment = fieldJudgesItsOwnType(ctx, write.value);
+		const fieldOwnsAssignment = !computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -2894,7 +2905,12 @@ function validateTextExpression(
 	) {
 		return;
 	}
-	const prepared = prepareCaseScalarTextValue(expression.term.value, "reject");
+	const allowsEmptyName =
+		facet === "create name" &&
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const prepared = prepareCaseScalarTextValue(expression.term.value, allowsEmptyName ? "allow" : "reject");
 	if (prepared.ok) return;
 	errors.push(
 		opError(

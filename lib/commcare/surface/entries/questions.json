@@ -3441,6 +3441,28 @@
 		"gates": []
 	},
 	{
+		"id": "questions/savetocase-calculated-create-type",
+		"area": "questions",
+		"section": "Question types",
+		"item": "Save to Case create that calculates a case type",
+		"surfaceKeys": ["mug:SaveToCase"],
+		"valueClass": "calculated-create-type",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD** for a text expression that supplies the new case’s type. An undeclared result can carry text properties without adding a type to the app’s case catalog.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The type calculation and Vellum’s saved create block",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "questions/savetocase-case-id-expression-on-a-create",
 		"area": "questions",
 		"section": "Question types",

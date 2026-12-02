@@ -535,6 +535,40 @@ describe("shared case-operation tools", () => {
 		);
 	});
 
+	it("keeps a computed case type when reading and replacing a create", async () => {
+		const { doc, moduleUuid, formUuid } = fixture();
+		const h = makeToolWorkspaceHarness(doc);
+		const { caseType, ...create } = createVisit;
+		const calculated = { ...create, typeExpression: fieldValue };
+		expect(caseOperationInputSchema.safeParse({ ...calculated, caseType }).success).toBe(false);
+		expect(caseOperationInputSchema.safeParse(create).success).toBe(false);
+		const added = await h.runTool(addCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+			operations: [{ operationUuid: CREATE_UUID, operation: calculated }],
+		});
+		expect(added.result).toMatchObject({ ok: true });
+		const read = await h.runTool(getCaseOperationsTool, { moduleUuid, formUuid });
+		if (!("operations" in read.data)) throw new Error(JSON.stringify(read.data));
+		const operation = read.data.operations.find(({ uuid }) => uuid === CREATE_UUID);
+		if (!operation || operation.action !== "create") throw new Error("Missing computed create.");
+		const { uuid: operationUuid, ...authored } = operation;
+		expect(authored).toMatchObject({ caseType: "", typeExpression: fieldValue });
+		const name = term(literal("Outreach visit"));
+		const updated = await h.runTool(updateCaseOperationTool, {
+			moduleUuid,
+			formUuid,
+			operationUuid,
+			operation: { ...calculated, caseType: authored.caseType, name },
+		});
+		expect(updated.result).toMatchObject({ ok: true, operationUuid });
+		expect(h.currentDoc().forms[formUuid].caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ uuid: operationUuid, caseType: "", typeExpression: fieldValue, name }),
+			]),
+		);
+	});
+
 	it("commits create as a connection name only where the emitted block creates the case", async () => {
 		const { doc, moduleUuid, formUuid } = fixture();
 		const h = makeToolWorkspaceHarness(doc);

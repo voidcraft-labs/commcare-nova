@@ -50,6 +50,7 @@ import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 const member = vi.hoisted(() => ({
 	id: "signed-entry-member",
 	session: "signed-entry-auth-session",
+	email: "worker@example.invalid",
 }));
 vi.mock("@/lib/auth-utils", async (original) => ({
 	...(await original<typeof import("@/lib/auth-utils")>()),
@@ -57,7 +58,7 @@ vi.mock("@/lib/auth-utils", async (original) => ({
 		user: {
 			id: member.id,
 			name: "Practice worker",
-			email: "worker@example.invalid",
+			email: member.email,
 		},
 		session: { id: member.session },
 	}),
@@ -69,6 +70,162 @@ const h = setupAppStateTestDb("signed_worker_opening_", {
 const project = "signed-entry-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
+});
+
+it("runs an HQ type formula in signed Preview and keeps the received spelling", {
+	timeout: 15_000,
+}, async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/open-case-type-from-answer.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const imported = await readForLane({ ...input, claims: "counts" });
+	if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+	const app = "signed-hq-computed-type";
+	const source = { ...imported.doc, appId: app };
+	const [module] = source.moduleOrder;
+	const [form] = source.formOrder[module];
+	const question = source.fieldOrder[form].find(
+		(uuid) => source.fields[uuid]?.id === "selection",
+	);
+	if (!question)
+		throw new Error(
+			"The selected type question is missing from the imported form.",
+		);
+	const label = {
+		parts: [
+			{ kind: "text" as const, text: "What kind of visit are you recording?" },
+		],
+	};
+	const edited = mutationCommitVerdict(
+		source,
+		[
+			{
+				kind: "updateField",
+				uuid: question,
+				targetKind: "text",
+				patch: { label },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const device = androidDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const savedDoc = hydratePersistedBlueprint(context.blueprint);
+	expect(savedDoc.fields[question]).toMatchObject({ label });
+	const request = {
+		app,
+		module,
+		form,
+		run: testUuid("computed-type-run"),
+		entry: testUuid("computed-type-entry"),
+		blueprintDigest: await blueprintRevisionDigest(savedDoc),
+	};
+	const opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const { projection, evidence } = opened;
+	const readCases = async () => {
+		const { rows } = await pool.query(
+			`SELECT case_id, case_type, case_name, properties->>'source_category' AS category
+			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			[app, project],
+		);
+		return rows;
+	};
+	const before = await readCases();
+	expect(before).toMatchObject([
+		{ case_type: "commcare-user", case_name: member.email, category: null },
+	]);
+	const store = createBlueprintDocStore();
+	store.getState().load(savedDoc);
+	const engine = new EngineController();
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(
+			form,
+			undefined,
+			restoreOpeningCases(projection.cases, savedDoc.caseTypes),
+			undefined,
+			{
+				appId: app,
+				boundCases: [],
+				openedEntryKey: request.entry,
+				menuSelections: {},
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			},
+		);
+		const answer = "  east region  ";
+		expect(await engine.setValueAtAsync("/data/selection", answer)).toBe(true);
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: [] },
+			request.entry,
+		);
+		if (!ready) throw new Error("Preview did not prepare the form submission.");
+		const result = await submitFormAction(
+			{
+				...ready.mutation,
+				formOpening: { run: request.run, module, evidence },
+			},
+			app,
+			request.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			request.run,
+		);
+		if (result.kind !== "survey") throw new Error(JSON.stringify(result));
+		expect(result.caseDatabasePatch?.rows).toMatchObject([
+			{ case_type: "east region", case_name: "Case from calculation" },
+		]);
+		const stored = await readCases();
+		expect(stored.filter((row) => row.case_type === "commcare-user")).toEqual(
+			before,
+		);
+		expect(stored.filter((row) => row.case_type !== "commcare-user")).toEqual([
+			{
+				case_id: result.caseDatabasePatch?.rows[0]?.case_id,
+				case_type: answer,
+				case_name: "Case from calculation",
+				category: `Category: ${answer}`,
+			},
+		]);
+		const schema = await pool.query(
+			"SELECT case_type FROM case_type_schemas WHERE app_id=$1 AND case_type=$2",
+			[app, answer],
+		);
+		expect(schema.rows).toEqual([]);
+	} finally {
+		engine.dispose();
+	}
 });
 
 it("runs the imported mixed-writer form against the signed record", {
