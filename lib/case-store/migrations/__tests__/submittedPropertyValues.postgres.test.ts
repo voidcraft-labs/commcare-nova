@@ -109,3 +109,66 @@ test("converts active and retired declarations and retains every stored spelling
 		expect((await rows())[1]).toEqual({ properties });
 	}
 });
+
+test("converts existing App Test copies and includes their new values in the recovery check", async ({
+	db,
+}) => {
+	const testId = "412fe879-b45b-4af9-9d6f-c7c7f83a920e";
+	const namespace = "nova_app_test_412fe879b45b4af99d6fc7c7f83a920e";
+	const apps = sql.table(`${namespace}.apps`);
+	const declarations = sql.table(`${namespace}.case_type_schemas`);
+	const cases = sql.table(`${namespace}.cases`);
+	await sql`select public.nova_create_app_test_namespace(${testId}::uuid)`.execute(
+		db,
+	);
+	await sql`insert into ${apps} (id,owner,project_id,app_name,app_name_lower)
+		values ('app-test','project-test','project-test','App Test','app test')`.execute(
+		db,
+	);
+	const previous = {
+		type: "object",
+		additionalProperties: false,
+		properties: {
+			weight: { type: "number" },
+			seen: { type: "string", format: "time" },
+		},
+	};
+	await sql`insert into ${declarations} (app_id,case_type,schema,synced_seq)
+		values ('app-test','patient',${JSON.stringify(previous)}::jsonb,1)`.execute(
+		db,
+	);
+	await sql`insert into ${cases} (app_id,project_id,owner_id,case_type,case_id,case_name,properties)
+		values ('app-test','project-test','project-test','patient','patient-1','Patient','{"weight":7,"seen":"10:00:00.000Z"}')`.execute(
+		db,
+	);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		test_namespaces: 1,
+		old_declarations: 2,
+		tagged_clocks: 1,
+		requires_new_reader: 0,
+	});
+	await up(db);
+	expect(
+		(await sql`select schema from ${declarations}`.execute(db)).rows,
+	).toEqual([
+		{
+			schema: {
+				...previous,
+				properties: {
+					weight: schemaForDataType("decimal"),
+					seen: schemaForDataType("time"),
+				},
+			},
+		},
+	]);
+	await sql`update ${cases} set properties = '{"weight":"7","seen":"10:00:00.000"}'::jsonb`.execute(
+		db,
+	);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		test_namespaces: 1,
+		old_declarations: 0,
+		new_declarations: 2,
+		requires_new_reader: 2,
+	});
+	await expect(down(db)).rejects.toThrow("forward recovery");
+});
