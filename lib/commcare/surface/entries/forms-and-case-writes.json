@@ -5351,7 +5351,7 @@
 		"surfaceKeys": [],
 		"noSurfaceKey": "A relation among the questions, Hidden Values and case changes that write one case property (writers of two other types), which no single surface item holds; each writer's own items are named by the question-type and case-write rows.",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: preserve a full-instant write beside other submitted values. Keep the device's emitted value and the receiving server's UTC normalization observable. Keep each writer's actual projection when a full instant and a calendar day share one property, including linked destinations, starting assignments and conditional writers. Combinations of several choices with unrelated scalar writers still need a shared representation.",
+		"dispositionCell": "**HELD-NEW**: Basic follow-ups can share text storage between several choices and free text, or between a full instant and free text or a calendar day. Pinned Core and receiving HQ exercised each after a same-app publish and editor save. Verify other placements and interactions, including linked records, Hidden Values, conditional changes and starting assignments.",
 		"subject": "writer-types",
 		"owner": "forms-and-case-management",
 		"platforms": {

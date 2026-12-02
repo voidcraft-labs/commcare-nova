@@ -27,7 +27,7 @@
 // the answer of the modules it did not change.
 
 import type { BlueprintDoc } from "./blueprint";
-import { caseWriteValueField } from "./caseWriteViews";
+import { caseWriteCalendarDayRead, caseWriteValueField } from "./caseWriteViews";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
 import { type Field, isCaptureField, isContainer } from "./fields";
@@ -54,7 +54,6 @@ import type {
 	SaveToCasePlacement,
 } from "./placements";
 import { isDeeplySettled, isSettled } from "./settled";
-import { isStandardCaseListProperty } from "./standardCaseProperties";
 import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
@@ -326,45 +325,13 @@ export function basicOwnNameCalendarDay(
 		: undefined;
 }
 
-/** A retained Basic action can name the original DateTime question for a
- * calendar-day projection. HQ's untyped update leaf performs that projection,
- * whatever the other writers of the property save. */
-export function basicOwnPropertyCalendarDay(
-	f: CaseSlotFacts,
-	write: CaseOperationWrite,
-): Extract<Expression, { kind: "term" }> | undefined {
-	if (
-		f.form.type !== "followup" ||
-		f.own?.condition !== undefined ||
-		f.own?.placement?.kind !== "basic" ||
-		f.own.placement.slot !== "own" ||
-		f.severalCases ||
-		f.module?.caseType === undefined ||
-		RESERVED_CASE_OPERATION_TYPES.has(f.module.caseType) ||
-		isStandardCaseListProperty(write.property) ||
-		write.via !== undefined ||
-		write.condition !== undefined ||
-		write.onlyIfChanged === true ||
-		write.value.kind !== "date-coerce"
-	)
-		return undefined;
-	const value = write.value.value;
-	const uuid = bareRead(value);
-	if (uuid === undefined || value.kind !== "term") return undefined;
-	const field = f.doc.fields[uuid];
-	return field?.kind === "datetime" &&
-		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
-		f.submittedChildren.get(f.formUuid)?.includes(uuid)
-		? value
-		: undefined;
-}
-
 /** The values a basic slot writes from: the name, the owner and each
  *  write's value, the name first. */
 function slotValues(
 	operation: CaseOperation,
-	own?: CaseSlotFacts,
+	facts?: CaseSlotFacts,
 ): Expression[] {
+	const own = operation.action === "own" ? facts : undefined;
 	return [
 		...(operation.name === undefined
 			? []
@@ -373,9 +340,8 @@ function slotValues(
 		...(operation.owner === undefined ? [] : [operation.owner]),
 		...(operation.writes ?? []).map(
 			(write) =>
-				(own &&
-					(basicOwnExternalIdDayValue(own, write)?.value ??
-						basicOwnPropertyCalendarDay(own, write))) ??
+				(own && basicOwnExternalIdDayValue(own, write)?.value) ??
+				(facts && caseWriteCalendarDayRead(facts.doc, write.value)) ??
 				write.value,
 		),
 	];
@@ -778,7 +744,7 @@ export function usercaseSlotReasons(
 	if (!isWorkerRecordUpdate(operation)) return [SUBJECT_CANNOT_HOLD];
 	if (operation.forEach !== undefined) return [SUBJECT_CANNOT_HOLD];
 	const reasons: PlacementIneligibility[] = tagged(
-		valueReasons(f, slotValues(operation), { kind: "none" }),
+		valueReasons(f, slotValues(operation, f), { kind: "none" }),
 	);
 	if (
 		operation.condition !== undefined ||
@@ -830,7 +796,7 @@ export function subcaseReasons(
 		reasons.push({ reason: "subcase-type" });
 	reasons.push(
 		...tagged(
-			valueReasons(f, slotValues(operation), { kind: "within", repeat }),
+			valueReasons(f, slotValues(operation, f), { kind: "within", repeat }),
 		),
 	);
 	// HQ's `repeat_context` is where the name's question stands.

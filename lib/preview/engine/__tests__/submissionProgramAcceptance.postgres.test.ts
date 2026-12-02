@@ -51,13 +51,18 @@ import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	and,
 	arith,
+	coalesce,
 	dateCoerce,
+	datetimeCoerce,
 	eq,
 	formatDate,
 	formField,
+	ifExpr,
 	literal,
 	matchNone,
 	or,
+	switchCase,
+	switchExpr,
 	tableColumn,
 	tableLookup,
 	term,
@@ -191,6 +196,7 @@ async function submit(
 	engine: FormEngine,
 	store: CaseStore,
 	lookupTableSchemas?: LookupTableSchemas,
+	viewerTimeZone?: string,
 ) {
 	const mutation = engine.computeSubmissionMutation({
 		caseIds: [SESSION_CASE],
@@ -203,6 +209,7 @@ async function submit(
 		mutation,
 		projection,
 		identity: IDENTITY,
+		viewerTimeZone,
 	});
 	expect(built.program?.ownCase?.caseType).toBe("patient");
 	const withLookupSchemas =
@@ -3094,6 +3101,95 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).toHaveProperty("visit_note", "");
 		expect(row?.external_id).toBe("from-own-case");
 		expect(row?.properties).not.toHaveProperty("external_id");
+	});
+
+	it.each([
+		["number", "6.25"],
+		["calendar", "2025-04-05"],
+		["text", "007"],
+	] as const)(
+		"keeps the selected %s branch when one write saves mixed values",
+		async (answer, expected) => {
+			const { doc, formUuid } = acceptanceDoc((ids) => {
+				const source = term(formField(ids.note));
+				const day = datetimeCoerce(term(literal("2025-04-06T02:00:00.000Z")));
+				const number = term(literal(6.25));
+				const blank = term(literal(""));
+				const words = term(literal("007"));
+				return [
+					{
+						uuid: OP_ROOT,
+						id: "op_root",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "op_status",
+								value: coalesce(
+									ifExpr(eq(source, term(literal("number"))), number, blank),
+									switchExpr(
+										source,
+										[switchCase(literal("calendar"), day)],
+										words,
+									),
+								),
+							},
+						],
+					},
+				];
+			});
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", answer);
+			await submit(doc, engine, store, undefined, "America/Los_Angeles");
+			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+				expected,
+			);
+		},
+	);
+
+	it("keeps submitted datetime-shaped text on the device and normalizes it on restore", async () => {
+		const { doc, formUuid } = acceptanceDoc((ids) => [
+			{
+				uuid: OP_ROOT,
+				id: "op_root",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				rename: term(formField(ids.note)),
+				writes: [
+					{ property: "op_status", value: term(formField(ids.note)) },
+					{ property: "external_id", value: term(formField(ids.note)) },
+				],
+			},
+		]);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		const input = "2025-04-06T00:24:47.125+05:30";
+		const server = "2025-04-05T18:54:47.125000Z";
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", input);
+		const result = await submit(doc, engine, store);
+		const shape = (value: string) => ({
+			case_name: value,
+			external_id: value,
+			properties: { op_status: value },
+		});
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			),
+		).toMatchObject(shape(input));
+		expect(await loadCase(store, SESSION_CASE)).toMatchObject(shape(server));
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(
+			restored.rows.find((row) => row.case_id === SESSION_CASE),
+		).toMatchObject(shape(server));
 	});
 
 	it("a repeat-scoped create runs per live iteration with that iteration's answers", async () => {

@@ -42,9 +42,11 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { dateRetypeOverwrite, planCaseRetype } from "@/lib/domain/caseRetype";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import {
 	actingUser,
 	and,
+	dateCoerce,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
@@ -796,6 +798,7 @@ interface ProposedRow {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
+				readonly calendarDay?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -2240,6 +2243,18 @@ function readBlock(
 						);
 			const readsField =
 				valuePath === undefined ? undefined : fieldAt(xform, valuePath);
+			const rawDay =
+				!fixedText &&
+				readsField?.kind === "datetime" &&
+				sameXPathText(text, value.text, { ruleSet: "form" });
+			const directDay = rawDay
+				? {
+						kind: "answer" as const,
+						field: readsField,
+						calendarDay: true as const,
+						site: { element: bind, attribute: "calculate" as const },
+					}
+				: undefined;
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
 				presenceMayApply &&
@@ -2274,7 +2289,7 @@ function readBlock(
 				) {
 					writes.push({
 						property,
-						value: {
+						value: directDay ?? {
 							kind: "answer",
 							field: readsField,
 							site: { element: bind, attribute: "calculate" },
@@ -2285,12 +2300,13 @@ function readBlock(
 			}
 			writes.push({
 				property,
-				value: value.value ?? {
-					kind: "text",
-					text: value.text,
-					site: { element: bind, attribute: "calculate" },
-					...(readsField !== undefined && { readsField }),
-				},
+				value: value.value ??
+					directDay ?? {
+						kind: "text",
+						text: value.text,
+						site: { element: bind, attribute: "calculate" },
+						...(readsField !== undefined && { readsField }),
+					},
 				...(condition !== undefined && {
 					condition: {
 						text: condition,
@@ -4353,7 +4369,10 @@ function operationOf(
 		if (value === undefined) return undefined;
 		writes.push({
 			property: write.property,
-			value,
+			value:
+				write.value.kind === "answer" && write.value.calendarDay
+					? dateCoerce(value)
+					: value,
 			...(write.condition !== undefined && {
 				condition: placeholder("condition"),
 			}),
@@ -5420,8 +5439,11 @@ function settleProposals(
 
 /** Whether a write's value is a question's answer as it is, which the own
  *  arm's row leads with the question's presence and an update's does not. */
-function writesAnswerAsIs(write: CaseOperationWrite): boolean {
-	const value = write.value;
+function writesAnswerAsIs(
+	doc: BlueprintDoc,
+	write: CaseOperationWrite,
+): boolean {
+	const value = caseWriteCalendarDayRead(doc, write.value) ?? write.value;
 	return (
 		value.kind === "term" &&
 		((value.term.kind === "field" &&
@@ -5489,7 +5511,7 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 					one.ownerCondition !== undefined ||
 					one.forEach !== undefined ||
 					one.retype !== undefined ||
-					(one.writes ?? []).some(writesAnswerAsIs)
+					(one.writes ?? []).some((write) => writesAnswerAsIs(doc, write))
 				)
 					return false;
 				const placement = placements.get(one.uuid)?.placement;

@@ -599,15 +599,6 @@ describe("the writers of one property", () => {
 			],
 		});
 	}
-	const WRITER_ENTRIES = new Set([
-		"forms-and-case-writes/writers-single-select-multi-select",
-		"forms-and-case-writes/any-other-mixed-writer-pair",
-	]);
-	const writerFindings = (reading: { findings: readonly { code: string }[] }) =>
-		reading.findings
-			.map((finding) => finding.code)
-			.filter((code) => WRITER_ENTRIES.has(code));
-
 	it("holds writers that agree on one stored type, int with decimal and text with a single choice, with no finding", async () => {
 		const doc = writers([
 			{ kind: "int", property: "weight" },
@@ -696,7 +687,7 @@ describe("the writers of one property", () => {
 		expect(typeOf("spot")).toBe("text");
 	});
 
-	it("raises the row for a pair no one stored type joins and text does not hold: a number with a date and time", async () => {
+	it("keeps a number and an instant as text while a one-choice writer joins a several-choice property", async () => {
 		const doc = writers([
 			{ kind: "single_select", property: "level" },
 			{ kind: "multi_select", property: "level" },
@@ -704,17 +695,21 @@ describe("the writers of one property", () => {
 			{ kind: "datetime", property: "weight" },
 		]);
 		const reading = await readMenusOf(doc);
-		expect(writerFindings(reading)).toEqual([
-			"forms-and-case-writes/any-other-mixed-writer-pair",
-		]);
+		expect(reading.findings).toEqual([]);
+		if (!reading.doc) throw new Error("The mixed property should come in.");
+		const patient = effectiveCaseTypes(reading.doc).find(
+			({ name }) => name === "patient",
+		);
 		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
-				.filter((error) => error.code === "FIELD_KIND_WRITERS_DISAGREE")
-				.map((error) => error.details?.property),
-		).toEqual(["weight", "weight"]);
+			patient?.properties.find(({ name }) => name === "weight")?.data_type,
+		).toBe("text");
+		expect(
+			patient?.properties.find(({ name }) => name === "level")?.data_type,
+		).toBe("multi_select");
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
-	it("raises the row where one Hidden Value's results agree on no type text holds, as the gate refuses it", async () => {
+	it("holds one Hidden Value that can write a number or a clock", async () => {
 		const doc = buildDoc({
 			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
@@ -747,13 +742,16 @@ describe("the writers of one property", () => {
 				},
 			],
 		});
-		expect(
-			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((error) => error.code),
-		).toEqual(["HIDDEN_VALUE_WRITER_TYPE_MISMATCH"]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const reading = await readMenusOf(doc);
-		expect(writerFindings(reading)).toEqual([
-			"forms-and-case-writes/any-other-mixed-writer-pair",
-		]);
+		expect(reading.findings).toEqual([]);
+		if (!reading.doc) throw new Error("The calculation should come in.");
+		const patient = effectiveCaseTypes(reading.doc).find(
+			({ name }) => name === "patient",
+		);
+		expect(
+			patient?.properties.find(({ name }) => name === "seen")?.data_type,
+		).toBe("text");
 	});
 });
 
