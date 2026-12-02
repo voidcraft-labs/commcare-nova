@@ -59,6 +59,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/list-first-with-a-search-that-skips-to-results",
 	],
 	"form-submit-wording": ["forms-and-case-writes/submit-label-non-default"],
+	"form-submission-confirmation": [
+		"forms-and-case-writes/submit-notification-label",
+	],
 	"auto-select-confirm": [
 		"menus-and-case-lists/auto-select-case-on-an-advanced-module",
 	],
@@ -68,6 +71,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/detail-max-select-value-on-a-multi-select-basic-list",
 		"menus-and-case-lists/detail-max-select-value-for-flat-close",
 		"menus-and-case-lists/detail-max-select-value-for-flat-followup",
+		"menus-and-case-lists/detail-max-select-value-101-outside-flat-close",
+		"menus-and-case-lists/detail-max-select-value-above-100",
 		"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr",
 	],
 	"search-field-single-date": [

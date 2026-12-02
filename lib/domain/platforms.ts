@@ -233,6 +233,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"list-first",
 	"several-cases",
 	"form-submit-wording",
+	"form-submission-confirmation",
 	"auto-select-confirm",
 	"search-field-single-date",
 	"search-field-multiple-choice",
@@ -568,6 +569,12 @@ export const PLATFORM_FEATURES: Readonly<
 			reading: "ignored",
 			note: "workers finish with the device's own button",
 		},
+	},
+	"form-submission-confirmation": {
+		label: "Form submission confirmation",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: { reading: "ignored", note: "standard receipt" },
 	},
 	"auto-select-confirm": {
 		label: "Automatically choosing a record with a confirmation screen",
