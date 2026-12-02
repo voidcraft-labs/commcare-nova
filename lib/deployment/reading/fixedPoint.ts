@@ -83,7 +83,7 @@ export function fixedPointDifferences(
 	if (again.kind === "account")
 		return again.findings.map((finding) =>
 			difference(
-				["account", finding.standing],
+				["account", finding.standing, finding.code, finding.detail.name ?? ""],
 				finding.place,
 				`${finding.code}${finding.detail.name === undefined ? "" : `: ${finding.detail.name}`}`,
 			),
