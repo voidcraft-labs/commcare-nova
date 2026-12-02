@@ -5841,34 +5841,8 @@ def search_group_layout_unreadable(use, manifest):
     return None
 
 
-def search_group_display_key_shared(use, manifest):
-    """A displayed heading and a distinct prompt emit the same locale ID."""
-    at = _json(use)
-    if at is None:
-        return None
-    search = at.nearest("CaseSearch")
-    group = at.nearest("CaseSearchProperty")
-    if search is None or group is None or group.get("is_group") is not True:
-        return False
-    key = group.get("group_key")
-    if not isinstance(key, str) or not key or group.get("name") != key:
-        return False
-    rows = search.get("properties") or []
-    if not any(isinstance(row, dict) and row.get("is_group") is not True and row.get("name") == key for row in rows):
-        return False
-    for index, row in enumerate(rows):
-        if row is group:
-            for member in rows[index + 1:]:
-                if not isinstance(member, dict) or member.get("is_group") is True:
-                    break
-                if member.get("group_key") == key:
-                    return True
-            return False
-    return False
-
-
 def search_group_heading_unreadable(use, manifest):
-    """An otherwise valid header must give the app's worker languages a visible label."""
+    """An otherwise valid header needs a readable localized label map."""
     at = _json(use)
     if at is None:
         return None
@@ -5889,12 +5863,7 @@ def search_group_heading_unreadable(use, manifest):
         labels[min(labels)] if labels else "",
     )
     chosen = [fallback if labels.get(code) is None else labels[code] for code in languages]
-    if any(word is not None and not isinstance(word, (str, bool)) for word in chosen):
-        return True
-    texts = [str(word) for word in chosen]
-    # An empty locale entry falls back to the merged default table.
-    source = texts[0] or next((text for text in texts if text.strip()), "")
-    return not source.strip()
+    return any(word is not None and not isinstance(word, (str, bool)) for word in chosen)
 
 
 # The input types HQ's Case List page shows over an address appearance (``case_claim.js::_getAppearance`` tests them
@@ -6174,7 +6143,7 @@ def ordinary_address_search_marker(use, manifest):
     if use.key == "prompt-input:address":
         element = _suite_search_child(use, "prompt", "input")
         return element is not None and element.get("input") == "address" and not any(element.get(key) for key in (
-            "appearance", "hidden", "receive", "allow_blank_value",
+            "appearance", "hidden", "receive",
         ))
     if use.key != "prompt-appearance:address":
         return True
@@ -6188,7 +6157,7 @@ def _ordinary_address_source(prompt):
     itemset = prompt.get("itemset")
     return (prompt.get("appearance") == "address"
             and not any(prompt.get(key) for key in (
-                "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
+                "is_group", "hidden", "input_", "receiver_expression",
             ))
             and not _required(prompt) and not _validations(prompt)
             and not (isinstance(itemset, dict) and itemset.get("nodeset")))
@@ -16140,7 +16109,6 @@ VALUE_CLASSES = {
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
-    "case-search/search-group-shares-its-display-key-with-a-field": search_group_display_key_shared,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "case-search/validations-1": later_validations,

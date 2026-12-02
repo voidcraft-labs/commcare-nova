@@ -67,7 +67,7 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
-import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
+import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -282,7 +282,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
-	numericProperties: ReadonlySet<string>;
+	lexicallyRetainedProperties: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -3237,11 +3237,11 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", caseType)
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
-				const retainedNumericText =
-					NUMERIC_DATA_TYPES.has(existing) && typeof prior?.value === "string";
+				const retainedText =
+					acceptsRetainedCaseText(existing) && typeof prior?.value === "string";
 				if (
 					prior &&
-					!retainedNumericText &&
+					!retainedText &&
 					!castConformance(existing)(prior.value)
 				)
 					throw new CaptureSubmissionRejectedError(
@@ -6011,11 +6011,11 @@ export class PostgresCaseStore implements CaseStore {
 			properties: Record<string, unknown>;
 		},
 	): void {
-		// A type change can put existing text under a numeric declaration.
+		// A type change can put existing text under a numeric or date declaration.
 		// Validate every explicit write, even when it repeats the retained text.
 		let candidate = args.properties;
 		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
-			for (const key of validator.numericProperties) {
+			for (const key of validator.lexicallyRetainedProperties) {
 				if (
 					typeof candidate[key] === "string" &&
 					((args.writtenProperties !== undefined &&
@@ -6105,9 +6105,9 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
-			numericProperties: new Set(
+			lexicallyRetainedProperties: new Set(
 				[...decoded.dataTypes]
-					.filter(([, type]) => NUMERIC_DATA_TYPES.has(type))
+					.filter(([, type]) => acceptsRetainedCaseText(type))
 					.map(([key]) => key),
 			),
 		};

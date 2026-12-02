@@ -124,6 +124,7 @@ def _prepare(unit, document, direction, editor_driver, *, change_source=None):
     change = {
         "date-to-text": "save_to_case_date_as_text",
         "text-to-number": "save_to_case_retype_keeps_numeric_text",
+        "text-to-date-with-guard": "save_to_case_retype_converts_with_a_conditional_write",
         "choice-to-decimal": "save_to_case_choice_to_decimal",
         "text-to-choice": "save_to_case_text_to_choice",
         "choice-to-text": "save_to_case_choice_to_text",
@@ -221,6 +222,35 @@ def test_retyped_numeric_property_keeps_its_spelling_until_the_worker_replaces_i
                 row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
             }
         write_evidence("retype-numeric-property-conditional-write", receipt)
+
+
+def test_retype_keeps_text_until_a_conditional_date_is_submitted(
+    hq, editor_driver, formplayer_runner,
+):
+    document = corpus_document("hq-questions")
+    configuration = document.exports["minimum"].configuration.hq()
+    configuration = replace(configuration, privileges=configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(configuration) as (unit, _):
+        app_id, receipt = _prepare(unit, document, "text-to-date-with-guard", editor_driver)
+        for original, age, date in [
+            ("blue", 18, "2025-12-01"),
+            ("2025-10-31", 17, "2025-12-01"),
+            ("blue", 19, "2025-12-01"),
+            ("blue", 20, None),
+        ]:
+            run = _submitted(unit, document, app_id, formplayer_runner,
+                             full_name=original, visit_date=date, age=age)
+            receipt[f"{original}-{age}"] = run
+            write_evidence("retype-date-property-conditional-write", receipt)
+            assert run["changes"]["mk"]["kept"] == [original]
+            assert run["changes"]["again"]["kept"] == ([date or ""] if age > 18 else [])
+            assert run["final"] == {
+                "type": "visit",
+                "properties": {"kept": (date or "") if age > 18 else original},
+            }
+            assert run["neighbors"] == {
+                row.case_id: {"type": row.case_type, "properties": dict(row.properties)} for row in NEIGHBORS
+            }
 
 
 def test_untyped_case_update_from_a_clock_preserves_presence_and_time_spelling(
