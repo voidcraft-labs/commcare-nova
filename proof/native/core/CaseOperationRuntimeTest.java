@@ -716,20 +716,21 @@ public class CaseOperationRuntimeTest {
         String block = "<case xmlns='http://commcarehq.org/case/transaction/v2' "
             + "case_id='c-known' date_modified='2026-09-30T10:00:00Z' user_id='u-1'>%s</case>";
         Date before = Date.from(Instant.parse("2025-09-30T10:00:00Z"));
+        Date later = Date.from(Instant.parse("2027-09-30T10:00:00Z"));
         Date submitted = Date.from(Instant.parse("2026-09-30T10:00:00Z"));
-        for (String leaf : new String[]{"<close/>", "", "<update/>", null}) {
+        for (Date previouslyModified : new Date[]{before, later}) for (String leaf : new String[]{"<close/>", "", "<update/>", null}) {
             String xml = source.replace("<!--case-block-->", leaf == null ? "" : String.format(block, leaf));
             byte[] data = xml.getBytes(StandardCharsets.UTF_8);
             MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
             Case known = new Case("Case", "person");
             known.setCaseId("c-known");
             known.setUserId("u-1");
-            known.setLastModified(before);
+            known.setLastModified(previouslyModified);
             sandbox.getCaseStorage().write(known);
             XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(data));
             Case after = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "c-known");
             boolean action = leaf != null && !leaf.isEmpty();
-            assertEquals(action ? submitted : before, after.getLastModified());
+            assertEquals(action ? submitted : previouslyModified, after.getLastModified());
             assertEquals("<close/>".equals(leaf), after.isClosed());
 
             MockUserDataSandbox withoutCase = MockDataUtils.getStaticStorage();
