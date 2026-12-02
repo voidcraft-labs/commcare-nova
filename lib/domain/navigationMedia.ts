@@ -277,11 +277,12 @@ export function ordinaryNavigationAsset(
 				(module?.caseListRegistrationForm?.kind === "always" &&
 					used(module.caseListRegistrationForm)) ||
 				(role === "icon" &&
-					module?.caseListConfig?.columns.some(
-						(column) =>
-							column.kind === "image-map" &&
-							column.mapping.some((entry) => entry.assetId === asset),
-					)) ||
+					(module?.caseListConfig?.deviceLookup?.icon === asset ||
+						module?.caseListConfig?.columns.some(
+							(column) =>
+								column.kind === "image-map" &&
+								column.mapping.some((entry) => entry.assetId === asset),
+						))) ||
 				doc.formOrder[uuid]?.some((form) => used(doc.forms[form]))
 			);
 		})
