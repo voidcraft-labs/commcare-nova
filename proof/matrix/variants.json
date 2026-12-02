@@ -27743,15 +27743,18 @@
 	{
 		"id": "hq-search/legacy-search-heading-override-without-a-second-language-label",
 		"base": "hq-search",
-		"entry": "application-and-settings/translations-generated-key-anything-else",
-		"standing": "not-yet",
-		"place": {
-			"kind": "app"
-		},
+		"entry": "application-and-settings/translations-generated-wording",
 		"change": {
 			"op": "named",
 			"name": "legacy_search_heading_override_without_a_second_language_label"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputGroups/0/labelFallbacks",
+				"value": { "spa": "inherit" }
+			}
+		]
 	},
 	{
 		"id": "hq-menus/badge-future-form-answer",

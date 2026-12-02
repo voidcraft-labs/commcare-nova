@@ -1710,9 +1710,15 @@ becomes a Search request parameter.
 
 CommCare HQ's Case List editor derives a group key from the heading's physical
 row position. Nova emits the same keys and restores a populated heading by
-its member field identity when HQ reorders the screen. Web Apps renders
-collapsible headings and keeps their answers when collapsed. Android renders
-the fields in the same order.
+its member field identity when HQ reorders the screen. Generated wording
+follows that heading when several saved keys move at the same time. A dormant
+translation at the new key cannot replace the heading's live wording.
+Imported heading labels distinguish a missing translation from a saved blank.
+A named locale reads the label in the app's language order. The installation's
+default locale uses the profile's language order. Nova preserves the source
+label map when it publishes and follows the same fallback in Preview. Web
+Apps renders collapsible headings and keeps their answers when collapsed.
+Android renders the fields in the same order.
 
 #### Starting dates on a Search field
 

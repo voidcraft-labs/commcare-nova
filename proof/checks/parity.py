@@ -426,7 +426,7 @@ def _generated_search_group_heading(use, held):
         rows = config.get("properties") if isinstance(config, dict) else None
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             continue
-        headings, members, names = {}, set(), set()
+        headings, names = {}, set()
         current = None
         for index, row in enumerate(rows):
             name = row.get("name")
@@ -439,39 +439,31 @@ def _generated_search_group_heading(use, held):
                 if (row.get("group_key") != current or not isinstance(labels, dict)
                         or not any(isinstance(text, str) and text.strip() for text in labels.values())):
                     break
-                headings[current] = labels, f"group_header_{index}"
+                headings[current] = f"group_header_{index}"
             elif current is None or row.get("group_key") != current:
                 break
-            else:
-                members.add(current)
         else:
-            for group_key, (labels, current_group) in headings.items():
-                if group_key not in members:
-                    continue
-                key = f"search_property.m{module_index}.{group_key}"
-                target = f"search_property.m{module_index}.{current_group}"
-                duplicate = None
-                if group_key != current_group:
-                    saved = [code for code, values in translations.items()
-                             if isinstance(values, dict) and target in values]
-                    if saved:
-                        if saved != langs or len(saved) != 1 or translations[saved[0]][target] != translations[saved[0]].get(key):
-                            continue
-                        duplicate = saved[0]
-                    if (not changes.legacy_search_group_key(group_key, len(rows))
-                            or any(current_group in (row.get("name"), row.get("group_key")) for row in rows)
-                            or any(not isinstance(labels.get(code), str) or not labels[code].strip()
-                                   or labels[code] != labels[code].strip() for code in langs if isinstance(code, str))):
-                        continue
+            if not any(row.get("is_group") is not True for row in rows):
+                continue
+            for group, canonical in headings.items():
+                key = f"search_property.m{module_index}.{group}"
+                target = f"search_property.m{module_index}.{canonical}"
+                active = False
                 for code in langs:
-                    if not isinstance(code, str) or not isinstance(translations.get(code), dict):
+                    if not isinstance(code, str) or not isinstance(values := translations.get(code), dict):
                         continue
-                    base, wording = labels.get(code), translations[code].get(key)
-                    if not isinstance(base, str) or not base.strip() or not isinstance(wording, str) or wording == base:
-                        continue
-                    if wording and wording.isascii() and wording.isprintable() and wording.strip() == wording and "\\" not in wording:
+                    wording = values.get(key)
+                    if (isinstance(wording, str) and wording and wording.isprintable()
+                            and wording.strip() == wording and "\\" not in wording):
+                        active = True
                         yield Decided(use, manifest_usage.HELD, (entry,), f"{use.where}/{pointer_token(code)}/{key}")
-                        if duplicate == code:
+                # A normalized key may already have a translation. It moves
+                # independently when another saved heading owns it.
+                if active and canonical not in names:
+                    for code in langs:
+                        if not isinstance(code, str) or not isinstance(values := translations.get(code), dict):
+                            continue
+                        if isinstance(values.get(target), str) and values[target].strip():
                             yield Decided(use, manifest_usage.HELD, (entry,), f"{use.where}/{pointer_token(code)}/{target}")
 
 

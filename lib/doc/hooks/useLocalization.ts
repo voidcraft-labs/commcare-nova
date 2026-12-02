@@ -77,10 +77,11 @@ function sameLocalizedValues(
 /** One complete selected-language projection for list and tree renderers. */
 export function useLocalizedValues(
 	language: LanguageTag,
+	profileUuid?: Uuid,
 ): ReadonlyMap<TranslationUnitId, LocalizedValue> {
 	return useBlueprintDocEq((doc) => {
 		const snapshotLanguage = resolveAppLanguage(doc.localization, language);
-		return workerLocalizedValues(doc, snapshotLanguage);
+		return workerLocalizedValues(doc, snapshotLanguage, profileUuid);
 	}, sameLocalizedValues);
 }
 

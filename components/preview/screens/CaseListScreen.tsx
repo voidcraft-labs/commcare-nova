@@ -594,7 +594,11 @@ export function CaseListScreen({
 		caseLoadingForms.length > 0;
 
 	const message = useWorkerMessage();
-	const workerMenu = useWorkerModule(language.language, moduleUuid);
+	const workerMenu = useWorkerModule(
+		language.language,
+		moduleUuid,
+		language.profileUuid,
+	);
 	const listPurpose: WorkerListPurpose | undefined = entryStep
 		? "form-selection"
 		: openedFromCaseListMenuItem &&

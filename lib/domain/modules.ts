@@ -65,6 +65,7 @@ import {
 	persistableJsonNonnegativeIntegerSchema,
 	persistableJsonPositiveIntegerSchema,
 } from "./jsonNumber";
+import { languageTagSchema } from "./localization";
 import { lookupOptionsSourceSchema } from "./lookupCarriers";
 import { lookupTableIdSchema } from "./lookupIds";
 import { lookupReadSchema, sameLookupRead } from "./lookupRead";
@@ -1867,6 +1868,11 @@ const searchInputBase = z.strictObject({
 export const searchInputGroupSchema = z.strictObject({
 	uuid: uuidSchema,
 	label: z.string().trim().min(1),
+	/** Imported headings can leave a language absent or explicitly blank.
+	 * Both resolve through the installation's language order. */
+	labelFallbacks: z
+		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
+		.optional(),
 });
 export type SearchInputGroup = z.infer<typeof searchInputGroupSchema>;
 

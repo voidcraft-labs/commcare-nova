@@ -93,6 +93,7 @@ DOCUMENTS = (
     "hq-advanced",
     "hq-case-lists",
     "hq-lookups",
+    "hq-search",
     "hq-service-visits",
     "hq-questions",
     "case-operation-query",

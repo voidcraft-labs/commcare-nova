@@ -31,6 +31,7 @@ export function projectWorkerModule(
 	doc: BlueprintDoc,
 	language: LanguageTag,
 	uuid: Uuid,
+	profileUuid?: Uuid,
 ) {
 	const canonical = doc.modules[uuid];
 	const projected = menuWithInheritedCaseSettings(
@@ -66,7 +67,14 @@ export function projectWorkerModule(
 			lookup.resultHeading,
 		);
 	for (const group of mod.caseListConfig?.searchInputGroups ?? [])
-		group.label = word(group.uuid, "searchGroupHeading", group.label);
+		group.label =
+			workerWording(
+				doc,
+				language,
+				generatedWordingId(group.uuid, "searchGroupHeading"),
+				false,
+				profileUuid,
+			) ?? group.label;
 	if (mod.caseListConfig)
 		for (const input of mod.caseListConfig.searchInputs) {
 			input.label = word(input.uuid, "promptLabel", input.label);

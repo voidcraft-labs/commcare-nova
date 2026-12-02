@@ -1022,22 +1022,22 @@ def _search_group_wording_pair(difference, places, siblings) -> bool:
     owned = {tuple(unescaped(place)) for place in places}
 
     if difference.path == SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH:
-        if (language != "es" or difference.kind != "removed" or difference.after is not None
+        position = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(found[2])
+        if (difference.kind != "removed" or difference.after is not None
                 or not isinstance(difference.before, str) or not difference.before.strip()
-                or POSITIONAL_SEARCH_GROUP_KEY.fullmatch(found[2]) is None
-                or ("app", *unescaped(difference.at)) not in owned):
+                or position is None or ("app", *unescaped(difference.at)) not in owned):
             return False
         canonical = found[2]
-        english_destination = ("app", "translations", "en", f"search_property.m{menu}.{canonical}")
-        row = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(canonical)[1]
+        row = position[1]
         owner = ("menu", menu, "search_config", "properties", row, "group_key")
-        return english_destination in owned and owner in owned and any(
+        return owner in owned and any(
             other.check == difference.check and other.document == difference.document
             and other.artifact == difference.artifact
-            and other.path in (SEARCH_GROUP_WORDING_REPLACED_PATH, SEARCH_GROUP_WORDING_DUPLICATE_PATH)
+            and other.path in (SEARCH_GROUP_WORDING_PATH, SEARCH_GROUP_WORDING_REPLACED_PATH,
+                               SEARCH_GROUP_WORDING_DUPLICATE_PATH)
             and other.kind == "removed"
-            and len(steps := unescaped(other.at)) == 3 and steps[:2] == ["translations", "en"]
-            and steps[2].startswith(f"search_property.m{menu}.")
+            and len(steps := unescaped(other.at)) == 3 and steps[0] == "translations"
+            and ("app", "translations", steps[1], f"search_property.m{menu}.{canonical}") in owned
             and any(
                 field.check == difference.check and field.document == difference.document
                 and field.artifact == difference.artifact and field.kind == "changed"
