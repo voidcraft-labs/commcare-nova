@@ -1183,6 +1183,7 @@ export class Accounting implements ClaimLedger {
 				!cursor.used(key)
 			)
 				continue;
+			if (key === "input_") console.error("unsettled address cursor", cursor.pointer, cursor.value, this.#peekState(cursor, key));
 			this.#unrecognized(cursor.place, cursor.keyName(key));
 		}
 	}

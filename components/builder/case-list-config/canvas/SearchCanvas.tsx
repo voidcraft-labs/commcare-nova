@@ -183,9 +183,10 @@ export function SearchCanvas({
 		searchInputGroups,
 	});
 	const layout: SearchGroupLayout[] = searchGroups.map(
-		({ uuid, label, inputs }) => ({
+		({ uuid, label, inputs, sharedLabelWith }) => ({
 			uuid,
 			label,
+			...(sharedLabelWith !== undefined && { sharedLabelWith }),
 			inputs: inputs.map((input) => input.uuid),
 		}),
 	);
@@ -522,6 +523,14 @@ export function SearchCanvas({
 												<li>
 													<SearchGroupHeading
 														label={group.label}
+														sharedWith={
+															group.sharedLabelWith === undefined
+																? undefined
+																: orderedInputs[
+																		rowPositions.get(group.sharedLabelWith) ??
+																			-1
+																	]?.label
+														}
 														canEdit={
 															canEdit && onUpdateSearchGroups !== undefined
 														}
