@@ -1639,9 +1639,11 @@ export async function executeSubmissionEnvelope(
 	};
 	const noteLeaf = (caseId: string, property: string) => {
 		const writes = writesFor(caseId);
-		if (property === "owner_id") {
+		if (property === "owner_id" || property === "userid") {
+			// Core exposes the same data slot as an attribute and a child.
 			writes.columns.add("owner_id");
 			writes.columns.add("modified_by");
+			writes.properties.add("userid");
 		} else if (property === "case_name" || isScalarColumnWrite(property)) {
 			writes.columns.add(property);
 		} else {
