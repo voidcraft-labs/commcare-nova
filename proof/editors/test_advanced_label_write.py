@@ -7,6 +7,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, pages
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -22,6 +23,8 @@ MEMBER = "label-witness-member"
 OTHER = "label-witness-other"
 TEXT = "Notes from the worker"
 QUESTION = "/data/seen_label"
+LABEL_GROUP = "/data/visit_details"
+GROUPED_QUESTION = f"{LABEL_GROUP}/seen_label"
 
 
 def _seed():
@@ -42,14 +45,28 @@ def _restore():
     return etree.tostring(restore)
 
 
-def _authored_label(unit, driver, variant="load_writes_a_label"):
+def _authored_label(unit, driver, variant="load_writes_a_label", *, grouped=None):
     authoring = Authoring(
         state=unit, documents={}, base=BASE.id, driver=driver, operation=unit.operation,
     )
     app_id = BASE.build(authoring)
     for menu, form in BASE.vellum:
         ops.builder_save(authoring, app_id, menu, form)
-    registry.named_change(variant)(authoring, app_id)
+    question = QUESTION if grouped is None else GROUPED_QUESTION
+    if grouped is None:
+        registry.named_change(variant)(authoring, app_id)
+    else:
+        saved = ops.builder_save(authoring, app_id, 1, 0, edit={
+            "way": "add-questions", "questions": [
+                {"type": "FieldList" if grouped else "Group", "id": "visit_details", "label": "Visit details"},
+                {"type": "Trigger", "id": "seen_label", "label": "Reviewed visit details",
+                 "parent": "#form/visit_details"},
+            ],
+        })
+        assert saved.saved and not saved.question_errors(), (saved.save_refusal, saved.question_errors())
+        ops.set_json(authoring, app_id, "/modules/1/forms/0/actions/load_update_cases/1/case_properties/seen", {
+            "doc_type": "ConditionalCaseUpdate", "question_path": question, "update_mode": "always",
+        })
 
     def held_form():
         return operations.held_app(unit, app_id).get_module(1).get_form(0)
@@ -61,7 +78,7 @@ def _authored_label(unit, driver, variant="load_writes_a_label"):
     form = held_form()
     load = form.actions.load_update_cases[1]
     assert load.case_tag == "load_member1"
-    assert load.case_properties["seen"].question_path == QUESTION
+    assert load.case_properties["seen"].question_path == question
     assert load.case_properties["seen"].update_mode == "always"
     assert load.case_properties["notes"].question_path == "/data/notes"
     return authoring, app_id, form
@@ -69,7 +86,7 @@ def _authored_label(unit, driver, variant="load_writes_a_label"):
 
 def _received(state, submission, relevant=True, closes=False, answer="OK"):
     root = etree.fromstring(submission)
-    label = root.find("{*}seen_label")
+    label = root.find(".//{*}seen_label")
     assert (label.text if label is not None else None) == (answer if relevant else None)
     assert root.findtext("{*}notes") == TEXT
     member = root.find(f".//{{{CASE}}}case[@case_id='{MEMBER}']")
@@ -198,3 +215,277 @@ def test_web_apps_confirms_a_passive_label_before_the_advanced_member_update(
             assert not run.page_errors, run.page_errors
             submission, = session.hq.submissions
             _received(unit, submission.instance)
+
+
+@pytest.mark.parametrize("effect", [
+    "earlier-load", "open-name-and-property", "earlier-load-after-preload", "open-name-after-preload",
+    "grouped-earlier-load", "grouped-open-name-and-property",
+    "grouped-earlier-load-after-facet-preloads", "grouped-open-after-facet-preloads",
+])
+def test_advanced_editor_keeps_a_label_across_case_action_placements(
+    hq, core_runner, editor_driver, tmp_path, effect,
+):
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+    from proof.matrix.bases import _pages
+
+    with hq_check(BASE.configuration) as (unit, _):
+        grouped = effect.startswith("grouped-")
+        earlier = effect.removeprefix("grouped-").startswith("earlier-load")
+        question = GROUPED_QUESTION if grouped else QUESTION
+        facets = effect.endswith("-after-facet-preloads")
+        preloaded = effect.endswith("-after-preload") or facets
+        variant = "load_writes_a_preloaded_label" if preloaded else "load_writes_a_label"
+        expected = "Witness member" if facets else "From the selected member" if preloaded else "OK"
+        authoring, app_id, form = _authored_label(
+            unit, editor_driver, variant, grouped=facets if grouped else None,
+        )
+
+        def add_action(app):
+            actions = app.get_module(1).get_form(0).actions
+            if facets:
+                actions.load_update_cases[0].preload[question] = "owner_id"
+                actions.load_update_cases[1].preload[question] = "name"
+            if earlier:
+                actions.load_update_cases[0].case_properties["label_copy"] = ConditionalCaseUpdate(
+                    question_path=question, update_mode="always",
+                )
+            else:
+                actions.open_cases.append(AdvancedOpenCaseAction(
+                    case_type="member", case_tag="open_member2",
+                    name_update=ConditionalCaseUpdate(question_path=question, update_mode="always"),
+                    case_properties={"label_copy": ConditionalCaseUpdate(question_path=question, update_mode="always")},
+                    case_indices=[CaseIndex(tag="load_household0", reference_id="parent", relationship="child")],
+                    open_condition=FormActionCondition(type="always"),
+                    repeat_context="",
+                ))
+
+        _pages.change_app_model(authoring, app_id, f"label-placement:{effect}", add_action)
+        saved = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert saved.save is not None and not saved.refused, (saved.alerts, saved.unsent, saved.response)
+        actions = operations.held_app(unit, app_id).get_module(1).get_form(0).actions
+        if facets:
+            assert actions.load_update_cases[0].preload[question] == "owner_id"
+            assert actions.load_update_cases[1].preload[question] == "name"
+        if earlier:
+            assert actions.load_update_cases[0].case_properties["label_copy"].question_path == question
+        else:
+            assert len(actions.open_cases) == 1
+            assert actions.open_cases[0].name_update.question_path == question
+            assert actions.open_cases[0].case_properties["label_copy"].question_path == question
+
+        from corehq import privileges
+        from proof.hq import redis as hq_redis
+        from proof.hq.conftest import nova_shaped_upload
+        from proof.hq.seams import also_granted, api_rate_limits
+        from proof.matrix.author import READER
+        from proof.matrix.retain import app_reads, project_data_reads, reading_input, run_bundle
+
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, READER)
+
+        def read_app(stage, **options):
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = app_reads(authoring, app_id, credential)
+                project_data, media = project_data_reads(authoring, app_id, credential)
+            source = reading_input(answers, project_data, media, BASE, claims="full")
+            if stage == "source":
+                write_evidence(f"advanced-label-{effect}-source", source)
+            [read] = run_bundle([{
+                "id": f"advanced-label-{effect}-{stage}",
+                "mode": "first-read",
+                "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+                **options,
+            }])
+            assert read["kind"] == "read", read.get("findings")
+            raw = read["held"][0]["found"]
+            return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, read
+
+        source_doc, _ = read_app("source")
+        [label] = [uuid for uuid, field in source_doc["fields"].items()
+                   if field["kind"] == "label" and field["id"] == "seen_label"]
+        edited_label = "Did the worker record the visit?"
+        _, read = read_app("nova-edit", emitApplication={
+            "appId": app_id,
+            "domain": unit.domain,
+            "mutations": [{
+                "kind": "updateField", "uuid": label, "targetKind": "label",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edited_label}]}},
+            }],
+        })
+        application = read["application"]
+        original_app = operations.held_app(unit, app_id)
+        identities = [(menu.unique_id, [(item.unique_id, item.xmlns) for item in menu.forms])
+                      for menu in original_app.modules]
+        with unit.operation(f"publish-advanced-label-{effect}", effect.encode()):
+            result = operations.apply_upload(
+                unit, nova_shaped_upload(application, application["name"], app_id=app_id),
+            )
+        assert result.status == 200 and result.response["success"], result
+        updated_app = operations.held_app(unit, app_id)
+        assert [(menu.unique_id, [(item.unique_id, item.xmlns) for item in menu.forms])
+                for menu in updated_app.modules] == identities
+        reopened = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert reopened.save is not None and not reopened.refused, (reopened.alerts, reopened.unsent, reopened.response)
+
+        assert edited_label in operations.held_app(unit, app_id).get_module(1).get_form(0).source
+
+        built = compare.build(unit, app_id, unit.record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path / effect)) as admission:
+            assert admission["admitted"], admission["problems"]
+            table = load_answer_table()
+            table["novaKinds"]["label-control"] = [] if preloaded else ["OK"]
+            table["novaKinds"]["adjacent-text"] = [TEXT]
+            trace = core_runner.session(
+                admission["app"], restore=_restore(), answer_table=table,
+                question_kinds={question: "label-control", "/data/notes": "adjacent-text"},
+            )
+        (run,) = (one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns)
+        assert run["end"] == "submitted", run.get("refusal")
+        payload, _ = unmarked_submission(run)
+        _received(unit, payload, answer=expected)
+        raw = operations.process_case_blocks(unit, _submission(*_seed()))
+        assert raw.refusal is None
+        applied = operations.process_case_blocks(unit, payload, cases=[entry.case for entry in raw.touched.values()])
+        assert applied.refusal is None
+        if earlier:
+            case = applied.touched[HOUSEHOLD].case
+            assert case.case_json["village"] == "From the selected household"
+        else:
+            [case] = [
+                entry.case for case_id, entry in applied.touched.items()
+                if case_id not in (HOUSEHOLD, MEMBER, OTHER)
+            ]
+            assert case.name == expected and case.type == "member"
+            assert len(case.indices) == 1 and case.indices[0].referenced_id == HOUSEHOLD
+        assert case.case_json["label_copy"] == expected
+        from proof.editors import vellum
+
+        published, _ = read_app("published")
+        hq_label = "Visit recorded in the field"
+        later = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id, edit={
+            "way": "builder-model", "path": question, "label": hq_label,
+        })
+        assert later.loaded and later.saved and not later.page_errors, later
+        assert hq_label in later.stored_source
+        _, changed = read_app("later-HQ-edit", expected=published, reviewChanges=True)
+        assert changed["review"]["kind"] == "changes", changed["review"]
+        [reviewed_label] = [field for field in changed["review"]["target"]["fields"].values()
+                            if field["id"] == "seen_label"]
+        assert reviewed_label["label"] == {"parts": [{"kind": "text", "text": hq_label}]}
+        write_evidence("advanced-label-placement", {"effect": effect, "targetType": case.type, "copy": expected})
+
+
+@pytest.mark.parametrize("field_list", [False, True], ids=["group", "field-list"])
+def test_vellum_grouped_label_reaches_advanced_case_update(
+    hq, core_runner, editor_driver, tmp_path, field_list,
+):
+    label_path = GROUPED_QUESTION
+    with hq_check(BASE.configuration) as (unit, _):
+        _, app_id, form = _authored_label(unit, editor_driver, grouped=field_list)
+        assert "Reviewed visit details" in form.source
+        kept = operations.held_app(unit, app_id).get_module(1).get_form(0)
+        assert kept.actions.load_update_cases[1].case_properties["seen"].question_path == label_path
+        built = compare.build(unit, app_id, unit.record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path / "grouped-label")) as admission:
+            assert admission["admitted"], admission["problems"]
+            table = load_answer_table()
+            table["novaKinds"]["label-control"] = ["OK"]
+            table["novaKinds"]["adjacent-text"] = [TEXT]
+            trace = core_runner.session(
+                admission["app"], restore=_restore(), answer_table=table,
+                question_kinds={label_path: "label-control", "/data/notes": "adjacent-text"},
+            )
+        (run,) = (one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns)
+        assert run["end"] == "submitted", run.get("refusal")
+        payload, _ = unmarked_submission(run)
+        write_evidence("grouped-label-submission", payload.decode() if isinstance(payload, bytes) else payload)
+        _received(unit, payload)
+
+
+def test_advanced_editor_writes_a_label_from_each_repeat_row(hq, core_runner, editor_driver, tmp_path):
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+    from proof.matrix.bases import _pages
+
+    repeat = "/data/visits"
+    label = f"{repeat}/rechecked"
+    name = f"{repeat}/identifier"
+    with hq_check(BASE.configuration) as (unit, _):
+        authoring, app_id, form = _authored_label(unit, editor_driver)
+        saved = ops.builder_save(authoring, app_id, 1, 0, edit={"way": "add-questions", "questions": [
+            {"type": "Int", "id": "visit_count", "label": "How many visits?", "properties": {"defaultValue": "2"}},
+            {"type": "Repeat", "id": "visits", "label": "Visits", "properties": {"repeat_count": "#form/visit_count"}},
+            {"type": "Text", "id": "identifier", "label": "Visit name", "parent": "#form/visits"},
+            {"type": "Trigger", "id": "rechecked", "label": "Reviewed this visit", "parent": "#form/visits"},
+        ]})
+        assert saved.saved and not saved.question_errors(), (saved.save_refusal, saved.question_errors())
+
+        def add_open(app):
+            actions = app.get_module(1).get_form(0).actions
+            actions.open_cases.append(AdvancedOpenCaseAction(
+                case_type="member", case_tag="open_member2",
+                name_update=ConditionalCaseUpdate(question_path=name, update_mode="always"),
+                case_properties={"label_copy": ConditionalCaseUpdate(question_path=label, update_mode="always")},
+                case_indices=[CaseIndex(tag="load_household0", reference_id="parent", relationship="child")],
+                open_condition=FormActionCondition(type="always"),
+                repeat_context=repeat,
+            ))
+
+        _pages.change_app_model(authoring, app_id, "write-label-from-each-repeat-row", add_open)
+        saved = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert saved.save is not None and not saved.refused, (saved.alerts, saved.unsent, saved.response)
+        [opened] = operations.held_app(unit, app_id).get_module(1).get_form(0).actions.open_cases
+        assert opened.repeat_context == repeat
+        assert opened.name_update.question_path == name
+        assert opened.case_properties["label_copy"].question_path == label
+        built = compare.build(unit, app_id, unit.record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path / "repeated-passive-label")) as admission:
+            assert admission["admitted"], admission["problems"]
+            table = load_answer_table()
+            table["novaKinds"]["label-control"] = ["OK"]
+            table["novaKinds"]["adjacent-text"] = [TEXT]
+            table["novaKinds"]["visit-name"] = ["Retained visit"]
+            trace = core_runner.session(
+                admission["app"], restore=_restore(), answer_table=table,
+                question_kinds={
+                    QUESTION: "label-control", label: "label-control",
+                    "/data/notes": "adjacent-text", name: "visit-name",
+                },
+            )
+        (run,) = (one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns)
+        assert run["end"] == "submitted", run.get("refusal")
+        payload, _ = unmarked_submission(run)
+        _received(unit, payload)
+        root = etree.fromstring(payload)
+        rows = root.findall("{*}visits")
+        assert len(rows) == 2
+        raw = operations.process_case_blocks(unit, _submission(*_seed()))
+        assert raw.refusal is None
+        applied = operations.process_case_blocks(unit, payload, cases=[entry.case for entry in raw.touched.values()])
+        assert applied.refusal is None
+        ids = []
+        for row in rows:
+            assert row.findtext("{*}rechecked") == "OK"
+            block = row.find(f"{{{CASE}}}case")
+            assert block is not None
+            case_id = block.get("case_id")
+            ids.append(case_id)
+            created = applied.touched[case_id].case
+            assert created.name == "Retained visit" and created.case_json["label_copy"] == "OK"
+            assert len(created.indices) == 1 and created.indices[0].referenced_id == HOUSEHOLD
+        assert len(set(ids)) == 2
+        assert OTHER not in applied.touched
+        write_evidence("repeated-advanced-label-effects", {"repeat": repeat, "records": len(ids)})

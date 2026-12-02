@@ -81,7 +81,7 @@ import {
 import type { Uuid } from "@/lib/domain/uuid";
 import type { ModuleExpressionContexts } from "../../expressionContext";
 import { savedAddressDefaultWire } from "./savedAddressDefault";
-import { groupedSearchWire, searchGroupElement } from "./searchGroups";
+import { searchGroupElement, searchRowsWire } from "./searchGroups";
 
 /**
  * The Element-returning shape `buildSearchPrompts` produces for the
@@ -408,16 +408,38 @@ export function buildSearchPrompts(
 	const translationUnits: Record<string, WireStringSource> = {};
 	const instances = new InstanceSink();
 	const context: WireElementContext = { mode: { target: "suite" }, instances };
+	const referenced = new Set<string>();
+	const writeText = (
+		localeId: string,
+		text: string,
+		unit?: WireStringSource,
+	) => {
+		strings[localeId] = text;
+		if (unit === undefined) delete translationUnits[localeId];
+		else translationUnits[localeId] = unit;
+	};
 	const register = (localeId: string, value: SearchPromptText) => {
-		strings[localeId] = value.text;
-		translationUnits[localeId] = value.source;
+		referenced.add(localeId);
+		writeText(localeId, value.text, value.source);
 		return el("text", {}, [el("locale", { id: localeId })]);
 	};
 
-	const groupWire = groupedSearchWire(searchInputs, groups);
-	const keyByGroup = new Map(groupWire.map(({ uuid, key }) => [uuid, key]));
-
-	for (const input of searchInputs) {
+	const headings: Element[] = [];
+	for (const row of searchRowsWire(searchInputs, groups)) {
+		if (row.kind === "heading") {
+			const { group } = row;
+			const { element, localeId } = searchGroupElement(moduleId, group.key);
+			headings.push(element);
+			referenced.add(localeId);
+			writeText(localeId, group.label, group.labelUnit);
+			writeText(
+				composeHintLocaleId(moduleId, group.key),
+				group.hint ?? "",
+				group.hintUnit,
+			);
+			continue;
+		}
+		const { input, groupKey } = row;
 		const wire = searchPromptWire(
 			input,
 			runtimeValidations.get(input.name),
@@ -436,6 +458,9 @@ export function buildSearchPrompts(
 					register(composeHintLocaleId(moduleId, wire.key), wire.hint),
 				]),
 			);
+		} else {
+			// HQ assigns this key even if the row carries no hint.
+			writeText(composeHintLocaleId(moduleId, wire.key), "");
 		}
 		const children = [el("display", {}, displayChildren)];
 		if (wire.itemset !== undefined) {
@@ -484,9 +509,7 @@ export function buildSearchPrompts(
 				{
 					attributes: {
 						...composePromptAttributes(wire),
-						...(input.group !== undefined && {
-							group_key: keyByGroup.get(input.group) ?? "",
-						}),
+						...(groupKey !== undefined && { group_key: groupKey }),
 					},
 					xpath: {
 						...(wire.defaultValue === undefined
@@ -501,16 +524,17 @@ export function buildSearchPrompts(
 		);
 	}
 
-	const headingElements = groupWire.map((group) => {
-		const { element, localeId } = searchGroupElement(moduleId, group.key);
-		strings[localeId] = group.label;
-		translationUnits[localeId] = group.labelUnit;
-		return element;
-	});
+	// The last physical row owns a shared key, including an empty hint.
+	// Keep only the keys the query will load from its locale tables.
+	for (const key of Object.keys(strings)) {
+		if (referenced.has(key)) continue;
+		delete strings[key];
+		delete translationUnits[key];
+	}
 
 	return {
 		elements,
-		groups: headingElements,
+		groups: headings,
 		strings,
 		translationUnits,
 		instances: instances.declarations(),
