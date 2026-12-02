@@ -7,6 +7,7 @@ import tablerInfoCircle from "@iconify-icons/tabler/info-circle";
 import tablerX from "@iconify-icons/tabler/x";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef } from "react";
+import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import { useToasts } from "@/lib/ui/hooks/useToasts";
 import {
 	type ProjectToastScope,
@@ -104,17 +105,26 @@ function ToastItem({
 			</div>
 
 			<div className="min-w-0 pt-0.5">
-				<p className="text-sm font-medium text-nova-text leading-tight">
-					{toast.title}
-				</p>
-				{toast.message && (
-					/* whitespace-pre-line: legacy multi-line messages render as
-					 * separate lines instead of collapsing into one run-on.
-					 * Structured multi-row content should ride `lines`. */
-					<p className="mt-1 text-xs text-nova-text-secondary leading-relaxed whitespace-pre-line">
-						{toast.message}
+				{toast.title && (
+					<p className="text-sm font-medium text-nova-text leading-tight">
+						{toast.title}
 					</p>
 				)}
+				{toast.message &&
+					(toast.messageFormat === "markdown" ? (
+						<div className="text-sm text-nova-text leading-relaxed break-words">
+							<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
+								{toast.message}
+							</PreviewMarkdown>
+						</div>
+					) : (
+						/* whitespace-pre-line: legacy multi-line messages render as
+						 * separate lines instead of collapsing into one run-on.
+						 * Structured multi-row content should ride `lines`. */
+						<p className="mt-1 text-xs text-nova-text-secondary leading-relaxed whitespace-pre-line">
+							{toast.message}
+						</p>
+					))}
 				{lines.length > 0 && (
 					<ul className="mt-1.5 space-y-1.5">
 						{lines.map((line, i) => (

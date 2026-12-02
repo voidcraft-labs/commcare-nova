@@ -97,30 +97,17 @@ export function searchInputViaModeCompatibility(
 					},
 				),
 			);
-		// A `multi-select` prompt stores every chosen value in one
-		// `#,#`-joined answer. Only CCHQ's bare-prompt route splits
-		// that answer into repeated query parameters (an any-of match on
-		// the property named by the prompt key). The `_xpath_query`
-		// route compares one string, so every shape that would need it
-		// (a related case, a prompt named differently from its property,
-		// or an attribute-backed property such as `status`) has no
-		// faithful wire form. `multiSelectSearchInputRefusal` is the one home
-		// of that decision, so the builder withholds exactly these shapes.
-		if (
-			takesMultipleSearchChoices(input.type) &&
-			multiSelectSearchInputRefusal(input) !== undefined
-		) {
+		// HQ splits a joined choice answer on the bare-prompt route, including a
+		// physical parent path. An authored XPath condition sees one string.
+		const multiSelectRefusal = takesMultipleSearchChoices(input.type)
+			? multiSelectSearchInputRefusal(input)
+			: undefined;
+		if (multiSelectRefusal !== undefined) {
 			errors.push(
 				validationError(
 					"CASE_LIST_MULTI_SELECT_INPUT_NEEDS_DIRECT_MATCH",
 					"module",
-					`Search input "${input.label || input.name}" (input #${i + 1}, name "${input.name}") on module "${mod.name}" lets workers pick several values, but it ${
-						viaIsCrossWalk
-							? `reads a related case's property "${input.property}"`
-							: nameDiverges
-								? `targets the case property "${input.property}" under a different name`
-								: `targets "${input.property}", which CommCare stores as case metadata rather than a case property`
-					}. CommCare matches a multiple-choice answer only when the prompt is named after a plain property on the searched case itself, so this shape has no search that honors every chosen value. Name the input "${input.property}" and search the current case, switch it to a single-choice \`select\`, or convert it to the advanced arm and author the predicate.`,
+					`Search input "${input.label || input.name}" (input #${i + 1}, name "${input.name}") on module "${mod.name}" lets workers pick several values. ${multiSelectRefusal}`,
 					{ moduleUuid, moduleName: mod.name },
 					{
 						slot: `caseListConfig.searchInputs[${i}]`,
@@ -128,6 +115,7 @@ export function searchInputViaModeCompatibility(
 						inputUuid: input.uuid,
 						viaKind: via?.kind ?? "absent",
 						nameDiverges: nameDiverges ? "true" : "false",
+						reason: multiSelectRefusal,
 					},
 				),
 			);

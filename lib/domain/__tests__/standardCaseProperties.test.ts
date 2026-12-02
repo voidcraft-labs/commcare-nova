@@ -17,6 +17,8 @@ describe("Nova standard case-property vocabulary", () => {
 		"status",
 		"current_status",
 		"client-code",
+		"aЖ١",
+		"aéⅣ",
 		"toString",
 	])("accepts the authored property name %s exactly", (name) => {
 		expect(authoredCasePropertyNameSchema.parse(name)).toBe(name);
@@ -36,6 +38,14 @@ describe("Nova standard case-property vocabulary", () => {
 				}).success,
 			).toBe(false);
 		},
+	);
+
+	it.each(["a中", "aǅ", "a𐐀", "a¼", "á", "a.b"])(
+		"keeps an unreadable or invalid property name out of the authored catalog: %s",
+		(name) =>
+			expect(authoredCasePropertyNameSchema.safeParse(name).success).toBe(
+				false,
+			),
 	);
 
 	it("materializes only Nova's exact standard names", () => {

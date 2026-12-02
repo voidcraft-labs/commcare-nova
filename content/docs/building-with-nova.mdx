@@ -68,6 +68,14 @@ In **Form settings**, **Submit button in Web Apps** lets you give the last actio
 a name that fits the visit, such as “Send referral”. You can translate that
 wording in **Languages**. Android uses its own finish button.
 
+**Confirmation after submitting in Web Apps** controls the Markdown message
+workers see when CommCare saves the form. CommCare looks up the worker’s account
+language and then the released app’s default language. If neither has a message,
+CommCare shows its standard confirmation. In Preview, the selected language
+stands in for the worker’s account language. You can translate the confirmation
+in **Languages**. A shared form takes its confirmation from the last entry
+with the same submission identity in the released app.
+
 
 ## Files in a conversation
 
@@ -259,6 +267,10 @@ journey does not switch your Preview identity or submit any forms. Ordinary
 Preview uses your real case records; the recorded journeys use separate test
 records. Disposable records and places do not appear in ordinary Preview, and
 the recorded view cannot rerun submissions.
+
+In a test journey, Nova can check records across several pages of a
+multiple-selection list. You can review the selected count and the records
+the submitted form affected.
 
 In **App settings → Required Android apps**, you can choose which apps workers need
 on their phone and set the order workers see them. In Android Preview, the phone

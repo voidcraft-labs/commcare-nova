@@ -219,10 +219,10 @@ export function CaseSelectionReviewDialog({
 												“{transition.moduleName}” will also use{" "}
 												{selectionDescription(transition.selection)} so the
 												linked workflow remains continuous.
-												{transition.clearsPersistentTile && (
+												{transition.willHidePersistentTile && (
 													<span className="mt-1 block text-nova-text-muted">
-														Its Results tile will no longer stay above forms.
-														The layout and grouping will stay the same.
+														Its Results tile can stay above forms again when the
+														list chooses one case at a time.
 													</span>
 												)}
 											</li>
@@ -231,7 +231,7 @@ export function CaseSelectionReviewDialog({
 								</section>
 							)}
 
-							{sourceTransition?.clearsPersistentTile === true && (
+							{sourceTransition?.willHidePersistentTile === true && (
 								<p className="rounded-xl border border-white/[0.07] bg-nova-surface/20 p-3">
 									The Results tile will no longer stay above forms. Its layout
 									and grouping will stay the same.

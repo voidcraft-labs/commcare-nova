@@ -379,6 +379,14 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 						ariaLabel="Address search hint"
 					/>
 				</FieldRow>
+				<ToggleRow
+					label="Show the blank checkbox"
+					description="Web Apps shows this box. Ticking it leaves the search answers unchanged."
+					checked={input.allowBlank === true}
+					onChange={(enabled) =>
+						props.onChange({ ...input, allowBlank: enabled ? true : undefined })
+					}
+				/>
 				<DefaultValueSlot
 					slot={
 						props.moduleUuid
@@ -733,9 +741,8 @@ function VisibleSearchInputEditor({
 
 	/* A rename the gate would refuse is held with its reason instead of
 	 * bouncing off the gate: a name outside the Search field name grammar
-	 * (`searchInputNameRefusal`, the schema's own sentence), and on a
-	 * multiple-choice field a name that is not the property it searches,
-	 * since such a field matches only then (`multiSelectSearchInputRefusal`). */
+	 * (`searchInputNameRefusal`, the schema's own sentence), or a name that
+	 * would stop a multiple-choice field sending all its values. */
 	const [nameRefusal, setNameRefusal] = useState<string | null>(null);
 	const setName = (name: string) => {
 		// An empty name is the row's own empty state, which the row says below.
