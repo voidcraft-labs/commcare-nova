@@ -117,10 +117,12 @@ def test_out_of_range_legacy_search_heading_keeps_the_same_words_after_rekey(
         evidence("positional-search-group-wording", {"legacy": before, "rekeyed": after})
 
 
-def test_web_apps_keeps_or_hides_ungrouped_search_fields_by_position(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+@pytest.mark.parametrize("at_end", [False, True], ids=["before-a-heading", "after-the-last-heading"])
+def test_hq_build_requires_each_prompt_to_be_grouped_when_a_heading_exists(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, at_end,
 ):
-    """Read the worker screen and Formplayer payload for a field above the first heading."""
+    """An editor save is insufficient when the app has an unassigned prompt."""
+    from proof.editors import pages
     from proof.webapps import steps
     from proof.webapps.session import Session
 
@@ -130,23 +132,85 @@ def test_web_apps_keeps_or_hides_ungrouped_search_fields_by_position(
         native = operations.held_app(project.unit, project.app_id)
         rows = [row.to_json() for row in native.modules[0].search_config.properties]
         first_prompt = rows.pop(1)
-        assert rows[0]["is_group"] and first_prompt["name"] == "name"
+        assert rows[0]["is_group"] and first_prompt["name"] == "first_name"
         first_prompt["group_key"] = ""
-        rows.insert(0, first_prompt)
+        at = len(rows) if at_end else 0
+        rows.insert(at, first_prompt)
         ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
-        with project.released(formplayer_runner) as release:
+        with pytest.raises(webapps_hq.ReleaseRefused, match="invalid grouping from ungrouped search property") as refusal:
+            with project.released(
+                formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
+            ):
+                pytest.fail("HQ built an app with an unassigned Search prompt and a heading")
+        assert "first_name" in str(refusal.value)
+        evidence("ungrouped-search-build-refusal", {"atEnd": at_end, "error": str(refusal.value)})
+
+        rows.pop(at)
+        if at_end:
+            first_prompt["group_key"] = rows[-1]["group_key"]
+            rows.append(first_prompt)
+        else:
+            first_prompt["group_key"] = rows[0]["group_key"]
+            rows.insert(1, first_prompt)
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        with project.released(
+            formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
+        ) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
                 {"eval": """() => [...document.querySelectorAll('#query-list-contents .query-caption label')]
                     .filter(label => label.getClientRects().length).map(label => label.textContent.trim())"""},
             ], deadline=60)
-            candidates = [exchange.json() for exchange in run.formplayer
-                          if exchange.status == 200 and "json" in dict(exchange.headers).get("Content-Type", "json")]
-            queries = [row.get("queryResponse") or row for row in candidates
-                       if isinstance(row, dict) and (row.get("type") == "query" or row.get("queryResponse"))]
-            displays = [entry for query in queries for entry in query.get("displays", []) if entry.get("key") == "name"]
-            assert displays and all(not entry.get("groupKey") for entry in displays), queries
             visible = run.value(-1)
-            evidence("ungrouped-leading-search-field", {"plainPrompt": displays, "visiblePrompts": visible})
+            evidence("assigned-search-prompts", {"atEnd": at_end, "visiblePrompts": visible})
             assert not run.page_errors and not run.dialogs
-            assert visible == ["Record name"]
+            assert visible == (["Record name", "Name"] if at_end else ["Name", "Record name"])
+
+
+@pytest.mark.parametrize("layout", ["blank", "shared-current", "shared-legacy"])
+def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
+):
+    from proof.editors import pages
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app = operations.held_app(project.unit, project.app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        heading = rows[0]["group_key"] if layout != "shared-legacy" else "account"
+        if layout == "blank":
+            rows[0]["label"] = {"en": ""}
+        else:
+            rows[0].update({"name": heading, "group_key": heading})
+            rows[1]["group_key"] = heading
+            rows.append({
+                "doc_type": "CaseSearchProperty", "name": heading, "label": {"en": "Account code"},
+                "group_key": rows[-1]["group_key"], "exclude": True,
+            })
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        with project.released(
+            formplayer_runner, driver=editor_driver, saves=((pages.CASE_SEARCH, project.module_id(0)),),
+        ) as release:
+            stored = release.doc["modules"][0]["search_config"]["properties"]
+            assert stored[0]["name"] == stored[0]["group_key"] == heading, stored
+            if layout != "blank":
+                assert stored[-1]["name"] == heading and stored[-1]["label"]["en"] == "Account code"
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                {"eval": """() => {
+                    const visible = (selector) => [...document.querySelectorAll(selector)]
+                        .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                    return {headings: visible('.search-query-group-header-label'),
+                            prompts: visible('#query-list-contents .query-caption label')};
+                }"""},
+            ])
+        observed = run.value(-1)
+        evidence("search-heading-wording", {"layout": layout, "observed": observed})
+        assert not run.page_errors and not run.dialogs
+        assert [name for name in observed["headings"] if name] == (
+            ["Case details"] if layout == "blank" else ["Account code", "Case details"]
+        )
+        assert observed["prompts"] == ["Name", "Record name"] + ([] if layout == "blank" else ["Account code"])
