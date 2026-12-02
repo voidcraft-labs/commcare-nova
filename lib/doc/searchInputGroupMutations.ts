@@ -22,12 +22,19 @@ export function planSearchInputGroups(
 			section.inputs.map((input) => [input, section.uuid] as const),
 		),
 	);
-	const order = sections.length
-		? sections.flatMap((section) => section.inputs)
-		: before;
+	const groupedOrder = sections.flatMap((section) => section.inputs);
+	const existing = config.searchInputGroups ?? [];
+	const keepPlacement =
+		existing.some((group) => group.afterInput !== undefined) &&
+		existing.length === sections.length &&
+		existing.every((group, index) => group.uuid === sections[index].uuid) &&
+		config.searchInputs.every(
+			(input) => sectionsByField.get(input.uuid) === input.group,
+		);
+	const order = sections.length && !keepPlacement ? groupedOrder : before;
 	if (
 		sections.length &&
-		(order.length !== before.length ||
+		(groupedOrder.length !== before.length ||
 			sectionsByField.size !== before.length ||
 			before.some((id) => !sectionsByField.has(id)))
 	) {
@@ -61,6 +68,10 @@ export function planSearchInputGroups(
 								...(shared === undefined &&
 									previous?.sharedHeadingKey !== undefined && {
 										sharedHeadingKey: previous.sharedHeadingKey,
+									}),
+								...(keepPlacement &&
+									previous?.afterInput !== undefined && {
+										afterInput: previous.afterInput,
 									}),
 								...(previous?.hint !== undefined && { hint: previous.hint }),
 								...(previous?.hintFallbacks !== undefined && {

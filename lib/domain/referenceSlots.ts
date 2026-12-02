@@ -2685,6 +2685,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
 	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
 	"caseListConfig.searchInputGroups[].sharedHeadingKey": "config",
+	"caseListConfig.searchInputGroups[].afterInput": "search-input-connection",
 	"caseListConfig.searchInputGroups[].sharedLabelWith":
 		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",

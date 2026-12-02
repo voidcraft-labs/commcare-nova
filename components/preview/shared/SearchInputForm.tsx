@@ -40,6 +40,7 @@ import { Icon } from "@iconify/react/offline";
 import tablerAlertCircle from "@iconify-icons/tabler/alert-circle";
 import tablerSearch from "@iconify-icons/tabler/search";
 import {
+	Fragment,
 	type ReactNode,
 	type Ref,
 	useCallback,
@@ -75,7 +76,6 @@ import {
 	type SearchInputDef,
 	type SearchInputGroup,
 	searchInputGroupKeyIdentity,
-	searchInputGroupsWithMembers,
 	splitMultiSelectSearchAnswer,
 	type VisibleSearchInputDef,
 } from "@/lib/domain";
@@ -725,22 +725,25 @@ export function SearchInputForm({
 	const visibleById = new Map(
 		visibleInputs.map((input) => [input.uuid, input]),
 	);
-	const groups: ReturnType<typeof searchInputGroupsWithMembers> = [];
-	if (platformRules.searchFieldGroups)
-		for (const group of searchInputGroupsWithMembers({
-			searchInputs,
-			searchInputGroups,
-		})) {
-			if (group.inputs.length === 0) continue;
+	const groups: (SearchInputGroup & { inputs: SearchInputDef[] })[] = [];
+	if (platformRules.searchFieldGroups && searchInputGroups !== undefined) {
+		const headings = new Map(
+			searchInputGroups.map((group) => [group.uuid, group]),
+		);
+		for (const input of searchInputs) {
+			const heading =
+				input.group === undefined ? undefined : headings.get(input.group);
+			if (heading === undefined) continue;
 			const previous = groups.at(-1);
 			if (
 				previous !== undefined &&
 				searchInputGroupKeyIdentity(previous) ===
-					searchInputGroupKeyIdentity(group)
+					searchInputGroupKeyIdentity(heading)
 			)
-				previous.inputs.push(...group.inputs);
-			else groups.push(group);
+				previous.inputs.push(input);
+			else groups.push({ ...heading, inputs: [input] });
 		}
+	}
 	if (visibleInputs.length === 0 && groups.length === 0) return null;
 
 	const refusalReason = displayed.unavailable
@@ -833,25 +836,30 @@ export function SearchInputForm({
 					<div className="flex flex-col gap-4">
 						{groups.length === 0
 							? visibleInputs.map(renderInput)
-							: groups.map((group) => (
-									<details
-										key={group.uuid}
-										open
-										className="rounded-lg border border-border p-3"
-									>
-										<summary className="cursor-pointer font-semibold">
-											<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
-												{group.label}
-											</PreviewMarkdown>
-										</summary>
-										<div className="mt-3 flex flex-col gap-4">
-											{group.inputs.map(({ uuid }) => {
-												const input = visibleById.get(uuid);
-												return input === undefined ? null : renderInput(input);
-											})}
-										</div>
-									</details>
-								))}
+							: groups.map((group) => {
+									const fields = group.inputs.map(({ uuid }) => {
+										const input = visibleById.get(uuid);
+										return input === undefined ? null : renderInput(input);
+									});
+									if (group.label.trim() === "")
+										return (
+											<Fragment key={group.inputs[0].uuid}>{fields}</Fragment>
+										);
+									return (
+										<details
+											key={group.inputs[0].uuid}
+											open
+											className="rounded-lg border border-border p-3"
+										>
+											<summary className="cursor-pointer font-semibold">
+												<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
+													{group.label}
+												</PreviewMarkdown>
+											</summary>
+											<div className="mt-3 flex flex-col gap-4">{fields}</div>
+										</details>
+									);
+								})}
 					</div>
 				</div>
 				{validationFailureMessage !== undefined && (
