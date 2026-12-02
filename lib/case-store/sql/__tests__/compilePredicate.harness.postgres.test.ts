@@ -2062,7 +2062,7 @@ test("a list of values is an exact any-of, and its negation keeps the case that 
 	).toEqual([]);
 });
 
-test("a list of values matches each item as the exact text the case holds, a number's as the text Nova stores", async ({
+test("a list of values matches the exact text of every stored property", async ({
 	db,
 }) => {
 	await seedProperties(db, [
@@ -2078,14 +2078,14 @@ test("a list of values matches each item as the exact text the case holds, a num
 			...Expression[],
 		],
 	});
-	// HQ's terms compare the stored text. Nova stores a number as its JSONB
-	// number, so each of these is the text Nova stores for it, `'5'`.
+	// HQ compares these distinct spellings against the index verbatim.
+	// The exact "5" query below still finds the old JSON number.
 	expect(
 		await matchedIds(
 			db,
 			eq(prop("patient", "age"), list("5.0", "05", " 5", "5e0")),
 		),
-	).toEqual(["five"]);
+	).toEqual([]);
 	expect(
 		await matchedIds(db, eq(prop("patient", "age"), list("five", "50"))),
 	).toEqual([]);

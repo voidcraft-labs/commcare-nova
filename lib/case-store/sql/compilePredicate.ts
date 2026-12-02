@@ -871,19 +871,6 @@ function listItemText(value: FormFieldBindingValue): string | undefined {
 	return undefined;
 }
 
-/**
- * The text a number property holds once Nova stores `text` for it: the
- * number `storageValueFromEvaluation` reads it as (`Number`), spelled as
- * Postgres prints that JSONB number, which is `formatNumeric`'s spelling. An
- * item that reads as no finite number is no stored number's text, and is
- * kept as it is.
- */
-function storedNumberText(text: string): string {
-	if (text.trim() === "") return text;
-	const value = Number(text);
-	return Number.isFinite(value) ? formatNumeric(value) : text;
-}
-
 /** A list item's value when it is decided before the query runs. */
 function decidedListItem(
 	item: DomainExpression,
@@ -914,12 +901,13 @@ function compileOrderedComparison(
 	) {
 		const typing = recordQueryContextFor(ctx);
 		const leftType = scalarDataType(typeOf(left, typing)?.data);
+		const rightType = scalarDataType(typeOf(right, typing)?.data);
 		let mode = searchIndexedComparison(
 			operator === "=",
 			left,
 			leftType,
 			right,
-			scalarDataType(typeOf(right, typing)?.data),
+			rightType,
 		);
 		if (mode === "runtime") {
 			const concrete = decidedListItem(right, ctx);

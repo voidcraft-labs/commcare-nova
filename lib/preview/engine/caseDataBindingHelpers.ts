@@ -104,11 +104,7 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import {
-	basicOwnTextOverlap,
-	basicWorkerTextOverlap,
-	planPlacements,
-} from "@/lib/commcare/placement";
+import { basicOwnTextOverlap, planPlacements } from "@/lib/commcare/placement";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
