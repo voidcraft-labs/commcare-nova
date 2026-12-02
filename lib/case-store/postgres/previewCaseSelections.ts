@@ -86,8 +86,8 @@ export async function materializePreviewSelection(
 			FROM counts
 		), inserted AS (
 			INSERT INTO public.preview_case_selection_items
-				(selection_id, case_id, case_type, offered_ordinal, selected_ordinal)
-			SELECT ${id}, case_id, case_type, ordinal, CASE WHEN selected > 0 THEN ordinal END
+				(selection_id, case_id, case_type, case_name, held_on_device, offered_ordinal, selected_ordinal)
+			SELECT ${id}, case_id, case_type, case_name, held_on_device, ordinal, CASE WHEN selected > 0 THEN ordinal END
 			FROM eligible CROSS JOIN choice
 			RETURNING 1
 		)
@@ -173,6 +173,8 @@ export async function editPreviewSelection(
 export interface PreviewSelectionItem {
 	readonly caseId: string;
 	readonly caseType: string;
+	readonly caseName: string;
+	readonly heldOnDevice: boolean | null;
 	readonly ordinal: number;
 	readonly checked: boolean;
 }
@@ -190,6 +192,7 @@ export async function readPreviewSelectionPage(
 		const row = found.rows[0];
 		if (!row) return;
 		const page = await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
+				case_name AS "caseName", held_on_device AS "heldOnDevice",
 				offered_ordinal AS ordinal, selected_ordinal IS NOT NULL AS checked
 			FROM public.preview_case_selection_items
 			WHERE selection_id = ${id} AND offered_ordinal > ${after}

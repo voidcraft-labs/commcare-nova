@@ -135,7 +135,7 @@ import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import { previewCaseSelectionMaximum, STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -1486,9 +1486,9 @@ export function CaseListScreen({
 		canContinue &&
 		entryStep === undefined &&
 		multipleSelection?.autoSelect === true;
-	const selectionMaximum = automaticSelection
-		? previewCaseSelectionMaximum(multipleSelection?.maximum ?? 1)
-		: (multipleSelection?.maximum ?? 1);
+	const selectionMaximum = multipleSelection?.maximum ?? 1;
+	const usesStoredSelection = selectionMaximum > STANDARD_CASE_SELECTION_MAXIMUM;
+	const readsLegacyAutomaticSelection = automaticSelection && !usesStoredSelection;
 	const manualMultipleSelection =
 		multipleSelection !== undefined && !automaticSelection;
 	/* A collaborator can replace the live case-list configuration while an
@@ -1810,8 +1810,8 @@ export function CaseListScreen({
 		// fresh `caseTypes` reference re-fires the load on a schema edit.
 		caseTypes,
 		parentCase: parentCaseConstraint,
-		page: automaticSelection ? undefined : casePage,
-		...(automaticSelection && { automaticSelection }),
+		page: readsLegacyAutomaticSelection ? undefined : casePage,
+		...(readsLegacyAutomaticSelection && { automaticSelection: true as const }),
 		/* What the worker owns is the list's identity; a claim re-reads the
 		 * list through the case data revision and keeps the settled rows on
 		 * screen. */
@@ -3239,10 +3239,7 @@ export function CaseListScreen({
 		if (read.kind === "refused" || read.value.length > 0)
 			holdFormMenu(choices, replaceList, recordSelection);
 	};
-	const sealWorkerChoices = async (
-		choices: readonly PreviewCaseChoice[],
-		step: PreviewChoiceStep,
-	): Promise<SealedPreviewSelection | undefined> => {
+	const openWorkerSelection = async (step: PreviewChoiceStep) => {
 		if (!moduleUuid || !caseType || !canonicalConfig || !choiceStands(step)) return;
 		const scope = {
 			appId,
@@ -3269,34 +3266,64 @@ export function CaseListScreen({
 			viewerTimeZone: viewerTimeZone(),
 		});
 		if (opened.kind !== "selection" || !choiceStands(step)) return;
-		const selection = opened.selection.id;
+		const selection = opened.selection;
+		const update = (operation: Parameters<typeof updatePreviewSelectionAction>[0]["operation"]) =>
+			updatePreviewSelectionAction({...scope, selection: selection.id, operation});
+		return {selection, update};
+	};
+	const sealWorkerChoices = async (
+		choices: readonly PreviewCaseChoice[],
+		step: PreviewChoiceStep,
+	): Promise<SealedPreviewSelection | undefined> => {
+		const opened = await openWorkerSelection(step);
+		if (!opened) return;
 		for (let offset = 0; offset < choices.length; offset += 100) {
 			const ids = choices.slice(offset, offset + 100).map(choice => choice.caseId);
-			if (automaticSelection) {
-				const page = await updatePreviewSelectionAction({...scope, selection, operation: {kind:"page",after:offset,size:ids.length}});
-				if (page.kind !== "page" || page.items.length !== ids.length ||
-					page.items.some((item,index) => !item.checked || item.caseId !== ids[index])) return;
-			} else {
-				const updated = await updatePreviewSelectionAction({...scope, selection, operation: {kind:"choose-page",caseIds:ids}});
-				if (updated.kind !== "selection") return;
-			}
-			if (!choiceStands(step)) return;
+			const updated = await opened.update({kind:"choose-page",caseIds:ids});
+			if (updated.kind !== "selection" || !choiceStands(step)) return;
 		}
-		const sealed = await updatePreviewSelectionAction({...scope, selection, operation:{kind:"seal"}});
+		const sealed = await opened.update({kind:"seal"});
 		return sealed.kind === "selection" && sealed.selection.revision &&
 			choiceStands(step) && sealed.selection.selected === choices.length
-			? {id:selection,revision:sealed.selection.revision}
+			? {id:opened.selection.id,revision:sealed.selection.revision}
 			: undefined;
+	};
+	const loadAutomaticChoices = async (position: PreviewChoiceStep) => {
+		const opened = await openWorkerSelection(position);
+		if (!opened || !opened.selection.selected) return;
+		const sealed = await opened.update({kind:"seal"});
+		if (sealed.kind !== "selection" || !sealed.selection.revision || !choiceStands(position)) return;
+		const choices: PreviewCaseChoice[] = [];
+		for (let after = 0; after < sealed.selection.offered; after += 100) {
+			const page = await opened.update({kind:"page",after,size:100});
+			if (page.kind !== "page" || !choiceStands(position)) return;
+			for (const item of page.items) {
+				if (!item.checked) continue;
+				choices.push(choiceOf({
+					case_id: item.caseId,
+					case_type: item.caseType,
+					case_name: item.caseName,
+					heldOnDevice: item.heldOnDevice ?? undefined,
+				}));
+			}
+		}
+		if (choices.length !== sealed.selection.selected) return;
+		return { choices, collection:{id:opened.selection.id,revision:sealed.selection.revision} };
 	};
 	advanceAutoBatch.current = (rows) => {
 		const run = choiceStep();
 		setAutomaticSelectionFailure(undefined);
-		const selected = rows.map(previewCaseChoiceOf);
 		const continueWhenReady = async () => {
-			const requiresCollection = (multipleSelection?.maximum ?? 1) > STANDARD_CASE_SELECTION_MAXIMUM;
-			const collection = requiresCollection ? await sealWorkerChoices(selected, run) : undefined;
-			if (requiresCollection && !collection) return;
-			await finishSelectedCaseNavigation(selected, run, step === "browse" && !openedFromCaseListMenuItem, collection);
+			const selected = usesStoredSelection
+				? await loadAutomaticChoices(run)
+				: {choices:rows.map(previewCaseChoiceOf),collection:undefined};
+			if (!selected) return;
+			await finishSelectedCaseNavigation(
+				selected.choices,
+				run,
+				step === "browse" && !openedFromCaseListMenuItem,
+				selected.collection,
+			);
 		};
 		void continueWhenReady().then(
 			() => {

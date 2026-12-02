@@ -28,6 +28,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		selection_id uuid NOT NULL REFERENCES public.preview_case_selections(id) ON DELETE CASCADE,
 		case_id text NOT NULL,
 		case_type text NOT NULL,
+		case_name text NOT NULL,
+		held_on_device boolean,
 		offered_ordinal integer NOT NULL CHECK (offered_ordinal > 0),
 		selected_ordinal bigint,
 		PRIMARY KEY (selection_id, offered_ordinal),

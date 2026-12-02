@@ -1199,7 +1199,7 @@ export class PostgresCaseStore implements CaseStore {
 			uuid: c.uuid,
 		}));
 
-		return { qb, ctx, exprCtx, calcAliases };
+		return { qb, ctx, exprCtx, calcAliases, heldBy };
 	}
 
 	/** Every completed search reads its authorized candidates, certifies and
@@ -1506,7 +1506,7 @@ export class PostgresCaseStore implements CaseStore {
 			throw new Error("The selection needs the current worker’s case list.");
 		return this.dataTransaction(async (tx) => {
 			await sql`SELECT public.nova_reclaim_expired_case_selections()`.execute(tx);
-			return this.withCaseSelect(query, ({qb, exprCtx}) => {
+			return this.withCaseSelect(query, ({qb, exprCtx, heldBy}) => {
 				const authoredOrder = (query.sort ?? []).flatMap(key =>
 					compileSortKey(key, exprCtx, query.caseType).map(part =>
 						sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`));
@@ -1514,6 +1514,8 @@ export class PostgresCaseStore implements CaseStore {
 				const eligible = qb.clearSelect().clearOrderBy().select([
 					"c.case_id",
 					"c.case_type",
+					"c.case_name",
+					(heldBy?.holds("c") ?? sql<null>`NULL::boolean`).as("held_on_device"),
 					sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as("ordinal"),
 				]);
 				return materializePreviewSelection(tx, audience, sql`${eligible}`, maximum, selectAll);
