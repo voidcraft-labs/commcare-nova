@@ -80,3 +80,5 @@ export {
 	workerWording,
 } from "@/lib/commcare/workerWording";
 export { presentedSearchWording };
+
+export { searchRowsWire } from "@/lib/commcare/suite/case-search/searchGroups";

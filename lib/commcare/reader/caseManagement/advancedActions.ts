@@ -428,6 +428,22 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/an-advanced-follow-up-update-from-its-root-passive-label`,
 		"schema:ConditionalCaseUpdate.question_path",
 	),
+	groupedPassiveLabelWrite: take(
+		`${F}/a-passive-label-in-a-group-on-an-advanced-case-action`,
+		"schema:ConditionalCaseUpdate.question_path",
+	),
+	groupedPassiveLabelName: take(
+		`${F}/a-passive-label-in-a-group-on-an-advanced-case-action`,
+		"schema:AdvancedOpenCaseAction.name_update",
+	),
+	otherPassiveLabelWrite: take(
+		`${F}/a-root-passive-label-on-an-earlier-load-or-an-open-action`,
+		"schema:ConditionalCaseUpdate.question_path",
+	),
+	otherPassiveLabelName: take(
+		`${F}/a-root-passive-label-on-an-earlier-load-or-an-open-action`,
+		"schema:AdvancedOpenCaseAction.name_update",
+	),
 	labelQuestion: refuse(
 		`${F}/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or`,
 		"schema:ConditionalCaseUpdate.question_path",
@@ -985,6 +1001,22 @@ type SlashKeys =
 	| { readonly kind: "own" | "first"; readonly caseType: string }
 	| { readonly kind: "elsewhere" };
 
+type LabelLoad = ReadonlyMap<
+	DraftField,
+	readonly (Readonly<Record<string, unknown>> | null)[]
+>;
+
+function isPlainLabel(field: DraftField): boolean {
+	return (
+		field.kind === "label" &&
+		repeatOfField(field) === undefined &&
+		!field.dataParentRefused &&
+		field.field.askForConfirmation !== true &&
+		field.field.banner === undefined &&
+		!field.expressions.some((expression) => expression.slot === "default_value")
+	);
+}
+
 /** One write map (`case_properties`) of a load or an open action, key by key. */
 function readProperties(
 	r: Reading,
@@ -1008,15 +1040,14 @@ function readProperties(
 	options: {
 		/** An open action may name Nova's generated owner node. */
 		readonly opens?: boolean;
+		/** A separately selected case or an open action can carry a submitted label. */
+		readonly acceptsPlainLabel?: (field: DraftField) => boolean;
 		/** The selected record carries a passive label only on its ordinary update. */
 		readonly ownLoad?: {
 			readonly closes: boolean;
 			readonly sourceLoad: Readonly<Record<string, unknown>>;
 			readonly earlierChosenLoad?: Readonly<Record<string, unknown>>;
-			readonly preloadedLabels: ReadonlyMap<
-				DraftField,
-				readonly (Readonly<Record<string, unknown>> | null)[]
-			>;
+			readonly preloadedLabels: LabelLoad;
 		};
 	} = {},
 ): {
@@ -1202,7 +1233,7 @@ function readProperties(
 		}
 		const storedPath = cursor.peek("question_path");
 		const source =
-			options.ownLoad &&
+			(options.ownLoad || options.acceptsPlainLabel) &&
 			via === undefined &&
 			cursor.peek("update_mode") === "always" &&
 			isAdvancedOwnLabelProperty(property) &&
@@ -1221,7 +1252,10 @@ function readProperties(
 				: preloads?.length === 2 &&
 					preloads[0] === options.ownLoad?.earlierChosenLoad &&
 					preloads[1] === options.ownLoad?.sourceLoad;
-		const label =
+		const plainLabel =
+			source !== undefined && options.acceptsPlainLabel?.(source) === true;
+		const ownLabel =
+			options.ownLoad !== undefined &&
 			source?.kind === "label" &&
 			source.parent === null &&
 			source.dataParent === null &&
@@ -1237,6 +1271,7 @@ function readProperties(
 			)
 				? source
 				: undefined;
+		const label = ownLabel ?? (plainLabel ? source : undefined);
 		if (source?.kind === "label" && label === undefined) {
 			cursor.refuse("question_path", ADVANCED_CLAIMS.labelQuestion, {
 				name: key,
@@ -1248,7 +1283,13 @@ function readProperties(
 		const path = consume(
 			cursor.take(
 				"question_path",
-				label === undefined ? claims.path : ADVANCED_CLAIMS.passiveLabelWrite,
+				label && (label.parent !== null || label.dataParent !== null)
+					? ADVANCED_CLAIMS.groupedPassiveLabelWrite
+					: ownLabel !== undefined
+						? ADVANCED_CLAIMS.passiveLabelWrite
+						: plainLabel
+							? ADVANCED_CLAIMS.otherPassiveLabelWrite
+							: claims.path,
 				(value) => value,
 			),
 		);
@@ -2077,6 +2118,19 @@ function readOrdinaryAdvancedActions(
 		[...explicit.choices].findLast(
 			([, row]) => row.source.kind === "choose" && row.caseType === menuType,
 		)?.[0];
+	const acceptsPlainLabel = (field: DraftField): boolean => {
+		if (!isPlainLabel(field)) return false;
+		const sources = preloadedLabels.get(field);
+		if (sources === undefined) return true;
+		const chosen = storedLoads[ownChoiceIndex ?? chosenIndexes.at(-1) ?? -1];
+		const earlier =
+			storedLoads.length === 2 && chosenIndexes.length === 2
+				? storedLoads[chosenIndexes[0]]
+				: undefined;
+		return sources.length === 1
+			? sources[0] === chosen || sources[0] === earlier
+			: sources.length === 2 && sources[0] === earlier && sources[1] === chosen;
+	};
 	const readLoad = (L: JsonCursor, i: number): void => {
 		const load = storedLoads[i] as Record<string, unknown>;
 		const unread = explicit?.unread.get(i);
@@ -2276,6 +2330,9 @@ function readOrdinaryAdvancedActions(
 						? { kind: "first", caseType: caseType as string }
 						: { kind: "elsewhere" },
 			{
+				...(!last &&
+					!automatic &&
+					caseType !== "commcare-user" && { acceptsPlainLabel }),
 				...(last &&
 					!automatic &&
 					caseType !== "commcare-user" && {
@@ -2519,8 +2576,26 @@ function readOrdinaryAdvancedActions(
 				(value) => value,
 			),
 		);
+		const candidateName = O.peek("name_update");
+		const candidatePath = isJsonObject(candidateName)
+			? candidateName.question_path
+			: undefined;
+		const candidateLabel =
+			typeof candidatePath === "string"
+				? fieldAt(form, candidatePath)
+				: undefined;
+		const labelName =
+			candidateLabel !== undefined && acceptsPlainLabel(candidateLabel);
 		const nameUpdate = consume(
-			O.take("name_update", ADVANCED_CLAIMS.openName, (value) => value),
+			O.take(
+				"name_update",
+				labelName
+					? candidateLabel.parent === null && candidateLabel.dataParent === null
+						? ADVANCED_CLAIMS.otherPassiveLabelName
+						: ADVANCED_CLAIMS.groupedPassiveLabelName
+					: ADVANCED_CLAIMS.openName,
+				(value) => value,
+			),
 		);
 		// No build reads a create's name mode, so the comparison leaves it out and Nova writes it as saved every time.
 		if (isJsonObject(nameUpdate) && nameUpdate.update_mode === "edit")
@@ -2534,7 +2609,13 @@ function readOrdinaryAdvancedActions(
 			: undefined;
 		let name: ProposedValue | undefined;
 		if (typeof namePath === "string" && namePath !== "") {
-			const read = questionValue(ctx, form, namePath, "name");
+			const read: QuestionValue = labelName
+				? {
+						kind: "value",
+						value: { field: candidateLabel, link: false },
+						datetimeSibling: false,
+					}
+				: questionValue(ctx, form, namePath, "name");
 			if (read.kind === "finding") {
 				ctx.accounting.finding(ADVANCED_CLAIMS.labelQuestion, form.place, {
 					name: "name",
@@ -2557,7 +2638,7 @@ function readOrdinaryAdvancedActions(
 				},
 			},
 			{ kind: "elsewhere" },
-			{ opens: true },
+			{ opens: true, acceptsPlainLabel },
 		);
 		// The repeat: the name question's innermost.
 		const context =

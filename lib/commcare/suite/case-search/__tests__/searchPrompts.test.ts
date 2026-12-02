@@ -35,6 +35,7 @@ import {
 	prop,
 	whenInput,
 } from "@/lib/domain/expression";
+import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { buildSearchPrompts, searchPromptWire } from "../searchPrompts";
 import {
 	buildRuntimeCsqlPromptValidations,
@@ -575,3 +576,77 @@ it("emits a field Web Apps does not draw as its prompt with hidden beside it", (
 		default: "'north'",
 	});
 });
+
+it.each([false, true])(
+	"keeps the last physical wording for shared Search keys (source last: %s)",
+	(sourceLast) => {
+		const { doc, config, expressions } = projection("prompt-widgets");
+		const source = advancedSearchInputDef(
+			testUuid("shared-wording"),
+			"region",
+			"Region",
+			"text",
+			matchAll(),
+			{
+				hint: "Match by region",
+				required: { message: "Enter a region" },
+				validation: { rule: matchAll(), message: "Use a region name" },
+			},
+		);
+		const keys = [
+			"region.hint",
+			"region.required.text",
+			"region.validation.0.text",
+		];
+		const labels = ["Own hint field", "Own required field", "Own check field"];
+		const neighbors = keys.map((key, index) =>
+			advancedSearchInputDef(
+				testUuid(key),
+				key,
+				labels[index],
+				"text",
+				matchAll(),
+			),
+		);
+		config.searchInputs = sourceLast
+			? [...neighbors, source]
+			: [source, ...neighbors];
+		const emission = buildSearchPrompts(
+			config.searchInputs,
+			"m0",
+			undefined,
+			expressions,
+		);
+		const expected = sourceLast
+			? ["Match by region", "Enter a region", "Use a region name"]
+			: labels;
+		expect(
+			keys.map((key) => emission.strings[`search_property.m0.${key}`]),
+		).toEqual(expected);
+		expect(
+			keys.map((key) => emission.translationUnits[`search_property.m0.${key}`]),
+		).toEqual(
+			sourceLast
+				? ["hint", "required-message", "validation-message"].map((role) =>
+						makeTranslationUnitId("search-input", source.uuid, role),
+					)
+				: neighbors.map(({ uuid }) =>
+						makeTranslationUnitId("search-input", uuid, "label"),
+					),
+		);
+		const projected = projectWorkerModule(doc, "eng", doc.moduleOrder[0])
+			?.caseListConfig?.searchInputs;
+		expect(
+			projected
+				?.filter((input) => input.uuid !== source.uuid)
+				.map((input) => input.label),
+		).toEqual(expected);
+		expect(
+			projected?.find((input) => input.uuid === source.uuid),
+		).toMatchObject({
+			hint: expected[0],
+			required: { message: expected[1] },
+			validation: { message: expected[2] },
+		});
+	},
+);

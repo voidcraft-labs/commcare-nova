@@ -7,7 +7,6 @@
  * proposer never looks at a name to decide.
  */
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import {
 	activeRowScope,
 	type ExpressionContext,
@@ -45,10 +44,7 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { organizationLevelsOf } from "@/lib/domain/organization";
-import {
-	isCalendarCaseProperty,
-	isStandardCaseListProperty,
-} from "@/lib/domain/standardCaseProperties";
+import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
 import {
@@ -123,7 +119,7 @@ export interface FoldEnv {
 	readonly root?: FormSyntax;
 	/** A list column can read an untyped index walk. An ordinary worker list can
 	 *  compare the case reached by its direct host index with one text value. */
-	readonly readsReached?: "column" | "host-filter";
+	readonly readsReached?: true;
 	/** Fold sites withdrawn so far, as `foldId:from:to` of this slot's source. */
 	readonly withdrawn: ReadonlySet<string>;
 	/** Claims a site of its own for this fold over `span` (a fold that folds
@@ -2799,26 +2795,6 @@ const reachedProperty: Fold = {
 			return undefined;
 		const row = activeRowScope(context);
 		if (row?.kind !== "case" || row.caseType === undefined) return undefined;
-		if (env.readsReached === "host-filter") {
-			const equality = binary(env.root, "=");
-			const literal = stringValue(equality?.right);
-			if (
-				first.identifier !== "host" ||
-				rest.length !== 0 ||
-				property === "name" ||
-				isStandardCaseListProperty(property) ||
-				equality === undefined ||
-				!same(equality.left, node) ||
-				literal === undefined ||
-				literal.trim() === "" ||
-				reachedPropertyType(
-					{ field: property, via: [first] },
-					row.caseType,
-					env.doc.caseTypes ?? [],
-				) !== "text"
-			)
-				return undefined;
-		}
 		return api.term(
 			{
 				kind: "prop",
