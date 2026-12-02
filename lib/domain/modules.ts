@@ -42,7 +42,7 @@ import {
 	readCasePropertyNameSchema,
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
-import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "./caseSelectionLimits";
+import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
 import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
 import { entryPointSchema } from "./entryPoints";
@@ -3508,14 +3508,13 @@ export type CaseTileLayout = z.infer<typeof caseTileLayoutSchema>;
  * stored, so legacy documents remain byte-identical and there is no second
  * spelling such as `{ kind: "single" }`.
  *
- * The maximum above the ordinary authoring range is conditional on the
- * bounded flat-close topology. The document validator owns that cross-form
- * condition; the runtime enforces its own independent resource limits.
+ * Core reads the maximum as a signed Java integer. Preview keeps request
+ * page sizes independent of the worker's selection limit.
  */
 export const caseSelectionSchema = z.strictObject({
 	kind: z.literal("multiple"),
 	maximum: persistableJsonPositiveIntegerSchema.max(
-		BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
+		CASE_SELECTION_MAXIMUM,
 	),
 	autoSelect: z.literal(true).optional(),
 });

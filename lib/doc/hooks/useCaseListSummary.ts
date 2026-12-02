@@ -24,8 +24,10 @@ import {
 	useBlueprintDocShallow,
 } from "@/lib/doc/hooks/useBlueprintDoc";
 import type { Uuid } from "@/lib/doc/types";
-import { boundedFlatSelectionForm } from "@/lib/domain/boundedFlatClose";
-import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import {
+	CASE_SELECTION_MAXIMUM,
+	STANDARD_CASE_SELECTION_MAXIMUM,
+} from "@/lib/domain/caseSelectionLimits";
 
 /**
  * Compact summary returned by `useCaseListSummary`. Every entry is
@@ -60,11 +62,11 @@ export function useCaseListSummary(moduleUuid: Uuid): CaseListSummary {
 	});
 }
 
-/** The additional maximum is available only after the close form can use it. */
-export function useCaseSelectionMaximumOffer(moduleUuid: Uuid): number {
-	return useBlueprintDoc((doc) => {
-		const form = doc.formOrder[moduleUuid]?.[0];
-		const profile = form && boundedFlatSelectionForm(doc, moduleUuid, form);
-		return profile ? profile.maximum : STANDARD_CASE_SELECTION_MAXIMUM;
-	});
+/** The worker's Web Apps limit is independent of how Preview pages the case list. */
+export function useCaseSelectionMaximumOffer(): number {
+	return useBlueprintDoc((doc) =>
+		doc.appSettings.runsOnlyOn === "web-apps"
+			? CASE_SELECTION_MAXIMUM
+			: STANDARD_CASE_SELECTION_MAXIMUM,
+	);
 }

@@ -948,11 +948,10 @@ export async function openPreviewSelectionAction(
 		const built = await prepared.store.createPreviewSelection(
 			{
 				...query,
-				...(saved.selection.autoSelect &&
-					!query.searchPopulation && {
-						sort: undefined,
-						datumOrder: true as const,
-					}),
+				...(saved.selection.autoSelect && {
+					sort: undefined,
+					datumOrder: true as const,
+				}),
 			},
 			audience,
 			saved.selection.maximum,
@@ -2934,7 +2933,7 @@ export async function submitFormAction(
 						audience: {
 							...receiptAudience,
 							run: uuidSchema.parse(binding.run),
-							module: binding.module,
+							module: recordSelection.sourceModule ?? opening?.firstMenuSupplier ?? binding.module,
 							blueprintDigest: expectedBlueprintDigest,
 						},
 					},

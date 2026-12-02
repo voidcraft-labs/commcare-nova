@@ -287,6 +287,56 @@ def test_basic_automatic_multi_selection_uses_the_whole_datum_and_refuses_overfl
     evidence('automatic-multiple-case-selection', observations)
 
 
+def test_a_filtered_large_batch_closes_every_case_hq_put_in_the_datum(
+    hq, core_runner, formplayer_runner, formplayer_documents, evidence,
+):
+    from dataclasses import replace
+
+    from proof.observe.casedata import document_case_database
+
+    count = 501
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    seed = next(case for case in database.cases if case.case_type == "sample")
+    chosen = [replace(seed, case_id=f"eligible-{index:03}", name=f"Eligible {index:03}")
+              for index in range(count)]
+    filtered = replace(seed, case_id="not-in-the-list", name="Excluded")
+
+    def configure(stored):
+        short = stored["modules"][0]["case_details"]["short"]
+        short.update(auto_select=True, max_select_value=count, filter="case_name != 'Excluded'")
+
+    def choose(response, label):
+        assert screen_kind(response) == "commands", response
+        names = [item["displayText"] for item in response["commands"]]
+        return [*response.get("selections", []), str(names.index(label))]
+
+    with apps.published(document, core_runner) as published:
+        with apps.served(published, formplayer_runner, change=configure,
+                         database=replace(database, cases=(*chosen, filtered))) as served, served.run("large-filter"):
+            web = apps.web(formplayer_runner, served)
+            top = web.navigate(cases_per_page=7)
+            commands = web.navigate(choose(top, MENU), cases_per_page=7)
+            form = web.navigate(choose(commands, EVERY_TIME), cases_per_page=7)
+            assert screen_kind(form) == "form" and form["title"] == EVERY_TIME, form
+            result = web.submit(form["session_id"], {})
+            assert result["status"] == "success", result
+            (submission,) = served.hq.submissions
+            observed = _submitted(submission.instance)
+            restored = [case.get("case_id") for data in served.hq.restores[:1]
+                        for case in etree.fromstring(data, PARSER).iter(CASE)
+                        if (case.get("case_id") or "").startswith("eligible-")]
+            assert len(restored) == count
+            assert observed["selected"] == restored
+            assert observed["blocks"] == [(case_id, True) for case_id in restored]
+            effects = _held(served.domain, [*restored, filtered.case_id])
+            assert all(effects[case_id]["closed"] and observed["instance_id"] in effects[case_id]["forms"]
+                       for case_id in restored)
+            assert not effects[filtered.case_id]["closed"]
+            assert observed["instance_id"] not in effects[filtered.case_id]["forms"]
+    evidence("filtered-large-batch", {"count": count, "submission": observed, "filtered": effects[filtered.case_id]})
+
+
 
 @pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(

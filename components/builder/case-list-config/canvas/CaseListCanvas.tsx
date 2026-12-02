@@ -169,7 +169,7 @@ export function CaseListCanvas({
 	onDeviceLookupChange,
 }: CaseListCanvasProps) {
 	const canEdit = useCanEdit();
-	const maximum = useCaseSelectionMaximumOffer(moduleUuid);
+	const maximum = useCaseSelectionMaximumOffer();
 	const platforms = useDeclaredPlatforms();
 	const severalCasesRefusal = platformRefusal("several-cases", platforms);
 	const severalRefusal =

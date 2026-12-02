@@ -78,7 +78,7 @@ import {
 	MAX_AUTHORED_CASE_ID_LENGTH,
 	wholeNumberCaseKey,
 } from "@/lib/domain/caseOperationIdentity";
-import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import {
@@ -1378,7 +1378,7 @@ function validatedSelectedCaseIds(
 	const caseIds = ordinary.caseIds;
 	const authoredMaximum = ordinary.selection.maximum;
 	const selectedRecordBudget = args.recordSelection
-		? BOUNDED_FLAT_FOLLOWUP_MAXIMUM
+		? CASE_SELECTION_MAXIMUM
 		: args.boundedFlatClose
 			? ordinary.kind === "close"
 				? FLAT_CLOSE_CASE_EFFECTS
@@ -1386,7 +1386,7 @@ function validatedSelectedCaseIds(
 			: MAX_SELECTED_CASES;
 	const supportedMaximum =
 		args.boundedFlatClose && ordinary.kind === "followup"
-			? BOUNDED_FLAT_FOLLOWUP_MAXIMUM
+			? CASE_SELECTION_MAXIMUM
 			: selectedRecordBudget;
 	const maximum = Math.min(authoredMaximum, selectedRecordBudget);
 	if (
@@ -3104,7 +3104,11 @@ async function resolveOperationProgram(
 				// An untyped case bind submits the JavaRosa answer's lexical
 				// value. Retain it on the durable row so the next restore reads
 				// the same value as the device that submitted it.
-				if (dataType === "decimal" && typeof value === "number" && Number.isFinite(value)) {
+				if (
+					dataType === "decimal" &&
+					typeof value === "number" &&
+					Number.isFinite(value)
+				) {
 					value = numericAnswerText(value);
 					preserveCaseLeaf = true;
 				}

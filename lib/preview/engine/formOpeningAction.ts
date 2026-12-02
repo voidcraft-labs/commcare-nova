@@ -12,6 +12,7 @@ import {
 } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	menuOffersRecordType,
 	type Uuid,
@@ -220,15 +221,37 @@ async function readOpening(
 			| readonly { caseId: string; caseType: string }[]
 			| undefined;
 		let sealedParents: ParentCaseSelection | null = null;
+		const destination = doc.modules[args.module];
+		const selectionSource =
+			args.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			args.module;
 		if (args.recordSelection) {
-			const selection = doc.modules[args.module].caseListConfig?.selection;
+			const source = doc.modules[selectionSource];
+			const selection = source?.caseListConfig?.selection;
+			const shared =
+				args.firstMenuSupplier === selectionSource &&
+				firstMenuSuppliesForm(
+					doc,
+					args.module,
+					args.form,
+					selectionSource,
+					platformRules.poppedEntrySelections === "session",
+				);
+			const inherits =
+				destination.parentModuleUuid === selectionSource &&
+				source &&
+				!source.parentCaseModuleUuid &&
+				!destination.parentCaseModuleUuid &&
+				caseSelectionCanFlowBetweenModules(source, destination);
 			if (
 				!selection ||
+				(selectionSource !== args.module && !shared && !inherits) ||
+				(args.firstMenuSupplier !== undefined && !shared) ||
 				!platformRules.severalCaseSelection ||
 				args.previous ||
 				args.bound ||
 				args.choice ||
-				args.firstMenuSupplier ||
 				args.boundedFlatClose ||
 				args.restore ||
 				args.resumeInto ||
@@ -247,12 +270,12 @@ async function readOpening(
 						session: audience.session,
 						worker: audience.worker,
 						run: uuidSchema.parse(args.run),
-						module: args.module,
+						module: selectionSource,
 						blueprintDigest: args.blueprintDigest,
 					},
 					id,
 					revision,
-					selection.maximum,
+					Math.min(selection.maximum, caseSelectionMaximum(destination)),
 				),
 			);
 			sealedRecords = sealed?.records;
@@ -263,9 +286,9 @@ async function readOpening(
 		if (
 			args.firstMenuSupplier &&
 			(args.previous ||
-				!args.bound?.length ||
+				(!args.bound?.length && !sealedRecords) ||
 				args.boundedFlatClose ||
-				profile ||
+				(profile && !sealedRecords) ||
 				doc.forms[args.form]?.caseSelections !== undefined)
 		)
 			return reopen;
@@ -576,7 +599,11 @@ async function readOpening(
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const chain: Uuid[] = [];
 		const selectingMenu =
-			args.firstMenuSupplier ?? prior.firstMenuSupplier ?? args.module;
+			args.recordSelection?.sourceModule ??
+			prior.recordSelection?.sourceModule ??
+			args.firstMenuSupplier ??
+			prior.firstMenuSupplier ??
+			args.module;
 		const seen = new Set<Uuid>([selectingMenu]);
 		let parent = doc.modules[selectingMenu]?.parentCaseModuleUuid;
 		while (parent && !seen.has(parent)) {

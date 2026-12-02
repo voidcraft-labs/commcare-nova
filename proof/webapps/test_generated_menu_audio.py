@@ -71,3 +71,43 @@ def test_a_menu_audio_override_needs_an_ordinary_carrier(hq, webapps_documents, 
                     "both": True, "english": carrier == "en", "field": carrier == "en",
                 }, observed
     evidence("ordinary-nav-audio-carrier", observed)
+
+
+def test_web_apps_resolves_a_generated_menu_audio_address_through_its_release(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """A generated value replaces the ordinary source, even when it supplies no playable file."""
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.webapps import hq as webapps_hq, steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["hq-media"]
+    ordinary = "jr://file/commcare/audio/data/animal_name.mp3"
+    invalid = "not-an-installation-file"
+    heading_audio = {
+        "eval": """() => [...document.querySelectorAll('#menu-region .js-module-audio source')]
+            .map(source => source.getAttribute('src'))""",
+    }
+    observed = {}
+    for name, address in (("ordinary", ordinary), ("no-file", invalid)):
+        with webapps_hq.authored_project(document, "A") as project:
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
+            ops.set_json(author, project.app_id, "/translations", {"en": {"modules.m0.audio": address}})
+            with project.released(formplayer_runner, label=name) as release:
+                assert release.doc["translations"]["en"]["modules.m0.audio"] == address
+                assert ordinary in release.doc["multimedia_map"]
+                run = Session(release, editor_driver).run(
+                    [*steps.open_app(release.doc["name"]), heading_audio], worker_language="en",
+                )
+                assert not run.page_errors, run.page_errors
+                actual = run.value(-1)
+                assert actual, run.outcomes
+                observed[name] = actual
+                if name == "ordinary":
+                    assert any(src.endswith("/animal_name.mp3") for src in actual if src), actual
+                else:
+                    assert "" in actual, actual
+                    assert not any(src.endswith("/animal_name.mp3") for src in actual if src), actual
+    evidence("generated-menu-audio-address", observed)

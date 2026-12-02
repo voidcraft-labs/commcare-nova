@@ -2,7 +2,7 @@ import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	BOUNDED_FLAT_CLOSE_MAXIMUM,
-	BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
+	CASE_SELECTION_MAXIMUM,
 	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "./caseSelectionLimits";
@@ -147,7 +147,7 @@ export function boundedFlatSelectionForm(
 	const maximum =
 		owner.type === "close"
 			? BOUNDED_FLAT_CLOSE_MAXIMUM
-			: BOUNDED_FLAT_FOLLOWUP_MAXIMUM;
+			: CASE_SELECTION_MAXIMUM;
 	return {
 		caseType: menu.caseType,
 		selection,
