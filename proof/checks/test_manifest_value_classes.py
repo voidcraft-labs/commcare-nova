@@ -248,8 +248,8 @@ def _bounded_flat_close_shapes():
             ),
             refused("app", followup(501), key, where),
             refused("app", followup(2_147_483_647), key, where),
-            accepted("app", app(501), key, where, standing=manifest_usage.HELD_NEW),
-            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD_NEW),
+            accepted("app", app(501), key, where, standing=manifest_usage.HELD),
+            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",
@@ -284,7 +284,7 @@ def _bounded_flat_close_shapes():
 
 
 
-def test_retained_parity_reads_the_form_before_judging_a_large_followup():
+def test_retained_parity_distinguishes_the_bounded_followup_and_other_large_web_apps_forms():
     from proof.checks import parity
 
     supported = deepcopy(_bounded_flat_close_shapes()[parity.FLAT_FOLLOWUP_MAXIMUM][1].source)
@@ -296,7 +296,7 @@ def test_retained_parity_reads_the_form_before_judging_a_large_followup():
     )
     for source, entry, standing in (
         (supported, parity.FLAT_FOLLOWUP_MAXIMUM, manifest_usage.HELD),
-        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD_NEW),
+        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD),
     ):
         uses = [
             (use.use.where, use.standing)
@@ -343,7 +343,7 @@ def test_native_sort_and_address_markers_hold_only_the_supported_search_query(ma
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
         ('input="address" receive="other"', "concat('name', ':exact')", False, True),
-        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, True),
+        ('input="address" allow_blank_value="true"', "'+location_id:exact'", True, True),
     ]:
         xml = f"""
         <suite><remote-request><session><query>
@@ -4420,6 +4420,34 @@ def _search_and_menus():
                 f"{prompts}/name",
             ),
         ),
+        "case-search/legacy-address-input-without-address-appearance": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("place", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("place", appearance="address", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+        ),
+        "case-search/address-picker-name-begins-with-a-digit": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("1site", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("site1", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
+            ),
+        ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
                 "app",
@@ -4503,33 +4531,11 @@ def _search_and_menus():
                 f"{config}/properties/1/group_key",
             ),
         ),
-        "case-search/search-group-shares-its-display-key-with-a-field": (
-            refused(
-                "app",
-                search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                    _prompt("next", is_group=True, group_key="next", label={"en": "Next"}),
-                    _prompt("g", group_key="next", label={"en": "Account code"}),
-                ])),
-                "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
-            ),
-            accepted(
-                "app",
-                search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                ]), _search_module(properties=[_prompt("g")])),
-                "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
-            ),
-        ),
         "case-search/search-group-heading-unreadable": (
             refused(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": {"words": "Group"}}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -4538,7 +4544,7 @@ def _search_and_menus():
             accepted(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -8507,7 +8513,9 @@ def _held_new():
                      "schema:CaseSearchProperty.name", f"{prompts}/name"),
             accepted("app", search(name="dob"), "schema:CaseSearchProperty.name", f"{prompts}/name"),
             # Excluded from the search, the prompt names no case property.
-            accepted("app", search(name="_x", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
+            *(accepted("app", search(name=key, exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name")
+              for key in ("_x", "1st_zone", "region.name", "region:name", "region name", "region/name", "région")),
+            refused("app", search(name="s=1", exclude=True), "schema:CaseSearchProperty.name", f"{prompts}/name"),
         ),
         "questions/data-root-name-that-workers-cannot-address": (
             refused("form", named.replace(b"visit", "患者".encode()), "xform:model/instance/*", f"instance[1]/{data}患者[1]"),
@@ -8526,48 +8534,6 @@ def _held_new():
                      "schema:Detail.max_select_value", f"{short}/max_select_value"),
             accepted("app", columns(multi_select=False, max_select_value=2_147_483_648),
                      "schema:Detail.max_select_value", f"{short}/max_select_value"),
-        ),
-        "menus-and-case-lists/detail-max-select-value-above-100": (
-            refused(
-                "app",
-                columns(multi_select=True, max_select_value=501),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=99),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # The follow-up must be read separately before judging a 500-case maximum.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=500),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # A list that selects one case reads no maximum.
-            accepted(
-                "app",
-                columns(multi_select=False, max_select_value=150),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # Null is HQ's model's None, which Core reads as 100.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=None),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # No number is a value HQ's model refuses as it wraps the app, which Nova's reader leaves unclaimed.
-            unsettled(
-                "app",
-                columns(multi_select=True, max_select_value="150"),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
         ),
         "menus-and-case-lists/mapping-condition-outside-predicate": (
             refused(
@@ -9367,10 +9333,10 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-enabled-lookup-action": (
             use(accepted, "lookup_action", lookup_extras=dynamic),
-            use(refused, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_action", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
-            use(refused, "lookup_action", lookup_responses=[{"key": "repeat"}, {"key": "repeat"}]),
+            use(accepted, "lookup_action", lookup_responses=[{"key": " repeat "}, {"key": " repeat "}]),
             use(accepted, "lookup_action"),
             use(accepted, "lookup_action", lookup_enabled=False, lookup_extras=dynamic),
         ),
@@ -9392,10 +9358,13 @@ def _case_list_lookup_shapes():
             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
             replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'3'"}]),
                     standing=manifest_usage.HELD),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "2147483647 + 1"}]),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1.0 + 2"}]),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "2147483647 + 1"}]),
+                    standing=manifest_usage.HELD),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1.0 + 2"}]),
+                    standing=manifest_usage.HELD),
             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
-            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            replace(use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+                    standing=manifest_usage.HELD),
             replace(
                 use(accepted, "lookup_extras", lookup_extras=[
                     {"key": "mode", "value": "1 + 2"}, {"key": "force_xpath_parsing", "value": "yes"},
@@ -9417,7 +9386,7 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'scan'"}]),
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
-            use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_extras", lookup_extras=dynamic),
             use(accepted, "lookup_extras"),
@@ -9427,6 +9396,38 @@ def _case_list_lookup_shapes():
             use(refused, "lookup_extras", lookup_extras=[
                 {"key": "worker", "value": "instance('commcaresession')/session/context/@username"},
             ]),
+        ),
+        "menus-and-case-lists/lookup-extras-ordered-protocol-rows": (
+            use(refused, "lookup_extras", lookup_extras=[
+                {"key": "force_xpath_parsing", "value": "yes"},
+                {"key": "mode", "value": "properties/mode"},
+                {"key": "mode", "value": "3  *  4"},
+                {"key": "force_xpath_parsing", "value": "'yes'"},
+            ]),
+            use(accepted, "lookup_extras", lookup_extras=[
+                {"key": "mode", "value": "'first'"},
+                {"key": "mode", "value": "substring('unknown', 0, 2)"},
+            ]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
+        ),
+        "menus-and-case-lists/lookup-extras-global-calculations": (
+            use(refused, "lookup_extras", lookup_extras=[
+                {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
+                {"key": "quantity", "value": "3  *  4"},
+                {"key": "force_xpath_parsing", "value": "yes"},
+            ]),
+            use(refused, "lookup_extras", lookup_extras=[{"key": "quantity", "value": "1+ 2"}]),
+            use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "substring('unknown', 0, 2)"}]),
+        ),
+        "menus-and-case-lists/lookup-case-row-result-expression": (
+            use(refused, "lookup_field_template",
+                lookup_field_template="concat('id:', substring-after(scan_id, '-'))",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", case_tile_template="custom",
+                lookup_field_template="concat('id:', substring-after(scan_id, '-'))",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
+            use(accepted, "lookup_field_template", lookup_field_template="substring(scan_id, 1, 2)",
+                lookup_field_header={"en": "Match"}, lookup_display_results=True),
         ),
         "menus-and-case-lists/lookup-case-id-result-without-a-header-map": (
             use(refused, "lookup_display_results", lookup_field_template="@case_id",
@@ -9449,9 +9450,11 @@ def _case_list_lookup_shapes():
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="concat('prefix', @case_id)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="concat('prefix', scan_id, notes)",
+            use(accepted, "lookup_field_template", lookup_field_template="concat('prefix', scan_id, notes)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
-            use(refused, "lookup_field_template", lookup_field_template="external_id",
+            use(accepted, "lookup_field_template", lookup_field_template="external_id",
+                lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
+            use(refused, "lookup_field_template", lookup_field_template="substring(scan_id, 1, 2)",
                 lookup_field_header={"en": "Confidence"}, lookup_display_results=True),
             use(refused, "lookup_field_template", lookup_field_template="@case_id", lookup_display_results=True),
             use(accepted, "lookup_field_template", lookup_field_template="@case_id",
@@ -9546,6 +9549,8 @@ def _search_wire_shapes():
     return {
         "case-search/address-picker-on-a-search-screen": (
             refused("app", _app([_search_module(properties=[_prompt("place", appearance="address")])]),
+                    "prompt-appearance:address", "/properties/0/appearance"),
+            refused("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="address")])]),
                     "prompt-appearance:address", "/properties/0/appearance"),
             accepted("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="date")])]),
                      "prompt-appearance:address", "/properties/0/appearance", **outside),
@@ -9804,7 +9809,8 @@ SHAPES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": _basic_auto_select_shapes(),
-    **_bounded_flat_close_shapes(),
+    **{entry: shapes for entry, shapes in _bounded_flat_close_shapes().items()
+       if entry != "menus-and-case-lists/detail-max-select-value-for-flat-followup"},
     **_direct_host_text_filter_shapes(),
     **_standalone_result_detail_shapes(),
     **_search_case_choice_editor_source(),

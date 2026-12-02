@@ -226,15 +226,22 @@ async function runFormSnapshot(
 				? "Select an existing record to evaluate this form."
 				: "This form does not load a selected record.",
 		);
-	const maximum = previewCaseSelectionMaximum(
-		caseSelectionMaximum(record.menu ?? {}),
-	);
+	const authoredMaximum = caseSelectionMaximum(record.menu ?? {});
+	const maximum = authorized
+		? authoredMaximum
+		: previewCaseSelectionMaximum(authoredMaximum);
 	if (ids.length > maximum)
 		throw new FormEvaluationInputError(
 			`This form accepts at most ${maximum} selected records.`,
 		);
+	const pendingRecords = new Set(ids);
+	const rowsById = new Map<string, (typeof context.cases.rows)[number]>();
+	for (const row of context.cases.rows) {
+		if (pendingRecords.size === 0) break;
+		if (pendingRecords.delete(row.case_id)) rowsById.set(row.case_id, row);
+	}
 	for (const id of ids) {
-		const row = context.cases.rows.find((row) => row.case_id === id);
+		const row = rowsById.get(id);
 		if (!row || !menuOffersRecordType(module, row.case_type))
 			throw new FormEvaluationInputError(
 				"A selected record is unavailable to this worker or has a different type.",
@@ -282,9 +289,7 @@ async function runFormSnapshot(
 			lookupData: previewLookupData(context.lookup),
 			entryKey,
 			boundCases: ids.map((caseId) => {
-				const caseName = context.cases.rows.find(
-					(row) => row.case_id === caseId,
-				)?.case_name;
+				const caseName = rowsById.get(caseId)?.case_name;
 				return caseName === undefined ? { caseId } : { caseId, caseName };
 			}),
 			menuSelections: context.session?.menuSelections ?? {},

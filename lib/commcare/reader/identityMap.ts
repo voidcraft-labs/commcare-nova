@@ -258,6 +258,15 @@ export function externalIdentityMap(
 			);
 		const config = module.caseListConfig;
 		if (config !== undefined) {
+			const extraOccurrences = new Map<string, number>();
+			for (const extra of config.deviceLookup?.extras ?? []) {
+				const ordinal = nextOrdinal(extraOccurrences, extra.name);
+				if ("uuid" in extra)
+					add(
+						externalKey.deviceLookupExtra(uniqueId, extra.name, ordinal),
+						extra.uuid,
+					);
+			}
 			if (config.calculatedSorts?.length) {
 				const expressions = moduleExpressionContexts(
 					doc,

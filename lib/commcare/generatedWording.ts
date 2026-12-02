@@ -34,8 +34,8 @@ import { buildLongDetail } from "./suite/case-list/longDetail";
 import { buildShortDetail } from "./suite/case-list/shortDetail";
 import { moduleUsesInlineSearch } from "./suite/case-search/inlineSearch";
 import {
-	groupedSearchWire,
 	searchGroupLocaleId,
+	searchRowsWire,
 } from "./suite/case-search/searchGroups";
 import { formSubmitLabelLocaleId } from "./suite/formStrings";
 
@@ -153,23 +153,26 @@ export function generatedWordingKeys(
 				"searchDescription",
 			);
 			const list = mod.caseListConfig;
-			if (list?.searchInputGroups && effectiveCaseSearchConfig(mod))
-				for (const group of groupedSearchWire(
-					list.searchInputs,
-					list.searchInputGroups,
-				))
-					register(
-						searchGroupLocaleId(menu, group.key),
-						group.uuid,
-						"searchGroupHeading",
-					);
+
 			const searchChecks =
 				projection &&
 				searchModules.has(moduleUuid) &&
 				effectiveCaseSearchConfig(mod)
 					? generatedSearchChecks(authored, moduleUuid, projection.lookupNaming)
 					: undefined;
-			for (const input of mod.caseListConfig?.searchInputs ?? []) {
+			for (const row of searchRowsWire(
+				list?.searchInputs ?? [],
+				list?.searchInputGroups,
+			)) {
+				if (row.kind === "heading") {
+					register(
+						searchGroupLocaleId(menu, row.group.key),
+						row.group.uuid,
+						"searchGroupHeading",
+					);
+					continue;
+				}
+				const { input } = row;
 				const prefix = `search_property.${menu}.${searchInputRequestKey(input)}`;
 				register(prefix, input.uuid, "promptLabel");
 				register(`${prefix}.hint`, input.uuid, "promptHint");
