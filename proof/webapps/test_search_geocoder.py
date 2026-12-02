@@ -419,6 +419,7 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver_offers_blank,
 ):
     """Record the native checkbox state and the exact Search request it produces."""
+    from proof.matrix.search_address_publication import rebuild_reviewed_receivers
     from proof.observe.search_address import save_search_prompts
     from proof.webapps.test_search import BLANK_BOX
 
@@ -434,6 +435,9 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
         menu_id = save_search_prompts(project, change)
         save = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
         assert save.save and save.save.status == 200 and not save.refused, save.alerts
+        rebuild_reviewed_receivers(project, {"village": "home-us_state||city"}, evidence=evidence)
+        reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
         app = operations.held_app(project.unit, project.app_id)
         fields = {field.name: field for field in app.get_module_by_unique_id(menu_id).search_config.properties}
         assert fields["home"].appearance == "address" and fields["home"].allow_blank_value
@@ -461,10 +465,6 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     assert not run.page_errors
     assert next(checked for key, _, checked in before if key == "home_allow_blank") is False
     assert next(checked for key, _, checked in after if key == "home_allow_blank") is True
-    request, = submitted
-    assert "home" not in request
-    receiver_checked = any(key == "village_allow_blank" and checked for key, _, checked in after)
-    if receiver_checked:
-        assert request.get("village", "").startswith("#,#") or request.get("village") == ""
-    else:
-        assert not request.get("village", "").startswith("#,#")
+    assert submitted == [{"village": "Example Town"}]
+    if receiver_offers_blank:
+        assert next(checked for key, _, checked in after if key == "village_allow_blank") is False

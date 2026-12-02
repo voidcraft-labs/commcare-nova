@@ -34,8 +34,9 @@ export function SearchGroupHeading({
 	readonly availableFields: readonly SearchInputDef[];
 	readonly onMoveField: (uuid: Uuid) => void;
 }) {
+	const groupName = label || "Untitled group";
 	if (!canEdit)
-		return <h4 className="font-semibold text-nova-text">{label}</h4>;
+		return <h4 className="font-semibold text-nova-text">{groupName}</h4>;
 	const choices = availableFields.map((field) => ({
 		value: field.uuid,
 		label: field.label || field.name,
@@ -47,6 +48,7 @@ export function SearchGroupHeading({
 					<BlurCommitTextInput
 						value={label}
 						ariaLabel="Search heading"
+						placeholder="Untitled group"
 						onCommit={onRename}
 					/>
 				</div>
@@ -54,7 +56,7 @@ export function SearchGroupHeading({
 					variant="ghost-action"
 					size="icon"
 					type="button"
-					aria-label={`Move ${label} heading up`}
+					aria-label={`Move ${groupName} up`}
 					disabled={!onMoveUp}
 					onClick={onMoveUp}
 				>
@@ -64,7 +66,7 @@ export function SearchGroupHeading({
 					variant="ghost-action"
 					size="icon"
 					type="button"
-					aria-label={`Move ${label} heading down`}
+					aria-label={`Move ${groupName} down`}
 					disabled={!onMoveDown}
 					onClick={onMoveDown}
 				>
@@ -74,7 +76,7 @@ export function SearchGroupHeading({
 					variant="ghost-action"
 					size="icon"
 					type="button"
-					aria-label={`Remove ${label} heading`}
+					aria-label={`Remove ${groupName}`}
 					onClick={onRemove}
 				>
 					<Icon icon={tablerX} />
@@ -90,7 +92,7 @@ export function SearchGroupHeading({
 				>
 					<SelectTrigger
 						className="mt-2"
-						aria-label={`Move a field to ${label}`}
+						aria-label={`Move a field to ${groupName}`}
 					>
 						<SelectValue placeholder="Move a field here" />
 					</SelectTrigger>
