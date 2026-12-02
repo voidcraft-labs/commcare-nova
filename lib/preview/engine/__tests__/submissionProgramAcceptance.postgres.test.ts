@@ -3349,6 +3349,75 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([
+		{ inline: false, changesType: false, finalType: "patient" },
+		{ inline: false, changesType: true, finalType: "outreach" },
+		{ inline: true, changesType: false, finalType: "initial outreach" },
+		{ inline: true, changesType: true, finalType: "outreach" },
+	])(
+		"keeps sibling writes when a calculated type change is conditional (inline=$inline, applies=$changesType)",
+		async ({ inline, changesType, finalType }) => {
+			const { doc, formUuid } = acceptanceDoc(({ note, extra }) => {
+				const shared = {
+					uuid: OP_ROOT,
+					id: "record_outreach",
+					retypeExpression: term(formField(note)),
+					retypeCondition: eq(formField(extra), literal("change type")),
+					writes: [{ property: "op_status", value: term(literal("007")) }],
+				};
+				return inline
+					? [
+							{
+								...shared,
+								action: "create",
+								caseType: "",
+								typeExpression: concat(
+									term(literal("initial ")),
+									term(formField(note)),
+								),
+								target: { kind: "new" },
+								name: term(literal("Outreach case")),
+							},
+						]
+					: [
+							{
+								...shared,
+								action: "update",
+								caseType: "patient",
+								target: { kind: "session" },
+							},
+						];
+			});
+			if (!inline) {
+				const form = doc.forms[formUuid];
+				form.caseOperations = form.caseOperations?.map((operation) =>
+					operation.action === "own" ? { ...operation, writes: [] } : operation,
+				);
+			}
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", "outreach");
+			engine.setValue("/data/extra", changesType ? "change type" : "keep type");
+			const result = await submit(doc, engine, store);
+			const device = result.caseDatabasePatch?.rows.find((row) =>
+				inline
+					? row.case_name === "Outreach case"
+					: row.case_id === SESSION_CASE,
+			);
+			expect(device).toMatchObject({
+				case_type: finalType,
+				properties: { op_status: "007" },
+			});
+			const stored =
+				await sql`SELECT case_type, properties->>'op_status' AS status
+			FROM cases WHERE app_id=${APP_ID} AND case_id=${device?.case_id}`.execute(
+					dbHandle.db,
+				);
+			expect(stored.rows).toEqual([{ case_type: finalType, status: "007" }]);
+		},
+	);
+
 	it("closes the same case after a calculated change to an unlisted type", async () => {
 		const { doc, formUuid } = acceptanceDoc(({ note }) => [
 			{
