@@ -1775,3 +1775,133 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
                 assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
             else:
                 assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
+
+
+def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "client")
+    parent = dataclasses.replace(
+        sample, case_id="detail-parent", case_type="household", name="Upper village",
+        properties=(("village", "north"),), indices=(),
+    )
+    client = dataclasses.replace(
+        sample, case_id="detail-client", name="Related village witness",
+        properties=(("village", "south"), ("last_visit", "2025-01-01")),
+        indices=(("parent", parent.case_type, parent.case_id, "child"),),
+    )
+    data = dataclasses.replace(database, cases=(parent, client))
+
+    def configure(original):
+        settings = enable_address_search(original)
+        return dataclasses.replace(settings, flags=settings.flags | {"CASE_SEARCH_RELATED_LOOKUPS"})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        registry.named_change("optional_standalone_search_detail")(author, app_id)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties/1/name", "parent/village")
+        module = operations.held_app(unit, app_id).modules[0]
+        before = module.case_details.long.columns[-1].field
+        ops.set_json(author, app_id, f"/modules/0/case_details/long/columns/{len(module.case_details.long.columns)-1}/field",
+                     before.replace("'village'", "'parent/village'"))
+        def identities():
+            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(unit, app_id).modules]
+
+        original_ids = identities()
+        menu_id = original_ids[0][0]
+
+        def open_settings():
+            for page in (pages.CASE_SEARCH, pages.CASE_LIST):
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu_id)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def worker(stage, prefix):
+            with project.released(formplayer_runner, database=data, label=f"physical-related-prompt-{stage}") as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.type_prompt(0, "Related village witness"), *steps.type_prompt(1, "north"), *steps.run_search(),
+                    *steps.click(f"#menu-region [id='row-{client.case_id}']"),
+                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
+                    steps.SCREEN,
+                ])
+            requests = _menu_requests(run)
+            submitted = [entry["inputs"] for request in requests if request["searched"]
+                         for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+            observed = {"screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs}
+            evidence(f"physical-related-prompt-{stage}", observed)
+            assert not run.page_errors and not run.dialogs, observed
+            assert len(submitted) == 1 and submitted[0]["parent/village"] == "north", observed
+            assert {"header": "Submitted village", "value": f"{prefix}north]"} in run.screens[-1]["detail"]["rows"], observed
+
+        open_settings()
+        worker("source", "Entered [")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("related-prompt-api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                if stage == "source":
+                    evidence("physical-related-prompt-reader-source", source)
+                [result] = retain.run_bundle([{
+                    "id": f"physical-related-prompt-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            def detail_column(doc):
+                config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
+                [found] = [column for column in config["columns"] if column["header"] == "Submitted village"]
+                [prompt] = [prompt for prompt in config["searchInputs"]
+                            if prompt["uuid"] == found["searchResultDetail"]["inputUuid"]]
+                assert prompt["property"] == "village", prompt
+                return found
+
+            adopted, _ = read("source")
+            detail = detail_column(adopted)
+            _, result = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "updateColumn", "moduleUuid": adopted["moduleOrder"][0], "uuid": detail["uuid"],
+                    "column": {**{key: detail[key] for key in ("kind", "header", "expression")},
+                               "searchResultDetail": {**detail["searchResultDetail"], "prefix": "Searched ["}},
+                }],
+            })
+            application = result["application"]
+            with author.step("related-prompt-nova-upload"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            open_settings()
+            assert identities() == original_ids
+            published, _ = read("published")
+            assert detail_column(published)["searchResultDetail"]["prefix"] == "Searched ["
+            worker("reopened", "Searched [")
+
+            refreshed = operations.held_app(unit, app_id)
+            [held] = [column for column in refreshed.modules[0].case_details.long.columns
+                      if column.header.get("en") == "Submitted village"]
+            held.field = held.field.replace("Searched [", "Checked in HQ [")
+            refreshed.save()
+            open_settings()
+            _, changed = read("later-hq-edit", expected=published, reviewChanges=True)
+            assert changed["review"]["kind"] == "changes", changed["review"]
+            assert detail_column(changed["review"]["target"])["searchResultDetail"]["prefix"] == "Checked in HQ ["
