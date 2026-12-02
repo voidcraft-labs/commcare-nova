@@ -90,6 +90,10 @@ import { literalStoredInstantText } from "@/lib/domain/expression/instantOperand
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import type { Expression as DomainExpression } from "@/lib/domain/expression/types";
 import {
+	CASE_TYPE_PATTERN,
+	MAX_CASE_TYPE_LENGTH,
+} from "@/lib/domain/expression/types";
+import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
@@ -202,6 +206,7 @@ export interface SubmissionEnvelopeHost {
 			caseId?: string;
 			ownerId?: string;
 			allowEmptyName?: true;
+			neutralTextProperties?: ReadonlySet<string>;
 			/** Inserts `caseId` only if no row holds it, deciding in the insert
 			 * itself; a taken id writes nothing and calls this, which throws. */
 			caseIdTaken?: () => never;
@@ -216,6 +221,7 @@ export interface SubmissionEnvelopeHost {
 			patch: CaseUpdate;
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
+			neutralTextProperties?: ReadonlySet<string>;
 		},
 	): Promise<void>;
 	checkFlatCloseSelection(
@@ -230,7 +236,7 @@ export interface SubmissionEnvelopeHost {
 	/** The canonical lifecycle close (idempotent, repairs status). */
 	closeCase(
 		trx: Transaction<Database>,
-		args: { appId: string; caseId: string },
+		args: { appId: string; caseId: string; neutralCaseType?: string },
 	): Promise<void>;
 }
 
@@ -1314,7 +1320,10 @@ interface SubmittedCaseProperty {
 	readonly deviceValue?: string | string[];
 }
 
-export type DevicePropertySpellings = Map<string, Record<string, string | string[]>>;
+export type DevicePropertySpellings = Map<
+	string,
+	Record<string, string | string[]>
+>;
 
 interface ResolvedInstance {
 	readonly instance: PhysicalInstance;
@@ -1332,6 +1341,8 @@ interface ResolvedInstance {
 	/** True when an authored-key create resolved to an existing row —
 	 * the create-of-existing merge arm. */
 	readonly mergesExisting: boolean;
+	/** The operation supplies the text schema for an unlisted case type. */
+	readonly neutralTextProperties?: ReadonlySet<string>;
 	/** A create with the id the entry's session minted for it. */
 	readonly exactCreateId?: boolean;
 	readonly entryNamed?: boolean;
@@ -2319,10 +2330,13 @@ async function resolveOperationProgram(
 		if (operation.name !== undefined) {
 			request(index, "name", { expression: operation.name });
 		}
-		if (operation.action === "create" && operation.typeChoice !== undefined) {
-			request(index, "case type", {
-				predicate: operation.typeChoice.condition,
-			});
+		if (operation.action === "create") {
+			if (operation.typeExpression !== undefined)
+				request(index, "case type", { expression: operation.typeExpression });
+			else if (operation.typeChoice !== undefined)
+				request(index, "case type", {
+					predicate: operation.typeChoice.condition,
+				});
 		}
 		if (operation.rename !== undefined) {
 			request(index, "rename", { expression: operation.rename });
@@ -2390,7 +2404,7 @@ async function resolveOperationProgram(
 			laterOwner?: unknown;
 			target?: unknown;
 			close?: unknown;
-			caseTypeChoice?: unknown;
+			caseType?: unknown;
 			writes: Map<number, unknown>;
 			links: Map<number, unknown>;
 		}
@@ -2411,7 +2425,7 @@ async function resolveOperationProgram(
 		else if (slot.kind === "laterOwner") bag.laterOwner = value;
 		else if (slot.kind === "target") bag.target = value;
 		else if (slot.kind === "close") bag.close = value;
-		else if (slot.kind === "case type") bag.caseTypeChoice = value;
+		else if (slot.kind === "case type") bag.caseType = value;
 		else if ("write" in slot.kind) bag.writes.set(slot.kind.write, value);
 		else bag.links.set(slot.kind.link, value);
 	}
@@ -2516,7 +2530,7 @@ async function resolveOperationProgram(
 				reason: "not-found-or-out-of-scope",
 			});
 		if (operation.action === "create" && operation.typeChoice !== undefined) {
-			const branch = bag?.caseTypeChoice;
+			const branch = bag?.caseType;
 			if (
 				typeof branch !== "boolean" ||
 				allocations.get(index)?.identity !== "fresh" ||
@@ -2543,6 +2557,34 @@ async function resolveOperationProgram(
 						: operation.typeChoice.otherwise,
 			};
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+		}
+		let neutralTextProperties: ReadonlySet<string> | undefined;
+		if (
+			operation.action === "create" &&
+			operation.typeExpression !== undefined
+		) {
+			const caseType = evaluatedText(bag?.caseType);
+			if (
+				!CASE_TYPE_PATTERN.test(caseType) ||
+				caseType.length > MAX_CASE_TYPE_LENGTH ||
+				RESERVED_CASE_OPERATION_TYPES.has(caseType)
+			)
+				throw new SubmissionRejectedError({
+					kind: "expression",
+					reason: "invalid-value",
+					operationUuid: operation.uuid,
+					operationId: operation.id,
+					slot: "case type",
+					fieldUuids: [],
+				});
+			operation = { ...operation, caseType };
+			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+			if (!program.caseTypeSchemas.has(caseType))
+				neutralTextProperties = new Set(
+					operation.writes
+						?.filter(({ via }) => via === undefined)
+						.map(({ property }) => property),
+				);
 		}
 		const closeLeaf = instance.envelope.closeLeaf;
 		const closes =
@@ -3332,14 +3374,20 @@ async function resolveOperationProgram(
 			}
 			if (linkedWrite) await host.linkedPropertyType(trx, linkedWrite, "save");
 			const lexical =
-				typeof value === "string" ? value :
-				Array.isArray(value) ? value.map(String).join(" ") : undefined;
-			const received = lexical === undefined ? undefined : receivedCaseDatetimeText(lexical);
+				typeof value === "string"
+					? value
+					: Array.isArray(value)
+						? value.map(String).join(" ")
+						: undefined;
+			const received =
+				lexical === undefined ? undefined : receivedCaseDatetimeText(lexical);
 			const normalized = received !== undefined && received !== lexical;
 			const submitted: SubmittedCaseProperty = {
 				property: write.property,
 				value: normalized
-					? Array.isArray(value) ? caseChoiceValueTokens(received) : received
+					? Array.isArray(value)
+						? caseChoiceValueTokens(received)
+						: received
 					: value,
 				...(normalized && {
 					deviceValue: Array.isArray(value) ? value.map(String) : lexical,
@@ -3409,6 +3457,7 @@ async function resolveOperationProgram(
 				? {}
 				: { snapshotCaseType: target.snapshotCaseType }),
 			mergesExisting: target.mergesExisting,
+			...(neutralTextProperties !== undefined && { neutralTextProperties }),
 			...(allocations.get(index)?.identity === "exact" && {
 				exactCreateId: true,
 			}),
@@ -3697,7 +3746,8 @@ async function applyOperationEffects(
 	) => {
 		const kept = devicePropertySpellings.get(caseId);
 		if (deviceValue !== undefined) {
-			const spellings = kept ?? (Object.create(null) as Record<string, string | string[]>);
+			const spellings =
+				kept ?? (Object.create(null) as Record<string, string | string[]>);
 			spellings[property] = deviceValue;
 			if (!kept) devicePropertySpellings.set(caseId, spellings);
 		} else if (kept) delete kept[property];
@@ -3785,7 +3835,13 @@ async function applyOperationEffects(
 		}
 
 		if (entry.closes) {
-			await host.closeCase(trx, { appId, caseId: entry.caseId });
+			await host.closeCase(trx, {
+				appId,
+				caseId: entry.caseId,
+				...(entry.neutralTextProperties !== undefined && {
+					neutralCaseType: operation.caseType,
+				}),
+			});
 		}
 
 		for (const link of entry.links) {
@@ -3912,7 +3968,10 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 			}
 			scalars[write.property] = write.value;
 			if (write.property === "external_id")
-				externalOnDevice = typeof write.deviceValue === "string" ? write.deviceValue : write.value;
+				externalOnDevice =
+					typeof write.deviceValue === "string"
+						? write.deviceValue
+						: write.value;
 			continue;
 		}
 		if (write.property === "hq_user_id") copied = storedText(write.value);
@@ -3997,6 +4056,10 @@ async function applyCreateEffect(
 ): Promise<void> {
 	const part = partitionWrites(entry.writes);
 	const { patch, scalars } = part;
+	const neutral =
+		entry.neutralTextProperties === undefined
+			? {}
+			: { neutralTextProperties: entry.neutralTextProperties };
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
 		await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 		// Create-of-existing merges (duplicate authored key, a retry of
@@ -4011,6 +4074,7 @@ async function applyCreateEffect(
 			await host.updateCase(trx, {
 				appId,
 				caseId: entry.caseId,
+				...neutral,
 				patch: {
 					...(entry.preparedName === undefined
 						? {}
@@ -4045,6 +4109,7 @@ async function applyCreateEffect(
 		);
 	await host.insertCase(trx, {
 		appId,
+		...neutral,
 		seed: {
 			caseType: operation.caseType,
 			caseName: receivedCaseDatetimeText(entry.preparedName),
