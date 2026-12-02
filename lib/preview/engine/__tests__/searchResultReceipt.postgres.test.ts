@@ -830,208 +830,248 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	).toEqual({ kind: "missing" });
 }
 
-it("keeps a submitted related-case prompt in signed Search Details", async () => {
-	const input = JSON.parse(
-		readFileSync(
-			"proof/hq-reads/worker-choice-journeys/related-search-detail-prompt.json",
-			"utf8",
-		),
-	) as LaneReadInput;
-	const reading = await readForLane({ ...input, claims: "counts" });
-	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-	const appId = "signed-related-search-detail";
-	const original = { ...reading.doc, appId };
-	const [moduleUuid] = original.moduleOrder;
-	const config = original.modules[moduleUuid].caseListConfig;
-	const column = config?.columns.find(
-		(item) =>
-			item.kind === "calculated" &&
-			item.searchResultDetail &&
-			"inputUuid" in item.searchResultDetail,
-	);
-	if (
-		column?.kind !== "calculated" ||
-		!column.searchResultDetail ||
-		!("inputUuid" in column.searchResultDetail)
-	) {
-		throw new Error("The HQ detail must read the submitted village prompt.");
-	}
-	const promptId = column.searchResultDetail.inputUuid;
-	const prompt = config?.searchInputs?.find((item) => item.uuid === promptId);
-	const namePrompt = config?.searchInputs?.[0];
-	if (prompt?.kind !== "simple" || namePrompt?.kind !== "simple") {
-		throw new Error("Expected the client's name and related village prompts.");
-	}
-	expect(prompt.property).toBe("village");
-	const lookup = reading.lookup;
-	const districts = lookup?.definitions.find(({ tag }) => tag === "districts");
-	if (!lookup || !districts?.hq) {
-		throw new Error(
-			"Expected the HQ app's district table alongside its Search prompts.",
-		);
-	}
-	const rows = lookup.rowsByTable.get(districts.id);
-	if (!rows) throw new Error("Expected retained district lookup rows.");
-	const content = {
-		fields: districts.columns.map(({ wireName }) => wireName),
-		rows: rows.map(({ values }) =>
-			Object.fromEntries(
-				districts.columns.flatMap(({ id, wireName }) => {
-					const cell = values[id];
-					return typeof cell === "string" ? [[wireName, cell]] : [];
-				}),
+it.each([
+	{
+		widget: "text",
+		fixture: "related-search-detail-prompt",
+		property: "village",
+		answer: "north",
+		other: "south",
+	},
+	{
+		widget: "select",
+		fixture: "related-search-detail-lookup-prompt",
+		property: "district",
+		answer: "d1",
+		other: "d2",
+	},
+	{
+		widget: "multi-select",
+		fixture: "related-search-detail-multi-select-prompt",
+		property: "district",
+		answer: "d2#,#d1",
+		other: "different",
+	},
+	{
+		widget: "checkboxes",
+		fixture: "related-search-detail-checkboxes-prompt",
+		property: "district",
+		answer: "d2#,#d1",
+		other: "different",
+	},
+] as const)(
+	"keeps a submitted related-case prompt ($widget) in signed Search Details",
+	async ({ widget, fixture, property, answer, other }) => {
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
+				"utf8",
 			),
-		),
-	};
-	const origin = {
-		...districts.hq,
-		canonical: {
-			fields: content.fields.map((name) => ({ name })),
-			digest: canonicalJsonDigest(content),
-		},
-	};
-	await h.seedProjectMember(ACTOR, PROJECT, "owner");
-	await h
-		.db()
-		.transaction()
-		.execute(async (tx) => {
-			const scope = await authorizeLookupWriteInTransaction(
-				tx,
-				{ actorId: ACTOR, projectId: PROJECT },
-				"edit",
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const appId = `signed-related-search-detail-${widget}`;
+		const original = { ...reading.doc, appId };
+		const [moduleUuid] = original.moduleOrder;
+		const config = original.modules[moduleUuid].caseListConfig;
+		const column = config?.columns.find(
+			(item) =>
+				item.kind === "calculated" &&
+				item.searchResultDetail &&
+				"inputUuid" in item.searchResultDetail,
+		);
+		if (
+			column?.kind !== "calculated" ||
+			!column.searchResultDetail ||
+			!("inputUuid" in column.searchResultDetail)
+		) {
+			throw new Error("The HQ detail must read the submitted village prompt.");
+		}
+		const promptId = column.searchResultDetail.inputUuid;
+		const prompt = config?.searchInputs?.find((item) => item.uuid === promptId);
+		const namePrompt = config?.searchInputs?.[0];
+		if (prompt?.kind !== "simple" || namePrompt?.kind !== "simple") {
+			throw new Error(
+				"Expected the client's name and related village prompts.",
 			);
-			await createManagedLookupTablesInTransaction(
-				tx,
-				scope,
-				[
-					{
-						binding: {
-							tag: districts.tag,
-							tableId: districts.id,
-							columns: Object.fromEntries(
-								districts.columns.map(({ id, wireName }) => [wireName, id]),
-							),
+		}
+		expect(prompt.property).toBe(property);
+		expect(prompt.type).toBe(widget);
+		const lookup = reading.lookup;
+		const districts = lookup?.definitions.find(
+			({ tag }) => tag === "districts",
+		);
+		if (!lookup || !districts?.hq) {
+			throw new Error(
+				"Expected the HQ app's district table alongside its Search prompts.",
+			);
+		}
+		const rows = lookup.rowsByTable.get(districts.id);
+		if (!rows) throw new Error("Expected retained district lookup rows.");
+		const content = {
+			fields: districts.columns.map(({ wireName }) => wireName),
+			rows: rows.map(({ values }) =>
+				Object.fromEntries(
+					districts.columns.flatMap(({ id, wireName }) => {
+						const cell = values[id];
+						return typeof cell === "string" ? [[wireName, cell]] : [];
+					}),
+				),
+			),
+		};
+		const origin = {
+			...districts.hq,
+			canonical: {
+				fields: content.fields.map((name) => ({ name })),
+				digest: canonicalJsonDigest(content),
+			},
+		};
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await h
+			.db()
+			.transaction()
+			.execute(async (tx) => {
+				const scope = await authorizeLookupWriteInTransaction(
+					tx,
+					{ actorId: ACTOR, projectId: PROJECT },
+					"edit",
+				);
+				await createManagedLookupTablesInTransaction(
+					tx,
+					scope,
+					[
+						{
+							binding: {
+								tag: districts.tag,
+								tableId: districts.id,
+								columns: Object.fromEntries(
+									districts.columns.map(({ id, wireName }) => [wireName, id]),
+								),
+							},
+							name: districts.name,
+							content,
+							origin,
 						},
-						name: districts.name,
-						content,
-						origin,
-					},
-				],
-				new Date(origin.broughtInAt),
-			);
-		});
-	const edit = mutationCommitVerdict(
-		original,
-		[
-			{
-				kind: "updateColumn",
-				moduleUuid,
-				uuid: column.uuid,
-				column: {
-					kind: column.kind,
-					header: column.header,
-					expression: column.expression,
-					searchResultDetail: {
-						...column.searchResultDetail,
-						prefix: "Searched [",
+					],
+					new Date(origin.broughtInAt),
+				);
+			});
+		const edit = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateColumn",
+					moduleUuid,
+					uuid: column.uuid,
+					column: {
+						kind: column.kind,
+						header: column.header,
+						expression: column.expression,
+						searchResultDetail: {
+							...column.searchResultDetail,
+							prefix: "Searched [",
+						},
 					},
 				},
-			},
-		],
-		{ kind: "available", ...lookup, projectId: PROJECT },
-	);
-	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
-	const doc = edit.nextDoc;
-	const editedConfig = doc.modules[moduleUuid].caseListConfig;
-	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			],
+			{ kind: "available", ...lookup, projectId: PROJECT },
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		const editedConfig = doc.modules[moduleUuid].caseListConfig;
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
 		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
-		h.db(),
-	);
-	await h.seedAppWithBlueprint(doc, {
-		id: appId,
-		owner: ACTOR,
-		projectId: PROJECT,
-	});
-	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
-	await store.applySchemaChange({
-		appId,
-		caseType: "client",
-		caseTypeSchemas: buildCaseTypeMap(doc),
-	});
-	await sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES (${appId},${PROJECT},'detail-parent','household','Upper village','open',${ACTOR},'{"village":"north"}'),
-		(${appId},${PROJECT},'detail-client','client','Related village witness','open',${ACTOR},'{"village":"south","last_visit":"2025-01-01"}')`.execute(
-		h.db(),
-	);
-	await sql`INSERT INTO case_indices(case_id,ancestor_id,identifier,relationship,depth,target_case_type)
+			h.db(),
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: appId,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId,
+			caseType: "client",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		await sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES (${appId},${PROJECT},'detail-parent','household','Upper village','open',${ACTOR},${JSON.stringify({ [property]: answer.split("#,#").at(-1) })}::jsonb),
+		(${appId},${PROJECT},'detail-client','client','Related village witness','open',${ACTOR},${JSON.stringify({ [property]: other, last_visit: "2025-01-01" })}::jsonb)`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO case_indices(case_id,ancestor_id,identifier,relationship,depth,target_case_type)
 		VALUES ('detail-client','detail-parent','parent','child',1,'household')`.execute(
-		h.db(),
-	);
-	const saved = await setPreviewSearchSettings(
-		{ appId, projectId: PROJECT },
-		ACTOR,
-		LOCAL,
-		"0",
-		{
-			maximum: 500,
-			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
-		},
-	);
-	if (saved.kind !== "saved")
-		throw new Error("Could not configure Preview Search.");
-	const device = {
-		...webAppsDevice(),
-		searchConfiguration: {
-			target: LOCAL,
-			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
-		},
-	};
-	const blueprint = toRscSerializableDoc(doc);
-	const previewRun = crypto.randomUUID();
-	const submission = crypto.randomUUID();
-	const results = await loadCasesAction({
-		appId,
-		moduleUuid,
-		caseType: "client",
-		blueprint,
-		caseListConfig: editedConfig,
-		search: true,
-		previewRun,
-		searchSubmission: submission,
-		device,
-		inputValues: {
-			[namePrompt.name]: "Related village witness",
-			[prompt.name]: "north",
-		},
-		page: { offset: 0, limit: 10 },
-	});
-	if (results.kind !== "rows" || !results.resultReceipt)
-		throw new Error(JSON.stringify(results));
-	expect(results.rows.map(({ case_id }) => case_id)).toEqual(["detail-client"]);
-	const detail = await loadCaseDataAction(
-		appId,
-		"client",
-		"detail-client",
-		1,
-		editedConfig,
-		undefined,
-		undefined,
-		undefined,
-		undefined,
-		true,
-		undefined,
-		blueprint,
-		moduleUuid,
-		true,
-		undefined,
-		device,
-		{ [prompt.name]: "edited draft" },
-		undefined,
-		undefined,
-		{ previewRun, submission, receipt: results.resultReceipt },
-	);
-	expect(detail).toMatchObject({
-		kind: "row",
-		row: { calculated: { [column.uuid]: "Searched [north]" } },
-	});
-}, 20_000);
+			h.db(),
+		);
+		const saved = await setPreviewSearchSettings(
+			{ appId, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error("Could not configure Preview Search.");
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const blueprint = toRscSerializableDoc(doc);
+		const previewRun = crypto.randomUUID();
+		const submission = crypto.randomUUID();
+		const results = await loadCasesAction({
+			appId,
+			moduleUuid,
+			caseType: "client",
+			blueprint,
+			caseListConfig: editedConfig,
+			search: true,
+			previewRun,
+			searchSubmission: submission,
+			device,
+			inputValues: {
+				[namePrompt.name]: "Related village witness",
+				[prompt.name]: answer,
+			},
+			page: { offset: 0, limit: 10 },
+		});
+		if (results.kind !== "rows" || !results.resultReceipt)
+			throw new Error(JSON.stringify(results));
+		expect(results.rows.map(({ case_id }) => case_id)).toEqual([
+			"detail-client",
+		]);
+		const detail = await loadCaseDataAction(
+			appId,
+			"client",
+			"detail-client",
+			1,
+			editedConfig,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			true,
+			undefined,
+			blueprint,
+			moduleUuid,
+			true,
+			undefined,
+			device,
+			{ [prompt.name]: "edited draft" },
+			undefined,
+			undefined,
+			{ previewRun, submission, receipt: results.resultReceipt },
+		);
+		expect(detail).toMatchObject({
+			kind: "row",
+			row: { calculated: { [column.uuid]: `Searched [${answer}]` } },
+		});
+	},
+	20_000,
+);

@@ -1480,7 +1480,7 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_LIST_IMAGE_MAP_DUPLICATE_VALUE: (e) =>
 		`An image display in ${q(modName(e))} uses ${q(det(e, "value", "the same value"))} twice, so only the first image appears. Change or remove one of the rules.`,
 	CASE_LIST_MULTI_SELECT_INPUT_NEEDS_DIRECT_MATCH: (e) =>
-		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values, so it needs to be named after the case information it searches on this case type. Rename it to match, or switch it to a single-choice field.`,
+		`The search field ${q(det(e, "inputName", "in this module"))} lets people choose several values. ${det(e, "reason", "Choose a matching rule that reads every selected value.")}`,
 	CASE_LIST_HIDDEN_SEARCH_FIELD_REFUSED: (e) =>
 		`The search field ${q(det(e, "inputName", "in this module"))} is hidden in Web Apps. ${det(e, "reason", "A field Web Apps hides can't carry anything a worker there would need to see.")}`,
 	CASE_LIST_SEARCH_CHECK_MESSAGE_REFUSED: (e) =>

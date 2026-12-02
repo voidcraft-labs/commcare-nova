@@ -3062,7 +3062,7 @@ function parentPathSearchKey(
 ): string | undefined {
 	const path = input.via;
 	return path?.kind === "ancestor" &&
-		(input.type === "text" || input.type === "date") &&
+		input.type !== "date-range" &&
 		(input.mode === undefined || input.mode.kind === "exact") &&
 		path.via.every((step) => isAdvancedCaseIndexIdentifier(step.identifier)) &&
 		isParentPathSearchProperty(input.property)
@@ -3211,23 +3211,24 @@ function textRidesItsOwnName(input: VisibleSearchInputDef): boolean {
 }
 
 /**
- * Whether a simple multiple-choice field can match at all. A multi-select
- * answer is one `#,#`-joined string of chosen tokens, and CommCare splits
- * it into an any-of match only on the BARE prompt route: the prompt key names
- * the case property directly, on the case being searched, with no rewritten
- * spelling. Anything else (a parent-case walk, a reference name that differs
- * from the property, or metadata the device stores as a case attribute) needs
- * the query route, which treats the string as one value and matches nothing.
- *
- * Returns the reason a shape is refused, or `undefined` when the field rides
- * the bare prompt. Shared by the commit gate and the builder so a choice the
- * gate refuses is never offered.
+ * A multiple-choice answer is split into repeated request values only on the
+ * bare-prompt route. The project space can match an ordinary property through
+ * the prompt's named parent path. An authored XPath condition receives the
+ * joined answer as a single value.
  */
 export function multiSelectSearchInputRefusal(
-	input: Pick<SimpleSearchInputDef, "name" | "property" | "via">,
+	input: Pick<
+		SimpleSearchInputDef,
+		"name" | "property" | "via" | "matching" | "mode"
+	>,
 ): string | undefined {
+	if (
+		input.matching === "project-space" &&
+		parentPathSearchKey({ ...input, type: "multi-select" }) !== undefined
+	)
+		return undefined;
 	if (input.via !== undefined && input.via.kind !== "self") {
-		return "A multiple-choice field can only search this case, not a linked case.";
+		return "To match several values on a linked case, use the project space’s matching and follow parent links to an ordinary property.";
 	}
 	if (input.name !== input.property) {
 		return "A multiple-choice field must keep the name used in other conditions equal to the property it searches.";
