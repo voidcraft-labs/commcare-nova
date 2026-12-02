@@ -4486,12 +4486,13 @@ async function applyRetypeEffect(
 			retained[key] = value;
 	}
 	try {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: retained,
-			writtenProperties: {},
-		});
+		if (!computed)
+			await host.validateProperties(trx, {
+				appId,
+				caseType: toCaseType,
+				properties: retained,
+				writtenProperties: {},
+			});
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
 			throw new SubmissionRejectedError({
