@@ -419,6 +419,7 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver_offers_blank,
 ):
     """Record the native checkbox state and the exact Search request it produces."""
+    from proof.matrix.search_address_publication import rebuild_reviewed_receivers
     from proof.observe.search_address import save_search_prompts
     from proof.webapps.test_search import BLANK_BOX
 
@@ -434,6 +435,9 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
         menu_id = save_search_prompts(project, change)
         save = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
         assert save.save and save.save.status == 200 and not save.refused, save.alerts
+        rebuild_reviewed_receivers(project, {"village": "home-us_state||city"}, evidence=evidence)
+        reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
         app = operations.held_app(project.unit, project.app_id)
         fields = {field.name: field for field in app.get_module_by_unique_id(menu_id).search_config.properties}
         assert fields["home"].appearance == "address" and fields["home"].allow_blank_value
@@ -461,10 +465,49 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     assert not run.page_errors
     assert next(checked for key, _, checked in before if key == "home_allow_blank") is False
     assert next(checked for key, _, checked in after if key == "home_allow_blank") is True
-    request, = submitted
-    assert "home" not in request
-    receiver_checked = any(key == "village_allow_blank" and checked for key, _, checked in after)
-    if receiver_checked:
-        assert request.get("village", "").startswith("#,#") or request.get("village") == ""
-    else:
-        assert not request.get("village", "").startswith("#,#")
+    assert submitted == [{"village": "Example Town"}]
+    if receiver_offers_blank:
+        assert next(checked for key, _, checked in after if key == "village_allow_blank") is False
+
+
+@pytest.mark.parametrize("has_appearance", [False, True], ids=["legacy-input", "both-spellings"])
+def test_case_search_editor_saves_only_the_address_appearance(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, has_appearance,
+):
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "text")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        home = next(field for field in prompts if field["name"] == "home")
+        home["input_"] = "address"
+        if not has_appearance:
+            del home["appearance"]
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, change)
+
+        def worker_widget():
+            with project.released(formplayer_runner, database=address_default_database(document)) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    steps.SCREEN, {"eval": "() => Boolean(document.getElementById('home_mapbox'))"},
+                ])
+            assert not run.page_errors and not run.dialogs
+            return run.value(-1)
+
+        before = worker_widget()
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        app = operations.held_app(project.unit, project.app_id)
+        home = next(field for field in app.get_module_by_unique_id(menu_id).search_config.properties
+                    if field.name == "home")
+        after = worker_widget()
+        evidence("legacy-address-widget", {"appearance": home.appearance, "input": home.input_,
+                                           "before": before, "after": after})
+        assert before is True
+        assert after is has_appearance
+        assert not home.input_
+        assert (home.appearance == "address") is has_appearance

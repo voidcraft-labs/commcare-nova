@@ -198,3 +198,77 @@ def test_web_apps_confirms_a_passive_label_before_the_advanced_member_update(
             assert not run.page_errors, run.page_errors
             submission, = session.hq.submissions
             _received(unit, submission.instance)
+
+
+@pytest.mark.parametrize("effect", ["earlier-load", "open-name-and-property"])
+def test_advanced_editor_keeps_a_label_across_case_action_placements(
+    hq, core_runner, editor_driver, tmp_path, evidence, effect,
+):
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, CaseIndex, ConditionalCaseUpdate, FormActionCondition,
+    )
+    from proof.matrix.bases import _pages
+
+    with hq_check(BASE.configuration) as (unit, _):
+        authoring, app_id, form = _authored_label(unit, editor_driver)
+
+        def add_action(app):
+            actions = app.get_module(1).get_form(0).actions
+            if effect == "earlier-load":
+                actions.load_update_cases[0].case_properties["label_copy"] = ConditionalCaseUpdate(
+                    question_path=QUESTION, update_mode="always",
+                )
+            else:
+                actions.open_cases.append(AdvancedOpenCaseAction(
+                    case_type="member", case_tag="open_member2",
+                    name_update=ConditionalCaseUpdate(question_path=QUESTION, update_mode="always"),
+                    case_properties={"label_copy": ConditionalCaseUpdate(question_path=QUESTION, update_mode="always")},
+                    case_indices=[CaseIndex(tag="load_household0", reference_id="parent", relationship="child")],
+                    open_condition=FormActionCondition(type="always"),
+                    repeat_context="",
+                ))
+
+        _pages.change_app_model(authoring, app_id, f"label-placement:{effect}", add_action)
+        saved = pages.fresh_section_save(
+            editor_driver, unit, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+        )
+        assert saved.save is not None and not saved.refused, (saved.alerts, saved.unsent, saved.response)
+        actions = operations.held_app(unit, app_id).get_module(1).get_form(0).actions
+        if effect == "earlier-load":
+            assert actions.load_update_cases[0].case_properties["label_copy"].question_path == QUESTION
+        else:
+            assert len(actions.open_cases) == 1
+            assert actions.open_cases[0].name_update.question_path == QUESTION
+            assert actions.open_cases[0].case_properties["label_copy"].question_path == QUESTION
+
+        built = compare.build(unit, app_id, unit.record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path / effect)) as admission:
+            assert admission["admitted"], admission["problems"]
+            table = load_answer_table()
+            table["novaKinds"]["label-control"] = ["OK"]
+            table["novaKinds"]["adjacent-text"] = [TEXT]
+            trace = core_runner.session(
+                admission["app"], restore=_restore(), answer_table=table,
+                question_kinds={QUESTION: "label-control", "/data/notes": "adjacent-text"},
+            )
+        (run,) = (one for one in trace["runs"] if (step := form_step(one)) and step.get("xmlns") == form.xmlns)
+        assert run["end"] == "submitted", run.get("refusal")
+        payload, _ = unmarked_submission(run)
+        _received(unit, payload)
+        raw = operations.process_case_blocks(unit, _submission(*_seed()))
+        assert raw.refusal is None
+        applied = operations.process_case_blocks(unit, payload, cases=[entry.case for entry in raw.touched.values()])
+        assert applied.refusal is None
+        if effect == "earlier-load":
+            case = applied.touched[HOUSEHOLD].case
+            assert case.case_json["village"] == "From the selected household"
+        else:
+            [case] = [
+                entry.case for case_id, entry in applied.touched.items()
+                if case_id not in (HOUSEHOLD, MEMBER, OTHER)
+            ]
+            assert case.name == "OK" and case.type == "member"
+            assert len(case.indices) == 1 and case.indices[0].referenced_id == HOUSEHOLD
+        assert case.case_json["label_copy"] == "OK"
+        evidence("advanced-label-placement", {"effect": effect, "targetType": case.type, "copy": "OK"})
