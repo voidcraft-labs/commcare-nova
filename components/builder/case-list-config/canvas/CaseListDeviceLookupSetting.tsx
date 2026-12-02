@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { v4 } from "uuid";
 import { SingleAssetSlot } from "@/components/builder/media/MediaSlot";
+import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
 import { Button } from "@/components/shadcn/button";
 import { Input } from "@/components/shadcn/input";
 import {
@@ -12,6 +13,8 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/shadcn/select";
+import { useModuleCaseType } from "@/lib/doc/hooks/useCaseOperationFacts";
+import { useEffectiveCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
 	type CaseListDeviceLookup,
@@ -23,6 +26,10 @@ import {
 	effectiveDataType,
 	type Uuid,
 } from "@/lib/domain";
+import { type Expression, literal, prop, term } from "@/lib/domain/expression";
+import { asUuid } from "@/lib/domain/uuid";
+
+const FORMULA_RESULT_KEY = "=formula";
 
 function row(
 	name = "",
@@ -31,7 +38,17 @@ function row(
 	sum?: readonly [string, string],
 	compactSum?: true,
 ) {
-	return { id: v4(), name, value, field, sum, compactSum };
+	return {
+		id: asUuid(v4()),
+		name,
+		value,
+		field,
+		sum,
+		compactSum,
+		formula: undefined as Expression | undefined,
+		savedSpelling: undefined as string | undefined,
+		shadowedText: undefined as string | undefined,
+	};
 }
 
 const wholeNumber = (value: string) => ({
@@ -50,26 +67,34 @@ function edit(value?: CaseListDeviceLookup) {
 		icon: value?.icon,
 		resultHeading: value?.resultHeading,
 		resultProperty: value?.resultProperty,
+		resultFormula: value?.resultFormula,
 		resultKeyPrefix: value?.resultKeyAffixes?.prefix ?? "",
 		resultKeySuffix: value?.resultKeyAffixes?.suffix ?? "",
 		automatic: value?.automatic,
 		evaluateExtras: value?.evaluateExtras,
-		extras: value?.extras.map((extra) =>
-			"value" in extra
-				? row(extra.name, extra.value)
-				: extra.expression.kind === "term"
-					? row(extra.name, "", extra.expression.term.field)
-					: row(
-							extra.name,
-							"",
-							undefined,
-							[
-								String(extra.expression.left.term.value),
-								String(extra.expression.right.term.value),
-							],
-							"compactSum" in extra ? extra.compactSum : undefined,
-						),
-		) ?? [row()],
+		evaluationControls: value?.evaluationControls,
+		extras: value?.extras.map((extra) => {
+			if ("shadowedText" in extra)
+				return { ...row(extra.name), shadowedText: extra.shadowedText };
+			const initial =
+				"formula" in extra
+					? { ...row(extra.name), id: extra.uuid, formula: extra.formula }
+					: "value" in extra
+						? row(extra.name, extra.value)
+						: extra.expression.kind === "term"
+							? row(extra.name, "", extra.expression.term.field)
+							: row(
+									extra.name,
+									"",
+									undefined,
+									[
+										String(extra.expression.left.term.value),
+										String(extra.expression.right.term.value),
+									],
+									"compactSum" in extra ? extra.compactSum : undefined,
+								);
+			return { ...initial, savedSpelling: extra.savedSpelling };
+		}) ?? [row()],
 		responses: value?.responses.map((name) => row(name)) ?? [row()],
 	};
 }
@@ -77,7 +102,7 @@ function edit(value?: CaseListDeviceLookup) {
 interface Props {
 	readonly moduleUuid: Uuid;
 	readonly disabled: boolean;
-	readonly allowConfidence: boolean;
+	readonly resultColumnHidden: boolean;
 	readonly allowResultProperty: boolean;
 	readonly caseProperties: readonly CaseProperty[];
 	readonly value: CaseListDeviceLookup | undefined;
@@ -88,7 +113,7 @@ interface Props {
 export function CaseListDeviceLookupSetting({
 	moduleUuid,
 	disabled,
-	allowConfidence,
+	resultColumnHidden,
 	allowResultProperty,
 	caseProperties,
 	value,
@@ -97,6 +122,8 @@ export function CaseListDeviceLookupSetting({
 }: Props) {
 	const heading = useId();
 	const projectProse = useProseProjection();
+	const caseTypes = useEffectiveCaseTypes();
+	const caseType = useModuleCaseType(moduleUuid);
 	const [draft, setDraft] = useState<ReturnType<typeof edit>>();
 	const [base, setBase] = useState<CaseListDeviceLookup | undefined>();
 	const [error, setError] = useState<string>();
@@ -116,6 +143,7 @@ export function CaseListDeviceLookupSetting({
 			value: property.name,
 			label: projectProse(property.label) || property.name,
 		})),
+		{ value: FORMULA_RESULT_KEY, label: "Calculation" },
 	];
 
 	const commit = (next: CaseListDeviceLookup | null) => {
@@ -173,6 +201,9 @@ export function CaseListDeviceLookupSetting({
 							...(draft.icon !== undefined && { icon: draft.icon }),
 							...(draft.resultHeading !== undefined && {
 								resultHeading: draft.resultHeading,
+								...(draft.resultFormula !== undefined && {
+									resultFormula: draft.resultFormula,
+								}),
 								...(draft.resultProperty !== undefined && {
 									resultProperty: draft.resultProperty,
 								}),
@@ -191,12 +222,37 @@ export function CaseListDeviceLookupSetting({
 							...(draft.automatic !== undefined && {
 								automatic: draft.automatic,
 							}),
-							...(draft.evaluateExtras === true && { evaluateExtras: true }),
+							...(draft.evaluationControls
+								? {
+										evaluationControls: draft.evaluationControls.map(
+											(control) => ({
+												...control,
+												before: Math.min(control.before, draft.extras.length),
+											}),
+										),
+									}
+								: draft.evaluateExtras && { evaluateExtras: true }),
 							extras: draft.extras.map(
-								({ name, value, field, sum, compactSum }) => {
+								({
+									id,
+									name,
+									value,
+									field,
+									sum,
+									compactSum,
+									formula,
+									savedSpelling,
+									shadowedText,
+								}) => {
+									if (shadowedText !== undefined) return { name, shadowedText };
+									const spelling =
+										savedSpelling === undefined ? {} : { savedSpelling };
+									if (formula !== undefined)
+										return { name, uuid: id, formula, ...spelling };
 									if (sum !== undefined)
 										return {
 											name,
+											...spelling,
 											...(compactSum && { compactSum }),
 											expression: {
 												kind: "arith",
@@ -205,9 +261,10 @@ export function CaseListDeviceLookupSetting({
 												right: wholeNumber(sum[1]),
 											},
 										};
-									if (field === undefined) return { name, value };
+									if (field === undefined) return { name, value, ...spelling };
 									return {
 										name,
+										...spelling,
 										expression: {
 											kind: "term",
 											term: { kind: "session-context", field },
@@ -230,7 +287,7 @@ export function CaseListDeviceLookupSetting({
 										draft.extras[path[1]]?.sum !== undefined,
 								)
 									? "The two nonnegative whole numbers can add up to 2,147,483,647 or less."
-									: "Add an action and a lookup name. Give each sent value and each response its own name.",
+									: "Add an action, a lookup name and a response. Enter the values to send in the order the companion expects.",
 							);
 							return;
 						}
@@ -277,85 +334,128 @@ export function CaseListDeviceLookupSetting({
 					<label className="flex gap-2 text-sm text-nova-text">
 						<input
 							type="checkbox"
-							checked={draft.evaluateExtras === true}
-							onChange={(event) =>
+							checked={
+								draft.evaluationControls
+									? draft.evaluationControls.at(-1)?.value === "yes"
+									: draft.evaluateExtras === true
+							}
+							onChange={(event) => {
+								const checked = event.currentTarget.checked;
+								const controls = draft.evaluationControls;
 								setDraft({
 									...draft,
-									evaluateExtras: event.currentTarget.checked
-										? true
-										: undefined,
-								})
-							}
+									evaluateExtras: !controls && checked ? true : undefined,
+									evaluationControls: controls?.map((control, index) =>
+										index === controls.length - 1
+											? { ...control, value: checked ? "yes" : "" }
+											: control,
+									),
+								});
+							}}
 						/>
 						Evaluate the values before sending them
 					</label>
-					{(allowConfidence || draft.resultHeading !== undefined) && (
+					<label className="flex gap-2 text-sm text-nova-text">
+						<input
+							type="checkbox"
+							checked={draft.resultHeading !== undefined}
+							onChange={(event) =>
+								setDraft({
+									...draft,
+									resultHeading: event.currentTarget.checked ? "" : undefined,
+									resultFormula: event.currentTarget.checked
+										? draft.resultFormula
+										: undefined,
+									resultProperty: event.currentTarget.checked
+										? draft.resultProperty
+										: undefined,
+									resultKeyPrefix: event.currentTarget.checked
+										? draft.resultKeyPrefix
+										: "",
+									resultKeySuffix: event.currentTarget.checked
+										? draft.resultKeySuffix
+										: "",
+								})
+							}
+						/>
+						{resultColumnHidden
+							? "Match cases using returned keys"
+							: "Show match confidence"}
+					</label>
+					{draft.resultHeading !== undefined && (
 						<>
-							<label className="flex gap-2 text-sm text-nova-text">
-								<input
-									type="checkbox"
-									checked={draft.resultHeading !== undefined}
-									onChange={(event) =>
+							{resultColumnHidden && (
+								<p className="text-sm text-nova-text-muted">
+									Android filters the tiles using these keys. It shows the
+									heading in a row layout.
+								</p>
+							)}
+							<LookupInput
+								label={
+									resultColumnHidden
+										? "Heading for row layout"
+										: "Confidence column heading"
+								}
+								value={draft.resultHeading}
+								onChange={(resultHeading) =>
+									setDraft({ ...draft, resultHeading })
+								}
+							/>
+							<div className="space-y-1">
+								<p className="text-sm text-nova-text">Match returned keys by</p>
+								<Select
+									items={resultKeyOptions}
+									value={
+										draft.resultFormula !== undefined
+											? FORMULA_RESULT_KEY
+											: (draft.resultProperty ?? "case_id")
+									}
+									onValueChange={(property) => {
+										const formula = property === FORMULA_RESULT_KEY;
 										setDraft({
 											...draft,
-											resultHeading: event.currentTarget.checked
-												? ""
+											resultFormula: formula
+												? term(
+														caseType ? prop(caseType, "case_id") : literal(""),
+													)
 												: undefined,
-											resultProperty: event.currentTarget.checked
-												? draft.resultProperty
-												: undefined,
-											resultKeyPrefix: event.currentTarget.checked
-												? draft.resultKeyPrefix
-												: "",
-											resultKeySuffix: event.currentTarget.checked
-												? draft.resultKeySuffix
-												: "",
-										})
+											resultProperty:
+												formula || property === "case_id"
+													? undefined
+													: (property ?? undefined),
+											resultKeyPrefix: formula ? "" : draft.resultKeyPrefix,
+											resultKeySuffix: formula ? "" : draft.resultKeySuffix,
+										});
+									}}
+								>
+									<SelectTrigger aria-label="Match returned keys by">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{resultKeyOptions.map((option) => (
+											<SelectItem key={option.value} value={option.value}>
+												{option.label}
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
+							{draft.resultFormula !== undefined ? (
+								<ExpressionSlotEditor
+									slot={{
+										entity: "module",
+										uuid: moduleUuid,
+										slot: "device_lookup_result_key",
+									}}
+									value={draft.resultFormula}
+									onChange={(resultFormula) =>
+										setDraft({ ...draft, resultFormula })
 									}
+									caseTypes={caseTypes}
+									currentCaseType={caseType ?? ""}
 								/>
-								Show match confidence
-							</label>
-							{draft.resultHeading !== undefined && (
+							) : (
 								<>
-									<LookupInput
-										label="Confidence column heading"
-										value={draft.resultHeading}
-										onChange={(resultHeading) =>
-											setDraft({ ...draft, resultHeading })
-										}
-									/>
-									{(allowResultProperty ||
-										draft.resultProperty !== undefined) && (
-										<div className="space-y-1">
-											<p className="text-sm text-nova-text">
-												Match returned keys by
-											</p>
-											<Select
-												items={resultKeyOptions}
-												value={draft.resultProperty ?? "case_id"}
-												onValueChange={(property) =>
-													setDraft({
-														...draft,
-														resultProperty:
-															property === "case_id"
-																? undefined
-																: (property ?? undefined),
-													})
-												}
-											>
-												<SelectTrigger aria-label="Match returned keys by">
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													{resultKeyOptions.map((option) => (
-														<SelectItem key={option.value} value={option.value}>
-															{option.label}
-														</SelectItem>
-													))}
-												</SelectContent>
-											</Select>
-										</div>
-									)}
 									<LookupInput
 										label="Text before the key"
 										value={draft.resultKeyPrefix}
@@ -376,6 +476,7 @@ export function CaseListDeviceLookupSetting({
 					)}
 					<LookupRows
 						kind="extras"
+						moduleUuid={moduleUuid}
 						rows={draft.extras}
 						onChange={(extras) => setDraft({ ...draft, extras })}
 					/>
@@ -416,10 +517,12 @@ export function CaseListDeviceLookupSetting({
 
 function LookupRows({
 	kind,
+	moduleUuid,
 	rows,
 	onChange,
 }: {
 	readonly kind: "extras" | "responses";
+	readonly moduleUuid?: Uuid;
 	readonly rows: ReturnType<typeof row>[];
 	readonly onChange: (rows: ReturnType<typeof row>[]) => void;
 }) {
@@ -435,7 +538,7 @@ function LookupRows({
 			<legend className="text-sm font-medium text-nova-text">
 				{sending ? "Values to send" : "Response names, in order"}
 			</legend>
-			{rows.map(({ id, name, value, field, sum }) => (
+			{rows.map(({ id, name, value, field, sum, formula, shadowedText }) => (
 				<div className="flex flex-wrap items-end gap-2" key={id}>
 					<LookupInput
 						label="Name"
@@ -444,7 +547,15 @@ function LookupRows({
 					/>
 					{sending && (
 						<Select
-							value={sum ? "sum" : (field ?? "text")}
+							value={
+								shadowedText !== undefined
+									? "replaced"
+									: formula !== undefined
+										? "formula"
+										: sum
+											? "sum"
+											: (field ?? "text")
+							}
 							onValueChange={(source) =>
 								update(id, {
 									field:
@@ -452,7 +563,11 @@ function LookupRows({
 											? source
 											: undefined,
 									sum: source === "sum" ? ["0", "0"] : undefined,
+									formula:
+										source === "formula" ? term(literal(value)) : undefined,
 									compactSum: undefined,
+									savedSpelling: undefined,
+									shadowedText: undefined,
 								})
 							}
 						>
@@ -460,12 +575,21 @@ function LookupRows({
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
+								{shadowedText !== undefined && (
+									<SelectItem value="replaced">
+										Replaced by a later row
+									</SelectItem>
+								)}
 								<SelectItem value="text">Fixed text</SelectItem>
 								<SelectItem value="sum">Sum of two whole numbers</SelectItem>
+								<SelectItem value="formula">Calculation</SelectItem>
 								<SelectItem value="username">Worker username</SelectItem>
 								<SelectItem value="userid">Worker ID</SelectItem>
 							</SelectContent>
 						</Select>
+					)}
+					{sending && shadowedText !== undefined && (
+						<LookupInput label="Saved value" value={shadowedText} readOnly />
 					)}
 					{sending && sum !== undefined && (
 						<>
@@ -481,13 +605,37 @@ function LookupRows({
 							/>
 						</>
 					)}
-					{sending && field === undefined && sum === undefined && (
-						<LookupInput
-							label="Text"
-							value={value}
-							onChange={(value) => update(id, { value })}
-						/>
+					{moduleUuid !== undefined && formula !== undefined && (
+						<div className="w-full">
+							<ExpressionSlotEditor
+								slot={{
+									entity: "module",
+									uuid: moduleUuid,
+									slot: "device_lookup_extra_value",
+									member: { extraUuid: id },
+								}}
+								value={formula}
+								onChange={(formula) =>
+									update(id, { formula, savedSpelling: undefined })
+								}
+								caseTypes={[]}
+								currentCaseType=""
+							/>
+						</div>
 					)}
+					{sending &&
+						field === undefined &&
+						sum === undefined &&
+						formula === undefined &&
+						shadowedText === undefined && (
+							<LookupInput
+								label="Text"
+								value={value}
+								onChange={(value) =>
+									update(id, { value, savedSpelling: undefined })
+								}
+							/>
+						)}
 					<Button
 						type="button"
 						variant="ghost"
@@ -513,10 +661,12 @@ function LookupInput({
 	label,
 	value,
 	onChange,
+	readOnly,
 }: {
 	readonly label: string;
 	readonly value: string;
-	readonly onChange: (value: string) => void;
+	readonly onChange?: (value: string) => void;
+	readonly readOnly?: boolean;
 }) {
 	const id = useId();
 	return (
@@ -528,7 +678,8 @@ function LookupInput({
 			<Input
 				id={id}
 				value={value}
-				onChange={(event) => onChange(event.currentTarget.value)}
+				readOnly={readOnly}
+				onChange={(event) => onChange?.(event.currentTarget.value)}
 			/>
 		</label>
 	);

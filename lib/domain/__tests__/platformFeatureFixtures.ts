@@ -459,6 +459,24 @@ function advancedConnectionProducer(identifier: string): BlueprintDoc {
 	});
 }
 
+function advancedPropertyProducer(property: string): BlueprintDoc {
+	return survey([], {
+		configure(doc) {
+			doc.forms[FIXTURE_FORM].caseOperations = [
+				{
+					uuid: FIXTURE_OPEN,
+					id: "open_member",
+					action: "create",
+					caseType: "member",
+					name: term(literal("Member")),
+					target: { kind: "new" },
+					writes: [{ property, value: term(literal("Reviewed")) }],
+				},
+			];
+		},
+	});
+}
+
 export const PLATFORM_FEATURE_FIXTURES = {
 	"menu-layout": {
 		with: () =>
@@ -681,6 +699,21 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		},
 		without: () => caseApp(),
 		use: slotUse("form-submit-wording", FORM_OWNER, "submitLabel"),
+	},
+	"form-submission-confirmation": {
+		with: () => {
+			const doc = caseApp();
+			doc.forms[FIXTURE_FORM].submissionConfirmation = {
+				text: "Visit recorded.",
+			};
+			return doc;
+		},
+		without: () => caseApp(),
+		use: slotUse(
+			"form-submission-confirmation",
+			FORM_OWNER,
+			"submissionConfirmation",
+		),
 	},
 	"auto-select-confirm": {
 		with: () => {
@@ -1100,6 +1133,15 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"answer-root-name-requires-android",
 			FORM_OWNER,
 			"dataRootName",
+		),
+	},
+	"advanced-case-property-name-requires-android": {
+		with: () => advancedPropertyProducer("aЖ١"),
+		without: () => advancedPropertyProducer("aZ1"),
+		use: slotUse(
+			"advanced-case-property-name-requires-android",
+			FORM_OWNER,
+			`caseOperations[${FIXTURE_OPEN}].writes[0]`,
 		),
 	},
 	"advanced-index-name-requires-android": {

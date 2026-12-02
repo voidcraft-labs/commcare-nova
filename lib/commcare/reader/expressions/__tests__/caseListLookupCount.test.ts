@@ -71,7 +71,7 @@ function document() {
 	});
 }
 
-it("binds only the guarded number to the physical entry's one lookup", () => {
+it("binds the singleton shortcut to the physical entry's one lookup", () => {
 	const doc = document();
 	expect(
 		parseFormExpressionForSlot(
@@ -94,7 +94,8 @@ it("binds only the guarded number to the physical entry's one lookup", () => {
 	expect(
 		readExpression(doc, registration(doc, slot, node), readEnv()),
 	).toMatchObject({
-		kind: "refused",
+		kind: "bound",
+		candidate: { kind: "case-list-lookup-counts" },
 	});
 	const alternate = registration(doc, slot, unindexedGuard);
 	expect(
@@ -102,14 +103,17 @@ it("binds only the guarded number to the physical entry's one lookup", () => {
 			rewrites: { withhold: new Set(["lookup-count-singleton-index"]) },
 		}),
 	).toMatchObject({ kind: "bound", candidate: leaf, equal: true });
-	for (const unsafe of [
+	for (const source of [
 		guard.replace(" = 1", " > 0"),
 		unindexedGuard.replace(" = 1", " > 0"),
 		guard.replace("[1]", "[2]"),
 	]) {
 		expect(
-			readExpression(doc, registration(doc, slot, unsafe), readEnv()),
-		).toMatchObject({ kind: "refused" });
+			readExpression(doc, registration(doc, slot, source), readEnv()),
+		).toMatchObject({
+			kind: "bound",
+			candidate: { kind: "if" },
+		});
 	}
 });
 
@@ -187,7 +191,10 @@ it("refuses a mirror route and keeps the reference bound when the source is rena
 	for (const source of [guard, unindexedGuard]) {
 		expect(
 			readExpression(doc, registration(doc, slot, source), readEnv()),
-		).toMatchObject({ kind: "refused" });
+		).toMatchObject({
+			kind: "bound",
+			candidate: { kind: "if" },
+		});
 	}
 });
 
@@ -206,4 +213,90 @@ it("leaves the count empty in Android Preview without a companion response", () 
 	);
 	engine.evaluatePathsInto(engine.getAllPaths());
 	expect(engine.getState("/data/lookup_count")?.value).toBe("");
+});
+
+it.each([".", "./."])(
+	"checks a predicate against the selected lookup-count node read as %s",
+	(self) => {
+		const doc = document();
+		const source = `count(${node}[number(${self}) >= 2])`;
+		const fromHq = readExpression(
+			doc,
+			registration(doc, slot, source),
+			readEnv(),
+		);
+		const authored = parseFormExpressionForSlot(
+			doc,
+			slot,
+			"count(case-list-lookup-counts()[number(.) >= 2])",
+			new Map(),
+		);
+		expect(authored).toMatchObject({ ok: true, expression: { kind: "count" } });
+		if (fromHq.kind !== "bound" || !authored.ok)
+			throw new Error("Missing filtered count.");
+		expect(fromHq.equal).toBe(true);
+		expect(fromHq.candidate).toEqual(authored.expression);
+	},
+);
+
+it("keeps the ordered result sequence without attributing a position to a list", async () => {
+	const source = `concat(count(${node}), ':', if(count(${node}) >= 2, string(${node}[2]), '-'))`;
+	const doc = document();
+	const bound = readExpression(doc, registration(doc, slot, source), readEnv());
+	expect(bound).toMatchObject({
+		kind: "bound",
+		equal: true,
+		candidate: {
+			kind: "concat",
+			parts: expect.arrayContaining([
+				expect.objectContaining({ kind: "count" }),
+				expect.objectContaining({ kind: "if" }),
+			]),
+		},
+	});
+	const attribute = source.replaceAll("'", "&apos;").replaceAll(">", "&gt;");
+	const body = exportedBody(doc, {
+		xml: (xml) => xml.replace(guardAttribute, attribute),
+	});
+	expect(
+		Object.values(body._attachments as Record<string, string>).join(""),
+	).toContain(attribute);
+	const read = readHqApp(
+		await inputFor(body, {
+			appStrings: readingAppStrings(LOOKUP_CONTEXT_UNAVAILABLE),
+		}),
+	);
+	if (read.kind === "account") throw new Error(JSON.stringify(read.findings));
+	const held = Object.values(read.draft.doc.fields).find(
+		(field) => field.id === "lookup_count",
+	);
+	if (held?.kind !== "hidden" || bound.kind !== "bound")
+		throw new Error("Missing ordered lookup count.");
+	expect(held.calculate).toEqual(bound.candidate);
+	const output = exportedBody(read.draft.doc)._attachments as Record<
+		string,
+		string
+	>;
+	expect(Object.values(output).join("")).toContain(
+		"/session/data/fingerprintquery[2]",
+	);
+	const input = buildEngineInput(
+		read.draft.doc,
+		read.draft.doc.formOrder[read.draft.doc.moduleOrder[0]][0],
+		null,
+	);
+	if (!input) throw new Error("Missing Preview form.");
+	const engine = new FormEngine(
+		input,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		{
+			device: androidDevice(),
+		},
+	);
+	engine.evaluatePathsInto(engine.getAllPaths());
+	expect(engine.getState("/data/lookup_count")?.value).toBe("0:-");
 });

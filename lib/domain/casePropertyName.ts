@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { isPortableName } from "./portableName";
+import { submittedElementNameNeedsAndroid } from "./submittedAnswerName";
 
 /**
  * The one accepted Nova vocabulary for an authored case-property name.
@@ -10,7 +12,29 @@ import { z } from "zod";
  * recognize its own historical inputs, while every live authoring and storage
  * boundary accepts only the final spelling.
  */
-export const AUTHORED_CASE_PROPERTY_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
+export const BASIC_CASE_PROPERTY_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
+// This shape is representable in exported JSON Schema as well. The worker's
+// character table and HQ's Unicode word-character rule both apply below.
+export const AUTHORED_CASE_PROPERTY_NAME_PATTERN =
+	/^[A-Za-z][A-Za-z0-9_\u0080-\uFFFF-]*$/;
+
+export function isReadableCasePropertyName(value: string): boolean {
+	return (
+		/^[A-Za-z][\p{L}\p{N}_-]*$/u.test(value) &&
+		(isPortableName(value, ["web-apps"]) || isPortableName(value, ["android"]))
+	);
+}
+
+/** Only Advanced Case Management can author a Unicode property write.
+ * Formplayer reads the generated element in a form's submitted instance
+ * as ASCII, so Android must also be able to read its name. */
+export function advancedCasePropertyNeedsAndroid(value: string): boolean {
+	return (
+		submittedElementNameNeedsAndroid(value) &&
+		isReadableCasePropertyName(value) &&
+		isPortableName(value, ["android"])
+	);
+}
 export const MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH = 255;
 
 export const readCasePropertyNameSchema = z
@@ -19,6 +43,10 @@ export const readCasePropertyNameSchema = z
 	.regex(
 		AUTHORED_CASE_PROPERTY_NAME_PATTERN,
 		"Case property name must start with a letter and contain only letters, digits, underscores, or hyphens.",
+	)
+	.refine(
+		isReadableCasePropertyName,
+		"Use a case property name that CommCare can read.",
 	)
 	.refine(
 		(value) =>
