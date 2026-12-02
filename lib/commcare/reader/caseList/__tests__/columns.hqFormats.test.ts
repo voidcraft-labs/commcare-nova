@@ -656,9 +656,10 @@ describe("CommCare HQ's column formats", () => {
 				});
 			}, false);
 			assembleDocument(read.ctx);
-			const entry = maximum === 101
-				? "detail-max-select-value-101-outside-flat-close"
-				: "detail-max-select-value-above-100";
+			const entry =
+				maximum === 101
+					? "detail-max-select-value-101-outside-flat-close"
+					: "detail-max-select-value-above-100";
 			expect(read.ctx.close().claims.counts[`${M}${entry}`]).toBeGreaterThan(0);
 			expect(closedCodes(read)).not.toContain(`${M}${entry}`);
 		},
@@ -667,10 +668,15 @@ describe("CommCare HQ's column formats", () => {
 	it("identifies a limit above Core’s integer range", async () => {
 		const read = await readDetails((short, _long, app) => {
 			Object.assign(app, { cloudcare_enabled: true });
-			Object.assign(short, { multi_select: true, max_select_value: 2_147_483_648 });
+			Object.assign(short, {
+				multi_select: true,
+				max_select_value: 2_147_483_648,
+			});
 		}, false);
 		assembleDocument(read.ctx);
-		expect(closedCodes(read)).toContain(`${M}detail-max-select-value-above-2147483647`);
+		expect(closedCodes(read)).toContain(
+			`${M}detail-max-select-value-above-2147483647`,
+		);
 	});
 
 	it("identifies an Android-only several-case list with a valid large HQ limit", async () => {

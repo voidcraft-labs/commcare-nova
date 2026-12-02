@@ -109,10 +109,12 @@ export const sealedPreviewSelectionSchema = z.strictObject({
 	id: uuidSchema,
 	revision: uuidSchema,
 	sourceModule: uuidSchema.optional(),
-	linkedFrom: z.strictObject({
-		entry: z.string().min(1),
-		form: uuidSchema,
-	}).optional(),
+	linkedFrom: z
+		.strictObject({
+			entry: z.string().min(1),
+			form: uuidSchema,
+		})
+		.optional(),
 });
 
 export type SealedPreviewSelection = z.infer<

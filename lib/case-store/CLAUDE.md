@@ -429,6 +429,9 @@ A sealed selection has an immutable revision. The opening signature binds
 that revision and the selected rows' order to the app, Project, actor,
 authentication session, worker, Preview run, menu, and blueprint revision.
 The browser can submit the signed opening without including its record IDs.
+A compatible form link uses the same seal. The opening checks both the
+committed destination and a receipt for the submitting form, with the same
+document and worker session.
 Under the case-write transaction, the store verifies the seal, current
 selected parent relationship, and selected row types and restore membership
 before applying effects. A receipt replay can return after the selection

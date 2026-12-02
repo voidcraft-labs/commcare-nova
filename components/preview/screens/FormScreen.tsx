@@ -2748,12 +2748,18 @@ function ReadyFormScreen({
 					setPreviewSelectedCase(undefined);
 					const saved = submitted.recordSelection;
 					const recordSelection =
-						linkedCaseCollection && saved && submitted.entryKey && submitted.moduleUuid
+						linkedCaseCollection &&
+						saved &&
+						submitted.entryKey &&
+						submitted.moduleUuid
 							? {
 									id: saved.id,
 									revision: saved.revision,
 									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
-									linkedFrom: { entry: submitted.entryKey, form: sourceFormUuid },
+									linkedFrom: {
+										entry: submitted.entryKey,
+										form: sourceFormUuid,
+									},
 								}
 							: undefined;
 					setPreviewCaseTarget({
