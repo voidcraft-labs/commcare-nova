@@ -158,7 +158,6 @@ SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
 SEARCH_GROUP_WORDING_REPLACED_PATH = "/translations/*/replaced_dormant_search_group_heading"
 SEARCH_GROUP_WORDING_REMOVED_DORMANT_PATH = "/translations/*/removed_dormant_search_group_heading"
-LEGACY_SEARCH_GROUP_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 POSITIONAL_SEARCH_GROUP_KEY = re.compile(r"group_header_([0-9]+)")
 
 SEARCH_ORDER_SUFFIX = "search-order-unused-suffix-removed"
@@ -170,16 +169,6 @@ ANY_RUN = "**"
 BELOW = "**"
 EVERYWHERE = ("",)
 
-
-def legacy_search_group_key(key, row_count):
-    if not LEGACY_SEARCH_GROUP_KEY.fullmatch(key):
-        return False
-    position = POSITIONAL_SEARCH_GROUP_KEY.fullmatch(key)
-    if position is None:
-        return True
-    digits = position[1].lstrip("0") or "0"
-    bound = str(row_count)
-    return (len(digits), digits) >= (len(bound), bound)
 
 class ChangesError(ValueError):
     """``proof/first-publish-changes.json``, or a document's ``first-publish.json``, is not one the judge can hold

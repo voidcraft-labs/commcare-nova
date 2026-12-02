@@ -408,7 +408,7 @@ def preserved_search_group_wording(a, b):
             for code in languages:
                 source = originals.get(code) or {}
                 target = published.get(code) or {}
-                if old in target:
+                if not isinstance(source, dict) or not isinstance(target, dict) or old in target:
                     break
                 wording = source.get(old)
                 previous = source.get(new)
