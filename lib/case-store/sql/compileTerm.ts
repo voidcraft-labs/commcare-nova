@@ -1148,8 +1148,7 @@ function jsonbColumnRead(args: {
 			args.types,
 		);
 		if (dataType === "int" || dataType === "decimal") {
-			const [number] = coreSortNumber(text, "decimal", args.viewerTimeZone);
-			return sql`nullif(${number}, 'NaN'::double precision)`;
+			return compileDeviceCaseNumber(text, args.viewerTimeZone);
 		}
 		if (dataType === "multi_select")
 			return sql`to_jsonb(string_to_array(${text}, ' '))`;
@@ -1181,12 +1180,17 @@ function jsonbColumnRead(args: {
 	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
-	// Typed numeric reads use the stored JSON value. The restored decimal
-	// spelling is for text slots, where Java's 7.0 is worker-visible.
 	const jsonRead =
-		readOperator === "->>" && dataType !== "int" && dataType !== "decimal"
+		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
+	// Core's case instance holds untyped text for a custom numeric leaf.
+	// Convert it as a device reads it, while HQ Search uses its own index.
+	if (
+		args.reading === "casedb" &&
+		(dataType === "int" || dataType === "decimal")
+	)
+		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
 	if (
@@ -1197,6 +1201,14 @@ function jsonbColumnRead(args: {
 	)
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
+}
+
+function compileDeviceCaseNumber(
+	text: AliasableExpression<unknown>,
+	viewerTimeZone: string | undefined,
+): AliasableExpression<unknown> {
+	const [number] = coreSortNumber(text, "decimal", viewerTimeZone);
+	return sql`nullif(${number}, 'NaN'::double precision)`;
 }
 
 /**

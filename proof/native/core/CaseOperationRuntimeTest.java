@@ -28,6 +28,8 @@ import org.javarosa.core.model.condition.IFunctionHandler;
 import org.javarosa.core.model.data.DateTimeData;
 import org.javarosa.core.model.data.IAnswerData;
 import org.javarosa.core.model.data.StringData;
+import org.javarosa.core.model.data.TimeData;
+import org.javarosa.core.model.data.UncastData;
 import org.javarosa.core.model.instance.ConcreteInstanceRoot;
 import org.javarosa.core.model.instance.ExternalDataInstance;
 import org.javarosa.core.model.instance.InstanceBase;
@@ -84,7 +86,12 @@ public class CaseOperationRuntimeTest {
                 record.setProperty("nickname", "visit".equals(seed[1]) ? "Visit 1" : "Old nickname");
                 if ("visit".equals(seed[1])) record.setIndex(new CaseIndex("parent", "patient", "patient-1"));
                 record.setProperty("source_id", "Old source");
-                if ("only-if-changed".equals(scenario)) record.setExternalId("007");
+                if ("only-if-changed".equals(scenario)) {
+                    record.setExternalId("007");
+                    record.setProperty("small", "1.0E-4");
+                    record.setProperty("decimal_written", "7");
+                    record.setProperty("decimal_legacy", "7.0");
+                }
                 if ("retype".equals(scenario) && "patient-1".equals(seed[0])) {
                     record.setProperty("seen_on", "2026-04-17");
                 }
@@ -894,6 +901,28 @@ public class CaseOperationRuntimeTest {
             assertEquals(visit[3], index.getTarget());
         }
     }
+    @Test public void restoredTimeDistinguishesAWallClockFromAnExplicitZone() {
+        TimeZone previous = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+            TimeData time = new TimeData();
+            assertEquals("08:45:00.000", time.cast(new UncastData("08:45:00")).uncast().getString());
+            assertEquals("14:15:00.000", time.cast(new UncastData("08:45:00Z")).uncast().getString());
+            assertEquals("08:45:00.000", time.cast(new UncastData("08:45:00+05:30")).uncast().getString());
+        } finally {
+            TimeZone.setDefault(previous);
+        }
+    }
+
+    @Test public void restoredDecimalUsesUntypedXPathConversions() throws Exception {
+        Run run = run("only-if-changed");
+        String row = "instance('casedb')/casedb/case[@case_id = 'patient-1']";
+        assertEquals("1.0E-4", run.eval("string(" + row + "/small)"));
+        assertEquals(false, run.eval(row + "/small > 0"));
+        assertEquals(false, run.eval(row + "/decimal_written = " + row + "/decimal_legacy"));
+        assertEquals(true, run.eval(row + "/decimal_legacy = 7"));
+    }
+
     /** A save made only when the answer changed ({@code update_mode: edit}): the nickname, which opens with the
      * case's nickname, is in the case block only where it differs from the case's value in the case database, as
      * Nova's local form and HQ's build with {@code SAVE_ONLY_EDITED_FORM_FIELDS} both evaluate it, and the note
