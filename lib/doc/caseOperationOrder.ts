@@ -112,6 +112,7 @@ export function caseOperationDependencyUuids(
 		collectExpressionDependencies(target.expr, refs);
 	for (const expression of [
 		operation.action === "create" ? operation.typeChoice?.condition : undefined,
+		operation.action === "create" ? operation.typeExpression : undefined,
 		operation.name,
 		operation.owner,
 		operation.rename,
@@ -456,6 +457,7 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.caseType === close.caseType &&
 		create.typeChoice === undefined &&
 		create.typeCalculation === undefined &&
+		create.typeExpression === undefined &&
 		create.ownerCondition === undefined &&
 		create.ownerAfterCreate === undefined &&
 		create.closeAfter !== true &&

@@ -248,6 +248,7 @@ export function catalogMutationsForOperations(
 		mutations.push({ kind: "declareCaseType", caseType });
 	};
 	for (const { operation, ownCaseType } of entries) {
+		if (operation.action === "create" && operation.typeExpression !== undefined) continue;
 		const operationType =
 			operation.action === "own" ? ownCaseType : operation.caseType;
 		if (operationType === undefined) continue;

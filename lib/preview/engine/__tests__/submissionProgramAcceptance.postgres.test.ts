@@ -52,6 +52,7 @@ import {
 	and,
 	arith,
 	coalesce,
+	concat,
 	dateCoerce,
 	datetimeCoerce,
 	double,
@@ -3197,6 +3198,74 @@ describe("engine → builder → executor acceptance", () => {
 			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
 				expected,
 			);
+		},
+	);
+
+	it.each([
+		{ caseType: "patient", accepted: true },
+		{ caseType: "outreach-followup", accepted: true },
+		{ caseType: "  patient  ", accepted: true, deviceType: "patient" },
+		{ caseType: "east region", accepted: true },
+		{ caseType: "équipe", accepted: true },
+		{ caseType: "   ", accepted: true, deviceType: "" },
+		{ caseType: "", accepted: true },
+		{ caseType: "x".repeat(255), accepted: true },
+		{ caseType: "x".repeat(256), accepted: false },
+		{ caseType: "commcare-user", accepted: false },
+		{ caseType: "  commcare-user  ", accepted: false },
+	])(
+		"keeps the computed create type $caseType only when valid",
+		async ({ caseType, accepted, deviceType }) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: "op_root",
+					action: "create",
+					caseType: "",
+					typeExpression: term(formField(note)),
+					target: { kind: "new" },
+					name: term(literal("Created from type answer")),
+					writes: [
+						{
+							property: "op_status",
+							value: concat(term(literal("Category: ")), term(formField(note))),
+						},
+					],
+				},
+			]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", caseType);
+			const pending = submit(doc, engine, store);
+			if (accepted) {
+				const receipt = await pending;
+				const local = receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_name === "Created from type answer",
+				);
+				expect(local?.case_type).toBe(deviceType ?? caseType);
+			} else
+				await expect(pending).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						slot: "case type",
+					},
+				});
+			const rows = await sql`SELECT case_type, properties->>'op_status' AS value
+			FROM cases WHERE app_id=${APP_ID} AND case_name='Created from type answer'`.execute(
+				dbHandle.db,
+			);
+			expect(rows.rows).toEqual(
+				accepted
+					? [{ case_type: caseType, value: `Category: ${caseType}` }]
+					: [],
+			);
+			if (caseType !== "patient") {
+				const schemas = await sql`SELECT case_type FROM case_type_schemas
+				WHERE app_id=${APP_ID} AND case_type=${caseType}`.execute(dbHandle.db);
+				if (caseType !== "commcare-user") expect(schemas.rows).toEqual([]);
+			}
 		},
 	);
 

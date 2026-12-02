@@ -1,4 +1,5 @@
 import { recordWebFormActivity } from "@/lib/db/previewWebActivity";
+import { RESERVED_CASE_OPERATION_TYPES } from "@/lib/domain";
 import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
 import { CaptureSubmissionRejectedError } from "../errors";
@@ -2770,15 +2771,25 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
+			neutralTextProperties?: ReadonlySet<string>;
 		},
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
-		await this.validateProperties({
-			appId: args.appId,
-			caseType: args.row.case_type,
-			properties: propertiesObject,
-			executor: trx,
-		});
+		if (args.neutralTextProperties === undefined) {
+			await this.validateProperties({
+				appId: args.appId,
+				caseType: args.row.case_type,
+				properties: propertiesObject,
+				executor: trx,
+			});
+		} else {
+			assertNeutralTextProperties(
+				args.appId,
+				args.row.case_type,
+				propertiesObject,
+				args.neutralTextProperties,
+			);
+		}
 		let parentTargetType: string | undefined;
 		if (
 			args.row.parent_case_id !== null &&
@@ -3109,6 +3120,16 @@ export class PostgresCaseStore implements CaseStore {
 	) {
 		const program = args.operations;
 		const required = new Set(submissionCaseTypes(args));
+		// The expression can reach any declared type. Lock active candidates in
+		// lifecycle order, but require a schema only if the submission uses it.
+		const computedCandidates = program?.operations.some(
+			({ operation }) =>
+				operation.action === "create" && operation.typeExpression !== undefined,
+		)
+			? [...program.caseTypeSchemas.keys()].filter(
+					(type) => !RESERVED_CASE_OPERATION_TYPES.has(type),
+				)
+			: [];
 		const identifiers = new Set(
 			program?.operations.flatMap(({ operation }) =>
 				(operation.writes ?? []).flatMap((write) =>
@@ -3116,7 +3137,7 @@ export class PostgresCaseStore implements CaseStore {
 				),
 			),
 		);
-		if (!identifiers.size) {
+		if (!identifiers.size && computedCandidates.length === 0) {
 			await this.lockValidators(trx, args.appId, required);
 			return;
 		}
@@ -3138,8 +3159,12 @@ export class PostgresCaseStore implements CaseStore {
 			await sql`SELECT pg_advisory_xact_lock(hashtextextended(${caseSchemaIndexLockScope(args.appId, type)},0))`.execute(
 				trx,
 			);
-		for (const type of [...new Set([...required, ...destinations])].sort()) {
-			if (destinations.has(type))
+		for (const type of [
+			...new Set([...required, ...destinations, ...computedCandidates]),
+		].sort()) {
+			if (required.has(type)) {
+				await this.getValidator(args.appId, type, trx);
+			} else {
 				await trx
 					.selectFrom("case_type_schemas")
 					.select("case_type")
@@ -3147,7 +3172,7 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", type)
 					.forUpdate()
 					.execute();
-			if (required.has(type)) await this.getValidator(args.appId, type, trx);
+			}
 		}
 	}
 
@@ -3291,6 +3316,9 @@ export class PostgresCaseStore implements CaseStore {
 					...(a.caseId === undefined ? {} : { caseId: a.caseId }),
 					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
 					...(a.allowEmptyName && { allowEmptyName: true as const }),
+					...(a.neutralTextProperties !== undefined && {
+						neutralTextProperties: a.neutralTextProperties,
+					}),
 					...(a.seed.parentRelationship === undefined
 						? {}
 						: { parentRelationship: a.seed.parentRelationship }),
@@ -3301,7 +3329,12 @@ export class PostgresCaseStore implements CaseStore {
 			updateCase: (trx, a) => this.updateInTransaction(trx, a, true),
 			checkFlatCloseSelection: (trx, a) => this.checkFlatCloseSelection(trx, a),
 			closeCase: (trx, a) =>
-				this.closeCaseInTransaction(trx, a, lockedFlatCloseCaseType, true),
+				this.closeCaseInTransaction(
+					trx,
+					a,
+					a.neutralCaseType ?? lockedFlatCloseCaseType,
+					true,
+				),
 		};
 	}
 
@@ -3520,6 +3553,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentIdentifier?: string;
 			allowBlankName?: true;
 			preserveExistingProperties?: boolean;
+			neutralTextProperties?: ReadonlySet<string>;
 		},
 		submitted = false,
 	): Promise<void> {
@@ -3536,11 +3570,10 @@ export class PostgresCaseStore implements CaseStore {
 			.executeTakeFirst();
 		if (discovered === undefined) throw new CaseNotFoundError(args.caseId);
 
-		const validator = await this.getValidator(
-			args.appId,
-			discovered.case_type,
-			trx,
-		);
+		const validator =
+			args.neutralTextProperties === undefined
+				? await this.getValidator(args.appId, discovered.case_type, trx)
+				: undefined;
 		const existing = await trx
 			.selectFrom("cases as c")
 			.select(["c.case_type", "c.parent_case_id", "c.properties"])
@@ -3568,21 +3601,31 @@ export class PostgresCaseStore implements CaseStore {
 		if (args.patch.properties !== undefined) {
 			const incoming = parseJsonbInput(args.patch.properties);
 			writtenProperties = Object.keys(incoming);
-			const inherited: Record<string, unknown> = {};
-			for (const [key, value] of Object.entries(existing.properties)) {
-				if (validator.declared.has(key)) inherited[key] = value;
+			if (args.neutralTextProperties !== undefined) {
+				assertNeutralTextProperties(
+					args.appId,
+					existing.case_type,
+					incoming,
+					args.neutralTextProperties,
+				);
+				mergedProperties = { ...existing.properties, ...incoming };
+			} else if (validator !== undefined) {
+				const inherited: Record<string, unknown> = {};
+				for (const [key, value] of Object.entries(existing.properties)) {
+					if (validator.declared.has(key)) inherited[key] = value;
+				}
+				mergedProperties = {
+					...inherited,
+					...incoming,
+				};
+				this.assertValidProperties(validator, {
+					appId: args.appId,
+					caseType: existing.case_type,
+					properties: mergedProperties,
+				});
+				if (validator.linkedOnly || args.preserveExistingProperties)
+					mergedProperties = { ...existing.properties, ...mergedProperties };
 			}
-			mergedProperties = {
-				...inherited,
-				...incoming,
-			};
-			this.assertValidProperties(validator, {
-				appId: args.appId,
-				caseType: existing.case_type,
-				properties: mergedProperties,
-			});
-			if (validator.linkedOnly || args.preserveExistingProperties)
-				mergedProperties = { ...existing.properties, ...mergedProperties };
 		}
 
 		const {
@@ -6175,6 +6218,27 @@ export class PostgresCaseStore implements CaseStore {
 	}
 }
 
+function assertNeutralTextProperties(
+	appId: string,
+	caseType: string,
+	properties: Readonly<Record<string, unknown>>,
+	allowed: ReadonlySet<string>,
+): void {
+	const failures = Object.entries(properties).flatMap(([property, value]) =>
+		allowed.has(property) && typeof value === "string"
+			? []
+			: [
+					{
+						path: `/${property}`,
+						message:
+							"This case type accepts the form's declared text properties.",
+					},
+				],
+	);
+	if (failures.length > 0)
+		throw new CasePropertiesValidationError(appId, caseType, failures);
+}
+
 /**
  * Every case type a submission names up front, for the envelope's
  * sorted schema-lock acquisition: the followup/close module type, the own
@@ -6194,9 +6258,7 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 	const ownCase = args.operations?.ownCase;
 	if (ownCase !== undefined) types.add(ownCase.caseType);
 	for (const entry of args.operations?.operations ?? []) {
-		if (entry.operation.caseType !== undefined) {
-			types.add(entry.operation.caseType);
-		}
+		if (entry.operation.caseType) types.add(entry.operation.caseType);
 		if (entry.operation.retype !== undefined) {
 			types.add(entry.operation.retype);
 		}
@@ -6364,6 +6426,7 @@ function devicePatch(
 			const spellings = devicePropertySpellings.get(row.case_id);
 			const {
 				case_name: submittedName,
+				case_type: submittedType,
 				location_id: submittedLocation,
 				external_id: _externalId,
 				owner_id: _ownerId,
@@ -6409,6 +6472,7 @@ function devicePatch(
 					}),
 				...(external !== undefined && { external_id: external }),
 				...(typeof submittedName === "string" && { case_name: submittedName }),
+				...(typeof submittedType === "string" && { case_type: submittedType }),
 				...(typeof submittedLocation === "string" && {
 					location_id: submittedLocation,
 				}),
