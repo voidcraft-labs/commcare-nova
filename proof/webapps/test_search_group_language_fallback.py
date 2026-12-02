@@ -117,10 +117,12 @@ def test_out_of_range_legacy_search_heading_keeps_the_same_words_after_rekey(
         evidence("positional-search-group-wording", {"legacy": before, "rekeyed": after})
 
 
-def test_web_apps_keeps_or_hides_ungrouped_search_fields_by_position(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+@pytest.mark.parametrize("at_end", [False, True], ids=["before-a-heading", "after-the-last-heading"])
+def test_hq_build_requires_each_prompt_to_be_grouped_when_a_heading_exists(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, at_end,
 ):
-    """Read the worker screen and Formplayer payload for a field above the first heading."""
+    """An editor save is insufficient when the app has an unassigned prompt."""
+    from proof.editors import pages
     from proof.webapps import steps
     from proof.webapps.session import Session
 
@@ -130,23 +132,376 @@ def test_web_apps_keeps_or_hides_ungrouped_search_fields_by_position(
         native = operations.held_app(project.unit, project.app_id)
         rows = [row.to_json() for row in native.modules[0].search_config.properties]
         first_prompt = rows.pop(1)
-        assert rows[0]["is_group"] and first_prompt["name"] == "name"
+        assert rows[0]["is_group"] and first_prompt["name"] == "first_name"
         first_prompt["group_key"] = ""
-        rows.insert(0, first_prompt)
+        at = len(rows) if at_end else 0
+        rows.insert(at, first_prompt)
         ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
-        with project.released(formplayer_runner) as release:
+        with pytest.raises(webapps_hq.ReleaseRefused, match="invalid grouping from ungrouped search property") as refusal:
+            with project.released(
+                formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
+            ):
+                pytest.fail("HQ built an app with an unassigned Search prompt and a heading")
+        assert "first_name" in str(refusal.value)
+        evidence("ungrouped-search-build-refusal", {"atEnd": at_end, "error": str(refusal.value)})
+
+        rows.pop(at)
+        if at_end:
+            first_prompt["group_key"] = rows[-1]["group_key"]
+            rows.append(first_prompt)
+        else:
+            first_prompt["group_key"] = rows[0]["group_key"]
+            rows.insert(1, first_prompt)
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        with project.released(
+            formplayer_runner, driver=editor_driver, saves=((pages.CASE_LIST, project.module_id(0)),),
+        ) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
                 {"eval": """() => [...document.querySelectorAll('#query-list-contents .query-caption label')]
                     .filter(label => label.getClientRects().length).map(label => label.textContent.trim())"""},
             ], deadline=60)
-            candidates = [exchange.json() for exchange in run.formplayer
-                          if exchange.status == 200 and "json" in dict(exchange.headers).get("Content-Type", "json")]
-            queries = [row.get("queryResponse") or row for row in candidates
-                       if isinstance(row, dict) and (row.get("type") == "query" or row.get("queryResponse"))]
-            displays = [entry for query in queries for entry in query.get("displays", []) if entry.get("key") == "name"]
-            assert displays and all(not entry.get("groupKey") for entry in displays), queries
             visible = run.value(-1)
-            evidence("ungrouped-leading-search-field", {"plainPrompt": displays, "visiblePrompts": visible})
+            evidence("assigned-search-prompts", {"atEnd": at_end, "visiblePrompts": visible})
             assert not run.page_errors and not run.dialogs
-            assert visible == ["Record name"]
+            assert visible == (["Record name", "Name"] if at_end else ["Name", "Record name"])
+
+
+@pytest.mark.parametrize("layout", ["blank", "shared-current", "shared-legacy", "shared-later-heading", "shared-later-heading-hint"])
+def test_search_heading_wording_that_the_hq_editor_keeps_and_web_apps_shows(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
+):
+    from proof.editors import pages
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app = operations.held_app(project.unit, project.app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        first_label = rows[0]["label"]["en"]
+        later_heading = layout.startswith("shared-later-heading")
+        later_hint = "Use the number on the back" if layout.endswith("-hint") else ""
+        heading = rows[0]["group_key"] if layout in {"blank", "shared-current"} else "account"
+        if layout == "blank":
+            rows[0]["label"] = {"en": ""}
+        elif later_heading:
+            assert rows[2]["is_group"] and rows[2]["label"]["en"] == "Case details"
+            rows[2].update({"name": heading, "group_key": heading})
+            if later_hint:
+                rows[2]["hint"] = {"en": later_hint}
+            rows[3]["group_key"] = heading
+            rows.insert(2, {
+                "doc_type": "CaseSearchProperty", "name": heading, "label": {"en": "Account code"},
+                "hint": {"en": "Use the number on the card"}, "group_key": rows[0]["group_key"], "exclude": True,
+            })
+        else:
+            rows[0].update({"name": heading, "group_key": heading})
+            rows[1]["group_key"] = heading
+            rows.append({
+                "doc_type": "CaseSearchProperty", "name": heading, "label": {"en": "Account code"},
+                "hint": {"en": "Use the number on the card"}, "group_key": rows[-1]["group_key"], "exclude": True,
+            })
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        def worker_read():
+            with project.released(formplayer_runner) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                    {"eval": """() => {
+                        const visible = (selector) => [...document.querySelectorAll(selector)]
+                            .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                        return {headings: visible('.search-query-group-header-label'),
+                                prompts: visible('#query-list-contents .query-caption label')};
+                    }"""},
+                ])
+            assert not run.page_errors and not run.dialogs
+            return run.value(-1)
+
+        from corehq import privileges
+        from proof.hq import redis as hq_redis
+        from proof.hq.conftest import nova_shaped_upload
+        from proof.hq.seams import also_granted, api_rate_limits
+        from proof.matrix import retain
+        from proof.matrix.author import READER
+
+        unit, app_id = project.unit, project.app_id
+        native_menu = project.module_id(0)
+        native_forms = [form.unique_id for form in app.get_module(0).forms]
+
+        def save():
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, native_menu, unit=unit)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+
+        save()
+        preserved = operations.held_app(unit, app_id).get_module(0).search_config.properties
+        physical_heading = preserved[3 if later_heading else 0]
+        assert physical_heading.name == physical_heading.group_key == heading
+        if layout != "blank":
+            shared_field = preserved[2 if later_heading else -1]
+            assert shared_field.name == heading
+            assert shared_field.label["en"] == ("Case details" if later_heading else "Account code")
+            assert shared_field.label == physical_heading.label
+            assert shared_field.hint == physical_heading.hint
+            key = f"search_property.m0.{heading}.hint"
+            hint = parse_app_strings(operations.held_app(unit, app_id).create_app_strings("en")).get(key, "")
+            assert hint.strip() == (later_hint if later_heading else "Use the number on the card")
+            assert physical_heading.hint.get("en", "") == hint.strip()
+        observed = worker_read()
+        assert observed["headings"] == (
+            [first_label, "Case details"] if later_heading else
+            ["Case details"] if layout == "blank" else ["Account code", "Case details"]
+        )
+        assert observed["prompts"] == (
+            ["Name", "Case details", "Record name"] if later_heading else
+            ["Name", "Record name"] + ([] if layout == "blank" else ["Account code"])
+        )
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("search-heading:api"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def source():
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                return retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+
+            def read(name, **options):
+                inputs = source()
+                if name == "search-heading-before":
+                    evidence(f"search-heading-reader-source-{layout}", inputs)
+                (result,) = retain.run_bundle([{
+                    "id": f"{name}-{layout}", "mode": "first-read", "input": inputs,
+                    "holds": [{"key": "app", "pointer": "", "value": None}],
+                    **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original, _ = read("search-heading-before")
+            menu = original["moduleOrder"][0]
+            groups = original["modules"][menu]["caseListConfig"]["searchInputGroups"]
+            assert len(groups) == 2
+            if layout != "blank":
+                assert groups[1 if later_heading else 0].get("hint", "") == physical_heading.hint.get("en", "")
+            groups = [groups[0], {**groups[1], "label": "Edited in Nova"}]
+            _, publish = read("search-heading-edited", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": menu,
+                    "patch": {"searchInputGroups": groups},
+                }],
+            })
+            application = publish["application"]
+            with author.step("search-heading:publish"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            save()
+            published = operations.held_app(unit, app_id).get_module(0)
+            assert published.unique_id == native_menu
+            assert [form.unique_id for form in published.forms] == native_forms
+            if layout != "blank":
+                group = published.search_config.properties[3 if later_heading else 0]
+                field = published.search_config.properties[2 if later_heading else -1]
+                assert group.hint == field.hint == physical_heading.hint
+                assert parse_app_strings(operations.held_app(unit, app_id).create_app_strings("en")).get(key, "").strip() == hint.strip()
+            after = worker_read()
+            assert after == {
+                "headings": [*observed["headings"][:-1], "Edited in Nova"],
+                "prompts": ["Name", "Edited in Nova", "Record name"] if later_heading else observed["prompts"],
+            }
+            baseline, _ = read("search-heading-published")
+            saved_rows = [row.to_json() for row in published.search_config.properties]
+            [edited_heading] = [
+                row for row in saved_rows if row.get("is_group") and row.get("label", {}).get("en") == "Edited in Nova"
+            ]
+            edited_heading["label"]["en"] = "Edited again in HQ"
+            ops.set_json(author, app_id, "/modules/0/search_config/properties", saved_rows)
+            save()
+            _, change = read("search-heading-hq-change", expected=baseline, reviewChanges=True)
+            review = change["review"]
+            assert review["kind"] == "changes", review
+            expected_module = review["target"]["moduleOrder"][0]
+            reviewed = review["target"]["modules"][expected_module]["caseListConfig"]["searchInputGroups"]
+            assert reviewed == [groups[0], {**groups[1], "label": "Edited again in HQ"}]
+        evidence("search-heading-wording", {"layout": layout, "before": observed, "published": after,
+                                            "app": app_id, "menu": native_menu, "forms": native_forms,
+                                            "laterHqHeading": reviewed[1]["label"]})
+
+
+@pytest.mark.parametrize("base_last", [False, True], ids=["field-last", "messages-last"])
+def test_search_editor_keeps_a_field_name_that_shares_a_generated_message_key(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, base_last,
+):
+    from proof.editors import pages
+    from proof.observe import casedata
+    from proof.observe.search_address import save_search_prompts
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    from corehq import privileges
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.author import READER
+
+    document = webapps_documents["hq-search"]
+    suffixes = ("hint", "required.text", "validation.0.text")
+    messages = ("Match by region", "Enter a region", "Use a region name")
+    labels = ("Own hint field", "Own required field", "Own check field")
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        source = {
+            "doc_type": "CaseSearchProperty", "name": "region", "exclude": True,
+            "label": {"en": "Region"}, "hint": {"en": messages[0]},
+            "required": {"doc_type": "Assertion", "test": "false()", "text": {"en": messages[1]}},
+            "validations": [{"doc_type": "Assertion", "test": "true()", "text": {"en": messages[2]}}],
+        }
+        neighbors = [
+            {"doc_type": "CaseSearchProperty", "name": f"region.{suffix}", "exclude": True,
+             "label": {"en": label}}
+            for suffix, label in zip(suffixes, labels, strict=True)
+        ]
+        app["modules"][0]["search_config"]["properties"] = [*neighbors, source] if base_last else [source, *neighbors]
+
+    with webapps_hq.authored_project(document, "A") as project:
+        unit, app_id = project.unit, project.app_id
+        menu_id = save_search_prompts(project, configure)
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/default_properties", [])
+        assert not operations.held_app(unit, app_id).get_module(0).search_config.default_properties
+
+        def check_worker_copy(expected_region):
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            app = operations.held_app(unit, app_id)
+            keys = [row.name for row in app.get_module_by_unique_id(menu_id).search_config.properties]
+            neighbors = [f"region.{suffix}" for suffix in suffixes]
+            assert keys == ([*neighbors, "region"] if base_last else ["region", *neighbors])
+            table = parse_app_strings(app.create_app_strings("en"))
+            translated = [table[f"search_property.m0.region.{suffix}"].strip() for suffix in suffixes]
+            assert translated == list(messages if base_last else labels)
+            with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    steps.SCREEN,
+                ])
+            labels_seen = [prompt["label"] for prompt in run.screens[-1]["query"]["prompts"]]
+            assert labels_seen == ([*messages, expected_region] if base_last else [expected_region, *labels])
+            assert not run.page_errors and not run.dialogs
+            return {"keys": keys, "strings": translated, "workerLabels": labels_seen}
+
+        before = check_worker_copy("Region")
+        original_identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                               for menu in operations.held_app(unit, app_id).modules]
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("search-message-key-order:api"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(name, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                (result,) = retain.run_bundle([{
+                    "id": name, "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}],
+                    **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                doc = result["held"][0]["found"]
+                return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original, _ = read("search-message-key-order:source")
+            menu_uuid = original["moduleOrder"][0]
+            inputs = original["modules"][menu_uuid]["caseListConfig"]["searchInputs"]
+            region = next(field for field in inputs if field["name"] == "region")
+            assert region["hint"] == messages[0]
+            assert region["required"]["message"] == messages[1]
+            assert region["validation"]["message"] == messages[2]
+            edit = "Region of the visit"
+            _, publication = read("search-message-key-order:nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{
+                    "kind": "updateSearchInput", "moduleUuid": menu_uuid, "uuid": region["uuid"],
+                    "searchInput": {**{key: value for key, value in region.items() if key != "uuid"}, "label": edit},
+                }],
+            })
+            application = publication["application"]
+            with author.step("search-message-key-order:publish"):
+                response = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert response.status == 200 and response.response["success"], response
+            assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(unit, app_id).modules] == original_identities
+            after = check_worker_copy(edit)
+            baseline, _ = read("search-message-key-order:published")
+
+            saved_inputs = [row.to_json() for row in operations.held_app(unit, app_id).get_module(0).search_config.properties]
+            next(row for row in saved_inputs if row["name"] == "region.hint")["label"]["en"] = "Own hint edited in HQ"
+            ops.set_json(author, app_id, "/modules/0/search_config/properties", saved_inputs)
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused
+            _, changed = read("search-message-key-order:review", expected=baseline, reviewChanges=True)
+            review = changed["review"]
+            assert review["kind"] == "changes", review
+            target = review["target"]
+            reviewed = target["modules"][target["moduleOrder"][0]]["caseListConfig"]["searchInputs"]
+            updated = next(field for field in reviewed if field["name"] == "region.hint")
+            assert updated["label"] == "Own hint edited in HQ"
+        evidence("search-message-key-order", {"before": before, "published": after, "laterHqLabel": updated["label"]})
+
+
+def test_hq_and_web_apps_keep_two_separated_headings_with_the_same_key(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.editors import pages
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        app = operations.held_app(project.unit, project.app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        first = rows[0]["group_key"]
+        assert rows[0]["is_group"] and rows[2]["is_group"]
+        assert first != rows[2]["group_key"]
+        rows.extend([
+            {**rows[0], "label": {"en": "Return visit"}},
+            {"doc_type": "CaseSearchProperty", "name": "return_note", "label": {"en": "Return note"},
+             "group_key": first, "exclude": True},
+        ])
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        saved = pages.fresh_section_save(
+            editor_driver, project.unit, pages.CASE_SEARCH, project.app_id,
+            project.module_id(0), unit=project.unit,
+        )
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        held = operations.held_app(project.unit, project.app_id).get_module(0).search_config.properties
+        keys = [row.group_key for row in held if row.is_group]
+        assert keys == [first, rows[2]["group_key"], first]
+
+        with project.released(formplayer_runner) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                {"eval": """() => {
+                    const headings = [...document.querySelectorAll('.search-query-group-header-label')]
+                        .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                    const prompts = [...document.querySelectorAll('#query-list-contents .query-caption label')]
+                        .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                    return {headings, prompts};
+                }"""},
+            ])
+        assert not run.page_errors and not run.dialogs
+        observed = run.value(-1)
+        evidence("separated-search-headings-share-key", {
+            "keys": keys,
+            "labels": [row.label for row in held if row.is_group],
+            **observed,
+        })
+        assert observed == {
+            "headings": ["Return visit", "Case details", "Return visit"],
+            "prompts": ["Name", "Record name", "Return note"],
+        }
