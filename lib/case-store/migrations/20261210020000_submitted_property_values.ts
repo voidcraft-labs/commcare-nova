@@ -30,6 +30,10 @@ interface CaseTables {
 }
 
 async function caseTables<DB>(db: Kysely<DB>): Promise<CaseTables[]> {
+	const live = await sql<{ records: string }>`
+		select case when to_regclass('nova_case_runtime.cases') is null
+			then 'public.cases' else 'nova_case_runtime.cases' end as records
+	`.execute(db);
 	const namespaces = await sql<{ namespace: string }>`
 		select n.nspname as namespace from pg_class c
 			join pg_namespace n on n.oid = c.relnamespace
@@ -37,7 +41,7 @@ async function caseTables<DB>(db: Kysely<DB>): Promise<CaseTables[]> {
 			and c.relname = 'case_type_schemas' and c.relkind = 'r'
 		order by n.nspname`.execute(db);
 	return [
-		{ declarations: "public.case_type_schemas", records: "cases" },
+		{ declarations: "public.case_type_schemas", records: live.rows[0].records },
 		...namespaces.rows.map(({ namespace }) => ({
 			declarations: `${namespace}.case_type_schemas`,
 			records: `${namespace}.cases`,
@@ -72,6 +76,33 @@ async function lockTestCopies<DB>(db: Kysely<DB>) {
 
 export async function up<DB>(db: Kysely<DB>) {
 	await lockTestCopies(db);
+	for (const { declarations, records } of await caseTables(db)) {
+		await sql`
+			alter table ${sql.table(records)}
+				add column if not exists legacy_time_tags jsonb not null default '{}'::jsonb
+		`.execute(db);
+		// Older Nova meant Z as a wall-clock storage tag. Record the exact
+		// spelling per property before widening the schema, without rewriting
+		// the property itself or tagging any values written after the cutover.
+		await sql`
+			with clock_properties as (
+				select s.app_id, s.case_type, p.name
+				from ${sql.table(declarations)} s
+				cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
+				where p.declaration = '{"type":"string","format":"time"}'::jsonb
+			), tags as (
+				select c.app_id, c.case_id, jsonb_object_agg(p.name, c.properties->p.name) as lexemes
+				from ${sql.table(records)} c
+				join clock_properties p using (app_id, case_type)
+				where jsonb_typeof(c.properties->p.name) = 'string'
+					and c.properties->>p.name ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
+				group by c.app_id, c.case_id
+			)
+			update ${sql.table(records)} c
+			set legacy_time_tags = c.legacy_time_tags || tags.lexemes
+			from tags where c.app_id = tags.app_id and c.case_id = tags.case_id
+		`.execute(db);
+	}
 	await convert(db, false);
 }
 
@@ -94,16 +125,22 @@ async function inventory<DB>(
 			from ${sql.table(declarations)} s cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
 			join mapping m on p.declaration in (m.before,m.after)
 		), stored as (
-			select d.before, c.properties -> d.name as value
+			select d.before, d.converted, c.properties -> d.name as value,
+				to_jsonb(c)->'legacy_time_tags'->d.name as legacy_tag
 			from declarations d join ${sql.table(records)} c using (app_id, case_type)
 			where c.properties ? d.name
 		)
 		select (select count(*)::integer from declarations where not converted) as old_declarations,
 			(select count(*)::integer from declarations where converted) as new_declarations,
-			count(*) filter (where before->>'format' = 'time' and value #>> '{}' ~* 'Z$')::integer as tagged_clocks,
+			count(*) filter (where before->>'format' = 'time' and (
+				value = legacy_tag or (not converted and value #>> '{}' ~* '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$')
+			))::integer as tagged_clocks,
 			count(*) filter (where value = '""'::jsonb
 				or (before->>'type' in ('number','integer') and jsonb_typeof(value) <> 'number')
-				or (before->>'format' = 'time' and (value #>> '{}') !~* '(Z|[+-][0-9]{2}:[0-9]{2})$'))::integer
+				or (before->>'format' = 'time' and (
+					(value #>> '{}') !~* '(Z|[+-][0-9]{2}:[0-9]{2})$'
+					or (converted and value is distinct from legacy_tag and value #>> '{}' ~* 'Z$')
+				)))::integer
 				as requires_new_reader
 		from stored
 	`.execute(db);
@@ -133,4 +170,8 @@ export async function down<DB>(db: Kysely<DB>) {
 			"Saved case values require forward recovery or restoration of the cutover checkpoint.",
 		);
 	await convert(db, true);
+	for (const { records } of await caseTables(db))
+		await sql`alter table ${sql.table(records)} drop column if exists legacy_time_tags`.execute(
+			db,
+		);
 }

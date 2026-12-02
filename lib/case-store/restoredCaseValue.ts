@@ -6,8 +6,25 @@ import type { CaseRow, DeviceCaseDatabase } from "./store";
 
 type RestoredRow = Pick<
 	CaseRow,
-	"case_id" | "owner_id" | "modified_by" | "properties" | "decimalProperties"
+	| "case_id"
+	| "owner_id"
+	| "modified_by"
+	| "properties"
+	| "decimalProperties"
+	| "legacy_time_tags"
 >;
+
+/** Old Nova used Z to tag a local clock. Match the saved spelling so a
+ * different value that arrived by schema migration cannot inherit the tag. */
+export function restoredLegacyWallClock<T>(
+	row: Pick<CaseRow, "legacy_time_tags">,
+	property: string,
+	value: T,
+): T | string {
+	return typeof value === "string" && row.legacy_time_tags?.[property] === value
+		? value.slice(0, -1)
+		: value;
+}
 
 /** Carry the stored types needed to spell numeric JSON values when the row
  * leaves its snapshot, for example as a case-list choice or a form preload. */
@@ -86,7 +103,7 @@ export function restoredCaseValue(
 	if (typeof stored === "number" && row.decimalProperties?.includes(key))
 		return openJdk17DoubleToString(stored);
 	return typeof stored === "string"
-		? normalizeCaseScalarTextValue(stored)
+		? normalizeCaseScalarTextValue(restoredLegacyWallClock(row, key, stored))
 		: stored;
 }
 

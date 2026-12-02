@@ -1,5 +1,7 @@
 import { sql } from "kysely";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
+import { castAnswerText } from "@/lib/preview/engine/answerCast";
+import { restoredLegacyWallClock } from "../../restoredCaseValue";
 import { expect, makeCaseRow, test } from "../../sql/__tests__/setup";
 import {
 	down,
@@ -94,6 +96,51 @@ test("converts active and retired declarations and retains every stored spelling
 		})),
 	);
 	await up(db);
+	const sameClock = "10:00:00.000Z";
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: app,
+				project_id: project,
+				case_type: "active",
+				case_id: "new-clock",
+				properties: JSON.stringify({ seen: sameClock }),
+			}),
+		)
+		.execute();
+	await up(db);
+	const clocks = await db
+		.selectFrom("cases")
+		.select(["case_id", "properties", "legacy_time_tags"])
+		.where("case_id", "in", ["active", "new-clock"])
+		.orderBy("case_id")
+		.execute();
+	expect(clocks.map((clock) => clock.properties.seen)).toEqual([
+		sameClock,
+		sameClock,
+	]);
+	expect(clocks.map((clock) => clock.legacy_time_tags)).toEqual([
+		{ seen: sameClock },
+		{},
+	]);
+	expect(
+		clocks.map((clock) => {
+			const value = restoredLegacyWallClock(
+				clock,
+				"seen",
+				clock.properties.seen,
+			);
+			if (typeof value !== "string") throw new Error("Missing clock");
+			return castAnswerText("time", value, "Asia/Kolkata");
+		}),
+	).toEqual([
+		{ ok: true, text: "10:00:00.000" },
+		{ ok: true, text: "15:30:00.000" },
+	]);
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(1);
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	await db.deleteFrom("cases").where("case_id", "=", "new-clock").execute();
 	for (const properties of [
 		{ age: "" },
 		{ seen: "10:00:00.000" },

@@ -65,6 +65,12 @@ export type JsonObject = { [key: string]: JsonValue };
  * fields every case carries.
  */
 export interface CasesTable {
+	/** Exact old locally tagged clock strings by property name, for device reads. */
+	legacy_time_tags: ColumnType<
+		Record<string, string>,
+		string | undefined,
+		string
+	>;
 	/** Observed from this case's creation. An older case can still have
 	 * particular live and cleared indexes whose state is known. */
 	index_history_complete: ColumnType<boolean, boolean | undefined, boolean>;
