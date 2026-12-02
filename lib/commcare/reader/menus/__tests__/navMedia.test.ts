@@ -230,6 +230,36 @@ describe("a menu's and a form's media read as HQ shows them", () => {
 		).toEqual([]);
 	});
 
+	it("reads null navigation dictionaries from saved HQ apps as no media", async () => {
+		const outcome = await readWithMedia(app(), (json) => {
+			const menu = json.modules[0];
+			const form = menu.forms[0];
+			for (const carrier of [menu, form] as Record<string, unknown>[]) {
+				carrier.media_image = null;
+				carrier.media_audio = null;
+			}
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The app did not read.");
+		const { doc, facts } = outcome.draft;
+		expect(moduleNamed(doc, "Visits").icon).toBeUndefined();
+		expect(moduleNamed(doc, "Visits").audioLabel).toBeUndefined();
+		expect(formNamed(doc, "Visit").icon).toBeUndefined();
+		expect(formNamed(doc, "Visit").audioLabel).toBeUndefined();
+		expect(
+			facts.sameStateRewrites
+				.filter((rewrite) => rewrite.register === "media-maps-respelled")
+				.map(({ path }) => path),
+		).toEqual(
+			expect.arrayContaining([
+				"/modules/0/media_image",
+				"/modules/0/media_audio",
+				"/modules/0/forms/0/media_image",
+				"/modules/0/forms/0/media_audio",
+			]),
+		);
+	});
+
 	it("records no rewrite of a map stored as Nova writes it", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			(json.modules[0] as AppJson["modules"][number]).media_image = {
