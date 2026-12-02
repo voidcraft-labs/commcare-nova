@@ -1396,6 +1396,7 @@ export function slotContext(
 			"case_search_filter",
 			"case_list_column_expression",
 			"case_list_sort_expression",
+			"device_lookup_result_key",
 			"search_input_predicate",
 		].includes(slot.slot);
 		if (caseSlot && module.caseType === undefined) return undefined;
@@ -1428,31 +1429,38 @@ export function slotContext(
 			"search_input_validation_rule",
 		].includes(slot.slot);
 		const searchable = effectiveCaseSearchConfig(module) !== undefined;
+		const deviceLookup =
+			slot.slot === "device_lookup_result_key" ||
+			slot.slot === "device_lookup_extra_value";
 		const targets: readonly import("./profiles").ExpressionTarget[] =
-			slot.slot === "case_list_mapping_condition"
-				? ["SU", "HQ", "PG", "PV"]
-				: slot.slot === "case_detail_tab_rows" ||
-						slot.slot === "case_detail_tab_filter" ||
-						slot.slot === "case_detail_tab_condition" ||
-						slot.slot === "case_form_context_line"
-					? ["HQ", "SU", "PV", "PG"]
-					: slot.slot === "search_input_predicate" ||
-							slot.slot === "case_search_filter"
-						? ["CS", "PG"]
-						: slot.slot === "case_list_filter"
-							? searchable &&
-								module.caseListConfig?.searchCondition === undefined
-								? ["SU", "HQ", "CS", "PG"]
-								: ["SU", "HQ", "PG"]
-							: orderValue
-								? searchable
-									? ["SU", "HQ", "CS", "PG", "PV"]
-									: ["SU", "HQ", "PG", "PV"]
-								: slot.slot === "excluded_owner_ids"
-									? ["SU", "CS", "PG"]
-									: ["SU", "HQ", "PV"];
+			deviceLookup
+				? ["HQ", "SU"]
+				: slot.slot === "case_list_mapping_condition"
+					? ["SU", "HQ", "PG", "PV"]
+					: slot.slot === "case_detail_tab_rows" ||
+							slot.slot === "case_detail_tab_filter" ||
+							slot.slot === "case_detail_tab_condition" ||
+							slot.slot === "case_form_context_line"
+						? ["HQ", "SU", "PV", "PG"]
+						: slot.slot === "search_input_predicate" ||
+								slot.slot === "case_search_filter"
+							? ["CS", "PG"]
+							: slot.slot === "case_list_filter"
+								? searchable &&
+									module.caseListConfig?.searchCondition === undefined
+									? ["SU", "HQ", "CS", "PG"]
+									: ["SU", "HQ", "PG"]
+								: orderValue
+									? searchable
+										? ["SU", "HQ", "CS", "PG", "PV"]
+										: ["SU", "HQ", "PG", "PV"]
+									: slot.slot === "excluded_owner_ids"
+										? ["SU", "CS", "PG"]
+										: ["SU", "HQ", "PV"];
+		// The companion's two formulas run directly in JavaRosa. They
+		// have no form answers. The result key alone has a current case row.
 		profile = slotProfile(
-			"record",
+			deviceLookup ? "form" : "record",
 			caseSlot ? "case" : "global",
 			targets,
 			condition ? { kind: "condition" } : { kind: "value" },
@@ -1460,12 +1468,14 @@ export function slotContext(
 				...(slot.slot === "module_badge" ||
 				slot.slot === "module_display_condition"
 					? { caseData: true }
-					: {}),
+					: deviceLookup
+						? { formAnswers: false, caseData: true }
+						: {}),
 				searchInputs: admitsInputs ? searchInputs : [],
 				patternMatching:
 					slot.slot === "search_input_required_when" ||
 					slot.slot === "search_input_validation_rule",
-				here: orderValue,
+				here: orderValue || slot.slot === "device_lookup_result_key",
 			},
 		);
 		if (slot.slot === "excluded_owner_ids")
@@ -1539,7 +1549,9 @@ export function slotContext(
 		// (`lib/domain/entryDatumSupplies.ts`).
 		if (
 			slot.slot === "case_list_filter" ||
-			slot.slot === "case_list_action_condition"
+			slot.slot === "case_list_action_condition" ||
+			slot.slot === "device_lookup_extra_value" ||
+			slot.slot === "device_lookup_result_key"
 		)
 			supplies = entryDatumSupplies(doc, {
 				kind: "case-list",
