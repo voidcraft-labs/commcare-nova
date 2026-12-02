@@ -511,3 +511,43 @@ def test_external_id_attribute_and_child_give_the_worker_the_same_case_choices(
     # Core's String.compareTo, so the clinic's Zulu comes before alpha.
     assert observed["child"]["choices"] == (["alpha", "Zulu"] if projection == "labelRef" else ["pending", "done"])
     write_evidence(f"case-choice-external-id-{projection}", observed)
+
+
+@pytest.mark.parametrize(("metadata", "fallback"), [("category", "patient_type"), ("state", "current_status")])
+def test_case_choice_metadata_reads_the_device_fallback(hq, editor_driver, formplayer_runner, metadata, fallback):
+    from dataclasses import replace
+
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    database = _database()
+    database = replace(database, cases=tuple(
+        replace(case, properties=(*case.properties, *{
+            "ready-clinic": ((fallback, "Blue"),),
+            "ready-outpost": ((metadata, "Amber"), (fallback, "Other")),
+        }.get(case.case_id, ())))
+        for case in database.cases
+    ))
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-itemset:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("cross_type_case_choice_columns")(authoring, app_id)
+        edited = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district",
+            "property": "labelRef", "value": f"@{metadata}",
+        })
+        assert not edited.question_errors(), edited.question_errors()
+        reopened = ops.builder_save(authoring, app_id, 0, 0)
+        assert not reopened.question_errors(), reopened.question_errors()
+        assert etree.fromstring(reopened.stored_source.encode()).xpath(
+            "//*[local-name()='select1' and @ref='/data/district']"
+            "/*[local-name()='itemset']/*[local-name()='label']/@ref"
+        ) == [f"@{metadata}"]
+        observed = _worker(
+            unit, app_id, document, formplayer_runner, f"case-choice-metadata-{metadata}",
+            select="Blue", database=database,
+        )
+    assert observed == {"choices": ["Amber", "Blue"], "submitted": "ready-clinic"}
+    write_evidence(f"case-choice-metadata-{metadata}", observed)

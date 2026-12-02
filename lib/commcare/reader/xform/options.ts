@@ -713,7 +713,7 @@ function readItemset(
 				: (singleName(sortRef) ?? singleAttribute(sortRef));
 		if (
 			labelProperty === undefined ||
-			!sameTree(labelRef, w.context([casePropertyStep(labelProperty)])) ||
+			!matchesCaseChoiceProperty(labelRef, labelProperty) ||
 			(sortRef !== undefined &&
 				(sortProperty === undefined ||
 					!matchesCaseChoiceProperty(sortRef, sortProperty)))

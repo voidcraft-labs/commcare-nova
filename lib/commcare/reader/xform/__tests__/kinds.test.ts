@@ -1922,6 +1922,29 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
+	it.each(["category", "state"])(
+		"holds the device’s %s metadata separately from the case property with that name",
+		async (name) => {
+			const { outcome } = await questionFindings(undefined, {
+				xml: (xml) =>
+					xml.replace('<label ref="case_name"/>', `<label ref="@${name}"/>`),
+			});
+			if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+			const question = Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "clinic",
+			);
+			expect(question).toMatchObject({
+				optionsSource: {
+					kind: "query",
+					rowLabel: {
+						kind: "term",
+						term: { kind: "restored-property", name, attribute: true },
+					},
+				},
+			});
+		},
+	);
+
 	it("holds a label Nova writes as a child step, and refuses one that reads the attribute of that name", async () => {
 		const held = await questionFindings(undefined, { labelProperty: "region" });
 		expect(held.atQuestion).toEqual([]);
