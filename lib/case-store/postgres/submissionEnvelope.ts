@@ -4089,8 +4089,8 @@ function blankText(value: string): boolean {
 function storedText(value: JsonValue | undefined): string {
 	if (value === undefined || value === null) return "";
 	if (typeof value === "string") return value;
-	if (typeof value === "number" || typeof value === "boolean")
-		return String(value);
+	if (typeof value === "number") return submittedNumberText(value) ?? "";
+	if (typeof value === "boolean") return String(value);
 	if (Array.isArray(value))
 		return value.map((entry) => storedText(entry)).join(" ");
 	return JSON.stringify(value);

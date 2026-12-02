@@ -346,6 +346,29 @@ describe("a follow-up that writes nothing", () => {
 		]).toEqual(["1.0E7", "7.0", "7.0", "7.0"]);
 		const unchanged = await submit(store, ordinary);
 		expect(fields(unchanged.caseDatabasePatch)).toEqual(["7.0", ["7.0"], []]);
+		const written = await submit(store, ordinary, [
+			envOp({
+				uuid: testUuid("write-numeric-device-user"),
+				id: "set_user",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "userid",
+						value: {
+							kind: "term",
+							term: { kind: "literal", value: 10000000.5 },
+						},
+					},
+				],
+			}),
+		]);
+		expect(fields(written.caseDatabasePatch)).toEqual([
+			"1.00000005E7",
+			["1.00000005E7"],
+			[],
+		]);
 		const cleared = await submit(store, ordinary, [
 			envOp({
 				uuid: testUuid("clear-device-case-keys"),
