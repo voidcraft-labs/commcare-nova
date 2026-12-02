@@ -1,9 +1,16 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import type {
-	FormOpeningAudience,
-	FormOpeningProjection,
+import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
+import {
+	canonicalJsonDigest,
+	canonicalJsonText,
+	canonicalTextDigest,
+} from "@/lib/utils/canonicalJson";
+import {
+	type FormOpeningAudience,
+	type FormOpeningProjection,
+	restoreOpeningCases,
 } from "../formOpeningSnapshot";
 import { serverPreviewDevice } from "../previewDevice";
 import {
@@ -41,6 +48,72 @@ const projection: FormOpeningProjection = {
 const secret = "synthetic entry signing secret";
 
 describe("the authorized running form's immutable opening", () => {
+	it("distinguishes an old tagged clock from an explicit UTC clock after signing", async () => {
+		const clock = "10:00:00.000Z";
+		const row = {
+			case_id: "record-a",
+			app_id: audience.app,
+			case_type: "visit",
+			case_name: "Clock",
+			owner_id: audience.worker,
+			status: "open",
+			opened_on: null,
+			modified_on: null,
+			closed_on: null,
+			external_id: null,
+			parent_case_id: null,
+			properties: { next_dose: clock, literal: clock },
+		};
+		for (const modern of [false, true]) {
+			const opening: FormOpeningProjection = {
+				...projection,
+				cases: {
+					rows: [row],
+					indices: [],
+					propertyTypes: { visit: { next_dose: "time", literal: "text" } },
+					...(modern && { legacyTimeTagsKnown: true }),
+				},
+			};
+			const signed = await signFormOpening(secret, audience, opening);
+			const verified = await verifyFormOpening(secret, audience, signed);
+			const [restored] = restoreOpeningCases(verified.cases).rows;
+			expect(restored.properties.next_dose).toBe(clock);
+			expect(restoredCaseValue(restored, "next_dose", clock)).toBe(
+				modern ? clock : "10:00:00.000",
+			);
+			expect(restoredCaseValue(restored, "literal", clock)).toBe(clock);
+		}
+	});
+
+	it("opens a previously signed form and authenticates the version", async () => {
+		const { cases, lookup, ...entry } = projection;
+		const content = canonicalJsonText({
+			entry: { kind: "inline", data: entry },
+			data: { kind: "inline", data: { cases, lookup } },
+		});
+		const previous = {
+			version: 1 as const,
+			content,
+			signature: createHmac("sha256", secret)
+				.update("nova:worker-form-opening:v1\u0000")
+				.update(canonicalJsonText(audience))
+				.update("\u0000")
+				.update(canonicalTextDigest(content))
+				.digest("hex"),
+		};
+		await expect(
+			verifyFormOpening(secret, audience, previous),
+		).resolves.toEqual(projection);
+		const current = await signFormOpening(secret, audience, projection);
+		expect(current.version).toBe(2);
+		await expect(
+			verifyFormOpening(secret, audience, { ...current, version: 1 }),
+		).rejects.toThrow(/Reopen/);
+		await expect(
+			verifyFormOpening(secret, audience, { ...previous, version: 2 }),
+		).rejects.toThrow(/Reopen/);
+	});
+
 	it("keeps existing Web Apps and Android receipt scopes", () => {
 		const { app, project, actor, session, worker, persona, run } = audience;
 		const androidDeviceId = testUuid("receipt install");

@@ -17,9 +17,11 @@
  * and the export running them in different orders.
  */
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { expandDoc } from "@/lib/commcare/expander";
 import { canonDocument } from "@/lib/commcare/reader/canon";
 import { openingAssignmentsInRunOrder } from "@/lib/domain/formOpeningAssignments";
+import type { Uuid } from "@/lib/domain/uuid";
 import { independentChoicesBlueprint } from "../../../proof/targeted/documents/independentFormChoices";
 
 type Load = { case_tag: string; preload: Record<string, string> };
@@ -30,10 +32,10 @@ type App = {
 function visit() {
 	const doc = independentChoicesBlueprint("run-order", true);
 	const formUuid = Object.keys(doc.forms).find(
-		(uuid) => doc.forms[uuid as never]?.name === "Visit two people",
+		(uuid) => doc.forms[uuid as Uuid]?.name === "Visit two people",
 	);
 	if (formUuid === undefined) throw new Error("The app holds the visit.");
-	return { doc, formUuid: formUuid as never };
+	return { doc, formUuid: formUuid as Uuid };
 }
 
 describe("a record's starting values", () => {
@@ -54,6 +56,60 @@ describe("a record's starting values", () => {
 			["selection", "first_record"],
 			["own", "starting_record"],
 		]);
+	});
+
+	it("keeps the saved order through a question move and a shared entry", () => {
+		const { doc, formUuid } = visit();
+		const form = doc.forms[formUuid];
+		const assignments = form.openingAssignments ?? [];
+		const saved = openingAssignmentsInRunOrder(doc, formUuid, assignments);
+		const entry = testUuid("another way to open the visit");
+		const choices = form.caseSelections ?? [];
+		expect(choices).toHaveLength(2);
+		const reordered = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[formUuid]: {
+					...form,
+					openingAssignments: saved,
+					heldOpeningOrder: true as const,
+				},
+				[entry]: {
+					...form,
+					uuid: entry,
+					name: "Shared visit",
+					type: form.type,
+					shadowOf: {
+						form: formUuid,
+						selections: choices.map((row) => ({
+							kind: "replace" as const,
+							selection: row.uuid,
+							caseType: row.caseType,
+							source: row.source,
+						})),
+					},
+				},
+			},
+			formOrder: Object.fromEntries(
+				Object.entries(doc.formOrder).map(([menu, forms]) => [
+					menu,
+					forms.includes(formUuid) ? [...forms, entry] : forms,
+				]),
+			),
+			fieldOrder: {
+				...doc.fieldOrder,
+				[formUuid]: [...(doc.fieldOrder[formUuid] ?? [])].reverse(),
+			},
+		};
+		for (const invocation of [formUuid, entry]) {
+			expect(
+				openingAssignmentsInRunOrder(reordered, invocation, saved),
+			).toEqual(saved);
+			expect(
+				openingAssignmentsInRunOrder(reordered, invocation, saved, false),
+			).not.toEqual(saved);
+		}
 	});
 
 	it("are exported in that order, and the canonical form holds it", () => {

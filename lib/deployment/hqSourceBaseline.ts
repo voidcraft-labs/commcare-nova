@@ -62,6 +62,41 @@ function eachObject(list: unknown, visit: (item: JsonObject) => void): void {
 	for (const item of list) if (isObject(item)) visit(item);
 }
 
+/** A baseline written before this marker sorted preload keys. Its
+ * original order cannot be recovered from those source bytes alone. */
+export const ORDERED_PRELOAD_BASELINE_KEY = "__nova_ordered_preloads";
+
+function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
+	const actions = isObject(form) ? form.actions : undefined;
+	if (!isObject(actions)) return [];
+	const loads = Array.isArray(actions.load_update_cases)
+		? actions.load_update_cases
+		: [];
+	return [actions.case_preload, actions.usercase_preload, ...loads].map(
+		(action) =>
+			isObject(action) && isObject(action.preload)
+				? Object.keys(action.preload)
+				: [],
+	);
+}
+
+/** Canonical source text keeps the ordered map HQ turns into setvalues. */
+export function hqSourceBaselineText(source: unknown): string {
+	return canonicalJsonText(
+		source,
+		(path) =>
+			path[0] === "modules" &&
+			path[2] === "forms" &&
+			path[4] === "actions" &&
+			((path.length === 7 &&
+				(path[5] === "case_preload" || path[5] === "usercase_preload") &&
+				path[6] === "preload") ||
+				(path.length === 8 &&
+					path[5] === "load_update_cases" &&
+					path[7] === "preload")),
+	);
+}
+
 /**
  * The stored form of one app source read.
  *
@@ -87,7 +122,7 @@ export function normalizeHqAppSource(source: unknown):
 	| { readonly malformed: string } {
 	const read = normalizedHqAppSource(source);
 	if ("malformed" in read) return read;
-	const text = canonicalJsonText(read.normalized);
+	const text = hqSourceBaselineText(read.normalized);
 	return {
 		normalized: read.normalized,
 		text,
@@ -151,6 +186,15 @@ export function normalizedHqAppSource(
 	normalized._attachments = attachments;
 	delete normalized.admin_password;
 	delete normalized.admin_password_charset;
+	delete normalized[ORDERED_PRELOAD_BASELINE_KEY];
+	if (
+		normalized.modules.some((menu) =>
+			formsOf(menu).some((form) =>
+				orderedPreloadKeys(form).some((keys) => keys.length > 1),
+			),
+		)
+	)
+		normalized[ORDERED_PRELOAD_BASELINE_KEY] = true;
 	return { normalized };
 }
 
@@ -765,6 +809,9 @@ export function diffHqAppSource(input: {
 		codes,
 	);
 	const langs = langsOf(input.current);
+	const knowsPreloadOrder =
+		isObject(input.baseline) &&
+		input.baseline[ORDERED_PRELOAD_BASELINE_KEY] === true;
 	const parts: AppChangePart[] = [];
 
 	const fileChanges: AppChangePart[] = [];
@@ -817,7 +864,12 @@ export function diffHqAppSource(input: {
 					!equalUnderSchema(
 						formWithAttachment(earlierForms[form], before.attachments),
 						formWithAttachment(currentForm, after.attachments),
-					)
+					) ||
+					(knowsPreloadOrder &&
+						!sameJson(
+							orderedPreloadKeys(earlierForms[form]),
+							orderedPreloadKeys(currentForm),
+						))
 				) {
 					parts.push({
 						kind: "form",

@@ -22,7 +22,6 @@ import "server-only";
  * Pure: it reads its arguments and nothing else.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
@@ -60,7 +59,10 @@ import { isMediaKind } from "@/lib/domain/multimedia";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
 import type { HqMediaPath } from "../hqMedia";
-import { normalizedHqAppSource } from "../hqSourceBaseline";
+import {
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+} from "../hqSourceBaseline";
 import { readingAppStrings } from "../reading/appStrings";
 import { readerLookupContext } from "../reading/gather";
 import {
@@ -395,7 +397,8 @@ export function* makeHqChangeReadingsSteps(
 		suiteDetails:
 			current &&
 			"normalized" in current &&
-			isDeepStrictEqual(current.normalized, input.baselineSource)
+			hqSourceBaselineText(current.normalized) ===
+				hqSourceBaselineText(input.baselineSource)
 				? data.suiteDetails
 				: undefined,
 		source: baseSource,

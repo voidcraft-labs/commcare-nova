@@ -3096,6 +3096,41 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
+	it("keeps submitted datetime-shaped text on the device and normalizes it on restore", async () => {
+		const { doc, formUuid } = acceptanceDoc((ids) => [
+			{
+				uuid: OP_ROOT,
+				id: "op_root",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "op_status", value: term(formField(ids.note)) }],
+			},
+		]);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		const input = "2025-04-06T00:24:47.125+05:30";
+		const server = "2025-04-05T18:54:47.125000Z";
+		const engine = engineFor(doc, formUuid);
+		engine.setValue("/data/note", input);
+		const result = await submit(doc, engine, store);
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === SESSION_CASE)
+				?.properties.op_status,
+		).toBe(input);
+		expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+			server,
+		);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(
+			restored.rows.find((row) => row.case_id === SESSION_CASE)?.properties
+				.op_status,
+		).toBe(server);
+	});
+
 	it("a repeat-scoped create runs per live iteration with that iteration's answers", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{

@@ -1676,6 +1676,53 @@ describe("FormEngine", () => {
 			expect(engine.getState("/data/wake_time").value).toBe(locallyCastTime);
 		});
 
+		it("keeps the fractional digits of a migrated clock during a direct preload", () => {
+			const clock = "07:30:01.001Z";
+			const engine = new FormEngine(
+				dTree(
+					[
+						{
+							id: "wake_time",
+							kind: "time",
+							caseWrite: { caseType: "patient", property: "wake_time" },
+						},
+					],
+					"followup",
+					[patientFixtureType],
+					"patient",
+				),
+				"patient",
+				caseDataFor("patient", [
+					["case_id", "clock-case"],
+					["wake_time", clock.slice(0, -1)],
+				]),
+				null,
+				null,
+				{
+					rows: [
+						{
+							case_id: "clock-case",
+							app_id: "test",
+							case_type: "patient",
+							case_name: "Clock",
+							owner_id: null,
+							status: "open",
+							opened_on: null,
+							modified_on: null,
+							closed_on: null,
+							external_id: null,
+							parent_case_id: null,
+							properties: { wake_time: clock },
+							legacy_time_tags: { wake_time: clock },
+						},
+					],
+					indices: [],
+				},
+				{ sessionData: { case_id: "clock-case" } },
+			);
+			expect(engine.getState("/data/wake_time").value).toBe("07:30:01.001");
+		});
+
 		it.each([
 			["07:30:00.000Z", locallyCastTime],
 			["07:30:00.000", "07:30:00.000"],
