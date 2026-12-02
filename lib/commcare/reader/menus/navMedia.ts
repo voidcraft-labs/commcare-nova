@@ -275,7 +275,7 @@ function recordRespelling(
 	const exact =
 		Object.keys(map).length === printed.length &&
 		printed.every(([lang, path]) => map[lang] === path);
-	if (!exact)
+	if (stored === null || !exact)
 		ctx.facts.sameStateRewrites.push({
 			entry: same.entry,
 			path: `${node.pointer}/${key}`,
@@ -822,7 +822,9 @@ function readMap(
 	const languages = applicationReading(ctx)?.languages;
 	if (!languages?.source) return {};
 	const codes = languages.codes;
-	const stored = node.peek(key);
+	const raw = node.peek(key);
+	// Older HQ apps hold a null dictionary. HQ builds it as no media.
+	const stored = raw === null ? NO_ENTRIES : raw;
 	const shown = shownBlockMedia((one) => node.peek(one), key, codes);
 	if (!shown || !isJsonObject(stored)) return {}; // The cursor retains the unreadable map for its close.
 	const all = node.peek(FOR_ALL[key]) === true;
