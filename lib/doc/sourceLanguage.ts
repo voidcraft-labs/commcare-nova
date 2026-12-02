@@ -297,6 +297,7 @@ export function sourceSlotWriter(
 					}
 				: undefined;
 		case "search-input-group-label":
+		case "search-input-group-hint":
 			return owner.kind === "search-input-group"
 				? (draft, value) => {
 						const group = draft.modules[
@@ -304,7 +305,11 @@ export function sourceSlotWriter(
 						]?.caseListConfig?.searchInputGroups?.find(
 							(one) => one.uuid === owner.groupUuid,
 						);
-						if (group) group.label = text(value);
+						if (group) {
+							if (unit.role === "search-input-group-hint")
+								group.hint = text(value);
+							else group.label = text(value);
+						}
 					}
 				: undefined;
 		case "search-input-label":
