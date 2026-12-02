@@ -369,6 +369,9 @@ describe("a follow-up that writes nothing", () => {
 			["1.00000005E7"],
 			[],
 		]);
+		expect(fields(await store.readDeviceCaseDatabase({
+			appId: APP_ID, restoreScope: { ownerIds: [ACTOR] },
+		}))).toEqual(["1.00000005E7", ["1.00000005E7"], []]);
 		const cleared = await submit(store, ordinary, [
 			envOp({
 				uuid: testUuid("clear-device-case-keys"),

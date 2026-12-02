@@ -3031,6 +3031,7 @@ async function resolveOperationProgram(
 				evaluated.trim() !== ""
 					? Number(evaluated)
 					: evaluated;
+			let preserveCaseLeaf = copiedCaseLeaf;
 			let value: JsonValue | undefined;
 			if (isFacetWriteThroughIndex(write)) {
 				// The name or owner of the case above, prepared as the
@@ -3071,6 +3072,13 @@ async function resolveOperationProgram(
 								dataType,
 								program.viewerTimeZone ?? "UTC",
 							);
+				// An untyped case bind submits the JavaRosa answer's lexical
+				// value. Retain it on the durable row so the next restore reads
+				// the same value as the device that submitted it.
+				if (dataType === "decimal" && typeof value === "number" && Number.isFinite(value)) {
+					value = numericAnswerText(value);
+					preserveCaseLeaf = true;
+				}
 				// HQ indexes an emitted empty leaf. A skipped leaf never reaches this
 				// write, including a blank skipped by an only-if-changed condition.
 				if (value === undefined) value = dataType === "multi_select" ? [] : "";
@@ -3150,13 +3158,13 @@ async function resolveOperationProgram(
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
 					property: write.property,
 					value,
-					...(copiedCaseLeaf && { copiedCaseLeaf: true }),
+					...(preserveCaseLeaf && { copiedCaseLeaf: true }),
 				});
 			} else {
 				writes.push({
 					property: write.property,
 					value,
-					...(copiedCaseLeaf && { copiedCaseLeaf: true }),
+					...(preserveCaseLeaf && { copiedCaseLeaf: true }),
 				});
 			}
 		}
