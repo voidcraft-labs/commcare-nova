@@ -477,9 +477,7 @@ describe("engine → builder → executor acceptance", () => {
 				});
 				if (property) {
 					expect(row?.properties.members).toBe(
-						kind === "irrelevant" || kind === "retained-blank"
-							? undefined
-							: expectedExternalId,
+						kind === "irrelevant" ? undefined : expectedExternalId,
 					);
 				}
 				expect(await loadCase(store, SECOND_SESSION_CASE)).toMatchObject({
@@ -1648,8 +1646,9 @@ describe("engine → builder → executor acceptance", () => {
 		);
 		expect((await read("family", middle))?.properties).toEqual({});
 		await apply(id("blank"), "show", "", snapshot);
-		expect((await read("household", terminal))?.properties).not.toHaveProperty(
+		expect((await read("household", terminal))?.properties).toHaveProperty(
 			"linked_note",
+			"",
 		);
 
 		await db
@@ -1917,7 +1916,7 @@ describe("engine → builder → executor acceptance", () => {
 			await apply(entry(6), await workerRows(), ["replaced", ""]);
 			const [worker] = await workerRows();
 			expect(worker.case_id).toBe(SECOND_SESSION_CASE);
-			expect(worker.properties).not.toHaveProperty("visit_note");
+			expect(worker.properties).toHaveProperty("visit_note", "");
 		},
 	);
 
@@ -2436,7 +2435,8 @@ describe("engine → builder → executor acceptance", () => {
 			const result = await submit(doc, engine, store);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
 				visit_note: "kept",
-				...(participates ? { op_status: "pending" } : {}),
+				// The root update executes even when its input is irrelevant.
+				op_status: participates ? "pending" : "",
 			});
 			// The own case, the root read, and the repeat's create when the
 			// repeat participates.
@@ -2481,7 +2481,7 @@ describe("engine → builder → executor acceptance", () => {
 	it.each([
 		["7", "19"],
 		["3.5", "15.5"],
-		["Alice", undefined],
+		["Alice", ""],
 	] as const)(
 		"saves the case field using explicit number conversion from %s",
 		async (answer, expected) => {
@@ -3066,9 +3066,7 @@ describe("engine → builder → executor acceptance", () => {
 				writes: [
 					// Written from the free root answer.
 					{ property: "op_status", value: term(formField(ids.note)) },
-					// Written from a BLANK root answer — must land as an ABSENT
-					// key, never null or "". (A root operation may read root
-					// answers only — the validator's correlation rule.)
+					// The running operation emits its update leaf even for a blank answer.
 					{ property: "visit_note", value: term(formField(ids.extra)) },
 				],
 			} satisfies CaseOperation,
@@ -3092,7 +3090,7 @@ describe("engine → builder → executor acceptance", () => {
 
 		const row = await loadCase(store, SESSION_CASE);
 		expect(row?.properties.op_status).toBe("from-operation");
-		expect("visit_note" in (row?.properties ?? {})).toBe(false);
+		expect(row?.properties).toHaveProperty("visit_note", "");
 		expect(row?.external_id).toBe("from-own-case");
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});

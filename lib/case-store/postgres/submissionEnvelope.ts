@@ -96,7 +96,7 @@ import {
 	caseInstantText,
 	instantDatetimeValue,
 	storageDatetimeValue,
-	storageTimeValue,
+	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
@@ -169,7 +169,7 @@ export interface SubmissionEnvelopeHost {
 	linkedPropertyType(
 		trx: Transaction<Database>,
 		write: LinkedPropertyWrite,
-		effect: "lookup" | "save" | "clear",
+		effect: "lookup" | "save",
 	): Promise<CasePropertyDataType>;
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
 	validateProperties(
@@ -1105,14 +1105,9 @@ async function evaluateBatch(
  * the authority; this conversion only maps driver shapes (a `Date`, a
  * numeric string) onto the canonical stored lexical forms.
  *
- * `undefined` means BLANK: the wire's calculate writes the empty
- * string for an absent/blank source, and Nova's storage convention
- * projects that state as key-absent (the same two-state collapse form
- * completion applies — typed properties cannot hold `''`, and
- * `is-blank` reads absent and empty identically). The caller turns
- * `undefined` into a key OMISSION on create and a key REMOVAL on
- * update, so a blank overwrite still clears the stored value exactly
- * as the device's `''` write does.
+ * An undefined conversion is an empty evaluated value. The caller stores the
+ * submitted empty leaf as an empty string or an empty selection list. An
+ * update excluded by relevance or its only-if-changed condition has no leaf.
  *
  * `zone` is the submitting viewer's timezone where one is known
  * (`CaseOperationProgram.viewerTimeZone`), because a form answer reaching
@@ -1175,10 +1170,7 @@ export function storageValueFromEvaluation(
 			return caseDatetimeValue(String(value), zone);
 		}
 		case "time": {
-			// A time answer is a wall clock with no zone of its own
-			// (`TimeData::uncast`), so this takes the storage tag rather
-			// than an offset — see `lib/domain/temporalValues.ts`.
-			return storageTimeValue(String(value));
+			return wireTimeOfDay(String(value));
 		}
 		case "text":
 		case "single_select":
@@ -1306,12 +1298,11 @@ interface ResolvedInstance {
 	/** Executing writes only, in authored order, storage-converted
 	 * against the operation's RESULT type (retype destination when the
 	 * operation retypes — the wire applies writes and the type change in
-	 * one block, so writes are destination-typed). A `value` of
-	 * `undefined` is the wire's blank write: the key is omitted on
-	 * create and REMOVED from the stored document on update. */
+	 * one block). A present empty leaf has a value. Only omitted leaves
+	 * are absent from this list. */
 	readonly writes: ReadonlyArray<{
 		property: string;
-		value: JsonValue | undefined;
+		value: JsonValue;
 	}>;
 	readonly links: ReadonlyArray<ResolvedLink>;
 	/** Executing writes that save through an index to a case above, each
@@ -1331,7 +1322,7 @@ interface ResolvedViaWrite {
 	readonly caseId: string;
 	readonly linkedCaseType?: string;
 	readonly property: string;
-	readonly value: JsonValue | undefined;
+	readonly value: JsonValue;
 }
 
 export interface ResolvedLink {
@@ -2969,8 +2960,7 @@ async function resolveOperationProgram(
 		// `retype ?? caseType` and the wire applies the writes and the
 		// type change in one block. A write with `via` is converted against
 		// the type its chain reaches and saves to that case instead.
-		const writes: Array<{ property: string; value: JsonValue | undefined }> =
-			[];
+		const writes: Array<{ property: string; value: JsonValue }> = [];
 		const viaWrites: ResolvedViaWrite[] = [];
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
@@ -3218,16 +3208,9 @@ async function resolveOperationProgram(
 					dataType,
 					program.viewerTimeZone ?? "UTC",
 				);
-				if (
-					value === undefined &&
-					((dataType === "text" &&
-						instance.envelope.emptyTextWrites?.has(writeIndex)) ||
-						(dataType === "date" &&
-							instance.envelope.optionalDateRetypeProperty === write.property &&
-							bag?.writes.has(writeIndex) === true))
-				) {
-					value = "";
-				}
+				// HQ indexes an emitted empty leaf. A skipped leaf never reaches this
+				// write, including a blank skipped by an only-if-changed condition.
+				if (value === undefined) value = dataType === "multi_select" ? [] : "";
 				// CommCare HQ copies a saved `hq_user_id` into the case's
 				// external id, a 255-character column, so the text it copies
 				// holds to that column's bound as an external id does.
@@ -3298,12 +3281,7 @@ async function resolveOperationProgram(
 					continue;
 				}
 			}
-			if (linkedWrite)
-				await host.linkedPropertyType(
-					trx,
-					linkedWrite,
-					value === undefined ? "clear" : "save",
-				);
+			if (linkedWrite) await host.linkedPropertyType(trx, linkedWrite, "save");
 			if (write.via !== undefined) {
 				viaWrites.push({
 					path: write.via.map((step) => step.identifier).join("/"),
@@ -3775,7 +3753,7 @@ async function applyOperationEffects(
 					)
 					.map((write) => ({ property: write.property, value: write.value })),
 			);
-			const { patch, removals, scalars } = part;
+			const { patch, scalars } = part;
 			await noteDeviceExternalId(trx, host, appId, caseId, part, device);
 			if (
 				Object.keys(patch).length > 0 ||
@@ -3797,8 +3775,6 @@ async function applyOperationEffects(
 					},
 				});
 			}
-			if (removals.length > 0)
-				await removeProperties(trx, host, appId, caseId, removals);
 			if (owned !== undefined)
 				await setOwner(trx, host, appId, caseId, storedText(owned.value));
 		}
@@ -3806,8 +3782,7 @@ async function applyOperationEffects(
 }
 
 /**
- * Split resolved writes into the additive patch, the blank-write key removals
- * (the wire's `''` write projected onto typed storage) and the row's scalar
+ * Split resolved writes into the property patch and the row's scalar
  * columns, as CommCare HQ's server applies one block's `<update>`
  * (`update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`):
  * `external_id` to its column, `location_id` to the case's location column and
@@ -3822,12 +3797,10 @@ async function applyOperationEffects(
  */
 function partitionWrites(writes: ResolvedInstance["writes"]): {
 	patch: JsonObject;
-	removals: string[];
 	scalars: { external_id?: string; location_id?: string };
 	deviceExternalId?: "kept" | { readonly explicit: string };
 } {
 	const patch: JsonObject = {};
-	const removals: string[] = [];
 	const scalars: { external_id?: string; location_id?: string } = {};
 	let copied: string | undefined;
 	for (const write of writes) {
@@ -3846,15 +3819,13 @@ function partitionWrites(writes: ResolvedInstance["writes"]): {
 			continue;
 		}
 		if (write.property === "hq_user_id") copied = storedText(write.value);
-		if (write.value === undefined) removals.push(write.property);
-		else patch[write.property] = write.value;
+		patch[write.property] = write.value;
 	}
 	const explicit = scalars.external_id;
-	if (copied === undefined) return { patch, removals, scalars };
+	if (copied === undefined) return { patch, scalars };
 	scalars.external_id = copied;
 	return {
 		patch,
-		removals,
 		scalars,
 		deviceExternalId: explicit === undefined ? "kept" : { explicit },
 	};
@@ -3926,7 +3897,7 @@ async function applyCreateEffect(
 	device: DeviceExternalIds,
 ): Promise<void> {
 	const part = partitionWrites(entry.writes);
-	const { patch, removals, scalars } = part;
+	const { patch, scalars } = part;
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
 		await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 		// Create-of-existing merges (duplicate authored key, a retry of
@@ -3949,9 +3920,6 @@ async function applyCreateEffect(
 					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
 				},
 			});
-		}
-		if (removals.length > 0) {
-			await removeProperties(trx, host, appId, entry.caseId, removals);
 		}
 		if (entry.preparedOwner !== undefined) {
 			await setOwner(trx, host, appId, entry.caseId, entry.preparedOwner);
@@ -4036,7 +4004,7 @@ async function applyMutationEffect(
 		await applyRetypeEffect(trx, host, appId, entry, operation.retype, device);
 	} else {
 		const part = partitionWrites(entry.writes);
-		const { patch, removals, scalars } = part;
+		const { patch, scalars } = part;
 		await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 		if (
 			Object.keys(patch).length > 0 ||
@@ -4058,9 +4026,6 @@ async function applyMutationEffect(
 				},
 			});
 		}
-		if (removals.length > 0) {
-			await removeProperties(trx, host, appId, entry.caseId, removals);
-		}
 	}
 	if (entry.preparedOwner !== undefined) {
 		await setOwner(trx, host, appId, entry.caseId, entry.preparedOwner);
@@ -4076,8 +4041,7 @@ async function applyMutationEffect(
  * source-schema orphans and the proven fresh case's required date
  * replacement) must validate under the destination schema — failure is the
  * wirePortable rejection (`retype-not-portable`) — and the FINAL
- * document (retained + destination-typed writes, minus blank-write
- * removals) must also validate, where a failure is genuine invalid
+ * document (retained properties plus emitted writes) must also validate, where a failure is genuine invalid
  * write data and surfaces as the standard
  * `CasePropertiesValidationError`. The richer conversion/parking plan
  * (`planCaseRetype().safe`) stays dormant until a shared wire
@@ -4108,7 +4072,7 @@ async function applyRetypeEffect(
 		row.case_type,
 	);
 	const part = partitionWrites(entry.writes);
-	const { patch, removals, scalars } = part;
+	const { patch, scalars } = part;
 	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
 	const overwritten =
 		requiredOverwrite ?? entry.instance.envelope.optionalDateRetypeProperty;
@@ -4159,7 +4123,6 @@ async function applyRetypeEffect(
 
 	await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 	const finalDocument: JsonObject = { ...retained, ...patch };
-	for (const key of removals) delete finalDocument[key];
 	if (Object.keys(patch).length > 0) {
 		await host.validateProperties(trx, {
 			appId,
@@ -4180,39 +4143,6 @@ async function applyRetypeEffect(
 		})
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", entry.caseId)
-		.where("c.project_id", "=", host.projectId)
-		.execute();
-}
-
-/**
- * The blank-write projection: remove each key from the stored
- * document, the storage state Nova reads as blank exactly as the
- * device reads the wire's `''` write. Removal cannot invalidate a
- * valid document (no generated schema marks properties required), so
- * no revalidation runs; `modified_on` advances as it does for every
- * write the wire stamps.
- */
-async function removeProperties(
-	trx: Transaction<Database>,
-	host: SubmissionEnvelopeHost,
-	appId: string,
-	caseId: string,
-	keys: readonly string[],
-): Promise<void> {
-	let expression = sql`c.properties`;
-	for (const key of keys) {
-		// Explicit ::text disambiguates `jsonb - text` from
-		// `jsonb - integer` for the bound parameter.
-		expression = sql`${expression} - ${key}::text`;
-	}
-	await trx
-		.updateTable("cases as c")
-		.set({
-			properties: expression as unknown as string,
-			...submittedCaseStamp(host.actingUserId),
-		})
-		.where("c.app_id", "=", appId)
-		.where("c.case_id", "=", caseId)
 		.where("c.project_id", "=", host.projectId)
 		.execute();
 }

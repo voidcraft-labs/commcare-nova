@@ -74,7 +74,7 @@ import {
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import {
 	caseDatetimeValue,
-	storageTimeValue,
+	paddedTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import {
@@ -3152,7 +3152,7 @@ export class PostgresCaseStore implements CaseStore {
 	private async linkedPropertyType(
 		trx: Transaction<Database>,
 		write: LinkedPropertyWrite,
-		effect: "lookup" | "save" | "clear",
+		effect: "lookup" | "save",
 	): Promise<CasePropertyDataType> {
 		const { appId, caseType, caseId, property, answerType, catalog } = write;
 		const row = await trx
@@ -3222,8 +3222,6 @@ export class PostgresCaseStore implements CaseStore {
 				throw new CaptureSubmissionRejectedError(
 					"The linked property already holds a value of a different kind.",
 				);
-			if (effect === "clear" && after === undefined && batch.length === 0)
-				return answerType;
 			if (batch.length < 128) break;
 			after = batch[batch.length - 1].case_id;
 		}
@@ -6800,14 +6798,13 @@ function normalizeValueForType(
 			};
 		}
 		case "time": {
-			// A canonical datetime truncates to its time-of-day (an
-			// explicit offset survives the cut); a bare time takes the
-			// storage tag the strict `format: "time"` schema requires.
+			// Keep the clock and its supplied offset when converting a datetime.
+			// A bare time stays local.
 			const trimmed = stringValue.trim();
 			const tIndex = trimmed.indexOf("T");
 			return {
 				ok: true,
-				value: storageTimeValue(
+				value: paddedTimeOfDay(
 					tIndex >= 0 ? trimmed.slice(tIndex + 1) : trimmed,
 				),
 			};
@@ -6975,7 +6972,18 @@ function strictStoredDataType(
 	if (isDeepStrictEqual(propertySchema, { type: "string", format: "date" }))
 		return "date";
 	for (const dataType of casePropertyDataTypes) {
-		if (isDeepStrictEqual(propertySchema, schemaForDataType(dataType))) {
+		const canonical = schemaForDataType(dataType);
+		if (
+			isDeepStrictEqual(propertySchema, canonical) ||
+			("anyOf" in canonical &&
+				!("type" in canonical) &&
+				isDeepStrictEqual(
+					propertySchema,
+					dataType === "time"
+						? { type: "string", format: "time" }
+						: canonical.anyOf[0],
+				))
+		) {
 			return dataType;
 		}
 	}

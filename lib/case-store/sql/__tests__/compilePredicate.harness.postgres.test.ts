@@ -52,7 +52,6 @@ import {
 import { inferRecordQuery } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
-import { storageValueFromEvaluation } from "../../postgres/submissionEnvelope";
 import {
 	compilePredicate,
 	type PredicateCompileContext,
@@ -2069,7 +2068,7 @@ test("a list of values matches each item as the exact text the case holds, a num
 	await seedProperties(db, [
 		["five", { age: 5, tags: ["urgent", "home"] }],
 		["thirty", { age: 30 }],
-		["empty", { nickname: "" }],
+		["empty", { nickname: "", age: "" }],
 		["absent", {}],
 	]);
 	const list = (...values: (string | number)[]): Expression => ({
@@ -2096,16 +2095,16 @@ test("a list of values matches each item as the exact text the case holds, a num
 	expect(
 		await matchedIds(db, eq(prop("patient", "tags"), list("urgent home"))),
 	).toEqual(["five"]);
-	// A blank item finds the blank value, absent or empty, on a number too.
+	// A blank term matches an explicitly blank value, including on a numeric property.
 	expect(
 		await matchedIds(db, eq(prop("patient", "age"), list("", "30"))),
-	).toEqual(["absent", "empty", "thirty"]);
+	).toEqual(["empty", "thirty"]);
 	expect(
 		await matchedIds(db, eq(prop("patient", "nickname"), list(""))),
-	).toEqual(["absent", "empty", "five", "thirty"]);
+	).toEqual(["empty"]);
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("", "30"))),
-	).toEqual(["five"]);
+	).toEqual(["absent", "five"]);
 	expect(
 		await matchedIds(db, neq(prop("patient", "age"), list("abc"))),
 	).toEqual(["absent", "empty", "five", "thirty"]);
@@ -2228,71 +2227,65 @@ test("a whole number outside the worker's integer range still matches only the e
 	]);
 });
 
-test("a list of values matches a time by the wall clock Nova stores and a date by the text a device writes, as a single value does", async ({
+test("an exact list distinguishes submitted clock spellings, present blanks and missing values", async ({
 	db,
 }) => {
-	// Each row holds what Nova's writer stores for the text a device writes
-	// (`TimeData.uncast`'s `HH:MM:SS.mmm`, `DateData.uncast`'s
-	// `yyyy-MM-dd`), the time with its `Z` storage tag; one row is the
-	// pre-millisecond writer's spelling and one an imported time's own offset.
-	const stored = (value: string, type: "time" | "date") =>
-		storageValueFromEvaluation(value, type);
-	expect(stored("10:00:00.000", "time")).toBe("10:00:00.000Z");
 	await seedProperties(db, [
-		[
-			"ten",
-			{
-				visit_time: stored("10:00:00.000", "time"),
-				dob: stored("2026-02-01", "date"),
-			},
-		],
+		["ten", { visit_time: "10:00:00.000", dob: "2026-02-01" }],
+		["short", { visit_time: "10:00" }],
+		["tagged", { visit_time: "10:00:00.000Z" }],
 		["half-past", { visit_time: "10:30:00Z" }],
-		["imported", { visit_time: stored("11:00:00.000+05:00", "time") }],
+		["imported", { visit_time: "11:00:00.000+05:00" }],
+		["blank", { visit_time: "" }],
 		["absent", {}],
 	]);
-	const list = (...values: string[]): Expression => ({
+	const list = (first: string, ...rest: string[]): Expression => ({
 		kind: "value-list",
-		items: values.map((value) => term(literal(value))) as [
-			Expression,
-			...Expression[],
-		],
+		items: [term(literal(first)), ...rest.map((value) => term(literal(value)))],
 	});
-	const visitTime = prop("patient", "visit_time");
-	// The text a device writes, and so the text CommCare HQ's terms match.
-	expect(await matchedIds(db, eq(visitTime, list("10:00:00.000")))).toEqual([
+	const clock = prop("patient", "visit_time");
+	for (const [spelling, id] of [
+		["10:00:00.000", "ten"],
+		["10:00:00.000Z", "tagged"],
+		["10:30:00Z", "half-past"],
+		["11:00:00.000+05:00", "imported"],
+	])
+		expect(await matchedIds(db, eq(clock, timeLiteral(spelling)))).toEqual([
+			id,
+		]);
+	expect(await matchedIds(db, eq(clock, list("10:00:00.000")))).toEqual([
 		"ten",
 	]);
 	expect(
-		await matchedIds(db, eq(visitTime, list("10:30:00.000", "11:00:00.000"))),
+		await matchedIds(db, eq(clock, list("10:00", "10:00:00.000Z"))),
+	).toEqual(["short", "tagged"]);
+	expect(
+		await matchedIds(db, eq(clock, list("10:30:00.000", "11:00:00.000"))),
+	).toEqual([]);
+	expect(
+		await matchedIds(db, eq(clock, list("10:30:00Z", "11:00:00.000+05:00"))),
 	).toEqual(["half-past", "imported"]);
-	// A single value's equality reads the same typed time, so the two agree.
-	for (const item of ["10:00:00.000", "10:30:00.000", "11:00:00.000"])
-		expect(await matchedIds(db, eq(visitTime, timeLiteral(item)))).toEqual(
-			await matchedIds(db, eq(visitTime, list(item))),
-		);
-	// Every spelling of the same clock finds the case, where HQ's exact term
-	// finds only the device's own spelling.
-	expect(
-		await matchedIds(db, eq(visitTime, list("10:00", "10:00:00.000Z"))),
-	).toEqual(["ten"]);
-	// An item that reads as no time matches no time, and its negation keeps
-	// every case; a blank item finds the case that holds none.
-	expect(await matchedIds(db, eq(visitTime, list("ten o'clock")))).toEqual([]);
-	expect(await matchedIds(db, neq(visitTime, list("ten o'clock")))).toEqual([
-		"absent",
-		"half-past",
-		"imported",
+	expect(await matchedIds(db, eq(clock, list("", "10:00:00.000")))).toEqual([
+		"blank",
 		"ten",
 	]);
-	expect(await matchedIds(db, eq(visitTime, list("", "10:00:00.000")))).toEqual(
-		["absent", "ten"],
-	);
-	expect(await matchedIds(db, neq(visitTime, list("10:00:00.000")))).toEqual([
+	expect(await matchedIds(db, eq(clock, list("ten o'clock")))).toEqual([]);
+	expect(await matchedIds(db, neq(clock, list("ten o'clock")))).toEqual([
+		"absent",
+		"blank",
+		"half-past",
+		"imported",
+		"short",
+		"tagged",
+		"ten",
+	]);
+	expect(await matchedIds(db, neq(clock, list("", "10:00:00.000")))).toEqual([
 		"absent",
 		"half-past",
 		"imported",
+		"short",
+		"tagged",
 	]);
-	// A date is the text a device writes and Nova stores, exactly.
 	const dob = prop("patient", "dob");
 	expect(await matchedIds(db, eq(dob, list("2026-02-01")))).toEqual(["ten"]);
 	expect(await matchedIds(db, eq(dob, list("2026-2-1")))).toEqual([]);
