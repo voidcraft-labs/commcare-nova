@@ -6039,6 +6039,28 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/advanced-independent-load-writes-through-a-declared-link",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "An independently selected case after the first Advanced load saves an answer through its declared parent or host path",
+		"surfaceKeys": ["schema:LoadUpdateAction.case_properties"],
+		"valueClass": "later-independent-load-write-through-a-declared-link",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the write belongs to the identity of the load that supplied the case. HQ follows the ordered links from that selection regardless of later loads.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`case_properties` under the original Advanced load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/loadupdateaction-case-properties-key-with-on-a-load-with-no-case",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
@@ -6853,7 +6875,7 @@
 		"surfaceKeys": ["schema:ConditionalCaseUpdate.question_path"],
 		"valueClass": "advanced-own-passive-label",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner with no starting value saves its submitted text to an ordinary property of the selected case. The last chosen load keeps the write and its tag. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a passive label and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
+		"dispositionCell": "**HELD**: a root passive label, confirmation, or visible banner with no starting value saves its submitted text to an ordinary property of the selected case. The original load keeps the write and its tag, including when it loads the record automatically. A passive label can start from a direct stored property of either or both manually selected cases in a two-choice form. The assignments run in selection order. The same load can save a passive label and close the case. An empty submitted label leaves the property present and empty. An irrelevant label leaves its previous value alone.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -6867,6 +6889,81 @@
 		},
 		"emission": {
 			"cell": "`case_properties` on the selected case’s load",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a root passive label on an earlier load or an open action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-earlier-or-open-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A root passive label can supply a custom text property on an earlier manually selected case. It can also name or write a custom text property on a case the form opens outside a repeat. The label can start from a direct property of the selected records.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-a-group-on-an-advanced-case-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in a group on an advanced case action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-grouped-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in a group or Question List outside a repeat can supply the same case property or name as a passive label at the form root. A confirmation in either container can also update an automatically loaded case, including with a starting value, an edited-only update, and a close. The action retains its path to the submitted label.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the grouped label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/a-passive-label-in-an-advanced-case-opening-repeat",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a passive label in an advanced case opening's repeat",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-repeated-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A passive label in the repeat of an advanced case opening can supply a name or ordinary case property from the current row. An ordinary passive label outside the repeat can supply a value shared across rows.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original open action, with the repeated label as its question",
 			"markers": []
 		},
 		"gates": []

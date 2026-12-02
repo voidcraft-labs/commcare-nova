@@ -1,5 +1,6 @@
 /** Real Project membership, worker restore, authenticated opening/submit and
  * entry receipt. The request session is the only external identity supplied. */
+import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -12,6 +13,7 @@ import {
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -21,6 +23,7 @@ import {
 	NEW_APP_SETTINGS,
 } from "@/lib/domain";
 import { eq, literal, matchAll, tableLookup } from "@/lib/domain/expression";
+import { formOfField } from "@/lib/domain/fieldForm";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -28,9 +31,11 @@ import {
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import { previewMenuCaseContext } from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
+import { previewCaseChoiceOf } from "../../searchClaims";
 import {
 	openPreviewSelectionAction,
 	submitFormAction,
@@ -2464,3 +2469,272 @@ it("matches the device's numeric only-if-changed write onto a retained text prop
 		cases.map(({ id, after }) => ({ case_id: id, members: after })),
 	);
 });
+
+it.each([
+	{ variant: "parent", initialSeen: "before", checked: true },
+	{ variant: "host", initialSeen: "before", checked: true },
+	{ variant: "confirmation-to-parent", initialSeen: "before", checked: true },
+	{ variant: "passive-message-to-host", initialSeen: "before", checked: true },
+	{ variant: "combined", initialSeen: "before", checked: true },
+	{ variant: "combined", initialSeen: "OK", checked: true },
+	{ variant: "combined", initialSeen: "before", checked: false },
+	{ variant: "combined-group", initialSeen: "before", checked: true },
+	{ variant: "combined-fieldlist", initialSeen: "OK", checked: true },
+	{ variant: "combined-fieldlist", initialSeen: "before", checked: false },
+] as const)(
+	"uses the signed automatic load for $variant with a previous answer of $initialSeen and checked=$checked",
+	{ timeout: 15_000 },
+	async ({ variant, initialSeen, checked }) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed case-load proof");
+		const combined = variant.startsWith("combined");
+		const grouped = combined && variant !== "combined";
+		const writesLabelThroughLink = variant.includes("-to-");
+		const interactive = combined || variant === "confirmation-to-parent";
+		const fixture = writesLabelThroughLink
+			? `automatic-load-${variant}`
+			: combined
+				? `automatic-load-confirmation-preload-edited-only-close${variant.slice("combined".length)}`
+				: `automatic-load-${variant}-and-confirmation`;
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const app = `signed-automatic-load-${variant}-${initialSeen}-${checked}`;
+		const source = { ...reading.doc, appId: app };
+		const confirmation = Object.values(source.fields).find(
+			(field) => field.id === "seen_label" && field.kind === "label",
+		);
+		const form = confirmation && formOfField(source, confirmation.uuid);
+		const module =
+			form &&
+			source.moduleOrder.find((uuid) => source.formOrder[uuid]?.includes(form));
+		if (!confirmation || !module || !form)
+			throw new Error("The imported app must have the case review message.");
+		const edit = "Did the worker review this visit?";
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: confirmation.uuid,
+					targetKind: "label",
+					patch: { label: { parts: [{ kind: "text", text: edit }] } },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const household = "label-witness-household";
+		const chosen = "label-witness-member";
+		const clinic = "clinic-holding-the-member";
+		const unrelated = "label-witness-other";
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,$4,'household','Chosen household','open',$3,'{}'),
+				($1,$2,$5,'member','Automatic member','open',$3,jsonb_build_object('seen',$8::text,'notes','From the selected member')),
+				($1,$2,$6,'clinic','Host clinic','open',$3,'{}'),
+				($1,$2,$7,'member','Unrelated member','open',$3,'{"seen":"unrelated"}')`,
+			[
+				app,
+				project,
+				member.id,
+				household,
+				chosen,
+				clinic,
+				unrelated,
+				initialSeen,
+			],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+			VALUES ($1,$2,'household','parent','child',1),
+				($2,$3,'clinic','host','extension',1)`,
+			[chosen, household, clinic],
+		);
+		const device = androidDevice();
+		const authorization = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorization.kind !== "ready" || !authorization.blueprint)
+			throw new Error(`Could not load the edited app: ${authorization.kind}`);
+		const doc = hydratePersistedBlueprint(authorization.blueprint);
+		const request = {
+			app,
+			module,
+			form,
+			run: testUuid(`automatic-${variant}-run`),
+			entry: testUuid(`automatic-${variant}-entry`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+		};
+		const offered = await readFormOpeningAction(request, device);
+		if (offered.kind !== "opening" || !offered.next)
+			throw new Error(`Could not choose the household: ${offered.kind}`);
+		const opened = await readFormOpeningAction(
+			{
+				...request,
+				previous: offered.evidence,
+				choice: { selection: offered.next.selectionUuid, caseId: household },
+			},
+			device,
+		);
+		if (opened.kind !== "opening" || opened.next || !opened.projection.complete)
+			throw new Error(`Could not load the automatic record: ${opened.kind}`);
+		const { projection, evidence } = opened;
+		expect(projection.choices.map(({ caseId }) => caseId)).toEqual([household]);
+		expect(Object.values(projection.resolvedEntries)).toContain(chosen);
+		const cases = restoreOpeningCases(projection.cases);
+		const byId = new Map(
+			cases.rows.map((row) => [row.case_id, previewCaseChoiceOf(row)]),
+		);
+		const choice = (id: string) => {
+			const row = byId.get(id);
+			if (!row) throw new Error(`The signed restore is missing ${id}.`);
+			return row;
+		};
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		const controller = new EngineController();
+		try {
+			controller.setDocStore(store);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(authorization.identity);
+			await controller.activateFormAsync(form, undefined, cases, undefined, {
+				appId: app,
+				boundCases: projection.primaryCaseIds.map(choice),
+				entryChoices: projection.choices.map(({ selection, caseId }) => ({
+					...choice(caseId),
+					selectionUuid: selection,
+				})),
+				openedEntryKey: request.entry,
+				menuSelections: {},
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			const editedMessage = doc.fields[confirmation.uuid];
+			if (editedMessage?.kind !== "label")
+				throw new Error("The saved question must be a confirmation message.");
+			expect(editedMessage.label.parts).toEqual([{ kind: "text", text: edit }]);
+			expect(editedMessage.askForConfirmation === true).toBe(interactive);
+			if (interactive && checked) {
+				const path = grouped
+					? "/data/visit_details/seen_label"
+					: "/data/seen_label";
+				expect(await controller.setValueAtAsync(path, "OK")).toBe(true);
+			}
+			const note = "Notes from the worker";
+			expect(await controller.setValueAtAsync("/data/notes", note)).toBe(true);
+			const validation = await controller.validateAllAsync();
+			expect(validation.kind).toBe("valid");
+			const ready = await controller.computeSubmissionMutationAsync(
+				{ caseIds: projection.primaryCaseIds },
+				request.entry,
+				validation,
+			);
+			if (!ready) throw new Error("Preview must prepare the linked write.");
+			const saved = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe(ready.mutation.kind);
+			const target = variant.endsWith("parent") ? household : clinic;
+			const { rows } = await pool.query(
+				`SELECT case_id, status, properties->>'seen' AS seen,
+					properties->>'notes' AS notes, properties->>'last_visit' AS last_visit
+				FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=ANY($3::text[])`,
+				[app, project, [household, chosen, clinic, unrelated]],
+			);
+			expect(rows).toHaveLength(4);
+			if (combined) {
+				expect(rows).toEqual(
+					expect.arrayContaining([
+						{
+							case_id: chosen,
+							status: "closed",
+							seen: checked ? "OK" : "From the selected member",
+							notes: note,
+							last_visit: null,
+						},
+						{
+							case_id: unrelated,
+							status: "open",
+							seen: "unrelated",
+							notes: null,
+							last_visit: null,
+						},
+						{
+							case_id: household,
+							status: "open",
+							seen: null,
+							notes: null,
+							last_visit: null,
+						},
+						{
+							case_id: clinic,
+							status: "open",
+							seen: null,
+							notes: null,
+							last_visit: null,
+						},
+					]),
+				);
+				return;
+			}
+			expect(rows).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						case_id: chosen,
+						seen: writesLabelThroughLink ? initialSeen : "OK",
+						last_visit: null,
+					}),
+					expect.objectContaining({
+						case_id: unrelated,
+						seen: "unrelated",
+						last_visit: null,
+					}),
+					expect.objectContaining({
+						case_id: target,
+						seen: writesLabelThroughLink ? "OK" : null,
+						last_visit: note,
+					}),
+					expect.objectContaining({
+						case_id: target === household ? clinic : household,
+						seen: null,
+						last_visit: null,
+					}),
+				]),
+			);
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	},
+);
