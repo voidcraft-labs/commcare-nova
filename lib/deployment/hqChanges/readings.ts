@@ -22,7 +22,6 @@ import "server-only";
  * Pure: it reads its arguments and nothing else.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
@@ -60,7 +59,11 @@ import { isMediaKind } from "@/lib/domain/multimedia";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
 import type { HqMediaPath } from "../hqMedia";
-import { normalizedHqAppSource } from "../hqSourceBaseline";
+import {
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+	unrecordedPreloadNamespaces,
+} from "../hqSourceBaseline";
 import { readingAppStrings } from "../reading/appStrings";
 import { readerLookupContext } from "../reading/gather";
 import {
@@ -95,6 +98,8 @@ export interface HqChangeReadings {
 	/** Media references with no file the base reading leaves out where the app runs: the
 	 *  base's side of the register's `mediaClaims`. */
 	readonly baseMediaClaims: readonly HqMediaClaim[];
+	/** Forms whose former saved source did not keep starting-value order. */
+	readonly unrecordedPreloadForms?: readonly Uuid[];
 }
 
 /** Why there is no base: the Project's data changed under the base source (it reads a table,
@@ -341,7 +346,12 @@ export function* makeHqChangeReadingsSteps(
 			),
 			reserved,
 		);
-	const baseSource = sourceFromBaseline(input.baselineSource);
+	const current = data.suiteDetails
+		? normalizedHqAppSource(input.now.source.raw)
+		: undefined;
+	const baseline = input.baselineSource;
+	const baseSource = sourceFromBaseline(baseline);
+	const unrecorded = unrecordedPreloadNamespaces(baseline);
 	yield;
 	const publishedBindings = baselineSearchBindings(
 		reference.doc,
@@ -388,14 +398,13 @@ export function* makeHqChangeReadingsSteps(
 		}),
 	} satisfies Omit<ReaderInput, "source" | "modules" | "media">;
 
-	const current =
-		data.suiteDetails && normalizedHqAppSource(input.now.source.raw);
 	const baseInput: ReaderInput = {
 		...shared,
 		suiteDetails:
 			current &&
 			"normalized" in current &&
-			isDeepStrictEqual(current.normalized, input.baselineSource)
+			hqSourceBaselineText(current.normalized) ===
+				hqSourceBaselineText(baseline)
 				? data.suiteDetails
 				: undefined,
 		source: baseSource,
@@ -414,6 +423,18 @@ export function* makeHqChangeReadingsSteps(
 	yield;
 	const nowInput: ReaderInput = {
 		...shared,
+		// A legacy preload must come back in its observed position. The old
+		// document may have represented it by a field default.
+		knownOpenings: unrecorded.size
+			? {
+					...shared.knownOpenings,
+					stages: new Map(
+						[...shared.knownOpenings.stages].filter(
+							([xmlns]) => !unrecorded.has(xmlns),
+						),
+					),
+				}
+			: shared.knownOpenings,
 		suiteDetails: data.suiteDetails,
 		resolver: publishedBindings.length
 			? resolverWith(
@@ -482,9 +503,13 @@ export function* makeHqChangeReadingsSteps(
 						runsOn,
 					}).claims,
 				];
+	const unrecordedPreloadForms = base.draft.identities.forms
+		.filter(({ xmlns }) => unrecorded.has(xmlns))
+		.map(({ uuid }) => uuid);
 	return {
 		kind: "readings",
 		readings: {
+			...(unrecordedPreloadForms.length && { unrecordedPreloadForms }),
 			base,
 			now,
 			inputs: { base: baseInput, now: nowInput },
