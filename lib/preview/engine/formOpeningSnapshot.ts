@@ -148,7 +148,7 @@ export interface FormOpeningProjection {
 }
 
 export const signedOpeningSchema = z.strictObject({
-	version: z.literal(1),
+	version: z.union([z.literal(1), z.literal(2)]),
 	content: z.string(),
 	signature: z.string().regex(/^[0-9a-f]{64}$/),
 });

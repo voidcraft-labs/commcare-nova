@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
+import { restoredCaseValue } from "@/lib/case-store/restoredCaseValue";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
@@ -1501,7 +1502,15 @@ it.each([false, true])(
 		const app = "signed-childless-case";
 		const doc = buildDoc({
 			appId: app,
-			caseTypes: [{ name: "person", properties: [] }],
+			caseTypes: [
+				{
+					name: "person",
+					properties: [
+						{ name: "old_clock", label: "Old clock", data_type: "time" },
+						{ name: "utc_clock", label: "UTC clock", data_type: "time" },
+					],
+				},
+			],
 			modules: [
 				{
 					name: "Visits",
@@ -1552,8 +1561,10 @@ it.each([false, true])(
 		const before = new Date("2025-09-30T10:00:00Z");
 		const caseId = "training-childless";
 		await pool.query(
-			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,modified_on,properties)
-		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,'{}')`,
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,modified_on,properties,legacy_time_tags)
+		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,
+			'{"old_clock":"10:00:00.000Z","utc_clock":"10:00:00.000Z"}',
+			'{"old_clock":"10:00:00.000Z"}')`,
 			[app, project, caseId, member.id, before],
 		);
 		const blueprintDigest = await blueprintRevisionDigest(doc);
@@ -1612,6 +1623,24 @@ it.each([false, true])(
 			heldUpdate ? true : undefined,
 		);
 		expect(deviceCase?.deviceLocalOpenedOn).toBeUndefined();
+		expect(carried.projection.cases.legacyTimeTagsKnown).toBe(true);
+		const restored = restoreOpeningCases(
+			carried.projection.cases,
+			doc.caseTypes,
+		);
+		const clocks = restored.rows.find((row) => row.case_id === caseId);
+		if (!clocks)
+			throw new Error("The next form should keep its worker's case.");
+		expect(clocks.properties).toEqual({
+			old_clock: "10:00:00.000Z",
+			utc_clock: "10:00:00.000Z",
+		});
+		expect(
+			restoredCaseValue(clocks, "old_clock", clocks.properties.old_clock),
+		).toBe("10:00:00.000");
+		expect(
+			restoredCaseValue(clocks, "utc_clock", clocks.properties.utc_clock),
+		).toBe("10:00:00.000Z");
 		expect(carried.projection.submittedCaseIds ?? []).toEqual(
 			heldUpdate ? [caseId] : [],
 		);
@@ -2023,3 +2052,184 @@ it("matches the device's numeric only-if-changed write onto a retained text prop
 		cases.map(({ id, after }) => ({ case_id: id, members: after })),
 	);
 });
+
+const submittedMixedValues = [
+	{
+		source: "multiple-choices-and-text",
+		answers: [
+			{ field: "clock", value: "evening morning", expected: "evening morning" },
+			{ field: "note", value: "Before sunrise", expected: "Before sunrise" },
+		],
+	},
+	{
+		source: "instant-and-day",
+		answers: [
+			{
+				field: "seen_at",
+				value: "2025-04-06T06:24:47.125Z",
+				expected: "2025-04-06T06:24:47.125000Z",
+			},
+			{
+				field: "note",
+				value: "2025-04-06T06:24:47.125Z",
+				expected: "2025-04-06",
+			},
+		],
+	},
+] as const;
+it.each(submittedMixedValues)(
+	"keeps each writer's submitted value in the signed $source journey",
+	{ timeout: 18_000 },
+	async ({ source, answers }) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed mixed case property");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/mixed-${source}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...fixture, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const app = `signed-${source}`;
+		const caseId = "imported-person";
+		const blueprint = { ...reading.doc, appId: app };
+		const module = blueprint.moduleOrder.find(
+			(id) => blueprint.modules[id].name === "People",
+		);
+		const note = Object.values(blueprint.fields).find(
+			(field) => field.id === "note",
+		);
+		if (!module || (note?.kind !== "datetime" && note?.kind !== "text"))
+			throw new Error("The captured HQ app must have its original note.");
+		const edit = "Describe the arrival";
+		const edited = mutationCommitVerdict(
+			blueprint,
+			[
+				{
+					kind: "updateField",
+					uuid: note.uuid,
+					targetKind: note.kind,
+					patch: { label: { parts: [{ kind: "text", text: edit }] } },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,$3,'person','Person','open',$4,'{"arrival":"before"}')`,
+			[app, project, caseId, member.id],
+		);
+		const device = androidDevice();
+		const authorization = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (authorization.kind !== "ready" || !authorization.blueprint)
+			throw new Error(`Could not load the edited app: ${authorization.kind}`);
+		const doc = hydratePersistedBlueprint(authorization.blueprint);
+		const request = {
+			app,
+			module,
+			run: testUuid(`run-${source}`),
+			blueprintDigest: await blueprintRevisionDigest(doc),
+			bound: [caseId],
+		};
+		for (const { field, value, expected } of answers) {
+			const question = Object.values(doc.fields).find(
+				(value) => value.id === field,
+			);
+			const form = question && doc.fieldParent[question.uuid];
+			if (!question || !form)
+				throw new Error(`Missing ${field} in the imported app.`);
+			const entry = testUuid(`entry-${source}-${field}`);
+			const opened = await readFormOpeningAction(
+				{ ...request, form, entry },
+				device,
+			);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(`Could not open ${field}: ${opened.kind}`);
+			const snapshot = restoreOpeningCases(
+				opened.projection.cases,
+				doc.caseTypes,
+			);
+			const row = snapshot.rows.find((one) => one.case_id === caseId);
+			if (!row)
+				throw new Error("The signed restore must contain the original case.");
+			const store = createBlueprintDocStore();
+			store.getState().load(doc);
+			const controller = new EngineController();
+			try {
+				controller.setDocStore(store);
+				controller.setPreviewDevice(device);
+				controller.setPreviewIdentity(authorization.identity);
+				await controller.activateFormAsync(
+					form,
+					undefined,
+					snapshot,
+					undefined,
+					{
+						appId: app,
+						boundCases: [previewCaseChoiceOf(row)],
+						openedEntryKey: entry,
+						menuSelections: {},
+						heldEntryValues: opened.projection.resolvedEntries,
+						openingLookup: restoreOpeningLookup(opened.projection.lookup),
+					},
+				);
+				expect(await controller.setValueAtAsync(`/data/${field}`, value)).toBe(
+					true,
+				);
+				const ready = await controller.computeSubmissionMutationAsync(
+					{ caseIds: [caseId] },
+					entry,
+				);
+				if (!ready) throw new Error("Preview must prepare the case write.");
+				const saved = await submitFormAction(
+					{
+						...ready.mutation,
+						formOpening: {
+							run: request.run,
+							module,
+							evidence: opened.evidence,
+						},
+					},
+					app,
+					request.blueprintDigest,
+					undefined,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					request.run,
+				);
+				expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+				const stored = await pool.query(
+					`SELECT case_name, properties->'arrival' AS arrival FROM cases
+					WHERE app_id=$1 AND project_id=$2 AND case_id=$3`,
+					[app, project, caseId],
+				);
+				expect(stored.rows).toEqual([
+					{ case_name: "Person", arrival: expected },
+				]);
+			} finally {
+				controller.dispose();
+				await controller.awaitSettled();
+			}
+		}
+	},
+);
