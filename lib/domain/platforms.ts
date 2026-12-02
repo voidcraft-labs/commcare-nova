@@ -233,6 +233,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"list-first",
 	"several-cases",
 	"form-submit-wording",
+	"form-submission-confirmation",
 	"auto-select-confirm",
 	"search-field-single-date",
 	"search-field-multiple-choice",
@@ -568,6 +569,12 @@ export const PLATFORM_FEATURES: Readonly<
 			reading: "ignored",
 			note: "workers finish with the device's own button",
 		},
+	},
+	"form-submission-confirmation": {
+		label: "Form submission confirmation",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: { reading: "ignored", note: "standard receipt" },
 	},
 	"auto-select-confirm": {
 		label: "Automatically choosing a record with a confirmation screen",
@@ -1509,7 +1516,10 @@ export function expressionLeafFeature(
 	expression: Expression,
 ): PlatformFeatureId | undefined {
 	if (expression.kind === "here") return "case-list-here";
-	if (expression.kind === "case-list-lookup-count")
+	if (
+		expression.kind === "case-list-lookup-count" ||
+		expression.kind === "case-list-lookup-counts"
+	)
 		return "case-list-lookup-count";
 	if (expression.kind === "case-list-search-text")
 		return "case-list-search-text";

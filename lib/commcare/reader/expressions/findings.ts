@@ -576,6 +576,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"expressions-and-data/companion-lookup-count",
 		"session-path:session/data/fingerprintquery",
 	),
+	"companion-lookup-counts": take(
+		"expressions-and-data/companion-lookup-counts",
+		"session-path:session/data/fingerprintquery",
+	),
 	"bare-fingerprint-query-without-a-supplier": refuse(
 		"expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"session-path:session/data/fingerprintquery",
@@ -1442,6 +1446,22 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/sort-calculation-without-a-typed-value",
 		"schema:SortElement.sort_calculation",
 	),
+	"lookup-extras-global-calculations": take(
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-extra-expression-other": refuse(
+		"menus-and-case-lists/lookup-extras-key-value",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-case-row-result-expression": take(
+		"menus-and-case-lists/lookup-case-row-result-expression",
+		"schema:Detail.lookup_field_template",
+	),
+	"lookup-result-column-expression-other": refuse(
+		"menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",
+		"schema:Detail.lookup_field_template",
+	),
 	"usexpathexpression-field-xpath-lifting-into-valueexpression": take(
 		"menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"schema:DetailColumn.field",
@@ -2041,6 +2061,14 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["calculated-order"].entry,
 		C["calculated-order-untyped"].entry,
 	),
+	device_lookup_extra_value: fixed(
+		C["lookup-extras-global-calculations"].entry,
+		C["lookup-extra-expression-other"].entry,
+	),
+	device_lookup_result_key: fixed(
+		C["lookup-case-row-result-expression"].entry,
+		C["lookup-result-column-expression-other"].entry,
+	),
 	case_list_column_expression: fixed(
 		C["usexpathexpression-field-xpath-lifting-into-valueexpression"].entry,
 		C["usexpathexpression-field-xpath-outside-valueexpression"].entry,
@@ -2597,10 +2625,14 @@ const fingerprintPath =
 const singletonFingerprintRead = readFormSyntax(
 	`if(count(${fingerprintPath}) = 1, '', string(${fingerprintPath}[2]))`,
 );
-function bareLookupCountCalculate(
+export function bareLookupCountCalculate(
 	doc: BlueprintDoc,
 	pending: PendingExpression,
-	form: FormDeclarations,
+	form: Pick<
+		FormDeclarations,
+		"directEntryWithoutSupplier" | "instanceSources"
+	>,
+	syntax?: FormSyntax,
 ): boolean {
 	const ref = pending.ref;
 	if (
@@ -2611,9 +2643,12 @@ function bareLookupCountCalculate(
 		form.instanceSources.get("commcaresession") !== "jr://instance/session"
 	)
 		return false;
-	const parsed = readFormSyntax(pending.text);
-	if (!parsed.ok) return false;
-	let node = parsed.node;
+	let node = syntax;
+	if (node === undefined) {
+		const parsed = readFormSyntax(pending.text);
+		if (!parsed.ok) return false;
+		node = parsed.node;
+	}
 	while (node?.kind === "group") node = node.value;
 	let fallback = node?.kind === "call" ? node.args[1] : undefined;
 	while (fallback?.kind === "group") fallback = fallback.value;

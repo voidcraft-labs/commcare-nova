@@ -386,6 +386,10 @@ function ordinarySourcePaths(ctx: ReadContext) {
 				for (const form of module.forms) addCarrier(form);
 		}
 	for (const ref of [...ctx.facts.mediaReferences, ...ctx.facts.pendingMedia]) {
+		// HQ's ModuleMediaMixin includes the active short list's lookup
+		// icon without consulting the installation's language.
+		if (ref.slot === "case_list_lookup_icon")
+			for (const visible of paths.values()) visible.add(ref.path);
 		if (ref.slot === "image_map_mapping")
 			for (const code of ref.shownLanguages ?? [])
 				paths.get(code)?.add(ref.path);

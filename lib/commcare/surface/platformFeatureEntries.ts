@@ -59,6 +59,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/list-first-with-a-search-that-skips-to-results",
 	],
 	"form-submit-wording": ["forms-and-case-writes/submit-label-non-default"],
+	"form-submission-confirmation": [
+		"forms-and-case-writes/submit-notification-label",
+	],
 	"auto-select-confirm": [
 		"menus-and-case-lists/auto-select-case-on-an-advanced-module",
 	],
@@ -84,7 +87,10 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"connect-app": [
 		"application-and-settings/connect-app-opened-in-the-connect-app",
 	],
-	"case-list-lookup-count": ["expressions-and-data/companion-lookup-count"],
+	"case-list-lookup-count": [
+		"expressions-and-data/companion-lookup-count",
+		"expressions-and-data/companion-lookup-counts",
+	],
 	"case-list-search-text": ["expressions-and-data/session-data-stringquery"],
 	"window-width": [
 		"expressions-and-data/session-context-window-width",

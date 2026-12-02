@@ -310,3 +310,119 @@ def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_
                 (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
                 assert visit["image"]["uri"] == icon, visit
                 assert visit["image"]["held"] == carries_file, visit
+
+
+def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_documents, android_walk_evidence):
+    """The released locale can name text that yields no installed audio, regardless of the ordinary recording."""
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe.record import Blobs
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-media"]
+    key = "modules.m0.audio"
+    ordinary = "jr://file/commcare/audio/data/animal_name.mp3"
+    evidence = {}
+    for label, value in (
+        ("ordinary", ordinary),
+        ("nonfile", "not-an-installation-file"),
+        ("http-address", "http://media.example.invalid/images/animal_name.mp3"),
+        ("https-address", "https://media.example.invalid/images/animal_name.mp3"),
+    ):
+        with webapps_hq.authored_project(document, "A") as project:
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
+            ops.set_json(author, project.app_id, "/translations", {"en": {key: value}})
+            with project.released(None, label=label) as release:
+                archive = observe.release_archive(release)
+                with ZipFile(BytesIO(archive)) as files:
+                    assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == value
+                    assert any(name.endswith("/data/animal_name.mp3") for name in files.namelist())
+                blobs = Blobs()
+                observed = nav(release, blobs, label=label, archive=archive, paths=[[]])
+                answer = blobs.get_json(observed["answer"])
+                assert answer["install"] == "Installed", answer
+                assert answer["signIn"].startswith("Success("), answer
+                walk = answer["navs"][FIRST_MENU]
+                assert "raised" not in walk, walk
+                items = walk["steps"][-1]["menu"]["items"]
+                [audio] = [item["audio"] for item in items if (item.get("audio") or {}).get("uri") == value]
+                expected = True if label == "ordinary" else "raised InvalidReferenceException"
+                assert audio["held"] == expected, audio
+                evidence[label] = audio
+    android_walk_evidence(evidence)
+
+
+def test_lookup_icon_packages_a_generated_menu_icon_in_every_installation(hq, editor_driver, android_documents):
+    """An enabled lookup carries its icon in every locale, independently of the locale that selects it."""
+    import json
+    from urllib.parse import parse_qs
+    from dataclasses import replace
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from lxml import etree
+
+    from proof.android import observe
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.editors import pages
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_case_list_lookup_page import LOOKUP
+    from proof.editors.test_hq_own_registration_alert import _hq
+    from proof.hq import operations
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-media"]
+    path = "jr://file/commcare/image/data/animal_name.png"
+    key = "modules.m0.icon"
+
+    def configure(configuration):
+        return replace(configuration, flags=configuration.flags | {"CASE_LIST_LOOKUP"},
+                       privileges=configuration.privileges | {"BUILD_PROFILES"})
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation, driver=editor_driver)
+        registry.named_change("menu_icon_override_with_only_a_map_entry")(author, app_id)
+        _pages.set_languages(author, app_id, ["en", "fr"])
+        ops.set_json(author, app_id, "/build_profiles", {
+            "french": {"doc_type": "BuildProfile", "name": "French", "langs": ["fr"]},
+            "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
+        })
+        _pages.new_case_module(author, app_id, name="Visits", case_type="visit")
+        module = operations.held_app(unit, app_id).get_module(2)
+        _hq(unit, "edit_module_detail_screens", app_id, module.unique_id, data=[
+            ("type", json.dumps("case")),
+            ("multi_select", json.dumps(False)),
+            ("auto_select", json.dumps(False)),
+            ("short", json.dumps([{"header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain"}])),
+            ("case_list_lookup", json.dumps({
+                **LOOKUP, "lookup_display_results": False, "lookup_image": path,
+            })),
+        ])
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, module.unique_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused
+        [posted] = parse_qs(saved.save.body.decode())["case_list_lookup"]
+        assert json.loads(posted)["lookup_image"] == path
+        result = {}
+        with project.released(None, label="lookup-icon-carries-menu-image") as release:
+            build = operations.held_app(unit, release.build_id)
+            with ZipFile(BytesIO(observe.release_archive(release))) as files:
+                assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == path
+                assert any(name.endswith("/data/animal_name.png") for name in files.namelist())
+            for profile, language in (("french", "fr"), ("english", "en")):
+                assert path in build.all_media_paths(lang=language)
+                suite = etree.fromstring(build.create_media_suite(build_profile_id=profile))
+                locations = suite.xpath("./media/resource/location/text()")
+                assert any(uri.endswith("/animal_name.png") for uri in locations), locations
+                result[profile] = locations
+    write_evidence("lookup-icon-carrier-installs-for-all-languages", result)
