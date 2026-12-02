@@ -19,7 +19,10 @@ import { FormLocationSection } from "./FormLocationSection";
 import { NoMatchesAfterSubmitSection } from "./NoMatchesAfterSubmitSection";
 import { OwnCaseSection } from "./OwnCaseSection";
 import { RecordNameSection } from "./RecordNameSection";
-import { SubmitButtonSection } from "./SubmitButtonSection";
+import {
+	SubmissionConfirmationSection,
+	SubmitButtonSection,
+} from "./SubmitButtonSection";
 import type { FormSettingsSectionProps } from "./types";
 
 /** Shell prop shape: the standard section props plus a dismiss callback
@@ -80,6 +83,7 @@ export function FormSettingsPanel({
 
 					<FormEntrySection moduleUuid={moduleUuid} formUuid={formUuid} />
 					<SubmitButtonSection formUuid={formUuid} />
+					<SubmissionConfirmationSection formUuid={formUuid} />
 					<FormBehaviorSection moduleUuid={moduleUuid} formUuid={formUuid} />
 					{!noMatches && (
 						<EntryPointSettingsShortcut

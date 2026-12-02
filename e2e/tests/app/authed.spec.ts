@@ -3250,6 +3250,9 @@ test.describe("authenticated builder", () => {
 				// condition reads "Routine", not the seeded value, and does not hold.
 				await submitVisit("Routine");
 				await expect(
+					page.locator("strong").filter({ hasText: visit.confirmation }),
+				).toHaveText(visit.confirmation);
+				await expect(
 					main.getByRole("button", {
 						name: new RegExp(`^${FORM_LINKS_SEED.moduleName}\\b`),
 					}),

@@ -80,6 +80,27 @@ describe("Search result Detail text", () => {
 			),
 		).toMatchObject({ inputName: "renamed" });
 	});
+	it("addresses a related-property Search prompt by its physical path", () => {
+		const related = simpleSearchInputDef(
+			prompt,
+			"clinic_village",
+			"Clinic village",
+			"text",
+			"village",
+			{
+				matching: "project-space",
+				via: { kind: "ancestor", via: [{ identifier: "host" }] },
+			},
+		);
+		expect(
+			resolveSearchResultDetailText(
+				web,
+				{ ...module, caseListConfig: { ...config, searchInputs: [related] } },
+				column,
+				branch,
+			),
+		).toMatchObject({ inputName: "host/village", inputUuid: prompt });
+	});
 	it("withholds ordinary list, inline and both-platform cases", () => {
 		expect(
 			resolveSearchResultDetailText(doc, module, column, branch),
