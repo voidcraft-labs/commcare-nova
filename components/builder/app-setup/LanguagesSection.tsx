@@ -163,6 +163,7 @@ const ROLE_LABELS: Readonly<Record<TranslationUnitRole, string>> = {
 	"case-list-lookup-result-heading": "Case lookup confidence heading",
 	"search-input-label": "Search field label",
 	"search-input-group-label": "Search heading",
+	"search-input-group-hint": "Search heading hint",
 	"search-input-hint": "Search field hint",
 	"search-input-required-message": "Search field required message",
 	"search-input-validation-message": "Search field check message",

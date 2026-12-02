@@ -2711,7 +2711,12 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
+	"caseListConfig.searchInputGroups[].hint": "display-text",
 	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].sharedHeadingKey": "config",
+	"caseListConfig.searchInputGroups[].sharedLabelWith":
+		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",
