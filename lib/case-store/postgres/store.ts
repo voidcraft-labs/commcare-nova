@@ -2939,14 +2939,27 @@ export class PostgresCaseStore implements CaseStore {
 				args,
 				prepared,
 			);
-			const affectedCaseIds = [
-				...effects.primaryCaseIds,
-				...effects.createdChildren.map((child) => child.caseId),
+			const deviceModifiedIds = new Set([
 				...reachedWriteCaseIds,
 				...effects.operations.flatMap((operation) =>
 					operation.executed ? [operation.caseId] : [],
 				),
+			]);
+			const affectedCaseIds = [
+				...effects.primaryCaseIds,
+				...effects.createdChildren.map((child) => child.caseId),
+				...deviceModifiedIds,
 			];
+			// Core assigns the submitted block's time on-device. The persisted
+			// row can keep a later time that HQ already knew.
+			const submittedOn =
+				deviceModifiedIds.size === 0
+					? undefined
+					: (
+							await trx
+								.selectNoFrom(sql<Date>`now()`.as("submitted_on"))
+								.executeTakeFirstOrThrow()
+						).submitted_on;
 			const caseDatabasePatch = devicePatch(
 				await this.readCaseDatabasePatchInTransaction(trx, {
 					appId: args.appId,
@@ -2957,6 +2970,8 @@ export class PostgresCaseStore implements CaseStore {
 				deviceExternalIds,
 				deviceOwners,
 				deviceCaseIdLeaves,
+				deviceModifiedIds,
+				submittedOn,
 			);
 			if (prepared.flatClose) assertFlatCloseCaseBytes(caseDatabasePatch);
 			const result: SubmissionEnvelopeResult = {
@@ -3526,7 +3541,7 @@ export class PostgresCaseStore implements CaseStore {
 				...(submitted && submittedCaseStamp(this.requireOwnerId())),
 				...normalizedPatch,
 				modified_by: this.requireOwnerId(),
-				modified_on: sql<Date>`now()`,
+				...(!submitted && { modified_on: sql<Date>`now()` }),
 				...(mergedProperties !== undefined
 					? { properties: JSON.stringify(mergedProperties) }
 					: {}),
@@ -3611,11 +3626,9 @@ export class PostgresCaseStore implements CaseStore {
 			.set(
 				submitted
 					? {
+							...submittedCaseStamp(this.requireOwnerId()),
 							status: "closed",
 							closed_on: sql<Date>`now()`,
-							modified_on: sql<Date>`greatest(now(), c.modified_on)`,
-							modified_by: this.requireOwnerId(),
-							owner_id: sql<string>`coalesce(nullif(c.owner_id, ''), ${this.requireOwnerId()})`,
 						}
 					: {
 							owner_id: sql<
@@ -6061,8 +6074,15 @@ function devicePatch(
 	deviceExternalIds: ReadonlyMap<string, string | null>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
 	deviceCaseIdLeaves: ReadonlySet<string>,
+	deviceModifiedIds: ReadonlySet<string>,
+	submittedOn: Date | undefined,
 ): DeviceCaseDatabase {
-	if (!deviceOwners.size && !deviceExternalIds.size && !deviceCaseIdLeaves.size)
+	if (
+		!deviceOwners.size &&
+		!deviceExternalIds.size &&
+		!deviceCaseIdLeaves.size &&
+		!deviceModifiedIds.size
+	)
 		return patch;
 	return {
 		...patch,
@@ -6072,7 +6092,15 @@ function devicePatch(
 			const needsCaseId =
 				deviceCaseIdLeaves.has(row.case_id) &&
 				!Object.hasOwn(row.properties, "case-id");
-			if (owner === undefined && external === undefined && !needsCaseId)
+			const modifiedOn = deviceModifiedIds.has(row.case_id)
+				? submittedOn
+				: undefined;
+			if (
+				owner === undefined &&
+				external === undefined &&
+				!needsCaseId &&
+				modifiedOn === undefined
+			)
 				return row;
 			// Core uses one slot for the owner attribute and the userid child.
 			// An explicit blank remains a present child before the next restore.
@@ -6083,6 +6111,7 @@ function devicePatch(
 					Object.hasOwn(row.properties, "userid"));
 			return {
 				...row,
+				...(modifiedOn !== undefined && { modified_on: modifiedOn }),
 				...(external !== undefined && { external_id: external }),
 				...(owner && {
 					owner_id: owner.value,

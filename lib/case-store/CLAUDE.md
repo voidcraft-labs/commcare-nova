@@ -207,6 +207,10 @@ untyped case when a childless block names an unknown id, so Preview
 refuses that target. A recognized empty update still loads the case and
 advances the device timestamp. A signed opening that never held the case
 refuses a recognized authored update or close.
+The submitting device reads the time of its case block until it syncs.
+The stored case keeps the greatest modification time that HQ has received.
+A close keeps the time of its own block as the closure time. The signed
+receipt carries the device value through navigation and replay.
 Vellum only retains an update element when it holds properties, so the
 runtime distinction alone does not make a physical empty update editable.
 

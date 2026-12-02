@@ -4909,6 +4909,67 @@ describe("the form's own case", () => {
 		expect((await patientRow(store, SESSION_CASE_ID))?.status).toBe("closed");
 	});
 
+	it.each(["followup", "close"] as const)(
+		"keeps the %s form's device clock separate from HQ's later modified time",
+		async (kind) => {
+			const store = makeStore();
+			await seedSessionPatient(store);
+			const future = new Date("2099-09-30T10:00:00Z");
+			await sql`UPDATE cases SET modified_on=${future} WHERE case_id=${SESSION_CASE_ID}`.execute(
+				dbHandle.db,
+			);
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_type: "visit",
+					case_name: "Open visit",
+					status: "open",
+					parent_case_id: SESSION_CASE_ID,
+					properties: "{}",
+				},
+			});
+			const restore = () =>
+				store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: [ACTOR] },
+				});
+			const request = {
+				appId: APP_ID,
+				ordinary: followupOrdinary(kind),
+				operations: {
+					...ownProgram(kind, [
+						ownOp({ writes: literalWrites({ notes: "Worker edit" }) }),
+					]),
+					openingReads: { cases: await restore(), currentOwnerIds: [ACTOR] },
+				},
+			};
+			const submissionReceipt = receiptFor(request);
+			const before = Date.now();
+			const result = await submit(store, { ...request, submissionReceipt });
+			const onDevice = result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === SESSION_CASE_ID,
+			);
+			const stored = (await restore()).rows.find(
+				({ case_id }) => case_id === SESSION_CASE_ID,
+			);
+			expect(stored).toMatchObject({
+				modified_on: future,
+				properties: { notes: "Worker edit" },
+			});
+			expect(onDevice?.properties).toMatchObject({ notes: "Worker edit" });
+			expect(onDevice?.modified_on?.getTime()).toBeGreaterThanOrEqual(before);
+			expect(onDevice?.modified_on?.getTime()).toBeLessThan(future.getTime());
+			if (kind === "close") {
+				expect(onDevice?.status).toBe("closed");
+				expect(onDevice?.closed_on).toEqual(onDevice?.modified_on);
+				expect(stored?.closed_on).toEqual(onDevice?.closed_on);
+			}
+			expect(await submit(store, { ...request, submissionReceipt })).toEqual(
+				result,
+			);
+		},
+	);
+
 	it.each(["parent", "user"] as const)(
 		"saves through the %s index to the linked case",
 		async (identifier) => {
