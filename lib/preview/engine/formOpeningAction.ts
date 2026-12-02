@@ -217,6 +217,7 @@ async function readOpening(
 			(await verifyFormOpening(secret, audience, args.previous));
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
 		let sealedRecords: readonly { caseId: string; caseType: string }[] | undefined;
+		let sealedParents: ParentCaseSelection | null = null;
 		if (args.recordSelection) {
 			const selection = doc.modules[args.module].caseListConfig?.selection;
 			if (
@@ -227,7 +228,7 @@ async function readOpening(
 			) return reopen;
 			const db = await getCaseStoreDatabase();
 			const {id, revision} = args.recordSelection;
-			sealedRecords = await db.transaction().execute(tx =>
+			const sealed = await db.transaction().execute(tx =>
 				readSealedPreviewSelection(tx, {
 					app: audience.app,
 					project: audience.project,
@@ -238,6 +239,8 @@ async function readOpening(
 					module: args.module,
 					blueprintDigest: args.blueprintDigest,
 				}, id, revision, selection.maximum));
+			sealedRecords = sealed?.records;
+			sealedParents = sealed?.parents ?? null;
 			if (!sealedRecords?.length) return unavailable;
 		}
 
@@ -603,6 +606,8 @@ async function readOpening(
 			// A form whose datum opens its single match automatically walks its
 			// menu's choices here instead; each one is checked as it is reached.
 			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
+			if (sealedRecords && canonicalJsonDigest(sealedParents) !== canonicalJsonDigest(under ?? null))
+				return unavailable;
 			if (
 				(!walks && isCaseForm !== bound.length > 0) ||
 				(isCaseForm && parent && !under)

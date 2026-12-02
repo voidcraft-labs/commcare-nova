@@ -1,6 +1,7 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 import type { Uuid } from "@/lib/domain";
 import type { Database } from "../sql/database";
+import type { SelectedParentCases } from "../store";
 
 /** Every caller derives this audience from the committed app and authenticated
  * worker. A handle is an address in this audience, never authorization. */
@@ -22,6 +23,7 @@ interface SelectionHeader {
 	readonly maximum: number;
 	readonly next_selection_ordinal: string;
 	readonly sealed_revision: Uuid | null;
+	readonly parent_scope: SelectedParentCases | null;
 }
 
 export interface PreviewSelectionStatus {
@@ -66,12 +68,13 @@ export async function materializePreviewSelection(
 	population: RawBuilder<unknown>,
 	maximum: number,
 	selectAll: boolean,
+	parents: SelectedParentCases | undefined,
 ): Promise<PreviewSelectionStatus | undefined> {
 	const created = await sql<{ id: Uuid }>`
 		INSERT INTO public.preview_case_selections
-			(app_id, project_id, actor_id, session_id, worker_id, preview_run, module_uuid, blueprint_digest, maximum)
+			(app_id, project_id, actor_id, session_id, worker_id, preview_run, module_uuid, blueprint_digest, maximum, parent_scope)
 		SELECT a.id, a.project_id, i."userId", i.id, ${audience.worker}, ${audience.run},
-			${audience.module}, ${audience.blueprintDigest}, ${maximum}
+			${audience.module}, ${audience.blueprintDigest}, ${maximum}, ${parents === undefined ? null : JSON.stringify(parents)}::jsonb
 		FROM public.apps a JOIN public.auth_session i ON i.id = ${audience.session}
 		WHERE a.id = ${audience.app} AND a.project_id = ${audience.project} AND a.deleted_at IS NULL
 			AND i."userId" = ${audience.actor} AND i."expiresAt" > statement_timestamp()
@@ -210,7 +213,10 @@ export async function readSealedPreviewSelection(
 	id: Uuid,
 	revision: Uuid,
 	maximum: number,
-): Promise<readonly { caseId: string; caseType: string }[] | undefined> {
+): Promise<{
+	readonly records: readonly { caseId: string; caseType: string }[];
+	readonly parents: SelectedParentCases | null;
+} | undefined> {
 	const found = await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
 		WHERE s.id = ${id} AND s.sealed_revision = ${revision} AND ${audienceFilter(audience)}
 		AND s.selected_count BETWEEN 1 AND ${maximum} AND s.maximum = ${maximum}
@@ -222,5 +228,5 @@ export async function readSealedPreviewSelection(
 		FROM public.preview_case_selection_items
 		WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL
 		ORDER BY selected_ordinal`.execute(tx);
-	return selected.rows.length === row.selected_count ? selected.rows : undefined;
+	return selected.rows.length === row.selected_count ? { records: selected.rows, parents: row.parent_scope } : undefined;
 }

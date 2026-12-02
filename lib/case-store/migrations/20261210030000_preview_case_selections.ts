@@ -12,6 +12,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		preview_run uuid NOT NULL,
 		module_uuid uuid NOT NULL,
 		blueprint_digest text NOT NULL CHECK (length(blueprint_digest) = 64),
+		parent_scope jsonb,
 		expires_at timestamptz NOT NULL DEFAULT (clock_timestamp() + interval '24 hours'),
 		maximum integer NOT NULL CHECK (maximum > 0),
 		offered_count integer NOT NULL DEFAULT 0 CHECK (offered_count >= 0),

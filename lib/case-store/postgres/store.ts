@@ -1518,7 +1518,7 @@ export class PostgresCaseStore implements CaseStore {
 					(heldBy?.holds("c") ?? sql<null>`NULL::boolean`).as("held_on_device"),
 					sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as("ordinal"),
 				]);
-				return materializePreviewSelection(tx, audience, sql`${eligible}`, maximum, selectAll);
+				return materializePreviewSelection(tx, audience, sql`${eligible}`, maximum, selectAll, query.parentCases);
 			}, tx);
 		}, true);
 	}
@@ -2947,10 +2947,21 @@ export class PostgresCaseStore implements CaseStore {
 				const selected = await readSealedPreviewSelection(trx, audience, id, revision, ordinary.selection.maximum);
 				if (
 					!selected ||
-					selected.length !== ordinary.caseIds.length ||
-					selected.some(({caseId}, index) => caseId !== ordinary.caseIds[index])
+					selected.records.length !== ordinary.caseIds.length ||
+					selected.records.some(({caseId}, index) => caseId !== ordinary.caseIds[index])
 				)
 					throw new CaptureSubmissionRejectedError("The case selection changed. Open the case list again to choose cases.");
+				const parentConstraint = this.selectedParentCasesPredicate(args.appId, selected.parents ?? undefined);
+				if (parentConstraint) {
+					const matching = await trx.selectFrom("cases as c")
+						.select(eb => eb.fn.countAll<string>().as("total"))
+						.where("c.app_id","=",args.appId)
+						.where("c.project_id","=",audience.project)
+						.where(sql<boolean>`c.case_id = ANY(${ordinary.caseIds}::text[])`)
+						.where(parentConstraint).executeTakeFirstOrThrow();
+					if (Number(matching.total) !== ordinary.caseIds.length)
+						throw new CaptureSubmissionRejectedError("A case moved out of the selected list. Open the list again to choose cases.");
+				}
 			}
 
 			const flatCloseCaseType = prepared.flatClose?.caseType;
