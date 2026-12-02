@@ -1921,13 +1921,14 @@ export function settleLargeSelectionLimits(
 			webAppsOnly &&
 			formUuid !== undefined &&
 			authoredBoundedFlatSelection(candidate, module.uuid, formUuid);
-		const claim = bounded && formUuid
-			? doc.forms[formUuid].type === "close"
-				? D.maxSelectFlatClose
-				: D.maxSelectFlatFollowup
-			: short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
-				? D.maxSelect101Elsewhere
-				: D.maxSelectAbove;
+		const claim =
+			bounded && formUuid
+				? doc.forms[formUuid].type === "close"
+					? D.maxSelectFlatClose
+					: D.maxSelectFlatFollowup
+				: short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
+					? D.maxSelect101Elsewhere
+					: D.maxSelectAbove;
 		short.take("max_select_value", claim, Number).value;
 	}
 	deferredLargeSelectionLimits.delete(ctx);

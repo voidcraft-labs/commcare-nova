@@ -233,14 +233,29 @@ async function readOpening(
 			const linked = args.recordSelection.linkedFrom;
 			const linkedForm = linked && doc.forms[linked.form];
 			const linkedModule = linked && moduleUuidOfForm(doc, linked.form);
-			const followsLink = linked && linkedForm && linkedModule &&
+			const followsLink =
+				linked &&
+				linkedForm &&
+				linkedModule &&
 				CASE_LOADING_FORM_TYPES.has(linkedForm.type) &&
 				CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
-				caseSelectionCanFlowBetweenModules(doc.modules[linkedModule], destination) &&
+				caseSelectionCanFlowBetweenModules(
+					doc.modules[linkedModule],
+					destination,
+				) &&
 				formLinkEntries(linkedForm).some(({ link }) => {
 					if (link.datums !== undefined) return false;
-					const target = resolveFormLinkTarget(doc, linked.form, link.target, linkedModule);
-					return target?.type === "form" && target.moduleUuid === args.module && target.formUuid === args.form;
+					const target = resolveFormLinkTarget(
+						doc,
+						linked.form,
+						link.target,
+						linkedModule,
+					);
+					return (
+						target?.type === "form" &&
+						target.moduleUuid === args.module &&
+						target.formUuid === args.form
+					);
 				});
 			const source = doc.modules[selectionSource];
 			const selection = source?.caseListConfig?.selection;
@@ -261,7 +276,9 @@ async function readOpening(
 				caseSelectionCanFlowBetweenModules(source, destination);
 			if (
 				!selection ||
-				(linked ? !followsLink : selectionSource !== args.module && !shared && !inherits) ||
+				(linked
+					? !followsLink
+					: selectionSource !== args.module && !shared && !inherits) ||
 				(args.firstMenuSupplier !== undefined && !shared) ||
 				!platformRules.severalCaseSelection ||
 				args.previous ||
@@ -291,7 +308,10 @@ async function readOpening(
 					id,
 					revision,
 					Math.min(selection.maximum, caseSelectionMaximum(destination)),
-					linked && { ...linked, openingCarryScope: openingCarryScope(audience) },
+					linked && {
+						...linked,
+						openingCarryScope: openingCarryScope(audience),
+					},
 				),
 			);
 			sealedRecords = sealed?.records;

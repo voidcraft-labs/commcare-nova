@@ -3490,14 +3490,23 @@ Preview replays the collection over the suite's datums
 
 ### Multi-select case workflows
 
-A case-list module chooses one case by default or an ordered set of as many as
-100. `caseListConfig.selection` stores only the exceptional multiple-selection
-shape and its authored maximum; absence remains the canonical one-case app. The
+A case-list module chooses one case by default. In Web Apps it can choose an
+ordered set with a maximum from 1 through 2,147,483,647. The default for that
+setting is 100. `caseListConfig.selection` stores the multiple-selection
+setting and its maximum. The
 Builder, Solutions Architect, and MCP API all edit that same setting, and the
 running Results screen uses checkboxes, a selected-count review tray, and an
 explicit Continue action. Search, paging, Details, Back, and compatible nested
 navigation retain the ordered set. A lower maximum never drops a choice
-silently: Continue pauses until the worker removes enough cases.
+silently. Continue pauses until the worker removes enough cases.
+
+In Preview, a configured maximum above 100 materializes the eligible case
+list in Postgres under the authenticated worker and the saved blueprint. Page
+requests select from that immutable population. The form receives the sealed
+selection in its opening evidence, and the write transaction rechecks
+eligibility, identity, order and the maximum before any effect. A compatible
+form link can carry the seal with a receipt for the preceding submission. A
+retry can return that receipt after the selection expires.
 
 Multiple selection is a form-execution contract, not only a case-list display
 flag. A form expression may read the selected set
@@ -3547,10 +3556,12 @@ looks up one scalar selected case, so enabling multiple selection clears only
 Menu navigation carries a set only between compatible modules: the same case
 type and same selection cardinality, with a destination maximum large enough
 for every set the source allows. A bare case list parent may hand that set to a
-compatible child whose follow-up or close form consumes it. A different-type
-child with declared case parentage filters its population to the union of
-direct non-extension children of every selected parent, then starts its own
-selection. Menu parentage never invents a case relationship.
+compatible child whose follow-up or close form consumes it. A child with a
+separate single-case parent selector applies the authored parent filter before
+starting its own selection. A related child of a several-case parent has a
+separate limit in HQ's build. The generated scalar join receives the
+selection storage ID and finds no children. Core's nested-menu proof retains
+that runtime outcome.
 
 At the CommCare boundary, HQ JSON carries `case_details.short.multi_select`
 and `max_select_value`, while suite entries replace the scalar datum with an

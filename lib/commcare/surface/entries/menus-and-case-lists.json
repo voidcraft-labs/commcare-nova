@@ -3583,7 +3583,7 @@
 		"surfaceKeys": ["schema:Detail.max_select_value"],
 		"valueClass": "101-on-a-web-apps-flat-followup-without-writes",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. Preview opens up to 500 selected records at a time. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
+		"dispositionCell": "**HELD**: `selection.maximum` from 101 through 2,147,483,647 for the Web Apps follow-up. The form leaves the selected records unchanged. A plain Text answer can be optional or required. A question can appear when its visibility checks compare always-visible Text answers with fixed text. These checks can use `and` or `or`.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3614,8 +3614,7 @@
 		"valueClass": "101-outside-web-apps-flat-close",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: Web Apps selection stores all 101 checked or automatically selected cases. The selected order reaches the form and its case changes.",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -3645,8 +3644,7 @@
 		"valueClass": "above-100",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: Web Apps selection holds the configured maximum through 2,147,483,647, independent of page size. The form applies to the complete selected set.",
-		"subject": "case-list-setup",
-		"owner": "case-list-and-detail",
+		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
