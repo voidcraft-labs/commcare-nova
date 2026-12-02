@@ -6872,6 +6872,31 @@
 		"gates": []
 	},
 	{
+		"id": "forms-and-case-writes/a-root-passive-label-on-an-earlier-load-or-an-open-action",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"item": "a root passive label on an earlier load or an open action",
+		"surfaceKeys": [
+			"schema:ConditionalCaseUpdate.question_path",
+			"schema:AdvancedOpenCaseAction.name_update"
+		],
+		"valueClass": "advanced-earlier-or-open-passive-label",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: A root passive label with no starting value can supply a custom text property on an earlier manually selected case. It can also name or write a custom text property on a case the form opens outside a repeat.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "the original load or open action, with the label as its question",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "forms-and-case-writes/an-advanced-load-s-update-or-preload-or-an-open-action-s-name-or",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
