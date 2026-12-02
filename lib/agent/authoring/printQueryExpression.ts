@@ -9,6 +9,7 @@ import { searchChoiceLengthColumn } from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
+	isConditionArm,
 	isExpression,
 	isRelationPath,
 	type Literal,
@@ -270,6 +271,18 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "unowned":
 				return call(value.kind);
 			case "call":
+				if (value.fn === "cond")
+					return call(
+						value.fn,
+						...value.args.map((argument, index) =>
+							index % 2 === 0 &&
+							index < value.args.length - 1 &&
+							(isConditionArm(argument) ||
+								(argument.kind === "call" && argument.fn === "boolean"))
+								? predicate(argument)
+								: expression(argument),
+						),
+					);
 				if (value.fn === "position")
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")

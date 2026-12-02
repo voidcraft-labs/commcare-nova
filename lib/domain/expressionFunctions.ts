@@ -369,6 +369,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"concat",
 		"coalesce",
 		"if",
+		"cond",
 		"starts-with",
 	].map((name): [string, FunctionArity] => {
 		const spec = FUNCTION_REGISTRY.get(name);
