@@ -1,4 +1,5 @@
 // Search draft, submission and blueprint reconciliation state.
+
 import {
 	joinMultiSelectSearchAnswer,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
@@ -30,6 +31,11 @@ import {
 import { readSearchScreenConditionsAtOpen } from "@/lib/preview/engine/searchInputConstraints";
 import type { LookupChoice } from "@/lib/preview/engine/types";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
+import {
+	searchDraftKey,
+	searchDraftPart,
+	writeSearchAnswerKey,
+} from "./searchDraftKeys";
 
 export interface SearchRunState {
 	readonly scopeKey: string;
@@ -388,10 +394,10 @@ export function buildSearchRunState(
 		}
 		const shape = `${input.uuid}:${input.type}`;
 		if (input.type === "date-range") {
-			keyShapes.set(`${input.name}:from`, shape);
-			keyShapes.set(`${input.name}:to`, shape);
-			keyShapes.set(`${input.name}:starting`, shape);
-			keyShapes.set(`${input.name}:opening`, shape);
+			keyShapes.set(searchDraftKey(input.name, "from"), shape);
+			keyShapes.set(searchDraftKey(input.name, "to"), shape);
+			keyShapes.set(searchDraftKey(input.name, "starting"), shape);
+			keyShapes.set(searchDraftKey(input.name, "opening"), shape);
 		} else {
 			keyShapes.set(input.name, shape);
 		}
@@ -450,8 +456,8 @@ export function searchInputAnswerKeys(
 			continue;
 		}
 		if (input.type === "date-range") {
-			keys.add(`${input.name}:from`);
-			keys.add(`${input.name}:to`);
+			keys.add(searchDraftKey(input.name, "from"));
+			keys.add(searchDraftKey(input.name, "to"));
 		} else keys.add(input.name);
 		if (input.allowBlank === true) keys.add(searchForBlankKey(input.name));
 	}
@@ -477,10 +483,14 @@ export function searchForBlankAnswerRefusal(
 			searchForBlankKey(input.name) === key,
 	);
 	if (field === undefined) return undefined;
+	const name = writeSearchAnswerKey(
+		key,
+		new Set(searchInputs.map((input) => input.name)),
+	);
 	if (!rules.searchForBlank)
-		return `Android's Search screen shows ${field.name} without the box to also find blank, so an Android run takes no ${key}. Leave it out, or run on Web Apps.`;
+		return `Android's Search screen shows ${field.name} without the box to also find blank, so an Android run takes no ${name}. Leave it out, or run on Web Apps.`;
 	if (value !== "true")
-		return `Search answer ${key} says the worker also searched for blank, so its value is true. Leave it out where they did not.`;
+		return `Search answer ${name} says the worker also searched for blank, so its value is true. Leave it out where they did not.`;
 	return undefined;
 }
 
@@ -554,8 +564,8 @@ export function searchPromptKeys(
 	for (const input of searchInputs) {
 		if (input.kind === "hidden") keys.add(input.name);
 		else if (input.type === "date-range") {
-			keys.add(input.name + ":starting");
-			keys.add(input.name + ":opening");
+			keys.add(searchDraftKey(input.name, "starting"));
+			keys.add(searchDraftKey(input.name, "opening"));
 		}
 	}
 	return keys;
@@ -846,6 +856,6 @@ function changedKeys(
 
 export function hasNonEmptyValue(values: SearchInputValues): boolean {
 	return [...values].some(
-		([key, value]) => !key.endsWith(":opening") && value !== "",
+		([key, value]) => searchDraftPart(key)?.part !== "opening" && value !== "",
 	);
 }

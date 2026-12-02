@@ -368,7 +368,19 @@ def test_retained_two_step_lookup_extra_depends_on_worker_mode(hq, editor_driver
     ("plain", "1 + 2", "1 + 2"),
     ("plain", "'3'", "'3'"),
     ("forced", "1 + 2", "3"),
-], ids=["ordinary-calculation", "ordinary-text", "plain-calculation", "plain-text", "plain-forced"])
+    ("ordinary", "3 * 4", "12"),
+    ("forced", "3 * 4", "12"),
+    ("plain", "3 * 4", "3 * 4"),
+    ("ordinary", "concat('visit-', substr('north', 0, 2))", "visit-no"),
+    ("forced", "concat('visit-', substr('north', 0, 2))", "visit-no"),
+    ("plain", "concat('visit-', substr('north', 0, 2))", "concat('visit-', substr('north', 0, 2))"),
+    ("ordinary", "concat('visit-', substring('north', 1, 2))", None),
+    ("forced", "concat('visit-', substring('north', 1, 2))", None),
+    ("plain", "concat('visit-', substring('north', 1, 2))", "concat('visit-', substring('north', 1, 2))"),
+], ids=["ordinary-calculation", "ordinary-text", "plain-calculation", "plain-text", "plain-forced",
+        "ordinary-product", "forced-product", "plain-product",
+        "ordinary-text-calculation", "forced-text-calculation", "plain-text-calculation",
+        "ordinary-unknown-function", "forced-unknown-function", "plain-unknown-function"])
 def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_driver, mode, value, expected):
     """The same saved lookup extra is evaluated or sent verbatim depending on the installed worker mode."""
     database = casedata.CaseDatabase(
@@ -398,6 +410,13 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
     assert installed["signIn"].startswith("Success("), installed
     raised = {name: walk["raised"] for name, walk in installed["walks"].items() if "raised" in walk}
     write_evidence("lookup-mode-walks", installed["walks"])
+    if expected is None:
+        assert raised
+        assert all(failure["class"] == "org.javarosa.xpath.XPathUnhandledException"
+                   and "cannot handle function 'substring'" in failure["message"]
+                   and "EntitySelectCalloutSetup.buildCalloutIntent" in failure["stack"]
+                   for failure in raised.values()), raised
+        return
     assert not raised, raised
     (observed,) = [
         step["list"]["lookupReturns"]
@@ -597,3 +616,299 @@ def test_lookup_count_comes_from_the_selected_native_frame(hq, android_documents
                 assert value == count, (carrier, label, value, native_list)
                 seen[label] = {"chosen": chosen, "count": value, "results": native_list["lookupReturns"]}
             write_evidence(f"native-companion-lookup-count-{carrier}", seen)
+
+
+def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver):
+    """The same app evaluates an editable calculation on every eligible Android row."""
+    from corehq import privileges
+    from proof.editors import pages
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID,
+        username=casedata.USERNAME,
+        user_data=(),
+        cases=(
+            _case("lookup-cedar", "Cedar"),
+            replace(_case("lookup-juniper", "Juniper"), properties=(("scan_id", "card-41"),)),
+            replace(_case("lookup-oak", "Oak"), properties=(("scan_id", "probe-41"),)),
+            replace(_case("lookup-elm", "Elm"), case_type="other", properties=(("scan_id", "card-41"),)),
+        ),
+    )
+    expression = "concat('id:', substring-after(scan_id, '-'))"
+    extras = [
+        {"key": "force_xpath_parsing", "value": "'yes'"},
+        {"key": "mode", "value": "properties/mode"},
+        {"key": "force_xpath_parsing", "value": "yes"},
+        {"key": "mode", "value": "3  *  4"},
+        {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
+    ]
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu_id = _lookup_case_list(
+            state, editor_driver, extras=extras, result_template=expression,
+        )
+        author = Authoring(state, {}, "hq-case-lists", operation=state.operation)
+
+        def save():
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused
+            return operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+
+        def observe_matches(tag, formula, matching_key, nonmatching_key):
+            with formplayer.serve(state, None, app_id, database=database, label=tag) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as build:
+                    suite = etree.fromstring(build.read("suite.xml"))
+                    assert suite.xpath(".//lookup/field/template/text/xpath/@function") == [formula]
+                    assert [dict(row.attrib) for row in suite.findall(".//lookup/extra")] == extras
+                blobs = Blobs()
+                record = observe.app(
+                    served, blobs, archive=archive, label=tag, case_lookup_legacy_mode=True,
+                    case_lookup_returns=[
+                        {"identifyKeys": [matching_key], "inspectScores": True},
+                        {"identifyKeys": [nonmatching_key]},
+                    ],
+                )
+                installed = blobs.get_json(record["answer"])
+            write_evidence(tag, installed)
+            assert installed["install"] == "Installed", installed
+            assert installed["signIn"].startswith("Success("), installed
+            assert not any("raised" in walk for walk in installed["walks"].values()), installed
+            (observations,) = [
+                step["list"]["lookupReturns"]
+                for walk in installed["walks"].values() for step in walk.get("steps", [])
+                if "lookupReturns" in (step.get("list") or {})
+            ]
+            computed, original = observations
+            assert computed["sent"] == {"mode": "12", "tag": "visit-no"}
+            assert sorted(computed["after"]) == ["Juniper", "Oak"]
+            assert "Match" in _view_texts(computed["scoreHeader"])
+            assert sorted(_view_texts(computed["scoreRows"])) == ["Juniper", "Oak", "★★★★★", "★★★★★"]
+            assert original["after"] == []
+
+        stored = save()
+        assert stored.lookup_field_template == expression and stored.lookup_extras == extras
+        observe_matches("computed-lookup-key-hq-authored", expression, "id:41", "card-41")
+        original_identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                               for menu in operations.held_app(state, app_id).modules]
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("computed-lookup-key-api"):
+                credential = operations.seed_api_user(state, READER, mobile_access=True)
+
+            def read(tag, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                tables, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+                (read,) = retain.run_bundle([{
+                    "id": tag, "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}],
+                    **options,
+                }])
+                assert read["kind"] == "read", read.get("findings")
+                doc = read["held"][0]["found"]
+                return {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}, read
+
+            doc, _ = read("computed-lookup-key-source")
+            module_uuid = doc["moduleOrder"][0]
+            lookup = doc["modules"][module_uuid]["caseListConfig"]["deviceLookup"]
+            formula = lookup["resultFormula"]
+            first, *rest = formula["parts"]
+            assert first == {"kind": "term", "term": {"kind": "literal", "value": "id:"}}
+            edited = {**formula, "parts": [{**first, "term": {**first["term"], "value": "visit:"}}, *rest]}
+            _, published = read("computed-lookup-key-edit", emitApplication={
+                "appId": app_id, "domain": state.domain,
+                "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": module_uuid,
+                    "patch": {"deviceLookup": {**lookup, "resultFormula": edited}},
+                }],
+            })
+            application = published["application"]
+            with author.step("computed-lookup-key-publish"):
+                received = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert received.status == 200 and received.response["success"], received
+            assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in operations.held_app(state, app_id).modules] == original_identities
+            stored = save()
+            assert stored.lookup_extras == extras, stored.lookup_extras
+            emitted = stored.lookup_field_template
+            assert "visit:" in emitted and "scan_id" in emitted
+            observe_matches("computed-lookup-key-nova-republished", emitted, "visit:41", "id:41")
+            baseline, _ = read("computed-lookup-key-published")
+            ops.set_json(author, app_id, "/modules/0/case_details/short/lookup_field_header", {"en": "Score"})
+            assert save().lookup_field_header == {"en": "Score"}
+            _, changed = read("computed-lookup-key-later-edit", expected=baseline, reviewChanges=True)
+            assert changed["review"]["kind"] == "changes", changed["review"]
+            target = changed["review"]["target"]
+            reviewed = target["modules"][target["moduleOrder"][0]]["caseListConfig"]["deviceLookup"]
+            assert reviewed["resultHeading"] == "Score"
+            assert reviewed["resultFormula"] == edited
+
+
+@pytest.mark.parametrize(("extras", "expected"), [
+    (
+        [{"key": "mode", "value": "'first'"}, {"key": "mode", "value": "'last'"}],
+        {"mode": "'last'"},
+    ),
+    (
+        [{"key": "force_xpath_parsing", "value": "yes"}, {"key": "mode", "value": "3 * 4"}],
+        {"mode": "12"},
+    ),
+    (
+        [{"key": "force_xpath_parsing", "value": "yes"}, {"key": "mode", "value": "3 * 4"},
+         {"key": "force_xpath_parsing", "value": "'yes'"}],
+        {"mode": "3 * 4"},
+    ),
+    (
+        [{"key": "", "value": "'unnamed'"}, {"key": "mode", "value": "'named'"}],
+        {"": "'unnamed'", "mode": "'named'"},
+    ),
+], ids=["duplicate-extra", "leading-control", "duplicate-control", "empty-key"])
+def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
+    hq, editor_driver, extras, expected,
+):
+    from proof.editors import pages
+    from proof.hq import operations
+
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID,
+        username=casedata.USERNAME,
+        user_data=(),
+        cases=(_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu = _lookup_case_list(state, editor_driver, extras=extras)
+        reopened = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused
+        detail = operations.held_app(state, app_id).modules[0].case_details.short
+        assert detail.lookup_extras == extras
+        with formplayer.serve(state, None, app_id, database=database, label="lookup-ordered-extras") as served:
+            blobs = Blobs()
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+                assert [dict(row.attrib) for row in suite.findall(".//lookup/extra")] == extras
+            result = observe.app(
+                served, blobs, archive=archive, label="lookup-ordered-extras",
+                case_lookup_legacy_mode=True, case_lookup_returns=[{"primary": "Juniper"}],
+            )
+            installed = blobs.get_json(result["answer"])
+    assert installed["install"] == "Installed", installed
+    assert installed["signIn"].startswith("Success("), installed
+    assert not any("raised" in walk for walk in installed["walks"].values()), installed
+    (reply,) = [
+        reply for walk in installed["walks"].values() for step in walk.get("steps", [])
+        for reply in (step.get("list") or {}).get("lookupReturns", [])
+    ]
+    write_evidence("lookup-ordered-extras", {"extras": extras, "worker": reply})
+    assert reply["action"] == ACTION and reply["sent"] == expected, reply
+    assert reply["after"] == ["Juniper"]
+
+
+def test_android_uses_the_first_present_response_key_verbatim(hq, editor_driver):
+    from proof.editors import pages
+    from proof.hq import operations
+
+    repeated = " first key "
+    names = [repeated, "other", repeated, "final"]
+    responses = [{"key": name} for name in names]
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID,
+        username=casedata.USERNAME,
+        user_data=(),
+        cases=(_case("lookup-cedar", "Cedar"), _case("lookup-juniper", "Juniper")),
+    )
+    with hq_check(CONFIGURATION) as (state, _):
+        app_id, menu = _lookup_case_list(state, editor_driver, responses=responses)
+        reopened = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused
+        detail = operations.held_app(state, app_id).modules[0].case_details.short
+        assert detail.lookup_responses == responses
+        with formplayer.serve(state, None, app_id, database=database, label="lookup-raw-response-keys") as served:
+            blobs = Blobs()
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+                assert suite.xpath(".//lookup/response/@key") == names
+            result = observe.app(
+                served, blobs, archive=archive, label="lookup-raw-response-keys",
+                case_lookup_returns=[
+                    {"primary": None, "named": {repeated: "Juniper", "other": "Cedar"}},
+                    {"primary": None, "named": {repeated.strip(): "Juniper", "other": "Cedar"}},
+                ],
+            )
+            installed = blobs.get_json(result["answer"])
+    assert installed["install"] == "Installed", installed
+    assert installed["signIn"].startswith("Success("), installed
+    assert not any("raised" in walk for walk in installed["walks"].values()), installed
+    direct, fallback = [
+        reply for walk in installed["walks"].values() for step in walk.get("steps", [])
+        for reply in (step.get("list") or {}).get("lookupReturns", [])
+    ]
+    write_evidence("lookup-raw-response-keys", {"names": names, "direct": direct, "fallback": fallback})
+    assert (direct["searchText"], direct["after"]) == ("Juniper", ["Juniper"])
+    assert (fallback["searchText"], fallback["after"]) == ("Cedar", ["Cedar"])
+
+
+def test_hq_custom_tile_filters_by_the_saved_lookup_key(hq, editor_driver):
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+
+    configuration = Configuration(
+        privileges={"CLOUDCARE"},
+        flags={"CASE_LIST_LOOKUP", "CASE_LIST_TILE", "CASE_LIST_TILE_CUSTOM"},
+    )
+    database = casedata.CaseDatabase(
+        user_id=casedata.USER_ID,
+        username=casedata.USERNAME,
+        user_data=(),
+        cases=(
+            replace(_case("lookup-cedar", "Cedar"), properties=(("scan_id", "card-22"),)),
+            replace(_case("lookup-juniper", "Juniper"), properties=(("scan_id", "card-41"),)),
+        ),
+    )
+    with hq_check(configuration) as (state, _):
+        app_id, menu = _lookup_case_list(state, editor_driver, result_template="scan_id")
+        author = Authoring(state, {}, "case-list-tile-callout", operation=state.operation)
+        ops.set_json(author, app_id, "/modules/0/case_details/short/case_tile_template", "custom")
+        for key, value in (("grid_x", 0), ("grid_y", 0), ("width", 2), ("height", 1)):
+            ops.set_json(author, app_id, f"/modules/0/case_details/short/columns/0/{key}", value)
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(state, app_id).get_module_by_unique_id(menu).case_details.short
+        assert held.case_tile_template == "custom"
+        assert held.lookup_display_results and held.lookup_field_template == "scan_id"
+        with formplayer.serve(state, None, app_id, database=database, label="tile-lookup-result") as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as build:
+                suite = etree.fromstring(build.read("suite.xml"))
+                assert suite.xpath(".//lookup/field/template/text/xpath/@function") == ["scan_id"]
+                assert suite.xpath(".//lookup/../field/style/grid/@grid-x"), "The build has no tile field"
+            blobs = Blobs()
+            record = observe.app(
+                served, blobs, archive=archive, label="tile-lookup-result",
+                case_lookup_returns=[
+                    {"identifyKeys": ["card-41"], "inspectScores": True},
+                    {"identifyKeys": ["lookup-juniper"]},
+                ],
+            )
+            held = blobs.get_json(record["answer"])
+    assert held["install"] == "Installed", held
+    assert held["signIn"].startswith("Success("), held
+    assert not any("raised" in walk for walk in held["walks"].values()), held
+    matches, does_not_match = [
+        reply for walk in held["walks"].values() for step in walk.get("steps", [])
+        for reply in (step.get("list") or {}).get("lookupReturns", [])
+    ]
+    assert set(matches["before"]) == {"Cedar", "Juniper"}
+    assert matches["after"] == ["Juniper"] and does_not_match["after"] == []
+    assert "Match" not in _view_texts(matches.get("scoreHeader") or {})
+    write_evidence("hq-custom-tile-lookup-key", {"matching": matches, "nonmatching": does_not_match})

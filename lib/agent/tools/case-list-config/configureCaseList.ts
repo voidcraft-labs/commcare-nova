@@ -138,7 +138,7 @@ export const configureCaseListInputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				"Open a companion Android app to search the case list. Give its action and lookup name, fixed text, a sum of two whole numbers, or worker-account values to send, and ordered fallback response names. evaluateExtras keeps evaluation enabled on Android installations that would otherwise send the saved argument text. icon is an optional Project image asset id. For a row layout, resultHeading shows the companion’s confidence for returned keys. Keys match record IDs unless resultProperty names case_name or a custom text property on the list’s one record type. Set resultKeyAffixes.prefix or resultKeyAffixes.suffix if the companion adds fixed text to each key. null removes the lookup; omission leaves it unchanged.",
+				"Open a companion Android app to search the case list. Give its action and lookup name, fixed text, a sum of two whole numbers, or worker-account values to send, and ordered fallback response names. evaluateExtras keeps evaluation enabled on Android installations that would otherwise send the saved argument text. icon is an optional Project image asset id. For a row layout, resultHeading shows the companion’s confidence for returned keys. Keys match record IDs unless resultProperty names case_name or a custom text property on the list’s one record type. Set resultKeyAffixes.prefix or resultKeyAffixes.suffix if the companion adds fixed text to each key. To compute the full key per case, use resultFormula without resultProperty or resultKeyAffixes. null removes the lookup; omission leaves it unchanged.",
 			),
 		emptyText: caseListWordingSchema
 			.nullable()
@@ -181,8 +181,19 @@ export const configureCaseListInputSchema = z
 			.array(
 				z.strictObject({
 					groupUuid: uuidInputSchema.optional(),
-					label: caseListWordingSchema,
+					label: z
+						.string()
+						.trim()
+						.describe(
+							"A blank label groups the fields without a worker heading.",
+						),
 					searchInputUuids: z.array(uuidInputSchema),
+					sharedLabelWith: uuidInputSchema
+						.nullable()
+						.optional()
+						.describe(
+							"Search field UUID sharing the worker label. The later row supplies it. Omit to keep the current link, or pass null to separate the labels.",
+						),
 				}),
 			)
 			.optional()
@@ -660,6 +671,12 @@ export const configureCaseListTool = {
 					group.groupUuid === undefined ? newUuid() : asUuid(group.groupUuid),
 				label: group.label,
 				inputs: group.searchInputUuids.map(asUuid),
+				...(group.sharedLabelWith !== undefined && {
+					sharedLabelWith:
+						group.sharedLabelWith === null
+							? null
+							: asUuid(group.sharedLabelWith),
+				}),
 			}));
 			if (groups !== undefined) {
 				const config = workingModule.caseListConfig;
