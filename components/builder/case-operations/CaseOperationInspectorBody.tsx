@@ -487,7 +487,7 @@ export function CaseOperationInspectorBody({
 					</Row>
 				)}
 
-				{operation.action === "update" && (
+				{(operation.action === "create" || operation.action === "update") && (
 					<Row
 						title="Change the case's type"
 						description="Rare. Turns the case into another type, keeping its values."
@@ -508,6 +508,7 @@ export function CaseOperationInspectorBody({
 								...operation,
 								retype: undefined,
 								retypeExpression: undefined,
+								retypeCondition: undefined,
 							})}
 							onChange={(retype) =>
 								commit({ ...operation, retype, retypeExpression: undefined })
@@ -517,6 +518,7 @@ export function CaseOperationInspectorBody({
 									...operation,
 									retype: undefined,
 									retypeExpression: undefined,
+									retypeCondition: undefined,
 								})
 							}
 						/>
@@ -526,7 +528,11 @@ export function CaseOperationInspectorBody({
 								variant="ghost"
 								disabled={!operationCanEdit}
 								onClick={() =>
-									commit({ ...operation, retypeExpression: undefined })
+									commit({
+										...operation,
+										retypeExpression: undefined,
+										retypeCondition: undefined,
+									})
 								}
 							>
 								Keep the current type

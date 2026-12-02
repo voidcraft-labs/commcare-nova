@@ -1272,6 +1272,7 @@ export function buildCaseOperations(
 				| "case_operation_type_condition"
 				| "case_operation_type_expression"
 				| "case_operation_retype_expression"
+				| "case_operation_retype_condition"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
@@ -1371,12 +1372,13 @@ export function buildCaseOperations(
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
 		const updateChildren: Element[] = [];
+		const retypeIndex =
+			operation.placement?.kind === "save-to-case"
+				? (operation.placement.retypeIndex ?? (rename === undefined ? 0 : 1))
+				: rename === undefined
+					? 0
+					: 1;
 		if (rename !== undefined) updateChildren.push(el("case_name", {}));
-		if (
-			operation.retype !== undefined ||
-			operation.retypeExpression !== undefined
-		)
-			updateChildren.push(el("case_type", {}));
 		if (
 			(!create && operation.owner !== undefined) ||
 			(operation.ownerAfterCreate !== undefined &&
@@ -1386,6 +1388,11 @@ export function buildCaseOperations(
 		}
 		for (const write of writes) updateChildren.push(el(write.property, {}));
 		if (keepLaterOwnerTextAfterWrites) updateChildren.push(el("owner_id", {}));
+		if (
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined
+		)
+			updateChildren.splice(retypeIndex, 0, el("case_type", {}));
 
 		const caseChildren: Element[] = [];
 		if (create) {
@@ -1608,6 +1615,8 @@ export function buildCaseOperations(
 
 		if (needsUpdate) {
 			const updatePath = casePath.child("update");
+			const firstUpdateBind = blockBinds.length;
+			let retypeBind: Element | undefined;
 			if (rename !== undefined) {
 				const renamePath = updatePath.child("case_name");
 				requiredScalarTextPaths.push(renamePath);
@@ -1638,24 +1647,29 @@ export function buildCaseOperations(
 				usesTypeOrderingGuard
 			) {
 				const typePath = updatePath.child("case_type");
-				blockBinds.push(
-					xel(
-						"bind",
-						{
-							xpath: {
-								nodeset: typePath.toWire(),
-								calculate:
-									operation.retypeExpression === undefined
-										? w.str(operation.retype ?? caseType)
-										: emitExpression(
-												operation.retypeExpression,
-												typePath,
-												ownSlot("case_operation_retype_expression"),
-											),
-							},
+				retypeBind = xel(
+					"bind",
+					{
+						xpath: {
+							nodeset: typePath.toWire(),
+							...(operation.retypeCondition !== undefined && {
+								relevant: emitExpression(
+									operation.retypeCondition,
+									typePath,
+									ownSlot("case_operation_retype_condition"),
+								),
+							}),
+							calculate:
+								operation.retypeExpression === undefined
+									? w.str(operation.retype ?? caseType)
+									: emitExpression(
+											operation.retypeExpression,
+											typePath,
+											ownSlot("case_operation_retype_expression"),
+										),
 						},
-						context,
-					),
+					},
+					context,
 				);
 			}
 			let laterOwnerBind: Element | undefined;
@@ -1811,6 +1825,12 @@ export function buildCaseOperations(
 				blockBinds.push(xel("bind", { xpath: attributes }, context));
 			}
 			if (laterOwnerBind !== undefined) blockBinds.push(laterOwnerBind);
+			if (retypeBind !== undefined)
+				blockBinds.splice(
+					Math.min(firstUpdateBind + retypeIndex, blockBinds.length),
+					0,
+					retypeBind,
+				);
 		}
 		if (closesHere) {
 			const condition = own ? ownCloseCondition() : operation.closeCondition;
@@ -1949,8 +1969,9 @@ export function buildCaseOperations(
 		const computedGuardTypePath =
 			operation.retypeExpression !== undefined
 				? casePath.child("update").child("case_type")
-				: typeExpression !== undefined ||
-						(typeChoice && !typeChoice.reapplyPrimaryAtEnd)
+				: operation.retype === undefined &&
+						(typeExpression !== undefined ||
+							(typeChoice && !typeChoice.reapplyPrimaryAtEnd))
 					? casePath.child("create").child("case_type")
 					: undefined;
 		const guards: Element[] = [];
@@ -1958,7 +1979,29 @@ export function buildCaseOperations(
 		for (const kind of operationGuardKinds(operation)) {
 			const idPath = guardCaseIdPath(kind);
 			const guardCasePath = idPath.parent();
+			const guardTypePath = guardCasePath.child("update").child("case_type");
 			const id = originalContextWirePath(idPath, caseIdPath);
+			const changedType =
+				computedGuardTypePath === undefined
+					? w.str(guardType)
+					: originalContextWirePath(guardTypePath, computedGuardTypePath);
+			const typeInGuard =
+				operation.retypeCondition === undefined
+					? changedType
+					: w.call("if", [
+							emitExpression(
+								operation.retypeCondition,
+								guardTypePath,
+								ownSlot("case_operation_retype_condition"),
+							),
+							changedType,
+							create
+								? originalContextWirePath(
+										guardTypePath,
+										casePath.child("create").child("case_type"),
+									)
+								: w.str(caseType),
+						]);
 			let check: WireExpr;
 			if (kind === "type") {
 				check = w.and(...typeTests);
@@ -1968,9 +2011,23 @@ export function buildCaseOperations(
 				// invoke Core and HQ's implicit create-over-existing retype path.
 				// The check also covers session and expression targets whose
 				// provenance is unknowable at authoring time.
-				check = w.not(
-					w.call("starts-with", [id, w.str(`${AUTHORED_CASE_ID_VERSION}:`)]),
-				);
+				const hasKey = w.call("starts-with", [
+					id,
+					w.str(`${AUTHORED_CASE_ID_VERSION}:`),
+				]);
+				check =
+					operation.retypeCondition === undefined
+						? w.not(hasKey)
+						: w.or(
+								w.not(hasKey),
+								w.not(
+									emitExpression(
+										operation.retypeCondition,
+										idPath,
+										ownSlot("case_operation_retype_condition"),
+									),
+								),
+							);
 			} else {
 				// Core trims fixed-column values and caps them at 255 UTF-16 code
 				// units, while Nova also requires every authored facet to stay
@@ -2025,17 +2082,8 @@ export function buildCaseOperations(
 					"bind",
 					{
 						xpath: {
-							nodeset: guardCasePath
-								.child("update")
-								.child("case_type")
-								.toWire(),
-							calculate:
-								computedGuardTypePath === undefined
-									? w.str(guardType)
-									: originalContextWirePath(
-											guardCasePath.child("update").child("case_type"),
-											computedGuardTypePath,
-										),
+							nodeset: guardTypePath.toWire(),
+							calculate: typeInGuard,
 						},
 					},
 					context,

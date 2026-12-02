@@ -362,8 +362,13 @@ export function applyFormMutation(
 							delete prospective.typeExpression;
 						if (prospective.action !== "create")
 							delete prospective.ownerAfterCreate;
-						if (prospective.action !== "update")
+						if (
+							prospective.action !== "update" &&
+							prospective.action !== "create"
+						) {
 							delete prospective.retypeExpression;
+							delete prospective.retypeCondition;
+						}
 						// Saving a name or owner only when changed means nothing once
 						// the patch stops saving that name or owner. A flag the patch
 						// itself sets stays for the gate to judge.

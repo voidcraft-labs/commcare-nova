@@ -861,10 +861,10 @@ no external read. Native Core opens and submits independent forms for
 each consumer so an unrelated property read cannot mask a missing declaration.
 
 Facet legality by action is closed in the stored action-discriminated schema:
-`create` requires a new target and a name and forbids rename/retype; `update`
-forbids a new target and a name; `close` forbids a new target, name, owner,
-rename, retype, **and** links — so unlinking is always a separate operation from
-closing, while close may still carry final property writes. There is no
+`create` requires a new target and a name. An optional update in its Save to
+Case block can change the resulting type. `update` forbids a new target and a
+create name. A separate `close` allows final property writes. Removing a link
+uses its own update. There is no
 load-tolerant legacy operation arm in the live domain schema; pre-cutover bytes
 are transformed before this schema is installed. An existing case takes a new
 name through `rename` on an update, or through `name` on the own arm of a
@@ -887,7 +887,10 @@ block. The block's editor type still describes the case it opens. Its update
 changes the type of the same case ID and carries forward its stored properties,
 including text from types the destination has never declared. The case's type
 on HQ and the submitting device follow the same spelling rules as a calculated
-create.
+create. One block can calculate the initial type and then its new type. Its
+change-of-type condition belongs to the update's type field. It can leave the
+initial or existing type in place while the same block still writes other
+properties.
 
 Reserved case types are `commcare-user`, `commcare-case-claim`, and
 `user-owner-mapping-case`. Preview writes `commcare-case-claim` rows, one open claim

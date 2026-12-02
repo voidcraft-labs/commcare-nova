@@ -1254,6 +1254,7 @@ export type FormExpressionSlotRef =
 				| "case_operation_type_condition"
 				| "case_operation_type_expression"
 				| "case_operation_retype_expression"
+				| "case_operation_retype_condition"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
