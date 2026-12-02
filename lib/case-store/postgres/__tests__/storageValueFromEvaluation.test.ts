@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { castAnswerText } from "@/lib/preview/engine/answerCast";
-import { storageValueFromEvaluation } from "../submissionEnvelope";
+import {
+	receivedCaseDatetimeText,
+	storageValueFromEvaluation,
+} from "../submissionEnvelope";
 
 describe("storageValueFromEvaluation", () => {
 	it("recovers a pg date's lexical day from local calendar parts", () => {
@@ -136,5 +139,23 @@ describe("storageValueFromEvaluation", () => {
 		expect(storageValueFromEvaluation(new Date(2024, 4, 1), "text")).toBe(
 			"2024-05-01",
 		);
+	});
+});
+
+describe("received datetime-shaped case text", () => {
+	it.each([
+		["2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"],
+		["20250406T002447.125+0530", "2025-04-05T18:54:47.125000Z"],
+		["2025-0406T00:24:47,125", "2025-04-06T00:24:47.125000Z"],
+		["2025-04-06T00:24.125Z", "2025-04-06T00:00:24.125000Z"],
+		["2025-04-06T00:24Z", "2025-04-06T00:24:00.000000Z"],
+		["2025-04-06T00:24z", "2025-04-06T00:24z"],
+		["2025-04-06T00:24:47.12Z", "2025-04-06T00:24:47.12Z"],
+		["2025-04-06T00:24:47.1234567Z", "2025-04-06T00:24:47.1234567Z"],
+		["2025-04-06t00:24:47Z", "2025-04-06t00:24:47Z"],
+		["2025-02-29T00:24:47Z", "2025-02-29T00:24:47Z"],
+		["2025-04-06", "2025-04-06"],
+	])("matches the pinned receiving parser for %s", (sent, restored) => {
+		expect(receivedCaseDatetimeText(sent)).toBe(restored);
 	});
 });

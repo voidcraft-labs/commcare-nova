@@ -2,7 +2,6 @@ import {
 	bareRead,
 	basicOwnExternalIdDayValue,
 	basicOwnNameCalendarDay,
-	basicOwnPropertyCalendarDay,
 	caseSlotFacts,
 } from "@/lib/domain/basicCaseSlots";
 import { formCaseEntryPlan } from "./formCaseEntryPlan";
@@ -45,6 +44,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { chainLoadOfTarget } from "@/lib/domain/advancedEntryDatums";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import type { Expression } from "@/lib/domain/expression/types";
 import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
@@ -447,12 +447,10 @@ function buildPlan(
 				formKind === "basic" && operation.action === "own"
 					? caseSlotFacts(doc, formUuid)
 					: undefined;
-			const calendarDay = facts && basicOwnPropertyCalendarDay(facts, write);
+			const calendarDay = caseWriteCalendarDayRead(doc, write.value);
 			const day =
-				facts === undefined
-					? undefined
-					: (basicOwnExternalIdDayValue(facts, write)?.field ??
-						(calendarDay === undefined ? undefined : bareRead(calendarDay)));
+				(facts && basicOwnExternalIdDayValue(facts, write)?.field) ??
+				(calendarDay && bareRead(calendarDay));
 			put(
 				key,
 				write.value,

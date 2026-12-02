@@ -1,4 +1,5 @@
 import { recordWebFormActivity } from "@/lib/db/previewWebActivity";
+import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
@@ -90,6 +91,7 @@ import {
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
 import {
+	restoredLegacyWallClock,
 	schemaDecimalFields,
 	withDeviceDecimals,
 	withSnapshotDecimals,
@@ -1721,7 +1723,12 @@ export class PostgresCaseStore implements CaseStore {
 		const projectId = this.requireProjectId();
 		const caseIds = [...new Set(args.caseIds)];
 		if (caseIds.length === 0)
-			return { rows: [], indices: [], propertyTypes: {} };
+			return {
+				rows: [],
+				indices: [],
+				propertyTypes: {},
+				legacyTimeTagsKnown: true,
+			};
 		return this.dataTransaction(
 			(trx) =>
 				this.readCaseDatabasePatchInTransaction(trx, {
@@ -1877,7 +1884,12 @@ export class PostgresCaseStore implements CaseStore {
 	): Promise<DeviceCaseDatabase> {
 		const caseIds = [...new Set(args.caseIds)];
 		if (caseIds.length === 0)
-			return { rows: [], indices: [], propertyTypes: {} };
+			return {
+				rows: [],
+				indices: [],
+				propertyTypes: {},
+				legacyTimeTagsKnown: true,
+			};
 		const caseRows = trx
 			.selectFrom("cases as c")
 			.selectAll("c")
@@ -2917,6 +2929,7 @@ export class PostgresCaseStore implements CaseStore {
 			else await this.lockSubmissionSchemas(trx, args);
 			const {
 				deviceExternalIds,
+				devicePropertySpellings,
 				deviceOwners,
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
@@ -2989,6 +3002,7 @@ export class PostgresCaseStore implements CaseStore {
 					...(prepared.flatClose && { boundedFlatClose: true }),
 				}),
 				deviceExternalIds,
+				devicePropertySpellings,
 				deviceOwners,
 				openedWrittenRows,
 				deviceWrites,
@@ -5045,7 +5059,7 @@ export class PostgresCaseStore implements CaseStore {
 		// excluded on both arms.
 		const rows = await trx
 			.selectFrom("cases as c")
-			.select(["c.case_id", "c.properties"])
+			.select(["c.case_id", "c.properties", "c.legacy_time_tags"])
 			.where("c.app_id", "=", args.appId)
 			.where("c.case_type", "=", args.caseType)
 			.where((eb) =>
@@ -5059,9 +5073,14 @@ export class PostgresCaseStore implements CaseStore {
 			)
 			.execute();
 
-		const migratedRows: { caseId: string; newProperties: JsonObject }[] = [];
+		const migratedRows: {
+			caseId: string;
+			newProperties: JsonObject;
+			legacyTimeTags: Readonly<Record<string, string>>;
+		}[] = [];
 		for (const row of rows) {
 			let next: JsonObject | undefined;
+			const legacyTimeTags = { ...row.legacy_time_tags };
 			for (const flip of args.flips) {
 				const source = next ?? row.properties;
 				const value = source[flip.property];
@@ -5071,12 +5090,20 @@ export class PostgresCaseStore implements CaseStore {
 						? Array.isArray(value)
 						: !Array.isArray(value);
 				if (conforms) continue;
-				const cast = tryCastValue(value, flip.toType);
+				const cast = tryCastValue(
+					restoredLegacyWallClock(row, flip.property, value),
+					flip.toType,
+				);
 				if (!cast.ok) continue; // unreachable — both shape conversions are total
 				next = { ...source, [flip.property]: cast.value as JsonValue };
+				delete legacyTimeTags[flip.property];
 			}
 			if (next !== undefined) {
-				migratedRows.push({ caseId: row.case_id, newProperties: next });
+				migratedRows.push({
+					caseId: row.case_id,
+					newProperties: next,
+					legacyTimeTags,
+				});
 			}
 		}
 
@@ -5161,7 +5188,11 @@ export class PostgresCaseStore implements CaseStore {
 					delete legacyTimeTags[retype.property];
 					continue;
 				}
-				const cast = tryCastValue(value, retype.toType, retype.fromType);
+				const input =
+					retype.toType === "multi_select"
+						? restoredLegacyWallClock(row, retype.property, value)
+						: value;
+				const cast = tryCastValue(input, retype.toType, retype.fromType);
 				if (cast.ok) {
 					next = { ...source, [retype.property]: cast.value as JsonValue };
 				} else {
@@ -6303,6 +6334,10 @@ function projectDeviceWrites(
 function devicePatch(
 	patch: DeviceCaseDatabase,
 	deviceExternalIds: ReadonlyMap<string, string | null>,
+	devicePropertySpellings: ReadonlyMap<
+		string,
+		Readonly<Record<string, string | string[]>>
+	>,
 	deviceOwners: ReadonlyMap<string, DeviceOwner>,
 	opening: ReadonlyMap<string, CaseRow>,
 	changes: ReadonlyMap<string, DeviceCaseWrites>,
@@ -6315,6 +6350,7 @@ function devicePatch(
 	if (
 		!deviceOwners.size &&
 		!deviceExternalIds.size &&
+		!devicePropertySpellings.size &&
 		!deviceCaseIdLeaves.size &&
 		!deviceModifiedIds.size &&
 		!deviceUnchangedTimes.size
@@ -6325,6 +6361,14 @@ function devicePatch(
 		rows: patch.rows.map((row) => {
 			const owner = deviceOwners.get(row.case_id);
 			const external = deviceExternalIds.get(row.case_id);
+			const spellings = devicePropertySpellings.get(row.case_id);
+			const {
+				case_name: submittedName,
+				location_id: submittedLocation,
+				external_id: _externalId,
+				owner_id: _ownerId,
+				...propertySpellings
+			} = spellings ?? {};
 			const columns = changes.get(row.case_id)?.columns;
 			const needsCaseId =
 				deviceCaseIdLeaves.has(row.case_id) &&
@@ -6336,6 +6380,7 @@ function devicePatch(
 			if (
 				owner === undefined &&
 				external === undefined &&
+				spellings === undefined &&
 				!needsCaseId &&
 				modifiedOn === undefined
 			)
@@ -6363,21 +6408,28 @@ function devicePatch(
 						deviceLocalModifiedOn: true as const,
 					}),
 				...(external !== undefined && { external_id: external }),
+				...(typeof submittedName === "string" && { case_name: submittedName }),
+				...(typeof submittedLocation === "string" && {
+					location_id: submittedLocation,
+				}),
 				...(columns?.has("external_id") &&
 					(external === undefined ? row.external_id : external) === "" && {
 						deviceEmptyExternalId: true as const,
 					}),
 				...(columns?.has("location_id") &&
-					row.location_id === "" && {
+					(typeof submittedLocation === "string"
+						? submittedLocation
+						: row.location_id) === "" && {
 						deviceEmptyLocationId: true as const,
 					}),
 				...(owner && {
 					owner_id: owner.value,
 					...(!owner.value && { modified_by: null }),
 				}),
-				...((needsCaseId || suppliesUser) && {
+				...((needsCaseId || suppliesUser || spellings !== undefined) && {
 					properties: {
 						...row.properties,
+						...propertySpellings,
 						...(needsCaseId && { "case-id": "" }),
 						...(suppliesUser && {
 							userid: owner.storedUser ?? owner.value ?? "",
@@ -6519,8 +6571,8 @@ function parseJsonbInput(value: unknown): Record<string, unknown> {
 /**
  * One property whose stored value shape must flip to match a
  * newly-derived schema. `toType` names the `tryCastValue` arm that
- * performs the TOTAL rewrite: `multi_select` lifts a scalar into a
- * one-element string array; `single_select` space-joins an array (the
+ * performs the TOTAL rewrite: `multi_select` reads the case text's tokens;
+ * `single_select` space-joins an array (the
  * XForms convention — the same total rewrite for any unconstrained
  * string target).
  */
@@ -6619,7 +6671,7 @@ function castIsIdentityWidening(
  *
  *   - `flips` — the TOTAL string↔array rewrites (the select
  *     single↔multi conversion as the case store sees it): a stored
- *     string lifts to a one-element array; a stored array space-joins
+ *     string is read as its choice tokens; a stored array space-joins
  *     into an UNCONSTRAINED string target (the XForms convention). No
  *     value can fail these.
  *   - `retypes` — every other semantic change (a `format` keyword
@@ -6915,9 +6967,7 @@ function normalizeValueForType(
 			if (Array.isArray(value)) {
 				return { ok: true, value: value.map(String) };
 			}
-			// Scalar → one-element array (the lift used when retyping
-			// any scalar data type to multi_select).
-			return { ok: true, value: [stringValue] };
+			return { ok: true, value: caseChoiceValueTokens(stringValue) };
 		}
 		default: {
 			const _exhaustive: never = toType;

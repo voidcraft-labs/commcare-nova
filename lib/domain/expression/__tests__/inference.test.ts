@@ -416,14 +416,6 @@ describe("writer opinions beside a case operation's write", () => {
 		{ name: "stage", label: "Stage" },
 		{ name: "amount", label: "Amount" },
 	];
-	const conflicts = (built: BlueprintDoc) =>
-		validate(built).filter(
-			(error) => error.code === "CASE_OPERATION_EXPRESSION_TYPE",
-		);
-	const mismatches = (built: BlueprintDoc) =>
-		validate(built)
-			.filter((error) => error.code === "HIDDEN_VALUE_WRITER_TYPE_MISMATCH")
-			.map((error) => error.location.fieldUuid);
 
 	it("counts a Hidden Value's text that a choice property stores as that choice type", () => {
 		const agreeing = withFollowUpWrites(
@@ -440,7 +432,7 @@ describe("writer opinions beside a case operation's write", () => {
 				?.get("stage"),
 		).toEqual(new Set(["single_select"]));
 		expect(validate(agreeing)).toEqual([]);
-		const disagreeing = withFollowUpWrites(
+		const mixed = withFollowUpWrites(
 			doc({
 				register: [status],
 				properties,
@@ -448,11 +440,11 @@ describe("writer opinions beside a case operation's write", () => {
 			}),
 			[{ property: "stage", value: literalValue("open") }],
 		);
-		// The Hidden Value that does not fit, a date and time no text holds,
-		// is its own finding; the operation
-		// beside it writes a fitting value and stays admitted.
-		expect(conflicts(disagreeing)).toEqual([]);
-		expect(mismatches(disagreeing)).toEqual([uuid("closing")]);
+		expect(validate(mixed)).toEqual([]);
+		expect(
+			inferExpressionTypes(mixed).propertyTypes.get("patient")?.get("stage")
+				?.type,
+		).toBe("text");
 	});
 
 	it("counts a Hidden Value's integer that a decimal property stores as decimal", () => {
@@ -470,7 +462,7 @@ describe("writer opinions beside a case operation's write", () => {
 				?.get("amount"),
 		).toEqual(new Set(["decimal"]));
 		expect(validate(agreeing)).toEqual([]);
-		const disagreeing = withFollowUpWrites(
+		const mixed = withFollowUpWrites(
 			doc({
 				register: [amount],
 				properties,
@@ -478,8 +470,11 @@ describe("writer opinions beside a case operation's write", () => {
 			}),
 			[{ property: "amount", value: literalValue(1.5) }],
 		);
-		expect(conflicts(disagreeing)).toEqual([]);
-		expect(mismatches(disagreeing)).toEqual([uuid("rounded")]);
+		expect(validate(mixed)).toEqual([]);
+		expect(
+			inferExpressionTypes(mixed).propertyTypes.get("patient")?.get("amount")
+				?.type,
+		).toBe("text");
 	});
 
 	it("refuses only the Hidden Value whose value a declared type does not store", () => {
@@ -543,15 +538,16 @@ describe("writer opinions beside a case operation's write", () => {
 		expect(validate(undeclared)).toEqual([]);
 	});
 
-	it("keeps a Hidden Value's own type where no fact types the property", () => {
+	it("finds a shared text property for a Hidden Value that captures a day or a moment", () => {
 		const raw = doc({
 			register: [hidden("first", { calculate: "'abc'" }, "untyped")],
 			followUp: [hidden("second", { calculate: "now()" }, "untyped")],
 		});
 		expect(
 			inferExpressionTypes(raw).writerOpinions.get("patient")?.get("untyped"),
-		).toEqual(new Set(["text", "datetime"]));
-		// A date beside text is saved as text, which takes both.
+		).toEqual(new Set(["text"]));
+		expect(propertyType(raw, "untyped")).toBe("text");
+		// A date beside text uses the same shared property.
 		const joined = doc({
 			register: [hidden("first", { calculate: "'abc'" }, "untyped")],
 			followUp: [hidden("second", { calculate: "today()" }, "untyped")],
@@ -611,7 +607,7 @@ describe("writer opinions beside a case operation's write", () => {
 		expect(validate(built).length).toBeGreaterThan(0);
 	});
 
-	it("names each type of a Hidden Value whose results agree on none, where nothing types the property", () => {
+	it("uses text for a Hidden Value whose branches write a number or a clock", () => {
 		const built = doc({
 			register: [
 				hidden(
@@ -623,7 +619,7 @@ describe("writer opinions beside a case operation's write", () => {
 		});
 		expect(
 			inferExpressionTypes(built).writerOpinions.get("patient")?.get("seen"),
-		).toEqual(new Set(["int", "datetime"]));
+		).toEqual(new Set(["text"]));
 	});
 });
 

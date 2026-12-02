@@ -804,6 +804,14 @@ export function typeOf(
 				...(type.caseIdOf === undefined ? {} : { caseIdOf: type.caseIdOf }),
 			};
 }
+/** The native value class used by an untyped case-write leaf. */
+export function heldTypeOf(
+	expression: Expression,
+	ctx: RecordQueryContext,
+): NodeType["held"] | undefined {
+	return infer(expression, ctx, undefined, true).type?.held;
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -815,8 +823,30 @@ export function checkExpression(
 		expectation.kind === "condition" ? "condition" : "value",
 		true,
 	);
+	const branchErrors = outcome.errors.filter(
+		({ code }) => code === "branch-values",
+	);
+	const lexicalOutputs: CheckPath[] = [];
+	if (
+		branchErrors.length > 0 &&
+		ctx.slot.slot === "case_operation_write_value" &&
+		expectation.kind === "assignment" &&
+		expectation.destinations.length > 0 &&
+		expectation.destinations.every((type) => type === "text")
+	)
+		visitAssignmentOutputs(expression, [], (_, path) =>
+			lexicalOutputs.push(path),
+		);
 	const errors = [
-		...outcome.errors,
+		...outcome.errors.filter(
+			(error) =>
+				error.code !== "branch-values" ||
+				!lexicalOutputs.some(
+					(path) =>
+						error.path.length <= path.length &&
+						error.path.every((step, index) => path[index] === step),
+				),
+		),
 		...searchRuntimeFindings(expression, ctx),
 		...csqlFindings(expression, ctx),
 	];
