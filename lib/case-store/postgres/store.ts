@@ -3637,7 +3637,9 @@ export class PostgresCaseStore implements CaseStore {
 				writtenProperties,
 				copiedCaseLeaves,
 			});
-			if (validator.linkedOnly || args.preserveExistingProperties)
+			// A CommCare submission changes the leaves it names. Other forms
+			// and apps can have written properties this form's catalog lacks.
+			if (submitted || validator.linkedOnly || args.preserveExistingProperties)
 				mergedProperties = { ...existing.properties, ...mergedProperties };
 		}
 

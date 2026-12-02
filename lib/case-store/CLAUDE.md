@@ -609,7 +609,10 @@ a property removal. Shedding with
 the write is what keeps orphan-carrying rows writable instead of
 failing `additionalProperties` forever. Only the INHERITED half is
 shed — an unknown key in the caller's PATCH is still a validation
-error.
+error. CommCare form submissions keep inherited keys outside the app's
+catalog when they update a case. The write validates the properties it
+names and preserves other leaves, including ones written by another app.
+An explicitly blank property still replaces its previous value.
 
 The API route is the trust boundary; the database is internal.
 There is no in-database trigger and no `pg_jsonschema` dependency
