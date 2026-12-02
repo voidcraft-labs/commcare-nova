@@ -1484,6 +1484,12 @@ The cost is that walking a long sequence rests on Previous / Next and Back
 rather than a visible list, which is what the 20-change end-to-end journey
 exercises.
 
+**A calculated case type is a formula on the change's detail canvas.** An
+explicit create can read the type from a text answer and edit the formula in
+the same scope as the other submission values. Its neutral writes name the
+text properties on the change itself. The rail's named case type can replace
+the formula through the same gated edit as any other type change.
+
 **The rail body is KEYED by the change** (`activeInspector.tsx`), and it is the
 only rail body that has to be: it holds per-change confirmation state (an armed
 removal, an armed action change), and Previous / Next changes only the

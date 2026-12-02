@@ -1028,7 +1028,8 @@ function corePlan(
 					(operation) =>
 						(operation.action === "create" &&
 							(operation.typeCalculation !== undefined ||
-								operation.typeChoice !== undefined)) ||
+								operation.typeChoice !== undefined ||
+								operation.typeExpression !== undefined)) ||
 						operation.closeAfter === true ||
 						operation.closeCondition !== undefined ||
 						operation.ownerCondition !== undefined ||

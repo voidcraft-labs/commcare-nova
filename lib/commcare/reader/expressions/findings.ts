@@ -1913,6 +1913,10 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["savetocase-create-case-type-literal-case-name-owner-id-uuid-case"].entry,
 		SAVE_TO_CASE_REFUSED,
 	),
+	case_operation_type_expression: fixed(
+		C["savetocase-create-case-type-literal-case-name-owner-id-uuid-case"].entry,
+		SAVE_TO_CASE_REFUSED,
+	),
 	case_operation_owner_condition: {
 		held(doc, ref) {
 			const operation =

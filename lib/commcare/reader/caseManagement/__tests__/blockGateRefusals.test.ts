@@ -1234,23 +1234,32 @@ it("round trips a create that chooses one of two declared case types from an ans
 			.flatMap((form) => form.caseOperations ?? [])
 			.find((operation) => operation.action === "create"),
 	).toMatchObject({ typeChoice: { otherwise: "patient" } });
-	for (const [name, reason] of [
-		["missing_type", "undeclared-output"],
-		["commcare-user", "platform-owned-output"],
-	]) {
-		const refused = await readBack(doc, {
-			xml: (source) =>
-				source.replace("&apos;patient&apos;)", `&apos;${name}&apos;)`),
-		});
-		expect(refused.kind).toBe("account");
-		if (refused.kind !== "read")
-			expect(refused.findings).toContainEqual(
-				expect.objectContaining({
-					code: "questions/savetocase-case-type-given-as-an-xpath",
-					detail: expect.objectContaining({ name, reason }),
+	const unfamiliar = await readBack(doc, {
+		xml: (source) =>
+			source.replace("&apos;patient&apos;)", "&apos;missing_type&apos;)"),
+	});
+	if (unfamiliar.kind !== "read")
+		throw new Error(JSON.stringify(unfamiliar.findings));
+	expect(
+		unfamiliar.draft.doc.forms[FORM].caseOperations?.find(
+			(operation) => operation.action === "create",
+		),
+	).toMatchObject({ caseType: "", typeExpression: expect.anything() });
+	const workerRecord = await readBack(doc, {
+		xml: (source) =>
+			source.replace("&apos;patient&apos;)", "&apos;commcare-user&apos;)"),
+	});
+	expect(workerRecord.kind).toBe("account");
+	if (workerRecord.kind !== "read")
+		expect(workerRecord.findings).toContainEqual(
+			expect.objectContaining({
+				code: "questions/savetocase-case-type-given-as-an-xpath",
+				detail: expect.objectContaining({
+					name: "commcare-user",
+					reason: "platform-owned-output",
 				}),
-			);
-	}
+			}),
+		);
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
 	if (outcome.kind !== "read")

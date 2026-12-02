@@ -29,6 +29,7 @@ export type { DistanceUnit } from "./distance";
 export type CheckPath = readonly (string | number)[];
 /** CommCare HQ's case type grammar, as its menu page checks it. */
 export const CASE_TYPE_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const MAX_CASE_TYPE_LENGTH = 255;
 export const CASE_PROPERTY_PATTERN = AUTHORED_CASE_PROPERTY_NAME_PATTERN;
 export const XML_ELEMENT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const caseTypeNameSchema = z.string().regex(CASE_TYPE_PATTERN);
@@ -1251,6 +1252,7 @@ export type FormExpressionSlotRef =
 				| "case_operation_name"
 				| "case_operation_owner"
 				| "case_operation_type_condition"
+				| "case_operation_type_expression"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
