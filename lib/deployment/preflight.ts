@@ -61,6 +61,7 @@ import {
 	type ExpectedLookupData,
 	inlineWorkbookReceipts,
 } from "@/lib/commcare/lookup/workbookReceipt";
+import { jrFileRef } from "@/lib/commcare/multimedia/assetWirePath";
 import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
 import { formsUsingWorkerRecord } from "@/lib/commcare/planPrivileges";
 import { projectSpaceCompatibilityProbePlan } from "@/lib/commcare/projectSpaceCompatibility";
@@ -72,6 +73,7 @@ import {
 	buildProfileLanguageLabel,
 	publishedLanguageCodes,
 } from "@/lib/commcare/targetBuildProfiles";
+import { missingNavigationLogoCarriers } from "@/lib/commcare/targetLogoRefs";
 import {
 	COMMCARE_VERSION_FLOOR,
 	compareToVersionFloor,
@@ -2392,6 +2394,40 @@ export async function runDeploymentPreflight(
 			detail: `Nova read the app on “${domain}” and will update it in place.`,
 			items: [],
 		});
+	}
+
+	const missingLogoCarriers = missingNavigationLogoCarriers(
+		boundary.prepared.doc,
+		boundary.prepared.assets,
+		targetApp?.source ?? null,
+		new Set(
+			media?.paths
+				.filter((path) => path.standing !== "recorded")
+				.map((path) => jrFileRef(path.wirePath)),
+		),
+	);
+	if (missingLogoCarriers.length > 0) {
+		const detail =
+			"This app uses a translated menu image that an uploaded logo delivers. You can bring in the latest CommCare HQ changes or choose another menu image.";
+		checks.push({
+			id: "app-readiness",
+			title: "Translated menu images",
+			status: "blocked",
+			detail,
+			items: missingLogoCarriers,
+		});
+		return {
+			checks,
+			outcome: blockedOutcome(
+				input.now,
+				"app_not_ready",
+				detail,
+				missingLogoCarriers,
+			),
+			ready: null,
+			projectSpaceCompatibility,
+			conflicts: [],
+		};
 	}
 
 	// ── 8. Has anything this app publishes changed in CommCare HQ? ──

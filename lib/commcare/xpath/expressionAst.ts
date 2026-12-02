@@ -1,7 +1,10 @@
 import { namedEntrySupplies } from "@/lib/domain/advancedEntryDatums";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
-import type { ExpressionContext } from "@/lib/domain/expression/context";
+import {
+	type ExpressionContext,
+	withProjectedNode,
+} from "@/lib/domain/expression/context";
 import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
@@ -18,6 +21,12 @@ import {
 } from "@/lib/domain/expressionFunctions";
 import { readCaseReference } from "@/lib/domain/hashtagSegments";
 import { organizationLevelsOf } from "@/lib/domain/organization";
+import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	hasCompanionOpeningValue,
+	SHARED_COMPANION_VALUES_MESSAGE,
+} from "../sessionContext";
 import { caseTextWireKey } from "../suite/case-list/calculationText";
 import { itextIdFor, itextUnitForId } from "../xform/itextIds";
 import { formNodeProjection } from "./formNodeProjection";
@@ -329,8 +338,61 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (
+			!scope.reading &&
+			(node.name === "case-list-lookup-counts" ||
+				node.name === "case-list-lookup-values")
+		) {
+			const includesOpeningValue = node.name === "case-list-lookup-values";
+			const form = ctx.form;
+			const sharesOpeningSlot =
+				form !== undefined &&
+				hasCompanionOpeningValue(scope.doc, form.formUuid) &&
+				companionOpeningCanHaveResults(
+					scope.doc,
+					form.moduleUuid,
+					form.formUuid,
+				);
+			if (includesOpeningValue !== sharesOpeningSlot)
+				refuse(
+					"unknown-datum",
+					node,
+					sharesOpeningSlot
+						? SHARED_COMPANION_VALUES_MESSAGE
+						: "This entry needs an opening value that shares its slot with the companion results.",
+				);
+			const first = node.args[0];
+			const position = first?.kind === "number" ? first.value : undefined;
+			if (
+				node.args.length > 1 ||
+				(first !== undefined &&
+					(position === undefined ||
+						!Number.isInteger(position) ||
+						position < 1 ||
+						position > 2_147_483_647))
+			)
+				refuse(
+					"syntax",
+					node,
+					"Use a whole-number lookup position from 1 to 2,147,483,647.",
+				);
+			return remember(
+				{
+					kind: "case-list-lookup-counts",
+					...(includesOpeningValue && { includesOpeningValue: true }),
+					...(position !== undefined && { position }),
+				},
+				node,
+			);
+		}
 		if (!scope.reading && node.name === "case-list-lookup-count") {
 			const module = ctx.caseListLookupCountSource;
+			if (
+				module !== undefined &&
+				ctx.form &&
+				hasCompanionOpeningValue(scope.doc, ctx.form.formUuid)
+			)
+				refuse("unknown-datum", node, SHARED_COMPANION_VALUES_MESSAGE);
 			if (node.args.length !== 0 || module === undefined)
 				refuse(
 					"unknown-datum",
@@ -367,7 +429,22 @@ export function bindFormSyntax(
 						? "Several supplies have this name. You can use the stable ID of the one you mean."
 						: "This form has no opening record or value with that name. You can choose one of the form’s opening supplies.",
 				);
-			return term({ kind: "session-datum", datum: matches[0].ref }, node);
+			const ref = matches[0].ref;
+			if (
+				ref.kind === "entry-value" &&
+				scope.doc.forms[ctx.form.formUuid]?.computedDatums?.some(
+					(datum) =>
+						datum.uuid === ref.datum &&
+						datum.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+				) &&
+				companionOpeningCanHaveResults(
+					scope.doc,
+					ctx.form.moduleUuid,
+					ctx.form.formUuid,
+				)
+			)
+				refuse("unknown-datum", node, SHARED_COMPANION_VALUES_MESSAGE);
+			return term({ kind: "session-datum", datum: ref }, node);
 		}
 		const special =
 			node.name === "jr:itext"
@@ -704,13 +781,27 @@ export function bindFormSyntax(
 			}
 			case "call":
 				return call(node, ctx);
+			case "filter": {
+				let root: FormSyntax = node.base;
+				while (root.kind === "filter" || root.kind === "group")
+					root = root.kind === "filter" ? root.base : root.value;
+				if (
+					root.kind === "call" &&
+					(root.name === "case-list-lookup-counts" ||
+						root.name === "case-list-lookup-values")
+				) {
+					const of = bind(node.base, ctx);
+					const where = bind(node.where, withProjectedNode(ctx, of));
+					return remember({ kind: "filtered-nodes", of, where: [where] }, node);
+				}
+				return bindFormPath(binder, node, ctx);
+			}
 			case "name":
 			case "self":
 			case "parent":
 			case "root":
 			case "axis":
 			case "child":
-			case "filter":
 				return bindFormPath(binder, node, ctx);
 		}
 	}

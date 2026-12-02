@@ -141,8 +141,8 @@ it("carries raw endpoints to the form’s single instance projection", () => {
 		),
 	]);
 	expect(answers(doc)).toEqual([
-		{ name: "period:from", value: "2024-01-01" },
-		{ name: "period:to", value: "2024-12-31" },
+		{ name: "=from:period", value: "2024-01-01" },
+		{ name: "=to:period", value: "2024-12-31" },
 	]);
 });
 
@@ -475,7 +475,7 @@ it("refuses a search for blank in an Android form check, whose Search screen dra
 			},
 		);
 	expect(read(webAppsDevice())).toEqual([
-		{ name: "patient_name:blank", value: "true" },
+		{ name: "=blank:patient_name", value: "true" },
 	]);
 	expect(() => read(androidDevice())).toThrow(
 		"Android's Search screen shows patient_name without the box to also find blank",

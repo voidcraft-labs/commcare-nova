@@ -66,19 +66,33 @@ companion that returns keys with confidence levels. Android matches record IDs
 by default. When the list uses one record type, you can also choose the record name or a custom
 text property that holds the companion’s keys. Each available case with a matching
 value appears with the same confidence, even when several cases share that value.
+On a custom tile list, **Match cases using returned keys** filters the tiles the
+same way. Android hides the confidence heading in the tile layout.
 A blank returned key can match cases where the property is blank or missing.
 If the companion adds fixed text, enter **Text before the key** or **Text after the key**
-to match the complete returned value.
+to match the complete returned value. To build a different key from the case's
+values, choose **Calculation**. Android runs it for each case on the list.
+For example, a calculation can use the portion of a scanned ID after its
+prefix.
 
-In an Android-only form that opens directly from one case list, a calculation
-can read **Companion lookup count**. It counts distinct keys the companion
-returned, including keys outside the worker’s case list. The value is blank
-when there is no identification response and zero when the companion
-returns an empty result. Browser Preview leaves the value blank.
+An Android-only follow-up can read **Companion lookup count** when one list on
+its selection path can supply the result. For example, a worker can choose a
+household and then find a member using the companion. The count includes
+distinct returned keys outside the worker’s case list. It is blank when the
+worker receives no identification response and zero when the companion returns
+an empty result. Browser Preview leaves the value blank.
 
-A lookup value can be fixed text, a worker value, or the sum of two whole numbers.
-Android sends the sum as text. Devices using the legacy reporting-domain setting
-send the calculation as written, such as `1 + 2`. Choose **Evaluate the values before sending them** to send the result on those devices too.
+An Android form can also read **Number of companion lookup results**. It counts
+the selections that supplied an identification result. A lookup that returned
+no keys still supplies a result. In a formula, `case-list-lookup-counts()`
+reads the counts in selection order. Check how many results exist before using
+`case-list-lookup-counts(1)` or a later position. A position identifies the
+result's place among the results received.
+
+Values sent to a lookup can include fixed text, worker details and calculations.
+Android sends calculated results as text. Devices using the legacy reporting-domain
+setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the
+values before sending them** to send the result on those devices too.
 
 You can open the companion when the list first appears or let workers open
 it when they need it. The worker’s device needs the companion installed,
@@ -320,6 +334,11 @@ while no other chosen case's tile is on screen. The details of a case a
 Search action found show none until it is chosen. Details keeps its own
 arrangement either way.
 
+When a list lets workers choose several cases, CommCare keeps its tile setting
+and opens the form without that list’s tile. This also applies when the worker
+checks just one case. The tile returns if the list switches back to choosing
+one case at a time.
+
 Going back to a row of columns keeps every placement. Nothing you arranged is
 lost, so you can try a tile, switch back, and switch to it again without
 redrawing the layout.
@@ -493,6 +512,8 @@ On Android, a single-choice Search field can show only one selected row. If two 
 
 A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
 The project space needs advanced case search and the Geocoder plan feature.
+If an address picker has a blank checkbox, Web Apps shows it but leaves its
+receiving fields and search answers unchanged when a worker ticks it.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
 When you remove an address field, Nova shows the fields that fill from it.
@@ -504,6 +525,12 @@ replaces the current answer; cancelling keeps it.
 
 On Android, an answer that holds both `'` and `"` finds nothing.
 
+A Search field passed to a form as a parameter can keep the name another
+form or integration expects, including names such as `region/name` and
+`region name`. The field’s label is the wording a worker sees. When the
+field also matches case data, its case property or path identifies what to
+search.
+
 ### Group Search fields
 
 Choose **Add Search heading** on the Search tab, then give the heading a
@@ -511,8 +538,17 @@ name. You can move fields to another heading and change the order of the
 headings. Removing a heading keeps its fields. You can translate a heading
 in **Languages**.
 
-In Web Apps, workers can collapse each group and keep the answers they
-entered. Android shows the same fields in order and omits the headings.
+In Web Apps, workers can collapse a named group and keep the answers they
+entered. A group with a blank heading keeps its fields together without a
+collapse control. Android shows the same fields in order.
+
+If an imported group and a Search field share wording in HQ, the later
+row supplies both worker labels and the field’s saved hint. You can see
+the result in Preview and translate the shared wording in **Languages**.
+
+HQ can also reuse one wording entry for a field label and another field’s
+hint or error message. The later Search row supplies the text workers see.
+Each field keeps its own answer and validation rule.
 
 ### Search filters and project space matching
 
@@ -1051,9 +1087,9 @@ To keep particular owners' records out of the online results, add a search filte
 
 Choose additional record types for the menu when workers should be able to open them from its list. Each type needs a menu in your app. Under **Search filters**, **Include another record type in the request** adds matches to the search without changing the types a worker can open. A form that reads that search can use the extra matches.
 
-In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, or single-choice prompt. A hidden Text field that Search matches by name can show its starting value here. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
+In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, single-choice, or multiple-choice prompt. When the worker selects several choices, it shows their saved values in the order the question displays them, separated by `#,#`. A hidden Text field that Search matches by name can show its starting value here. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 
-A plain calculated column shown only on Results can also show the submitted answer when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place.
+A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place.
 
 Use **Related records** in Search's settings to include the related hierarchy or the records used by Details. **Record ID to follow** includes the case whose ID a matched record holds in a property that Search can read. Related records can supply case details without appearing as selectable matches.
 
@@ -1169,6 +1205,12 @@ question label. The form needs a deep link that takes one case. The worker
 returns to the same Results.
 
 ## Use the sidebar for properties
+
+Advanced Case Management can keep Unicode case property names that
+CommCare Android can read. When you bring in one of those forms, Nova keeps
+the exact property name and checks that the app runs on Android. Web Apps
+cannot open forms that write those names. Basic Case Management and Save to
+Case require ASCII property names.
 
 Select a search field, result item, or detail item to edit its data source,
 label, matching behavior, or formatting in the right sidebar. Returning to a

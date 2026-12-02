@@ -68,6 +68,7 @@ import {
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import type { LanguageTag } from "@/lib/domain/localization";
 import {
@@ -245,7 +246,7 @@ import type {
 	PreviewCaseListRegistrationEntry,
 } from "@/lib/session/types";
 import { onNewFocusIntent } from "@/lib/ui/hooks/useDeferredFocus";
-import { showToast } from "@/lib/ui/toastStore";
+import { showToast, toastStore } from "@/lib/ui/toastStore";
 import {
 	type FormLayoutHandle,
 	FormLayoutProvider,
@@ -3407,6 +3408,21 @@ function ReadyFormScreen({
 					.setPreviewSubmissionLocation(result.submissionLocation);
 				if (result.activities?.length)
 					onSubmittedActivities?.(result.activities);
+				if (
+					platformRules.submitLabel === "submit" &&
+					submitted.formUuid !== undefined &&
+					isCurrent()
+				) {
+					const confirmation = formSubmissionConfirmation(
+						submitted.doc,
+						submitted.formUuid,
+						language.language,
+					);
+					if (confirmation !== undefined)
+						toastStore.addForActiveProject("info", "", confirmation, {
+							messageFormat: "markdown",
+						});
+				}
 				if (platformRules.appHome === "device-home" && showSavedForms) {
 					const current = session.getState();
 					current.savePreviewFormRecord(
