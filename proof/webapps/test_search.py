@@ -1622,6 +1622,65 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
+def test_hq_date_range_with_a_parent_path_does_not_search_the_parent(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.hq import operations
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    database = casedata.document_case_database(document)
+    sample = next(case for case in database.cases if case.case_type == "client")
+    parent = dataclasses.replace(
+        sample, case_id="range-parent", case_type="household", name="Visit location",
+        properties=(("last_visit", "2025-03-09"),), indices=(),
+    )
+    client = dataclasses.replace(
+        sample, case_id="range-client", name="Related range witness",
+        properties=(("last_visit", "2025-01-01"),),
+        indices=(("parent", parent.case_type, parent.case_id, "child"),),
+    )
+    data = dataclasses.replace(database, cases=(parent, client))
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        app.cloudcare_enabled = True
+        module = app.modules[0]
+        [prompt] = [row for row in module.search_config.properties if row.name == "last_visit"]
+        prompt.input_ = "daterange"
+        prompt.name = "parent/last_visit"
+        app.save()
+        with project.released(
+            formplayer_runner, database=data, driver=editor_driver,
+            saves=((pages.CASE_SEARCH, project.module_id(0)),), label="dated-parent-range",
+        ) as release:
+            saved = release.doc["modules"][0]["search_config"]["properties"]
+            assert any(row["name"] == "parent/last_visit" and row["input_"] == "daterange" for row in saved)
+            entry = [
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                *steps.type_prompt(0, client.name),
+            ]
+            control = Session(release, editor_driver).run(
+                [*entry, *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN], deadline=55,
+            )
+            worker = Session(release, editor_driver).run([
+                *entry, {"eval": """() => {
+                    const range = document.querySelector('#query-list-contents input.daterange');
+                    if (!range) throw new Error('The Search date range did not open');
+                    range.value = '3/1/2025 to 3/31/2025';
+                    range.dispatchEvent(new Event('change', {bubbles: true}));
+                }"""}, *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
+            ], deadline=55)
+    requests = _menu_requests(worker)
+    submitted = [payload["inputs"].get("parent/last_visit") for request in requests if request["searched"]
+                 for payload in request["queryData"].values() if isinstance(payload, dict) and payload.get("execute")]
+    observed = {"control": control.screens, "filtered": worker.screens, "requests": requests}
+    evidence("a-related-range-is-applied-as-a-literal-case-property", observed)
+    assert not control.page_errors and not control.dialogs and not worker.page_errors and not worker.dialogs, observed
+    assert submitted == ["__range__2025-03-01__2025-03-31"], observed
+    assert any(row["id"] == "row-range-client" for row in control.screens[-1]["list"]["rows"]), observed
+    assert not (worker.screens[-1].get("list") or {}).get("rows"), observed
+
+
 @pytest.mark.parametrize("widget", ["text", "lookup", "multi-select", "checkboxes"])
 def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, widget,
