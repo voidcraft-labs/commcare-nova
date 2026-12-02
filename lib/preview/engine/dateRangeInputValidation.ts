@@ -7,6 +7,7 @@ import {
 	simpleSearchInputHasCoherentRangeWidget,
 } from "@/lib/domain";
 import { isValidCalendarDate } from "@/lib/domain/calendarDate";
+import { searchDraftKey } from "./searchDraftKeys";
 
 export {
 	DATE_RANGE_CONFIGURATION_MESSAGE,
@@ -73,9 +74,9 @@ export function dateRangeInputErrors(
 			continue;
 		}
 		if (input.kind === "hidden" || input.type !== "date-range") continue;
-		const lower = values.get(`${input.name}:from`)?.trim() ?? "";
-		const upper = values.get(`${input.name}:to`)?.trim() ?? "";
-		const starting = values.get(`${input.name}:starting`);
+		const lower = values.get(searchDraftKey(input.name, "from"))?.trim() ?? "";
+		const upper = values.get(searchDraftKey(input.name, "to"))?.trim() ?? "";
+		const starting = values.get(searchDraftKey(input.name, "starting"));
 		if (
 			starting !== undefined &&
 			(!("default" in input) ||
