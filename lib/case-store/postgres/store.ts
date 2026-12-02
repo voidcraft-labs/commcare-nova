@@ -1609,7 +1609,7 @@ export class PostgresCaseStore implements CaseStore {
 			CaseRow & Record<string, unknown>
 		>;
 
-		return rows.map((row) =>
+		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
 				row,
 				calcAliases,
@@ -1618,6 +1618,7 @@ export class PostgresCaseStore implements CaseStore {
 				args.caseTypeSchemas,
 			),
 		);
+		return this.restoreDecimalMetadata(exprCtx.db, args.appId, shaped, args.reading);
 	}
 
 	async holdsDeviceCases(args: {
@@ -1965,7 +1966,7 @@ export class PostgresCaseStore implements CaseStore {
 		Table extends keyof Schema,
 		Row extends object,
 	>(
-		trx: Transaction<Database>,
+		trx: Kysely<Database>,
 		query: SelectQueryBuilder<Schema, Table, Row>,
 		order: RawBuilder<unknown>,
 	): Promise<Row[]> {
@@ -2034,8 +2035,20 @@ export class PostgresCaseStore implements CaseStore {
 			.execute();
 	}
 
-	private async readCaseDatabasePropertyTypes(
-		trx: Transaction<Database>,
+		private async restoreDecimalMetadata<T extends CaseRow>(
+		db: Kysely<Database>,
+		appId: string,
+		rows: T[],
+		reading: QueryArgs["reading"],
+	): Promise<T[]> {
+		if (reading !== "casedb") return rows;
+		const types = rows.flatMap(row => Object.values(row.properties).some(value => typeof value === "number") ? [row.case_type] : []);
+		if (types.length === 0) return rows;
+		return withSnapshotDecimals(rows, await this.readCaseDatabasePropertyTypes(db, appId, types));
+	}
+
+private async readCaseDatabasePropertyTypes(
+		trx: Kysely<Database>,
 		appId: string,
 		caseTypes: readonly string[],
 		boundedFlatClose?: true,
@@ -2254,17 +2267,18 @@ export class PostgresCaseStore implements CaseStore {
 		// Rows arrive already clustered and already in member order, so
 		// one linear pass on adjacent keys rebuilds the groups — the same
 		// adjacency `getEntitiesForCurrentPage` counts boundaries on.
-		const groups: { key: string; rows: CaseRowWithCalculated[] }[] = [];
-		for (const row of rows) {
-			const key = String(row[GROUP_KEY_ALIAS] ?? "");
-			const last = groups.at(-1);
-			const shaped = this.shapeCaseRow(
+		const ready = await this.restoreDecimalMetadata(db, args.appId, rows.map(row => this.shapeCaseRow(
 				row,
 				calcAliases,
 				GROUPED_ROW_ALIASES,
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,
-			);
+			)), args.reading);
+		const groups: { key: string; rows: CaseRowWithCalculated[] }[] = [];
+		for (const [index, row] of rows.entries()) {
+			const key = String(row[GROUP_KEY_ALIAS] ?? "");
+			const last = groups.at(-1);
+			const shaped = ready[index];
 			if (last !== undefined && last.key === key) last.rows.push(shaped);
 			else groups.push({ key, rows: [shaped] });
 		}

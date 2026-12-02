@@ -12,7 +12,7 @@ type RestoredRow = Pick<
 /** Carry the stored types needed to spell numeric JSON values when the row
  * leaves its snapshot, for example as a case-list choice or a form preload. */
 export function withDeviceDecimals<
-	T extends { readonly properties: CaseRow["properties"] },
+	T extends Pick<CaseRow, "properties" | "decimalProperties">,
 >(
 	row: T,
 	fields: Iterable<string>,
@@ -20,7 +20,10 @@ export function withDeviceDecimals<
 	const names = Array.from(fields).filter(
 		(name) => typeof row.properties[name] === "number",
 	);
-	return names.length ? { ...row, decimalProperties: names } : row;
+	if (names.length) return { ...row, decimalProperties: names };
+	if (!row.decimalProperties) return row;
+	const { decimalProperties: _decimalProperties, ...restored } = row;
+	return restored as T;
 }
 
 export function schemaDecimalFields(type: CaseType | undefined): string[] {
@@ -32,7 +35,7 @@ export function schemaDecimalFields(type: CaseType | undefined): string[] {
 }
 
 export function withSnapshotDecimals<
-	T extends Pick<CaseRow, "case_type" | "properties">,
+	T extends Pick<CaseRow, "case_type" | "properties" | "decimalProperties">,
 >(rows: readonly T[], types: DeviceCaseDatabase["propertyTypes"]): T[] {
 	const byType = new Map(
 		Object.entries(types ?? {}).map(([type, fields]) => [
@@ -40,9 +43,10 @@ export function withSnapshotDecimals<
 			Object.keys(fields).filter((name) => fields[name] === "decimal"),
 		]),
 	);
-	return rows.map((row) =>
-		withDeviceDecimals(row, byType.get(row.case_type) ?? []),
-	);
+	return rows.map((row) => {
+		const decimals = byType.get(row.case_type);
+		return decimals === undefined ? row : withDeviceDecimals(row, decimals);
+	});
 }
 
 /** Core looks up the dynamic case-id key in its ID slot. The owner's

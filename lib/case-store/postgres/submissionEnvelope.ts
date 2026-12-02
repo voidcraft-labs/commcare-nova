@@ -878,6 +878,7 @@ async function evaluateBatch(
 				anchorAlias: "c",
 				...(session === undefined ? {} : { currentCaseType: session.caseType }),
 				caseTypeSchemas: program.caseTypeSchemas,
+				...(program.openingReads && {devicePropertyTypes: program.openingReads.cases.propertyTypes ?? {}}),
 				formFieldTypes: program.formFieldTypes,
 				...(program.formFieldHeld === undefined
 					? {}
@@ -3089,15 +3090,13 @@ async function resolveOperationProgram(
 
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
-				const numericTextWrite =
+				const numericComparison =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
-					(linkedType ??
-						writeDataType(program, instance.envelope, writeIndex)) === "text" &&
-					source?.link === false &&
-					program.formFieldHeld?.get(source.field) === "number" &&
+					(source === undefined ||
+						(source.link === false && program.formFieldHeld?.get(source.field) === "number")) &&
 					typeof numericAnswer === "number";
-				if (numericTextWrite) {
+				if (numericComparison) {
 					numericComparisonZone ??= resolveViewerTimeZone(
 						program.viewerTimeZone,
 					);
