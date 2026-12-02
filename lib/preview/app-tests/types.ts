@@ -253,7 +253,7 @@ function actionSchema<R extends z.ZodType<string>>(reference: R) {
 			answers: z
 				.array(
 					z.strictObject({
-						name: z.string().min(1).max(200),
+						name: z.string().min(1),
 						value: z.string().max(1000),
 					}),
 				)

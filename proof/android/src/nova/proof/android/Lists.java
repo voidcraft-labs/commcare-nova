@@ -73,6 +73,8 @@ final class Lists {
     static JSONArray searches;
     /** Controlled companion returns to read on the first case lookup list in this request. */
     static JSONArray lookupReturns;
+    /** Controlled replies once at each named physical case selector in one walk. */
+    static JSONObject lookupReturnsByDetail;
     /** Use the legacy reporting-domain input only while creating this lookup activity. */
     static boolean legacyLookupMode;
     /** Set where a request reads lists only to pass them (a form saved before an update): no Sort, no search. */
@@ -186,10 +188,18 @@ final class Lists {
 
         // The list's own actions (a search behind the list), each as its menu item names it.
         Detail shortSelect = (Detail)Screens.field(activity, "shortSelect");
-        if (!passing && lookupReturns != null && shortSelect != null && shortSelect.getCallout() != null) {
+        if (!passing && shortSelect != null && shortSelect.getCallout() != null) {
             JSONArray commands = lookupReturns;
-            lookupReturns = null;
-            list.put("lookupReturns", lookupReturns(activity, shadow, adapter, listView, shortSelect.getCallout(), commands));
+            if (lookupReturnsByDetail != null) {
+                commands = lookupReturnsByDetail.optJSONArray(shortSelect.getId());
+                lookupReturnsByDetail.remove(shortSelect.getId());
+            } else {
+                lookupReturns = null;
+            }
+            if (commands != null) {
+                list.put("lookupReturns", lookupReturns(activity, shadow, adapter, listView,
+                        shortSelect.getCallout(), commands));
+            }
         }
         List<org.commcare.suite.model.Action> actions = shortSelect == null
                 ? new ArrayList<>() : shortSelect.getCustomActions(activity.evalContext());
@@ -299,7 +309,7 @@ final class Lists {
 
     private static EntitySelectActivity openList(Intent started) {
         ActivityController<EntitySelectActivity> controller = Opened.build(EntitySelectActivity.class, started);
-        if (!legacyLookupMode || lookupReturns == null) {
+        if (!legacyLookupMode || (lookupReturns == null && lookupReturnsByDetail == null)) {
             return controller.setup().get();
         }
         SharedPreferences preferences = CommCareApplication.instance().getCurrentApp().getAppPreferences();

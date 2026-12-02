@@ -3,6 +3,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
 	type SelectSearchInputDef,
@@ -15,6 +16,7 @@ import {
 	ifExpr,
 	input,
 	literal,
+	matchAll,
 	matchesPattern,
 	prop,
 	sessionContext,
@@ -611,3 +613,74 @@ it.each([
 		);
 	},
 );
+
+it("keeps an authored field separate from a range bound with the same older answer key", async () => {
+	const dates = simpleSearchInputDef(
+		testUuid("search-range-slot"),
+		"dates",
+		"Dates",
+		"date-range",
+		"seen_on",
+		{
+			mode: { kind: "range" },
+		},
+	);
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						dates,
+						advancedSearchInputDef(
+							testUuid("search-opaque-slot"),
+							"dates:from",
+							"Raised by",
+							"text",
+							matchAll(),
+						),
+						advancedSearchInputDef(
+							testUuid("search-opaque-opening"),
+							"dates:opening",
+							"Comment",
+							"text",
+							matchAll(),
+						),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const answers = [
+		{ name: "dates:from", value: "From the clinic" },
+		{ name: "dates:opening", value: "A visible answer" },
+		{ name: "=from:dates", value: "2026-01-01" },
+		{ name: "dates:to", value: "2026-01-31" },
+	];
+	const observed = await evaluateSearch(doc, { moduleUuid, answers }, context);
+	expect(observed.errors).toEqual({});
+	expect(observed.submitted).toEqual(expect.arrayContaining(answers));
+	expect(Object.fromEntries(observed.expressionValues)).toMatchObject({
+		"dates:from": "From the clinic",
+		"dates:opening": "A visible answer",
+		dates: "__range__2026-01-01__2026-01-31",
+	});
+	const resumed = await evaluateSearch(
+		doc,
+		{ moduleUuid, submitted: observed.submitted },
+		context,
+	);
+	expect(resumed.submitted).toEqual(observed.submitted);
+});

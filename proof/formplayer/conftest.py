@@ -29,6 +29,7 @@ DOCUMENTS = (
     "case-operation-query",
     "case-operation-sequence",
     "hq-bounded-flat-close",
+    "hq-case-lists",
     "hq-case-management",
     "hq-empty-search",
     "hq-project-database-search",
