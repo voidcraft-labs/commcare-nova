@@ -83,6 +83,17 @@ Open **Starting values from records** in the form’s settings to copy a value i
 
 The form sets its ordinary starting answers first. It then copies the record values in the order shown. If two records fill the same question, the later record supplies the answer the worker sees. A question inside a repeat receives a starting record value only when its answer node exists at that point.
 
+A plain label can supply its submitted text to an advanced case action. The
+action can read the label in a group or a Question List. An action that opens
+a case for each repeat row can use that row’s label for the case name or a
+property. It can also use a label outside the repeat to copy the same value
+to every case.
+
+A message, including a confirmation inside a group or Question List, can also
+save its submitted value to a custom property on an automatically loaded case
+or a connected case. The action keeps its starting value, setting for saving
+only changes, and close behavior.
+
 In Preview, a running form keeps the record and table values it opened with. If another worker changes a record while you are filling it out, an answer set to save only when edited compares with the value you saw. If you lose access to a record the form needs to update, Preview asks you to reopen the form. Refreshing the browser starts a new Preview session.
 
 A repeated create can use a Text or Whole number answer outside the repeat as a shared case key.
