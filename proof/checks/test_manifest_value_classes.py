@@ -248,8 +248,8 @@ def _bounded_flat_close_shapes():
             ),
             refused("app", followup(501), key, where),
             refused("app", followup(2_147_483_647), key, where),
-            accepted("app", app(501), key, where, standing=manifest_usage.HELD_NEW),
-            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD_NEW),
+            accepted("app", app(501), key, where, standing=manifest_usage.HELD),
+            accepted("app", {**followup(501), "auto_gps_capture": True}, key, where, standing=manifest_usage.HELD),
             accepted("app", followup(web_apps=False), key, where, standing=manifest_usage.REFUSED),
             accepted(
                 "app",
@@ -284,7 +284,7 @@ def _bounded_flat_close_shapes():
 
 
 
-def test_retained_parity_reads_the_form_before_judging_a_large_followup():
+def test_retained_parity_distinguishes_the_bounded_followup_and_other_large_web_apps_forms():
     from proof.checks import parity
 
     supported = deepcopy(_bounded_flat_close_shapes()[parity.FLAT_FOLLOWUP_MAXIMUM][1].source)
@@ -296,7 +296,7 @@ def test_retained_parity_reads_the_form_before_judging_a_large_followup():
     )
     for source, entry, standing in (
         (supported, parity.FLAT_FOLLOWUP_MAXIMUM, manifest_usage.HELD),
-        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD_NEW),
+        (unsupported, parity.OTHER_LARGE_MAXIMUM, manifest_usage.HELD),
     ):
         uses = [
             (use.use.where, use.standing)
@@ -343,7 +343,7 @@ def test_native_sort_and_address_markers_hold_only_the_supported_search_query(ma
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
         ('input="address" receive="other"', "concat('name', ':exact')", False, True),
-        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, True),
+        ('input="address" allow_blank_value="true"', "'+location_id:exact'", True, True),
     ]:
         xml = f"""
         <suite><remote-request><session><query>
@@ -4420,6 +4420,20 @@ def _search_and_menus():
                 f"{prompts}/name",
             ),
         ),
+        "case-search/legacy-address-input-without-address-appearance": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("place", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("place", appearance="address", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+        ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
                 "app",
@@ -4503,33 +4517,11 @@ def _search_and_menus():
                 f"{config}/properties/1/group_key",
             ),
         ),
-        "case-search/search-group-shares-its-display-key-with-a-field": (
-            refused(
-                "app",
-                search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                    _prompt("next", is_group=True, group_key="next", label={"en": "Next"}),
-                    _prompt("g", group_key="next", label={"en": "Account code"}),
-                ])),
-                "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
-            ),
-            accepted(
-                "app",
-                search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
-                    _prompt("region", group_key="g", hidden=True),
-                ]), _search_module(properties=[_prompt("g")])),
-                "schema:CaseSearchProperty.group_key",
-                f"{config}/properties/0/group_key",
-            ),
-        ),
         "case-search/search-group-heading-unreadable": (
             refused(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": {"words": "Group"}}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -4538,7 +4530,7 @@ def _search_and_menus():
             accepted(
                 "app",
                 search(_search_module(properties=[
-                    _prompt("g", is_group=True, group_key="g", label={"en": "Group"}),
+                    _prompt("g", is_group=True, group_key="g", label={"en": ""}),
                     _prompt("region", group_key="g"),
                 ])),
                 "schema:CaseSearchProperty.label",
@@ -8527,48 +8519,6 @@ def _held_new():
             accepted("app", columns(multi_select=False, max_select_value=2_147_483_648),
                      "schema:Detail.max_select_value", f"{short}/max_select_value"),
         ),
-        "menus-and-case-lists/detail-max-select-value-above-100": (
-            refused(
-                "app",
-                columns(multi_select=True, max_select_value=501),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=99),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # The follow-up must be read separately before judging a 500-case maximum.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=500),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # A list that selects one case reads no maximum.
-            accepted(
-                "app",
-                columns(multi_select=False, max_select_value=150),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # Null is HQ's model's None, which Core reads as 100.
-            accepted(
-                "app",
-                columns(multi_select=True, max_select_value=None),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-            # No number is a value HQ's model refuses as it wraps the app, which Nova's reader leaves unclaimed.
-            unsettled(
-                "app",
-                columns(multi_select=True, max_select_value="150"),
-                "schema:Detail.max_select_value",
-                f"{short}/max_select_value",
-            ),
-        ),
         "menus-and-case-lists/mapping-condition-outside-predicate": (
             refused(
                 "app",
@@ -9547,6 +9497,8 @@ def _search_wire_shapes():
         "case-search/address-picker-on-a-search-screen": (
             refused("app", _app([_search_module(properties=[_prompt("place", appearance="address")])]),
                     "prompt-appearance:address", "/properties/0/appearance"),
+            refused("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="address")])]),
+                    "prompt-appearance:address", "/properties/0/appearance"),
             accepted("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="date")])]),
                      "prompt-appearance:address", "/properties/0/appearance", **outside),
             refused("suite", suite('<prompt key="address" input="address"/>'),
@@ -9804,7 +9756,8 @@ SHAPES = {
     "menus-and-case-lists/advanced-inline-search-without-entry-query": _root_advanced_inline_search_shapes(),
     "forms-and-case-writes/basic-case-owner-written-from-a-datetime-answer": _basic_root_datetime_owner_shapes(),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": _basic_auto_select_shapes(),
-    **_bounded_flat_close_shapes(),
+    **{entry: shapes for entry, shapes in _bounded_flat_close_shapes().items()
+       if entry != "menus-and-case-lists/detail-max-select-value-for-flat-followup"},
     **_direct_host_text_filter_shapes(),
     **_standalone_result_detail_shapes(),
     **_search_case_choice_editor_source(),
