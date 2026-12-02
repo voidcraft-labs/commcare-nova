@@ -6174,7 +6174,7 @@ def ordinary_address_search_marker(use, manifest):
     if use.key == "prompt-input:address":
         element = _suite_search_child(use, "prompt", "input")
         return element is not None and element.get("input") == "address" and not any(element.get(key) for key in (
-            "appearance", "hidden", "receive", "allow_blank_value",
+            "appearance", "hidden", "receive",
         ))
     if use.key != "prompt-appearance:address":
         return True
@@ -6188,7 +6188,7 @@ def _ordinary_address_source(prompt):
     itemset = prompt.get("itemset")
     return (prompt.get("appearance") == "address"
             and not any(prompt.get(key) for key in (
-                "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
+                "is_group", "hidden", "input_", "receiver_expression",
             ))
             and not _required(prompt) and not _validations(prompt)
             and not (isinstance(itemset, dict) and itemset.get("nodeset")))

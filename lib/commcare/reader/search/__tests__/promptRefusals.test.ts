@@ -1536,6 +1536,7 @@ describe("a Search field Nova cannot hold", () => {
 					label: { en: "Find an address" },
 					appearance: "address",
 					exclude: true,
+					allow_blank_value: true,
 					group_key: "g",
 				},
 			);
@@ -1545,6 +1546,11 @@ describe("a Search field Nova cannot hold", () => {
 		expect(address).toMatchObject({
 			kind: "address",
 			group: config?.searchInputGroups?.[0].uuid,
+			allowBlank: true,
+		});
+		expect(promptsOf(exportedBody(doc)).find((prompt) => prompt.name === "home")).toMatchObject({
+			appearance: "address",
+			allow_blank_value: true,
 		});
 		expect(receiver).toMatchObject({
 			group: address?.group,

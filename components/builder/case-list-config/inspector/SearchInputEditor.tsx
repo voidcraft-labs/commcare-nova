@@ -379,6 +379,12 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 						ariaLabel="Address search hint"
 					/>
 				</FieldRow>
+				<ToggleRow
+					label="Show the blank checkbox"
+					description="Web Apps shows this box. Ticking it leaves the search answers unchanged."
+					checked={input.allowBlank === true}
+					onChange={(enabled) => props.onChange({ ...input, allowBlank: enabled ? true : undefined })}
+				/>
 				<DefaultValueSlot
 					slot={
 						props.moduleUuid

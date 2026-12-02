@@ -16,6 +16,7 @@ import {
 	and,
 	anyRelationPath,
 	arith,
+	concat,
 	count as countOf,
 	eq,
 	exists,
@@ -54,7 +55,7 @@ const schemas = new Map<string, CaseType>([
 		"household",
 		{
 			name: "household",
-			properties: [],
+			properties: [{ name: "village" }, { name: "district" }],
 		},
 	],
 	[
@@ -62,7 +63,7 @@ const schemas = new Map<string, CaseType>([
 		{
 			name: "patient",
 			parent_type: "household",
-			properties: [],
+			properties: [{ name: "village" }, { name: "district" }],
 		},
 	],
 ]);
@@ -285,6 +286,50 @@ describe("the outer scan", () => {
 		expect(
 			counts.map((row) => Number(row.calculated?.["different-text"])),
 		).toEqual([2, 2, 2, 2, 2]);
+	});
+
+	it("uses the restored row scope for filtered counts across types and preserves Core's zero division", async () => {
+		const records = store();
+		await addCase({ id: "alice", caseType: "patient", owner: WORKER });
+		await addCase({ id: "bob", caseType: "patient", owner: WORKER });
+		await addCase({
+			id: "elsewhere", caseType: "household", owner: OTHER, village: "e!", district: "e",
+		});
+		const byType = (caseType: string) =>
+			eq({ kind: "case-row-type" }, { kind: "case-type", caseType });
+		const patients = countOf({ kind: "cases", source: "casedb", where: [byType("patient")] });
+		const households = countOf({
+			kind: "cases", source: "casedb",
+			where: [
+				eq(prop("household", "village"), concat(term(prop("household", "district")), term(literal("!")))),
+				byType("household"),
+			],
+		});
+		const args = {
+			reading: CASEDB_READING, appId: APP_ID, caseType: "patient",
+			caseTypeSchemas: schemas, restoreScope: RESTORE,
+		};
+		const offered = (dividend: number) =>
+			records.count({ ...args, predicate: gt(patients, arith("div", term(literal(dividend)), households)) });
+		await expect(offered(2)).resolves.toBe(0);
+		await expect(offered(0)).resolves.toBe(0);
+		await expect(offered(-2)).resolves.toBe(2);
+		await addCase({
+			id: "matches", caseType: "household", owner: WORKER, village: "e!", district: "e",
+		});
+		await addCase({
+			id: "misses", caseType: "household", owner: WORKER, village: "west", district: "w",
+		});
+		await expect(offered(2)).resolves.toBe(0);
+		await addCase({
+			id: "also-matches", caseType: "household", owner: WORKER, village: "n!", district: "n",
+		});
+		await expect(offered(2)).resolves.toBe(2);
+		const rows = await records.query({
+			...args,
+			calculated: [{ uuid: "others", expression: households, deviceText: true }],
+		});
+		expect(rows.map((row) => Number(row.calculated?.others))).toEqual([2, 2]);
 	});
 
 	it.each([false, true])(
