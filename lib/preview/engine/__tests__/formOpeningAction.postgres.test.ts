@@ -548,10 +548,16 @@ it("submits the case retained before the first command after Back on Android", a
 					name: "Complete",
 					type: "close",
 					postSubmit: "app_home",
-					fields: [{
-						kind: "text", id: "notes", label: "Notes",
-						...(index === 2 && {caseWrite: {caseType: "beta", property: "notes"}}),
-					}],
+					fields: [
+						{
+							kind: "text",
+							id: "notes",
+							label: "Notes",
+							...(index === 2 && {
+								caseWrite: { caseType: "beta", property: "notes" },
+							}),
+						},
+					],
 				},
 			],
 		})),
@@ -652,7 +658,10 @@ it("submits the case retained before the first command after Back on Android", a
 				entryKey: request.entry,
 				attachmentRefs: [],
 				formOpening: { module, run: request.run, evidence: opened.evidence },
-				operationAnswers: { root: [{fieldUuid: notes, value: "Reviewed at home"}], repeats: [] },
+				operationAnswers: {
+					root: [{ fieldUuid: notes, value: "Reviewed at home" }],
+					repeats: [],
+				},
 			},
 			app,
 			request.blueprintDigest,
@@ -673,7 +682,12 @@ it("submits the case retained before the first command after Back on Android", a
 	expect(cases.rows).toHaveLength(4);
 	expect(cases.rows).toEqual(
 		expect.arrayContaining([
-			{ case_id: "first", case_type: "alpha", status: "closed", notes: "Reviewed at home" },
+			{
+				case_id: "first",
+				case_type: "alpha",
+				status: "closed",
+				notes: "Reviewed at home",
+			},
 			{ case_id: "outside", case_type: "alpha", status: "open", notes: null },
 			{ case_id: "second", case_type: "beta", status: "open", notes: null },
 			{
@@ -689,29 +703,64 @@ it("submits the case retained before the first command after Back on Android", a
 it("materializes a worker’s ordered case list and seals choices across pages", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic paged selection signing secret");
 	const app = "signed-selection-pages";
-	const doc = buildDoc({
-		appId: app,
-		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-		caseTypes: [{ name: "person", properties: [] }],
-		modules: [
-			{
-				name: "Visits",
-				caseType: "person",
-				caseListConfig: {
-					...caseListConfig([{ field: "case_name", header: "Name" }]),
-					selection: { kind: "multiple", maximum: 101 },
+	const doc = buildDoc(
+		{
+			appId: app,
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [
+				{
+					name: "person",
+					properties: [{ name: "visit_note", label: "Visit note" }],
 				},
-				forms: [
-					{
-						name: "Close visits",
-						type: "close",
-						postSubmit: "app_home",
-						fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+			],
+			modules: [
+				{
+					uuid: "sealed-selection-menu",
+					name: "Visits",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple", maximum: 101 },
 					},
-				],
-			},
-		],
-	});
+					forms: [
+						{
+							name: "Close visits",
+							type: "close",
+							postSubmit: "app_home",
+							fields: [{ kind: "hidden", id: "done", calculate: "'yes'" }],
+						},
+					],
+				},
+				...["Review visits", "Independent visits"].map((name) => ({
+					name,
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						selection: { kind: "multiple" as const, maximum: 102 },
+					},
+					forms: [
+						{
+							name: "Add visit note",
+							type: "followup" as const,
+							postSubmit: "app_home" as const,
+							fields: [
+								{
+									kind: "text" as const,
+									id: "note",
+									label: "Note",
+									caseWrite: { caseType: "person", property: "visit_note" },
+								},
+							],
+						},
+					],
+				})),
+			],
+		},
+		(candidate) => {
+			candidate.modules[candidate.moduleOrder[1]].parentModuleUuid =
+				candidate.moduleOrder[0];
+		},
+	);
 	await h.seedAppWithBlueprint(doc, {
 		id: app,
 		owner: member.id,
@@ -739,6 +788,16 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		device: webAppsDevice(),
 		blueprintDigest: await blueprintRevisionDigest(doc),
 	};
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "view",
+		loadBlueprint: true,
+		device: args.device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(`Expected a committed app, got ${context.kind}`);
+	const storedDoc = hydratePersistedBlueprint(context.blueprint);
+	expect(await blueprintRevisionDigest(storedDoc)).toBe(args.blueprintDigest);
 	const open = () =>
 		openPreviewSelectionAction({
 			...args,
@@ -747,12 +806,12 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 			caseListConfig: doc.modules[moduleUuid].caseListConfig,
 		});
 	const opened = await open();
+	if (opened.kind !== "selection")
+		throw new Error(`Expected the ordered case list: ${JSON.stringify(opened)}`);
 	expect(opened).toMatchObject({
 		kind: "selection",
 		selection: { offered: 130, selected: 0, maximum: 101 },
 	});
-	if (opened.kind !== "selection")
-		throw new Error("Expected a worker selection");
 	const run = { ...args, selection: opened.selection.id };
 	const update = (
 		operation: Parameters<typeof updatePreviewSelectionAction>[0]["operation"],
@@ -865,6 +924,73 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		throw new Error("Expected the signed case collection");
 	const expectedIds = Array.from({ length: 101 }, (_, i) => "visit-" + (i + 1));
 	expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
+	const child = doc.moduleOrder[1];
+	const unrelated = doc.moduleOrder[2];
+	const childForm = doc.formOrder[child][0];
+	const childRequest = {
+		...openingRequest,
+		module: child,
+		form: childForm,
+		entry: testUuid("inherited-paged-followup"),
+		recordSelection: {
+			...openingRequest.recordSelection,
+			sourceModule: moduleUuid,
+		},
+	};
+	expect(
+		await readFormOpeningAction(
+			{
+				...childRequest,
+				module: unrelated,
+				form: doc.formOrder[unrelated][0],
+			},
+			args.device,
+		),
+	).toMatchObject({ kind: "reopen" });
+	const childOpening = await readFormOpeningAction(childRequest, args.device);
+	if (childOpening.kind !== "opening")
+		throw new Error(
+			`Expected the inherited collection, got ${childOpening.kind}`,
+		);
+	expect(childOpening.projection.primaryCaseIds).toEqual(expectedIds);
+	expect(
+		await submitFormAction(
+			{
+				kind: "followup",
+				selectionFromOpening: true,
+				formUuid: childForm,
+				entryKey: childRequest.entry,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [
+						{ fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up" },
+					],
+					repeats: [],
+				},
+				formOpening: {
+					module: child,
+					run: args.previewRun,
+					evidence: childOpening.evidence,
+				},
+			},
+			app,
+			args.blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			args.device,
+		),
+	).toMatchObject({ kind: "followup", caseIds: expectedIds });
+	expect(
+		(
+			await pool.query(
+				`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
+		 AND properties->>'visit_note'='Followed up'`,
+				[app],
+			)
+		).rows,
+	).toEqual([{ count: 101 }]);
+
 	const submit = () =>
 		submitFormAction(
 			{

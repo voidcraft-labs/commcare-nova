@@ -372,6 +372,7 @@ export interface PreviewSelectedCase {
  * not change the selection's owner.
  */
 export interface PreviewMenuCaseSelection {
+	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
 	/** The menu that supplied a physical selection before the frame's first
 	 * command, when another menu consumes that same datum. */
 	readonly firstMenuSupplier?: Uuid;

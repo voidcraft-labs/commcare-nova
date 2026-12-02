@@ -1511,18 +1511,17 @@ export class PostgresCaseStore implements CaseStore {
 			);
 			return this.withCaseSelect(
 				query,
-				({ qb, exprCtx, heldBy }) => {
+				({ qb, exprCtx, heldBy }, _db, search) => {
 					const authoredOrder = (query.sort ?? []).flatMap((key) =>
 						compileSortKey(key, exprCtx, query.caseType).map(
 							(part) =>
 								sql`${part.expression} ${part.direction === "asc" ? sql`ASC` : sql`DESC`}`,
 						),
 					);
-					const order = [
-						...authoredOrder,
-						sql`c.opened_on ASC`,
-						sql`c.case_id ASC`,
-					];
+					const order =
+						query.datumOrder && search
+							? [sql`array_position(${search.primary}::text[], c.case_id)`]
+							: [...authoredOrder, sql`c.opened_on ASC`, sql`c.case_id ASC`];
 					const eligible = qb
 						.clearSelect()
 						.clearOrderBy()
@@ -3213,8 +3212,7 @@ export class PostgresCaseStore implements CaseStore {
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
 				const retainedNumericText =
-					NUMERIC_DATA_TYPES.has(existing) &&
-					typeof prior?.value === "string";
+					NUMERIC_DATA_TYPES.has(existing) && typeof prior?.value === "string";
 				if (
 					prior &&
 					!retainedNumericText &&

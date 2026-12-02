@@ -2984,6 +2984,7 @@ export function CaseListScreen({
 		cases: readonly (PreviewCaseChoice & {
 			readonly caseProperties?: Readonly<Record<string, string>>;
 		})[],
+		recordSelection?: SealedPreviewSelection,
 	) => {
 		if (!moduleUuid || !mod.caseType) return;
 		setOpenCase(null);
@@ -3000,10 +3001,14 @@ export function CaseListScreen({
 						)
 					: undefined,
 			);
-		setPreviewMenuCaseSelection(moduleUuid, {
+		const selectedHere = {
 			caseType: mod.caseType,
 			cases,
-		});
+			...(recordSelection && {
+				recordSelection: { ...recordSelection, sourceModule: moduleUuid },
+			}),
+		};
+		setPreviewMenuCaseSelection(moduleUuid, selectedHere);
 		const staleSelectionModuleUuids = dependentMenuSelectionUuids(
 			menuSource,
 			moduleUuid,
@@ -3028,11 +3033,14 @@ export function CaseListScreen({
 						target.moduleUuid,
 						{
 							...menuCaseSelections,
-							[moduleUuid]: { caseType: mod.caseType, cases },
+							[moduleUuid]: selectedHere,
 						},
 					).selectedCase;
 					setPreviewCaseTarget({
 						formUuid: target.formUuid,
+						...(selected?.recordSelection && {
+							recordSelection: selected.recordSelection,
+						}),
 						cases: CASE_LOADING_FORM_TYPES.has(
 							menuSource.forms[target.formUuid].type,
 						)
@@ -3227,7 +3235,7 @@ export function CaseListScreen({
 			return;
 		}
 		if (selectsForMenu) {
-			continueAfterMenuSelection(choices);
+			continueAfterMenuSelection(choices, recordSelection);
 			return;
 		}
 		/* A form requested before the cases opens with them, and no menu is
@@ -3320,7 +3328,7 @@ export function CaseListScreen({
 	};
 	const loadAutomaticChoices = async (position: PreviewChoiceStep) => {
 		const opened = await openWorkerSelection(position);
-		if (!opened || !opened.selection.selected) return;
+		if (!opened?.selection.selected) return;
 		const sealed = await opened.update({ kind: "seal" });
 		if (
 			sealed.kind !== "selection" ||
