@@ -7,6 +7,7 @@ import "server-only";
  * decision is `index.ts`'s; this file only reads.
  */
 
+import { sql } from "kysely";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { readHqSourceFlag } from "@/lib/commcare/client";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";

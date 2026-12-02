@@ -3439,9 +3439,6 @@ export class PostgresCaseStore implements CaseStore {
 					neutralTextProperties: a.neutralTextProperties,
 					copiedCaseLeaves,
 					executor: trx,
-					...(a.neutralTextProperties !== undefined && {
-						neutralTextProperties: a.neutralTextProperties,
-					}),
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
@@ -6202,7 +6199,6 @@ export class PostgresCaseStore implements CaseStore {
 	private async validateProperties(args: {
 		writtenProperties?: Readonly<Record<string, unknown>>;
 		copiedCaseLeaves?: ReadonlySet<string>;
-		neutralTextProperties?: ReadonlySet<string>;
 		appId: string;
 		caseType: string;
 		properties: Record<string, unknown>;
