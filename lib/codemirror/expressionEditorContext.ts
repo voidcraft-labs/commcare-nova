@@ -406,6 +406,16 @@ function slotReads(
 					},
 				]
 			: []),
+		...(context.profile.caseListSearchText &&
+		unavailablePlatform("case-list-lookup-count", context.platforms) ===
+			undefined
+			? [
+					{
+						formula: "count(case-list-lookup-counts())",
+						label: "Number of companion lookup results",
+					},
+				]
+			: []),
 	];
 	const levels = orderedOrganizationLevels(doc);
 	const chosen =

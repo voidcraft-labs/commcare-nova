@@ -197,6 +197,7 @@ import {
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "./searchCsqlRuntime";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
@@ -539,8 +540,16 @@ type PreparedRunningCaseRead =
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
 ): Promise<PreparedRunningCaseRead> {
+	const fieldNames = new Set(
+		args.caseListConfig?.searchInputs.map(({ name }) => name),
+	);
 	const inputValues = args.inputValues
-		? searchInputValuesFromWire(args.inputValues)
+		? new Map(
+				Array.from(
+					searchInputValuesFromWire(args.inputValues),
+					([key, value]) => [readSearchAnswerKey(key, fieldNames), value],
+				),
+			)
 		: undefined;
 	if (
 		args.previewRun !== undefined &&
