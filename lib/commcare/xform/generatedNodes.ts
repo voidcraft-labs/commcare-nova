@@ -314,11 +314,16 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		operation.retype !== operation.caseType
 	)
 		kinds.push("retype");
+	const withoutNativeTextGuard =
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
 	if (
-		operation.action === "create" ||
-		operation.rename !== undefined ||
-		(operation.action === "update" && operation.owner !== undefined) ||
-		(operation.writes ?? []).some(writesFixedTextColumn)
+		!withoutNativeTextGuard &&
+		(operation.action === "create" ||
+			operation.rename !== undefined ||
+			(operation.action === "update" && operation.owner !== undefined) ||
+			(operation.writes ?? []).some(writesFixedTextColumn))
 	)
 		kinds.push("text");
 	return kinds;

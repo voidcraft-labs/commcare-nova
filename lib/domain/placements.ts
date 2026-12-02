@@ -74,6 +74,14 @@ export const saveToCasePlacementSchema = z.strictObject({
 	/** Vellum's saved case type label when a direct update or close targets a
 	 * selected case of a different, proven type. */
 	editorCaseType: caseTypeNameSchema.max(255).optional(),
+	/** The native create can calculate its scalar leaves without Nova's wrappers. */
+	createScalars: z
+		.strictObject({
+			rawName: z.literal(true).optional(),
+			rawOwner: z.literal(true).optional(),
+			noTextGuard: z.literal(true).optional(),
+		})
+		.optional(),
 });
 export type SaveToCasePlacement = z.infer<typeof saveToCasePlacementSchema>;
 
@@ -109,6 +117,9 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				b.kind === "save-to-case" &&
 				a.repeat === b.repeat &&
 				a.editorCaseType === b.editorCaseType &&
+				a.createScalars?.rawName === b.createScalars?.rawName &&
+				a.createScalars?.rawOwner === b.createScalars?.rawOwner &&
+				a.createScalars?.noTextGuard === b.createScalars?.noTextGuard &&
 				a.path.length === b.path.length &&
 				a.path.every((segment, i) => segment === b.path[i])
 			);
