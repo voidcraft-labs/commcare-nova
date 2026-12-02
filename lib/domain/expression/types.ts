@@ -1353,6 +1353,12 @@ export type ModuleExpressionSlotRef =
 	| {
 			readonly entity: "module";
 			readonly uuid: Uuid;
+			readonly slot: "device_lookup_extra_value";
+			readonly member: { readonly extraUuid: Uuid };
+	  }
+	| {
+			readonly entity: "module";
+			readonly uuid: Uuid;
 			readonly slot: "project_search_parameter";
 			readonly member: { readonly parameterUuid: Uuid };
 	  }
@@ -1364,6 +1370,7 @@ export type ModuleExpressionSlotRef =
 				| "module_badge"
 				| "case_list_filter"
 				| "case_list_action_condition"
+				| "device_lookup_result_key"
 				| "case_form_context_line"
 				| "case_search_filter"
 				| "search_button_display_condition"

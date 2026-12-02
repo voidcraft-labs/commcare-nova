@@ -8,6 +8,7 @@ import {
 	type CaseType,
 	effectiveAppLocalization,
 	languageTag,
+	makeTranslationUnitId,
 } from "@/lib/domain";
 import { compareCaseRelations } from "@/lib/domain/caseRelations";
 import {
@@ -19,6 +20,7 @@ import {
 	reboundLanguageCodes,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
+import { recordFromEntries } from "@/lib/domain/records";
 import {
 	reviewedTranslationValueMode,
 	translationUnitsById,
@@ -227,6 +229,21 @@ export function applyAppMutation(
 				localization.defaultLanguage,
 				localization.defaultLanguage,
 			);
+			const code = localization.wireCodes[mut.code];
+			for (const form of Object.values(draft.forms)) {
+				if (form.submissionConfirmation === undefined) continue;
+				const unit = makeTranslationUnitId(
+					"form",
+					form.uuid,
+					"submission-confirmation",
+				);
+				const value = localization.translations[mut.code]?.[unit]?.value;
+				if (typeof value !== "string") continue;
+				form.submissionConfirmation.otherAccountLanguages ??= recordFromEntries(
+					[],
+				);
+				form.submissionConfirmation.otherAccountLanguages[code] = value;
+			}
 			delete localization.translations[mut.code];
 			delete localization.wireCodes[mut.code];
 			if (localization.rtlProjectLanguages) {
