@@ -61,6 +61,7 @@ export const translationUnitRoles = [
 	"form-name",
 	"menu-badge",
 	"form-submit-label",
+	"form-submission-confirmation",
 	"case-list-menu-item-label",
 	"case-list-registration-label",
 	"field-label",
@@ -89,6 +90,7 @@ export const translationUnitRoles = [
 	"case-list-lookup-result-heading",
 	"search-input-label",
 	"search-input-group-label",
+	"search-input-group-hint",
 	"search-input-hint",
 	"search-input-required-message",
 	"search-input-validation-message",
@@ -141,6 +143,10 @@ export function caseListWordingUnitId(
 
 export function searchInputGroupLabelUnitId(uuid: Uuid): TranslationUnitId {
 	return makeTranslationUnitId("search-input-group", uuid, "label");
+}
+
+export function searchInputGroupHintUnitId(uuid: Uuid): TranslationUnitId {
+	return makeTranslationUnitId("search-input-group", uuid, "hint");
 }
 
 export const translationUnitOwnerKinds = [
@@ -250,7 +256,6 @@ const NONBLANK_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set([
 	"search-screen-title",
 	"search-screen-subtitle",
 	"search-input-label",
-	"search-input-group-label",
 	"search-input-required-message",
 	"search-input-validation-message",
 	"search-runtime-validation-message",
@@ -789,6 +794,26 @@ export function collectTranslationUnits(
 						context: { moduleName: module.name, formName: form.name },
 					}),
 				);
+			if (form.submissionConfirmation !== undefined)
+				out.push(
+					unit({
+						id: makeTranslationUnitId(
+							"form",
+							formUuid,
+							"submission-confirmation",
+						),
+						valueKind: "text",
+						role: "form-submission-confirmation",
+						source: form.submissionConfirmation.text ?? "",
+						owner: { kind: "form", moduleUuid, formUuid },
+						breadcrumb: [
+							...moduleBreadcrumb,
+							form.name,
+							"Submission confirmation",
+						],
+						context: { moduleName: module.name, formName: form.name },
+					}),
+				);
 			// The Register action's label on Results, when authored; the
 			// wire falls back to the form-name unit when it is not. The
 			// module owns it, beside the form its slot names.
@@ -1056,6 +1081,22 @@ export function collectTranslationUnits(
 					context: { moduleName: module.name },
 				}),
 			);
+			if (group.hint !== undefined)
+				out.push(
+					unit({
+						id: searchInputGroupHintUnitId(group.uuid),
+						valueKind: "text",
+						role: "search-input-group-hint",
+						source: group.hint,
+						owner: {
+							kind: "search-input-group",
+							moduleUuid,
+							groupUuid: group.uuid,
+						},
+						breadcrumb: [...moduleBreadcrumb, "Search", group.label, "hint"],
+						context: { moduleName: module.name },
+					}),
+				);
 		}
 		for (const input of list?.searchInputs ?? []) {
 			hasSearchInputs = true;
@@ -1587,6 +1628,17 @@ export function defaultWording(
 		language !== effectiveAppLocalization(doc.localization).sourceLanguage
 	)
 		return DEFAULT_FORM_SUBMIT_LABEL;
+	if (
+		unit.role === "form-submission-confirmation" &&
+		unit.owner.kind === "form" &&
+		language !== effectiveAppLocalization(doc.localization).sourceLanguage
+	)
+		return (
+			doc.forms[unit.owner.formUuid]?.submissionConfirmation
+				?.otherAccountLanguages?.[
+				effectiveAppLocalization(doc.localization).wireCodes[language]
+			] ?? ""
+		);
 	const base =
 		unit.generated?.base &&
 		snapshotTranslationUnits(doc).get(unit.generated.base);
@@ -1686,7 +1738,12 @@ export function searchGroupBaseWording(
 	]?.caseListConfig?.searchInputGroups?.find(
 		(candidate) => candidate.uuid === owner.groupUuid,
 	);
-	if (group?.labelFallbacks === undefined) return undefined;
+	const hint = unit.role === "search-input-group-hint";
+	if (
+		group === undefined ||
+		(hint ? group.hintFallbacks : group.labelFallbacks) === undefined
+	)
+		return undefined;
 	const localization = effectiveAppLocalization(doc.localization);
 	return searchGroupLabelIn(
 		searchGroupLabels(doc, group, unit),
@@ -1696,7 +1753,7 @@ export function searchGroupBaseWording(
 	);
 }
 
-/** The ordinary labels written on a Search heading. Imported omissions are
+/** The ordinary text written on a Search heading. Imported omissions are
  * kept distinct from saved blank strings and from explicit translations. */
 export function searchGroupLabels(
 	doc: BlueprintDoc,
@@ -1705,8 +1762,11 @@ export function searchGroupLabels(
 ): ReadonlyMap<LanguageTag, string> {
 	const localization = effectiveAppLocalization(doc.localization);
 	const labels = new Map<LanguageTag, string>();
+	const hint = unit.role === "search-input-group-hint";
 	for (const language of localization.languageOrder) {
-		const state = group.labelFallbacks?.[language];
+		const state = (hint ? group.hintFallbacks : group.labelFallbacks)?.[
+			language
+		];
 		const stored = storedTranslation(doc, language, unit);
 		if (
 			stored.explicit !== undefined &&
@@ -1717,7 +1777,7 @@ export function searchGroupLabels(
 		} else if (state === "blank") {
 			labels.set(language, "");
 		} else if (state === undefined) {
-			labels.set(language, group.label);
+			labels.set(language, hint ? (group.hint ?? "") : group.label);
 		}
 	}
 	return labels;

@@ -1113,6 +1113,18 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "device_lookup_extra_value",
+		path: "caseListConfig.deviceLookup.extras[].formula",
+		kind: "expression",
+	},
+	{
+		entity: "module",
+		slot: "device_lookup_result_key",
+		path: "caseListConfig.deviceLookup.resultFormula",
+		kind: "expression",
+	},
+	{
+		entity: "module",
 		slot: "case_list_lookup_result_property",
 		path: "caseListConfig.deviceLookup.resultProperty",
 		kind: "case-property-ref",
@@ -1392,6 +1404,7 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 		return JSON.stringify([...base, member.columnUuid]);
 	}
 	if ("sortUuid" in member) return JSON.stringify([...base, member.sortUuid]);
+	if ("extraUuid" in member) return JSON.stringify([...base, member.extraUuid]);
 	if ("filterUuid" in member)
 		return JSON.stringify([...base, member.filterUuid]);
 	if ("parameterUuid" in member)
@@ -1435,12 +1448,25 @@ function expressionRefForEntry(
 			case "module_badge":
 			case "module_display_condition":
 			case "case_list_action_condition":
+			case "device_lookup_result_key":
 			case "case_list_filter":
 			case "case_form_context_line":
 			case "case_search_filter":
 			case "search_button_display_condition":
 			case "excluded_owner_ids":
 				return { entity: "module", uuid, slot: entry.slot };
+			case "device_lookup_extra_value": {
+				const extra =
+					mod.caseListConfig?.deviceLookup?.extras[indices[0] ?? -1];
+				return extra && "uuid" in extra
+					? {
+							entity: "module",
+							uuid,
+							slot: entry.slot,
+							member: { extraUuid: extra.uuid },
+						}
+					: undefined;
+			}
 			case "case_list_mapping_condition": {
 				const column = mod.caseListConfig?.columns[indices[0] ?? -1];
 				if (column?.kind !== "id-mapping" && column?.kind !== "image-map")
@@ -2390,6 +2416,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"openingAssignments[].property": "opening-assignment",
 	heldBasicOpening: "config",
 	"submitLabel.text": "display-text",
+	"submissionConfirmation.text": "display-text",
+	"submissionConfirmation.otherAccountLanguages": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
 	"entryPoint.id": "declaration",
@@ -2534,6 +2562,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.action": "wire-token",
 	"caseListConfig.deviceLookup.automatic": "config",
 	"caseListConfig.deviceLookup.evaluateExtras": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].before": "config",
+	"caseListConfig.deviceLookup.evaluationControls[].value": "wire-token",
 	// Computed extras are fixed arithmetic or reads of the signed worker's
 	// name and ID. They do not name authored properties.
 	"caseListConfig.deviceLookup.extras[].expression.kind": "discriminator",
@@ -2551,6 +2581,9 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.deviceLookup.extras[].expression.term.kind": "discriminator",
 	"caseListConfig.deviceLookup.extras[].expression.term.field": "wire-token",
 	"caseListConfig.deviceLookup.extras[].compactSum": "wire-token",
+	"caseListConfig.deviceLookup.extras[].savedSpelling": "wire-token",
+	"caseListConfig.deviceLookup.extras[].shadowedText": "wire-token",
+	"caseListConfig.deviceLookup.extras[].uuid": "identity",
 	"caseListConfig.deviceLookup.extras[].name": "wire-token",
 	"caseListConfig.deviceLookup.extras[].value": "data-literal",
 	"caseListConfig.deviceLookup.icon": "media",
@@ -2679,6 +2712,11 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
+	"caseListConfig.searchInputGroups[].hint": "display-text",
+	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
+	"caseListConfig.searchInputGroups[].sharedLabelWith":
+		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",

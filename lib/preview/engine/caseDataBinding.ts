@@ -197,6 +197,7 @@ import {
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "./searchCsqlRuntime";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
@@ -539,8 +540,16 @@ type PreparedRunningCaseRead =
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
 ): Promise<PreparedRunningCaseRead> {
+	const fieldNames = new Set(
+		args.caseListConfig?.searchInputs.map(({ name }) => name),
+	);
 	const inputValues = args.inputValues
-		? searchInputValuesFromWire(args.inputValues)
+		? new Map(
+				Array.from(
+					searchInputValuesFromWire(args.inputValues),
+					([key, value]) => [readSearchAnswerKey(key, fieldNames), value],
+				),
+			)
 		: undefined;
 	if (
 		args.previewRun !== undefined &&
@@ -976,6 +985,7 @@ const selectionPage = z.object({
 	kind: z.literal("page"),
 	after: z.number().int().nonnegative(),
 	size: z.number().int().min(1).max(100),
+	chosenOnly: z.boolean().optional(),
 });
 
 const selectionEdit = z.discriminatedUnion("kind", [
@@ -991,6 +1001,7 @@ const selectionEdit = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("all") }),
 	z.object({ kind: z.literal("clear") }),
 	z.object({ kind: z.literal("seal") }),
+	z.object({ kind: z.literal("snapshot") }),
 ]);
 
 export async function updatePreviewSelectionAction(
@@ -1027,6 +1038,7 @@ export async function updatePreviewSelectionAction(
 				selection,
 				operation.after,
 				operation.size,
+				operation.chosenOnly,
 			);
 			return page ? { kind: "page" as const, ...page } : expiredSelection;
 		}

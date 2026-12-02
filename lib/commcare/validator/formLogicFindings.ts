@@ -692,6 +692,9 @@ export function formLogicFinding(
 						: {}),
 				};
 				message = selectedCasesMessage(owner.slotSubject, "its menu");
+			} else if (error.reason === "lookup-counts") {
+				details = { reason: "lookup-counts" };
+				message = error.message;
 			} else {
 				const repeat = repeatCrossed(error, ctx);
 				details = {

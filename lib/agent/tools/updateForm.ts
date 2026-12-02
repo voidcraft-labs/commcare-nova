@@ -70,6 +70,13 @@ export const updateFormInputSchema = formAddressSchema
 			.describe(
 				"Wording of the submit button in Web Apps. Null restores the platform wording for the source language.",
 			),
+		submissionConfirmation: z
+			.string()
+			.nullable()
+			.optional()
+			.describe(
+				"Markdown shown after a successful submission in Web Apps. Null clears the source language so the released app can use its default language or standard confirmation.",
+			),
 		answerRoot: formRootNameSchema
 			.nullable()
 			.optional()
@@ -266,6 +273,7 @@ export const updateFormTool = {
 			answerRoot,
 			purpose,
 			submitLabel,
+			submissionConfirmation,
 			recordName,
 			open_condition,
 			close_condition,
@@ -303,6 +311,11 @@ export const updateFormTool = {
 			if (purpose !== undefined) patch.purpose = purpose;
 			if (submitLabel !== undefined)
 				patch.submitLabel = submitLabel === null ? {} : { text: submitLabel };
+			if (submissionConfirmation !== undefined)
+				patch.submissionConfirmation = {
+					...existing.submissionConfirmation,
+					text: submissionConfirmation ?? "",
+				};
 			if (capture_location !== undefined)
 				patch.captureLocation = capture_location ? true : null;
 			for (const role of formBehaviorRoles) {
