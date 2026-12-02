@@ -705,7 +705,7 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 	await pool.query(`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`, [member.session, member.id]);
 	await pool.query(`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
-		SELECT $1,$2,'visit-' || i,'person','Visit ' || i,'open',
+		SELECT $1,$2,'visit-' || i,'person','Visit ' || lpad(i::text,3,'0'),'open',
 			CASE WHEN i=131 THEN 'another-worker' ELSE $3 END,
 			now() + i * interval '1 second','{}' FROM generate_series(1,131) i`, [app,project,member.id]);
 	const moduleUuid = doc.moduleOrder[0];
