@@ -63,6 +63,19 @@ function context(instances: ReadonlyMap<string, XPathInstance>) {
 	};
 }
 
+it("reads the trimmed type of a case restored from HQ", () => {
+	const instance = caseDatabaseXPathInstance({
+		rows: [row({ case_type: "  east region  " })],
+		indices: [],
+	});
+	expect(
+		evaluate(
+			"string(instance('casedb')/casedb/case/@case_type)",
+			context(new Map([["casedb", instance]])),
+		),
+	).toBe("east region");
+});
+
 it("reads restored case dates and an unsynced device's transaction dates", () => {
 	const stamp = new Date("2026-01-02T03:00:00Z");
 	const cases = [

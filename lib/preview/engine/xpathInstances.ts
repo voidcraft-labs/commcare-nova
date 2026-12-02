@@ -463,7 +463,7 @@ function caseElement(
 		childTemplates: ["*"],
 		attributes: {
 			case_id: row.case_id,
-			case_type: row.case_type,
+			case_type: normalizeCaseScalarTextValue(row.case_type),
 			owner_id: deviceOwner,
 			status: row.status ?? "open",
 			...(!hasExternalId

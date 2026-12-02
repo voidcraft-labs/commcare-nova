@@ -1136,38 +1136,43 @@ export function slotContext(
 			const facetText =
 				!("property" in member) ||
 				(write !== undefined && isFacetWriteThroughIndex(write));
-			const destinations: CasePropertyDataType[] = facetText
-				? ["text"]
-				: destinationType === undefined
-					? []
-					: [
-							...new Set([
-								...(doc.caseTypes
-									?.find((type) => type.name === destinationType)
-									?.properties.flatMap((property) =>
-										property.name === member.property &&
-										property.data_type !== undefined
-											? [property.data_type]
-											: [],
-									) ?? []),
-								...(inferExpressionTypes(doc)
-									.writerOpinions.get(destinationType)
-									?.get(member.property) ?? []),
-							]),
-						];
+			const openCaseType =
+				operation.action === "create" && operation.typeExpression !== undefined;
+			const destinations: CasePropertyDataType[] =
+				facetText || openCaseType
+					? ["text"]
+					: destinationType === undefined
+						? []
+						: [
+								...new Set([
+									...(doc.caseTypes
+										?.find((type) => type.name === destinationType)
+										?.properties.flatMap((property) =>
+											property.name === member.property &&
+											property.data_type !== undefined
+												? [property.data_type]
+												: [],
+										) ?? []),
+									...(inferExpressionTypes(doc)
+										.writerOpinions.get(destinationType)
+										?.get(member.property) ?? []),
+								]),
+							];
 			profile = slotProfile(
 				"record",
 				"submission",
 				["XF", "PG"],
 				condition
 					? { kind: "condition" }
-					: {
-							kind: "assignment",
-							destinations,
-							...(facetText && {
-								identifierText: true as const,
-							}),
-						},
+					: slot.slot === "case_operation_type_expression"
+						? { kind: "value", type: "text" }
+						: {
+								kind: "assignment",
+								destinations,
+								...(facetText && {
+									identifierText: true as const,
+								}),
+							},
 				{
 					operationIds: new Set(
 						target

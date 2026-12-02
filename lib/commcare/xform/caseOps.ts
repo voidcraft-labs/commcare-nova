@@ -1270,6 +1270,7 @@ export function buildCaseOperations(
 				| "case_operation_name"
 				| "case_operation_owner"
 				| "case_operation_type_condition"
+				| "case_operation_type_expression"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
@@ -1334,8 +1335,16 @@ export function buildCaseOperations(
 			operation.action === "create" ? operation.typeCalculation : undefined;
 		const typeChoice =
 			operation.action === "create" ? operation.typeChoice : undefined;
+		const typeExpression =
+			operation.action === "create" ? operation.typeExpression : undefined;
+		const createScalars =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.createScalars
+				: undefined;
 		const computedType =
-			typeChoice !== undefined || typeCalculation !== undefined;
+			typeChoice !== undefined ||
+			typeCalculation !== undefined ||
+			typeExpression !== undefined;
 		const writes = (operation.writes ?? []).filter((write) => {
 			if (write.via !== undefined)
 				throw new Error(
@@ -1487,14 +1496,24 @@ export function buildCaseOperations(
 				);
 			}
 			const createPath = casePath.child("create");
+			const typePath = createPath.child("case_type");
+			const createType =
+				typeExpression === undefined
+					? undefined
+					: emitExpression(
+							typeExpression,
+							typePath,
+							ownSlot("case_operation_type_expression"),
+						);
 			blockBinds.push(
 				xel(
 					"bind",
 					{
 						xpath: {
-							nodeset: createPath.child("case_type").toWire(),
+							nodeset: typePath.toWire(),
 							calculate:
-								typeChoice !== undefined
+								createType ??
+								(typeChoice !== undefined
 									? w.call("if", [
 											emitExpression(
 												typeChoice.condition,
@@ -1511,7 +1530,7 @@ export function buildCaseOperations(
 												typeCalculation.parts.map(({ term }) =>
 													w.str(term.value),
 												),
-											),
+											)),
 						},
 					},
 					context,
@@ -1532,7 +1551,8 @@ export function buildCaseOperations(
 							xpath: {
 								nodeset: namePath.toWire(),
 								calculate:
-									operation.action === "create" && operation.keepNameText
+									(operation.action === "create" && operation.keepNameText) ||
+									createScalars?.rawName
 										? value
 										: caseScalarTextValueCalculation(value),
 							},
@@ -1550,6 +1570,14 @@ export function buildCaseOperations(
 					condition: ownerCondition,
 					slot: "case_operation_owner_condition",
 				};
+			const ownerValue =
+				operation.owner === undefined
+					? META_USER_ID
+					: emitExpression(
+							operation.owner,
+							ownerPath,
+							ownSlot("case_operation_owner"),
+						);
 			blockBinds.push(
 				xel(
 					"bind",
@@ -1563,15 +1591,9 @@ export function buildCaseOperations(
 									ownSlot("case_operation_owner_condition"),
 								),
 							}),
-							calculate: caseScalarTextValueCalculation(
-								operation.owner === undefined
-									? META_USER_ID
-									: emitExpression(
-											operation.owner,
-											ownerPath,
-											ownSlot("case_operation_owner"),
-										),
-							),
+							calculate: createScalars?.rawOwner
+								? ownerValue
+								: caseScalarTextValueCalculation(ownerValue),
 						},
 					},
 					context,
@@ -1984,7 +2006,8 @@ export function buildCaseOperations(
 								.child("case_type")
 								.toWire(),
 							calculate:
-								typeChoice === undefined || typeChoice.reapplyPrimaryAtEnd
+								typeExpression === undefined &&
+								(typeChoice === undefined || typeChoice.reapplyPrimaryAtEnd)
 									? w.str(guardType)
 									: originalContextWirePath(
 											guardCasePath.child("update").child("case_type"),

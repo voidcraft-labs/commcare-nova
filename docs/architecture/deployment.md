@@ -412,4 +412,11 @@ Run `scripts/scan-submitted-property-values.ts` against a restored checkpoint be
 
 New signed openings use a version that the previous reader refuses. The recovery scan also checks retained submission and App Test snapshots for clocks the previous reader would misread. The previous decoder requires its original declaration shapes. Use the migration’s reverse path only while the scan reports zero values requiring the new reader. Otherwise recover forward or restore the matching checkpoint with writes drained. A historical tagged clock does not identify which writer produced it. Use the original submission when recovering its intended spelling.
 
+A form that calculates a case's type writes a new Blueprint expression slot.
+An undeclared result can also leave case rows without an app case-type
+definition. Recover with a reader and writer that understand the slot and
+preserve those rows. A rollback to an earlier application binary needs its
+matching database checkpoint once an app has saved a formula, and that
+checkpoint will omit later case transactions.
+
 Older baselines sorted starting-value assignment keys. Publishing pauses for an HQ review when that baseline contains more than one assignment in an action. Review compares the former Nova revision with the current HQ reading, which carries the assignments in their stored order. Applying the review records that order with the deployment's source baseline and keeps edits elsewhere in the app.
