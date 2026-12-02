@@ -37,8 +37,8 @@ import {
 	concat,
 	eq,
 	fixedLocation,
-	formField,
 	formatDate,
+	formField,
 	idOf,
 	literal,
 	ownerLocationAtLevel,
@@ -3765,7 +3765,7 @@ describe("text facets", () => {
 			await run(answer);
 			await run("   ");
 			expect(
-				(await rejection(run(" " + "N".repeat(254) + " "))).rejection,
+				(await rejection(run(` ${"N".repeat(254)} `))).rejection,
 			).toMatchObject({
 				kind: "text-value",
 				facet: "name",
