@@ -121,6 +121,7 @@ import type {
 	ParkedCaseValuesTable,
 } from "../sql/database";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "../sql/dataTypeTokens";
+import { caseTypeAt, matchesCaseTypes } from "../sql/restoredCaseText";
 import type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,
@@ -880,7 +881,7 @@ export class PostgresCaseStore implements CaseStore {
 				from cases as selected_parent_case
 				where selected_parent_case.app_id = ${appId}
 					and selected_parent_case.project_id = ${projectId}
-					and selected_parent_case.case_type = any(${[parentCases.caseType, ...(parentCases.additionalCaseTypes ?? [])]}::text[])
+					and ${caseTypeAt("selected_parent_case", "casedb")} = any(${[parentCases.caseType, ...(parentCases.additionalCaseTypes ?? [])]}::text[])
 					and selected_parent_case.case_id in (${parentIds})
 			) = ${parentCases.caseIds.length}
 			and exists (
@@ -1074,10 +1075,13 @@ export class PostgresCaseStore implements CaseStore {
 			.selectFrom("cases as c")
 			.selectAll("c")
 			.where("c.app_id", "=", args.appId)
-			.where("c.case_type", "in", [
-				args.caseType,
-				...(args.additionalCaseTypes ?? []),
-			])
+			.where(
+				matchesCaseTypes(
+					"c",
+					[args.caseType, ...(args.additionalCaseTypes ?? [])],
+					args.reading.filter,
+				),
+			)
 			.where("c.project_id", "=", this.requireProjectId());
 		if (args.searchPopulation !== undefined) {
 			qb = qb.where("c.status", "is distinct from", "closed");
@@ -2492,7 +2496,7 @@ export class PostgresCaseStore implements CaseStore {
 				ambiguousHostCaseCount.as("ambiguous_host_case_count"),
 			])
 			.where("c.app_id", "=", args.appId)
-			.where("c.case_type", "=", args.caseType)
+			.where(matchesCaseTypes("c", [args.caseType], args.reading.filter))
 			.where("c.project_id", "=", projectId);
 		// Same restore restriction `query` applies, for the same reason the
 		// hold exclusion below is duplicated: a count that saw a different

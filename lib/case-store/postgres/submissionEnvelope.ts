@@ -1980,11 +1980,12 @@ async function resolveOperationProgram(
 			instance.envelope.operation.caseType === row.caseType
 		)
 			return instance;
+		const restoredType = normalizeCaseScalarTextValue(row.caseType);
 		return {
 			...instance,
 			envelope: {
 				...instance.envelope,
-				operation: { ...instance.envelope.operation, caseType: row.caseType },
+				operation: { ...instance.envelope.operation, caseType: restoredType },
 			},
 		};
 	});
@@ -3732,10 +3733,11 @@ async function loadSelectedCaseAnchors(
 				caseId,
 			});
 		}
+		const restoredType = normalizeCaseScalarTextValue(row.caseType);
 		if (
 			(ordinary.kind === "followup" || ordinary.kind === "close") &&
-			row.caseType !== ordinary.caseType &&
-			!ordinary.additionalCaseTypes?.includes(row.caseType)
+			restoredType !== ordinary.caseType &&
+			!ordinary.additionalCaseTypes?.includes(restoredType)
 		) {
 			rejectSelection({
 				kind: "selection",

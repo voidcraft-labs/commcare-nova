@@ -149,6 +149,7 @@ import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 import * as caseModifier from "./20261210005000_case_modifier";
 import * as deviceDecimalText from "./20261210005100_device_decimal_text";
 import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
+import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_index";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -307,6 +308,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210005000_case_modifier": caseModifier,
 	"20261210005100_device_decimal_text": deviceDecimalText,
 	"20261210020000_submitted_property_values": submittedPropertyValues,
+	"20261210030000_restored_case_type_index": restoredCaseTypeIndex,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {
