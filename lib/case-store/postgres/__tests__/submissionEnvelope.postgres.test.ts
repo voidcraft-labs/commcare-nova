@@ -40,11 +40,13 @@ import {
 	formatDate,
 	formField,
 	idOf,
+	isBlank,
 	literal,
 	ownerLocationAtLevel,
 	prop,
 	term,
 	unowned,
+	valueList,
 } from "@/lib/domain/expression";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
@@ -3204,6 +3206,56 @@ describe("blank writes", () => {
 			age: "",
 			prior_age: "",
 		});
+	});
+
+	it("finds a cleared choice list as blank and as a present term after the next restore", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, { meds: ["rifampin"] });
+		await seedPatient(store, SECOND_SESSION_CASE_ID, "Never had medication");
+		await seedPatient(store, THIRD_SESSION_CASE_ID, "Active medication", {
+			meds: ["isoniazid"],
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary("followup"),
+			operations: ownProgram(
+				"followup",
+				[
+					ownOp({
+						writes: [{ property: "meds", value: term(formField(MEDS_FIELD)) }],
+					}),
+				],
+				{ formFields: [[MEDS_FIELD, []]] },
+			),
+		});
+		expect(result.caseDatabasePatch?.rows[0]?.properties).toEqual({ meds: [] });
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(
+			restored.rows.find((row) => row.case_id === SESSION_CASE_ID)?.properties,
+		).toEqual({ meds: [] });
+		const meds = prop("patient", "meds");
+		const ordinary = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: SEARCH_READING,
+			caseTypeSchemas: SCHEMAS,
+			predicate: isBlank(meds),
+		});
+		expect(ordinary.map((row) => row.case_id).sort()).toEqual([
+			SESSION_CASE_ID,
+			SECOND_SESSION_CASE_ID,
+		]);
+		const exact = await store.query({
+			appId: APP_ID,
+			caseType: "patient",
+			reading: SEARCH_READING,
+			caseTypeSchemas: SCHEMAS,
+			predicate: eq(meds, valueList("")),
+		});
+		expect(exact.map((row) => row.case_id)).toEqual([SESSION_CASE_ID]);
 	});
 
 	it("an emitted blank on a fresh create introduces the property", async () => {

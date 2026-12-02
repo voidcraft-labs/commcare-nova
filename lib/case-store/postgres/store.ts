@@ -40,8 +40,8 @@ import { searchSupportingIds } from "./searchSupportingIds";
 //     never creates DDL or adds planner/lock overhead for other apps.
 
 import { isDeepStrictEqual } from "node:util";
-import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
-import addFormats from "ajv-formats";
+import type Ajv2020 from "ajv/dist/2020";
+import type { ValidateFunction } from "ajv/dist/2020";
 import {
 	type Insertable,
 	type InsertObject,
@@ -62,6 +62,7 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
+import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -238,22 +239,6 @@ export interface PostgresCaseStoreArgs {
 		tx: Transaction<Database>,
 		args: { readonly appId: string },
 	) => Promise<void>;
-}
-
-/**
- * One ajv instance per `PostgresCaseStore`. Reusing one across
- * compilations lets ajv's internal schema cache amortize keyword
- * resolution. `Ajv2020` matches `caseTypeToJsonSchema`'s draft
- * level; `addFormats` wires the temporal `format` handlers (without
- * it the formats are unrecognized and the schema silently passes
- * any string); `strict: false` admits the schema generator's loose
- * extra keywords. Numeric strictness stays enabled independently: nonfinite
- * JavaScript numbers would otherwise pass validation and serialize to null.
- */
-function buildAjv(): Ajv2020 {
-	const ajv = new Ajv2020({ strict: false, strictNumbers: true });
-	addFormats(ajv);
-	return ajv;
 }
 
 function assertNullableNonblankIdentity(
@@ -662,7 +647,7 @@ export class PostgresCaseStore implements CaseStore {
 		this.actorUserId = args.actorUserId;
 		this.ownerId = args.ownerId;
 		this.db = args.db;
-		this.ajv = buildAjv();
+		this.ajv = createCasePropertyValidator();
 		this.validatorCache = new Map();
 		this.sampleGenerator = args.sampleGenerator;
 		this.authorizeMutationCallback = args.authorizeMutation;
@@ -5061,16 +5046,8 @@ export class PostgresCaseStore implements CaseStore {
 						? Array.isArray(value)
 						: !Array.isArray(value);
 				if (conforms) continue;
-				if (typeof value === "string" && value.trim() === "") {
-					// A blank scalar has no selection to lift — the key drops
-					// (absent ≡ nothing selected, the form-completion
-					// convention), keeping the flip total without minting a
-					// one-empty-string selection.
-					next = withoutKey(source, flip.property);
-					continue;
-				}
 				const cast = tryCastValue(value, flip.toType);
-				if (!cast.ok) continue; // unreachable — both arms are total for non-blank values
+				if (!cast.ok) continue; // unreachable — both shape conversions are total
 				next = { ...source, [flip.property]: cast.value as JsonValue };
 			}
 			if (next !== undefined) {
@@ -5093,9 +5070,8 @@ export class PostgresCaseStore implements CaseStore {
 	 * rewrites the value in place; an uncastable value PARKS: its key
 	 * drops from the row (merged-document validation would reject it
 	 * under the new declaration) and a `parked_case_values` entry
-	 * preserves it. The row itself always stays. A JSON `null` or
-	 * blank-string value drops with its key silently — nothing to
-	 * keep, same rule as the rename arm.
+	 * preserves it. The row itself always stays. JSON null drops its key.
+	 * An explicit empty leaf stays present in the destination shape.
 	 *
 	 * Classification runs in TypeScript because the Postgres-side cast
 	 * produces a transaction-fatal exception on the first bad value,
@@ -5150,11 +5126,11 @@ export class PostgresCaseStore implements CaseStore {
 				const source = next ?? row.properties;
 				if (!Object.hasOwn(source, retype.property)) continue;
 				const value = source[retype.property];
-				if (hasNoDataToKeep(value)) {
+				if (value === null) {
 					next = withoutKey(source, retype.property);
 					continue;
 				}
-				const cast = tryCastValue(value, retype.toType);
+				const cast = tryCastValue(value, retype.toType, retype.fromType);
 				if (cast.ok) {
 					next = { ...source, [retype.property]: cast.value as JsonValue };
 				} else {
@@ -5401,7 +5377,7 @@ export class PostgresCaseStore implements CaseStore {
 			.execute();
 		if (entries.length === 0) return 0;
 
-		const ajv = buildAjv();
+		const ajv = createCasePropertyValidator();
 		const validators = new Map<string, ValidateFunction<unknown> | null>();
 		const conforms = (property: string, value: unknown): boolean => {
 			let validate = validators.get(property);
@@ -5893,7 +5869,7 @@ export class PostgresCaseStore implements CaseStore {
 				decodeStoredCaseSchema(appId, row.case_type, row.schema),
 			);
 		}
-		const ajv = buildAjv();
+		const ajv = createCasePropertyValidator();
 		const cache = new Map<string, ValidateFunction<unknown> | null>();
 		return {
 			classify: (caseType, property, value) => {
@@ -6520,7 +6496,7 @@ function occupantRedundant(occupant: unknown, original: unknown): boolean {
  * A transition every stored value ALREADY satisfies — the destination
  * schema is a superset of the source's, so rows need no rewrite and
  * detection skips it: every temporal/geopoint value is a plain string,
- * and every int4 integer is a number.
+ * as are text and single-choice values in each other's declarations.
  */
 function castIsIdentityWidening(
 	fromType: CasePropertyDataType,
@@ -6551,7 +6527,7 @@ function castIsIdentityWidening(
 			fromType === "geopoint"
 		);
 	}
-	return fromType === "int" && toType === "decimal";
+	return false;
 }
 
 /**
@@ -6571,7 +6547,7 @@ function castIsIdentityWidening(
  *     source lands here rather than in `flips` because it requires
  *     the typed conversion policy rather than string/array reshaping.
  *
- * Identity WIDENINGS (temporal/geopoint→text, int→decimal,
+ * Identity WIDENINGS (temporal/geopoint→text,
  * text⇄single_select) are skipped — every stored value already
  * satisfies the destination schema, so a rewrite would only churn
  * `modified_on`. `text` and `single_select` share one VALIDATION
@@ -6692,7 +6668,7 @@ function hasNoDataToKeep(value: unknown): boolean {
  * write).
  */
 const castConformance = (() => {
-	const ajv = buildAjv();
+	const ajv = createCasePropertyValidator();
 	const cache = new Map<CasePropertyDataType, ValidateFunction<unknown>>();
 	return (dataType: CasePropertyDataType): ValidateFunction<unknown> => {
 		let validate = cache.get(dataType);
@@ -6723,8 +6699,14 @@ const castConformance = (() => {
 function tryCastValue(
 	value: unknown,
 	toType: CasePropertyDataType,
+	fromType?: CasePropertyDataType,
 ): CastResult {
-	const candidate = normalizeValueForType(value, toType);
+	// The stored integer had an untyped case leaf such as "21". A legacy
+	// JSON number in a decimal property would be restored as "21.0".
+	const candidate =
+		fromType === "int" && toType === "decimal" && typeof value === "number"
+			? { ok: true as const, value: String(value) }
+			: normalizeValueForType(value, toType);
 	if (!candidate.ok) return candidate;
 	if (!castConformance(toType)(candidate.value)) {
 		return {
@@ -6755,6 +6737,9 @@ function normalizeValueForType(
 		: typeof value === "string"
 			? value
 			: String(value);
+
+	if (stringValue === "")
+		return { ok: true, value: toType === "multi_select" ? [] : "" };
 
 	switch (toType) {
 		case "text":
@@ -6821,12 +6806,6 @@ function normalizeValueForType(
 		case "multi_select": {
 			if (Array.isArray(value)) {
 				return { ok: true, value: value.map(String) };
-			}
-			if (stringValue.trim() === "") {
-				return {
-					ok: false,
-					reason: "a blank value has nothing to carry into a selection list",
-				};
 			}
 			// Scalar → one-element array (the lift used when retyping
 			// any scalar data type to multi_select).

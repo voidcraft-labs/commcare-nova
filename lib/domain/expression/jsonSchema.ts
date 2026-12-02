@@ -107,8 +107,7 @@ type NonemptyCasePropertySchema =
 	| { type: "number" }
 	| { type: "array"; items: { type: "string" } };
 
-/** The finite decimal text an untyped CommCare case update can send. */
-const submittedNumberText = String.raw`^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$`;
+export const SUBMITTED_DECIMAL_FORMAT = "nova-submitted-decimal";
 
 /** A present empty leaf is distinct from an absent property in HQ's search index. */
 export type CaseTypePropertyJsonSchema =
@@ -118,7 +117,7 @@ export type CaseTypePropertyJsonSchema =
 				| [NonemptyCasePropertySchema, { const: "" }]
 				| [
 						{ type: "number" },
-						{ type: "string"; pattern: string },
+						{ type: "string"; format: typeof SUBMITTED_DECIMAL_FORMAT },
 						{ const: "" },
 				  ];
 	  };
@@ -201,7 +200,7 @@ export function schemaForDataType(
 			return {
 				anyOf: [
 					{ type: "number" },
-					{ type: "string", pattern: submittedNumberText },
+					{ type: "string", format: SUBMITTED_DECIMAL_FORMAT },
 					{ const: "" },
 				],
 			};
