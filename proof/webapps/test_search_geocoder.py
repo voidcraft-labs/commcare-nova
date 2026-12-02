@@ -92,6 +92,7 @@ def _geocoder_fields(app, mode):
     "address-picker-with-a-device-id-default",
     "address-picker-with-an-app-version-default",
     "address-picker-with-a-clock-drift-default",
+    "address-picker-with-a-three-part-saved-default",
 ])
 def test_saved_address_default_stays_out_of_signed_web_search(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, variant_name
@@ -411,3 +412,59 @@ def test_shared_address_receivers_keep_each_displayed_and_submitted_value(
     assert values(run, at + len(choose)) == picked
     assert values(run, at + len(choose) + 3) == cleared
     assert sent == [{k: v for k, v in zip(("village", "district"), picked) if v}], sent
+
+
+@pytest.mark.parametrize("receiver_offers_blank", [False, True])
+def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver_offers_blank,
+):
+    """Record the native checkbox state and the exact Search request it produces."""
+    from proof.observe.search_address import save_search_prompts
+    from proof.webapps.test_search import BLANK_BOX
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "text")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        next(field for field in prompts if field["name"] == "home")["allow_blank_value"] = True
+        next(field for field in prompts if field["name"] == "village")["allow_blank_value"] = receiver_offers_blank
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, change)
+        save = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert save.save and save.save.status == 200 and not save.refused, save.alerts
+        app = operations.held_app(project.unit, project.app_id)
+        fields = {field.name: field for field in app.get_module_by_unique_id(menu_id).search_config.properties}
+        assert fields["home"].appearance == "address" and fields["home"].allow_blank_value
+        assert fields["village"].allow_blank_value == receiver_offers_blank
+        assert fields["village"].receiver_expression == "home-us_state||city"
+
+        opening = [
+            {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            steps.SCREEN, TYPE_ADDRESS,
+            {"until": "webapps/choose_address",
+             "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"}, "within": 8000},
+        ]
+        tick = steps.click("input#home_allow_blank")
+        recorded = {"eval": BLANK_BOX}
+        with project.released(formplayer_runner, database=address_default_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *opening, recorded, *tick, recorded, *steps.run_search(), steps.SCREEN,
+            ])
+    before, after = run.value(len(opening)), run.value(len(opening) + 1 + len(tick))
+    submitted = [entry["inputs"] for request in _menu_requests(run) if request["searched"]
+                 for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+    evidence("address-blank-switch", {"receiverHasCheckbox": receiver_offers_blank,
+                                      "before": before, "after": after, "submitted": submitted})
+    assert not run.page_errors
+    assert next(checked for key, _, checked in before if key == "home_allow_blank") is False
+    assert next(checked for key, _, checked in after if key == "home_allow_blank") is True
+    request, = submitted
+    assert "home" not in request
+    receiver_checked = any(key == "village_allow_blank" and checked for key, _, checked in after)
+    if receiver_checked:
+        assert request.get("village", "").startswith("#,#") or request.get("village") == ""
+    else:
+        assert not request.get("village", "").startswith("#,#")

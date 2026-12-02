@@ -42469,13 +42469,7 @@
 	{
 		"id": "hq-search/address-picker-with-a-three-part-saved-default",
 		"base": "hq-search",
-		"entry": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
-		"standing": "not-yet",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/address-picker-on-a-search-screen",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -42488,7 +42482,14 @@
 				"appearance": "address",
 				"default_value": "concat('Older ', 'street ', 'address')"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/1/kind",
+				"value": "address"
+			}
+		]
 	},
 	{
 		"id": "hq-search/address-picker-with-a-clock-drift-default",
