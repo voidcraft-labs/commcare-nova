@@ -8,16 +8,22 @@ import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import {
 	calculatedColumn,
+	NEW_APP_SETTINGS,
 	proseText,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { count, eq, gt, literal, prop, term } from "@/lib/domain/expression";
+import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
 import {
+	claimSearchedCasesAction,
 	loadCaseDataAction,
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
+	openPreviewSelectionAction,
+	updatePreviewSelectionAction,
 } from "../caseDataBinding";
+import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import {
 	keepSearchResultDetail,
@@ -500,16 +506,399 @@ it("opens a form on the same search response that supplied Results", async () =>
 	});
 });
 
+it("uses an entire sealed parent search when claiming a child", async () => {
+	const appId = "sealed-search-parent";
+	const parent = testUuid("search-parent");
+	const child = testUuid("search-child");
+	const cap = 105;
+	const list = (key: string) => ({
+		...caseListConfig([{ field: "case_name", header: "Name" }]),
+		selection: { kind: "multiple" as const, maximum: cap },
+		searchInputs: [
+			simpleSearchInputDef(testUuid(key), "region", "Region", "text", "region"),
+		],
+	});
+	const doc = buildDoc({
+		appId,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{ name: "household", properties: [{ name: "region", label: "Region" }] },
+			{ name: "patient", properties: [{ name: "region", label: "Region" }] },
+		],
+		modules: [
+			{
+				uuid: parent,
+				name: "Households",
+				caseType: "household",
+				caseSearchConfig: {},
+				caseListConfig: list("parent-region"),
+				forms: [
+					{
+						name: "Review households",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+			{
+				uuid: child,
+				name: "Patients",
+				caseType: "patient",
+				parentCaseModuleUuid: parent,
+				caseSearchConfig: {},
+				caseListConfig: list("child-region"),
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+		],
+	});
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "household",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	await sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT ${appId},${PROJECT},'household-' || i,'household','Household ' || i,'open',
+			'other-worker',now() + i * interval '1 second','{"region":"north"}'::jsonb
+		FROM generate_series(1,${cap}::int) i
+		UNION ALL SELECT ${appId},${PROJECT},'selected-child','patient','Cedar','open',
+			'other-worker',now(),'{"region":"north"}'::jsonb`.execute(h.db());
+	await sql`INSERT INTO case_indices(case_id,ancestor_id,identifier,relationship,depth,target_case_type)
+		VALUES ('selected-child',${`household-${cap}`},'parent','child',1,'household')`.execute(
+		h.db(),
+	);
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved")
+		throw new Error("Expected a saved search configuration.");
+	const revision = resolvePreviewSearchFacts(saved.catalog, LOCAL).revision;
+	const previewRun = testUuid("parent-search-run");
+	const common = {
+		appId,
+		previewRun,
+		blueprintDigest: await blueprintRevisionDigest(doc),
+		device: {
+			...webAppsDevice(),
+			searchConfiguration: { target: LOCAL, revision },
+		},
+	};
+	async function seal(moduleUuid: typeof parent, caseType: string) {
+		const args = {
+			...common,
+			moduleUuid,
+			caseType,
+			blueprint: doc,
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			search: true,
+			inputValues: { region: "north" },
+			...(moduleUuid === child && {
+				parentCase: {
+					caseType: "household",
+					caseIds: Array.from({ length: cap }, (_, i) => `household-${i + 1}`),
+				},
+			}),
+		};
+		const first = await openPreviewSelectionAction(args);
+		if (first.kind !== "selection") throw new Error(JSON.stringify(first));
+		expect(first.selection.offered).toBe(moduleUuid === parent ? cap : 1);
+		const all = await updatePreviewSelectionAction({
+			...args,
+			selection: first.selection.id,
+			editRevision: first.selection.editRevision,
+			operation: { kind: "all" },
+		});
+		if (all.kind !== "selection") throw new Error(JSON.stringify(all));
+		const snapshot = await openPreviewSelectionAction({
+			...args,
+			snapshotOf: {
+				id: all.selection.id,
+				editRevision: all.selection.editRevision,
+			},
+		});
+		if (snapshot.kind !== "selection" || !snapshot.selection.revision)
+			throw new Error(JSON.stringify(snapshot));
+		return {
+			id: snapshot.selection.id,
+			revision: snapshot.selection.revision,
+			previewRun,
+		};
+	}
+	const parentSeal = await seal(parent, "household");
+	const childSeal = await seal(child, "patient");
+	const answers = [{ name: "region", value: "north" }];
+	const claim = (withParent: boolean) =>
+		claimSearchedCasesAction({
+			appId,
+			device: common.device,
+			caseIds: [],
+			sources: [],
+			prior: [],
+			selection: { ...childSeal, source: { moduleUuid: child, answers } },
+			...(withParent && {
+				priorSelections: [
+					{ ...parentSeal, moduleUuid: parent, sourceModule: parent, answers },
+				],
+			}),
+		});
+	expect(await claim(false)).toMatchObject({ kind: "case-gone" });
+
+	const drift = (region: string) =>
+		sql`UPDATE cases SET properties = jsonb_build_object('region',${region}::text)
+		WHERE app_id=${appId} AND case_id=${`household-${cap}`}`.execute(h.db());
+	await drift("south");
+	expect(await claim(true)).toMatchObject({ kind: "case-gone" });
+	expect(await store.countClaims({ appId })).toBe(0);
+
+	await drift("north");
+	expect(await claim(true)).toEqual({ kind: "claimed-selection", created: 1 });
+	const restored = await store.readDeviceCaseDatabase({
+		appId,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	expect(restored.rows.map(({ case_id }) => case_id)).toContain(
+		"selected-child",
+	);
+	expect(await store.countClaims({ appId })).toBe(1);
+}, 20_000);
+
+it("claims a sealed Search selection of more than a thousand records atomically", {
+	timeout: 30_000,
+}, async () => {
+	const appId = "many-search-claims";
+	const maximum = 1_003;
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const doc = buildDoc({
+		appId,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{ name: "patient", properties: [{ name: "region", label: "Region" }] },
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					selection: { kind: "multiple", maximum },
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("claim-region"),
+							"region",
+							"Region",
+							"text",
+							"region",
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	const outside = maximum + 1;
+	await sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT ${appId},${PROJECT},'patient-' || i,'patient','Patient ' || i,'open',
+			CASE WHEN i=1 THEN ${ACTOR} ELSE 'another-worker' END,
+			now() + i * interval '1 second', jsonb_build_object('region', CASE WHEN i=${outside} THEN 'south' ELSE 'north' END)
+		FROM generate_series(1,${outside}::int) i`.execute(h.db());
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{
+			maximum: 1500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved") throw new Error("Expected saved Search settings");
+	const revision = resolvePreviewSearchFacts(saved.catalog, LOCAL).revision;
+	const moduleUuid = doc.moduleOrder[0];
+	const previewRun = testUuid("paged-search-claim-run");
+	const args = {
+		appId,
+		moduleUuid,
+		previewRun,
+		blueprintDigest: await blueprintRevisionDigest(doc),
+		device: {
+			...webAppsDevice(),
+			searchConfiguration: { target: LOCAL, revision },
+		},
+	};
+	const open = (
+		snapshotOf?: { id: string; editRevision: string },
+		region = "north",
+	) =>
+		openPreviewSelectionAction({
+			...args,
+			caseType: "patient",
+			blueprint: doc,
+			caseListConfig: doc.modules[moduleUuid].caseListConfig,
+			search: true,
+			inputValues: { region },
+			snapshotOf,
+		});
+	const opened = await open();
+	if (opened.kind !== "selection") throw new Error(JSON.stringify(opened));
+	expect(opened.selection).toMatchObject({ offered: maximum, selected: 0 });
+	const selected = await updatePreviewSelectionAction({
+		...args,
+		selection: opened.selection.id,
+		editRevision: opened.selection.editRevision,
+		operation: { kind: "all" },
+	});
+	if (selected.kind !== "selection") throw new Error(JSON.stringify(selected));
+	const snapped = await open({
+		id: selected.selection.id,
+		editRevision: selected.selection.editRevision,
+	});
+	if (snapped.kind !== "selection" || !snapped.selection.revision)
+		throw new Error(JSON.stringify(snapped));
+	const handle = {
+		id: snapped.selection.id,
+		revision: snapped.selection.revision,
+		previewRun,
+		source: { moduleUuid, answers: [{ name: "region", value: "north" }] },
+	};
+	const claim = (selection = handle) =>
+		claimSearchedCasesAction({
+			appId,
+			caseIds: [],
+			sources: [],
+			prior: [],
+			device: args.device,
+			selection,
+		});
+	expect(
+		await claim({ ...handle, previewRun: testUuid("other-preview-run") }),
+	).toMatchObject({ kind: "case-gone" });
+
+	const south = await open(undefined, "south");
+	if (south.kind !== "selection") throw new Error(JSON.stringify(south));
+	expect(south.selection).toMatchObject({ offered: 1, selected: 0 });
+	const pickedSouth = await updatePreviewSelectionAction({
+		...args,
+		selection: south.selection.id,
+		editRevision: south.selection.editRevision,
+		operation: { kind: "all" },
+	});
+	if (pickedSouth.kind !== "selection")
+		throw new Error(JSON.stringify(pickedSouth));
+	const snappedSouth = await open(
+		{
+			id: pickedSouth.selection.id,
+			editRevision: pickedSouth.selection.editRevision,
+		},
+		"south",
+	);
+	if (snappedSouth.kind !== "selection" || !snappedSouth.selection.revision)
+		throw new Error(JSON.stringify(snappedSouth));
+	const southRevision = snappedSouth.selection.revision;
+	const claimBoth = () =>
+		claimSearchedCasesAction({
+			appId,
+			caseIds: [],
+			sources: [],
+			prior: [],
+			device: args.device,
+			selections: [
+				{
+					id: snappedSouth.selection.id,
+					revision: southRevision,
+					previewRun,
+					source: { moduleUuid, answers: [{ name: "region", value: "south" }] },
+				},
+				handle,
+			],
+		});
+
+	const changeLast = (region: string) =>
+		sql`UPDATE cases SET properties = jsonb_build_object('region', ${region}::text)
+		WHERE app_id=${appId} AND case_id=${`patient-${maximum}`}`.execute(h.db());
+	await changeLast("south");
+	expect(await claimBoth()).toMatchObject({ kind: "case-gone" });
+	expect(await store.countClaims({ appId })).toBe(0);
+	await changeLast("north");
+
+	expect(await claimBoth()).toEqual({
+		kind: "claimed-selection",
+		created: maximum,
+	});
+	expect(await claimBoth()).toEqual({ kind: "claimed-selection", created: 0 });
+	const restored = await store.readDeviceCaseDatabase({
+		appId,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	expect(
+		restored.rows
+			.filter((row) => row.case_type === "patient")
+			.map((row) => row.case_id)
+			.sort(),
+	).toEqual(
+		Array.from({ length: outside }, (_, i) => `patient-${i + 1}`).sort(),
+	);
+});
+
 const detailVariants = [
 	"submitted answer",
 	"submitted hidden Text value",
 	"submitted date",
 	"submitted date range",
+	"submitted dropdown choices",
+	"submitted checkbox choices",
 	"fixed text",
 	"a Results-only answer",
+	"a Results-only dropdown answer",
+	"a Results-only checkbox answer",
 ] as const;
 it.each(detailVariants)(
 	"restores standalone Details with %s",
+	{ timeout: 15_000 },
 	testStandaloneDetails,
 );
 
@@ -518,17 +907,27 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const hidden = branch === "submitted hidden Text value";
 	const range = branch === "submitted date range";
 	const date = range || branch === "submitted date";
-	const inputName = date ? "dob" : "name";
+	const multiple =
+		branch === "submitted dropdown choices" ||
+		branch === "a Results-only dropdown answer"
+			? "multi-select"
+			: branch === "submitted checkbox choices" ||
+					branch === "a Results-only checkbox answer"
+				? "checkboxes"
+				: undefined;
+	const inputName = multiple ? "district" : date ? "dob" : "name";
 	const birthday = "2025-03-09";
 	const submitted = range
 		? "__range__2025-03-01__2025-03-31"
 		: date
 			? birthday
-			: "Asha";
+			: multiple
+				? "south#,#north"
+				: "Asha";
 	const answers: Record<string, string> = range
 		? { "dob:from": "2025-03-01", "dob:to": "2025-03-31" }
 		: { [inputName]: submitted };
-	const onList = branch === "a Results-only answer";
+	const onList = branch.startsWith("a Results-only");
 	const actor = ACTOR;
 	const appId = "search-detail-restored-app";
 	const sessionId = "search-detail-restored-session";
@@ -539,6 +938,63 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		h.db(),
 	);
 	const inputUuid = testUuid("standalone-detail-name");
+	const label = date ? "Born on" : multiple ? "District" : "Name";
+	const property = date ? "dob" : multiple ? "district" : "case_name";
+	let prompt = simpleSearchInputDef(
+		inputUuid,
+		inputName,
+		label,
+		range ? "date-range" : date ? "date" : "text",
+		property,
+		hidden
+			? {
+					hidden: true,
+					matching: "project-space",
+					default: term(literal("Asha")),
+				}
+			: undefined,
+	);
+	if (multiple) {
+		const scope = {
+			projectId: PROJECT,
+			actorId: actor,
+			role: "owner" as const,
+		};
+		const table = await createLookupTable(scope, {
+			name: "Districts",
+			tag: "districts",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "label", label: "Label", dataType: "text" },
+			],
+		});
+		const [code, wording] = table.columns;
+		if (!code || !wording)
+			throw new Error("The district table needs both columns.");
+		await replaceLookupRows(scope, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			rows: [
+				{ [code.id]: "north", [wording.id]: "Upper valley" },
+				{ [code.id]: "south", [wording.id]: "Lower valley" },
+			],
+		});
+		prompt = simpleSearchInputDef(
+			inputUuid,
+			inputName,
+			label,
+			multiple,
+			property,
+			{
+				options: {
+					kind: "lookup",
+					tableId: table.id,
+					valueColumnId: code.id,
+					labelColumnId: wording.id,
+				},
+			},
+		);
+	}
 	const columnUuid = testUuid("standalone-detail-column");
 	const column = {
 		...calculatedColumn(
@@ -563,7 +1019,9 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				name: "patient",
 				properties: date
 					? [{ name: "dob", label: proseText("Born on"), data_type: "date" }]
-					: [],
+					: multiple
+						? [{ name: "district", label: "District", data_type: "text" }]
+						: [],
 			},
 		],
 		modules: [
@@ -576,22 +1034,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 					columns: [...ordinaryList.columns, column],
 					listColumnOrder: [...ordinaryList.listColumnOrder, columnUuid],
 					detailColumnOrder: [columnUuid, ...ordinaryList.detailColumnOrder],
-					searchInputs: [
-						{
-							...simpleSearchInputDef(
-								inputUuid,
-								inputName,
-								date ? "Born on" : "Name",
-								range ? "date-range" : date ? "date" : "text",
-								date ? "dob" : "case_name",
-							),
-							...(hidden && {
-								hidden: true as const,
-								matching: "project-space" as const,
-								default: term(literal("Asha")),
-							}),
-						},
-					],
+					searchInputs: [prompt],
 				},
 				forms: [
 					{
@@ -632,7 +1075,11 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				case_id: caseId,
 				case_type: "patient",
 				case_name: "Asha",
-				properties: date ? { dob: birthday } : {},
+				properties: date
+					? { dob: birthday }
+					: multiple
+						? { district: "north" }
+						: {},
 			},
 		});
 	}
@@ -667,7 +1114,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	};
 	if (onList) {
 		for (const [inputValues, expected] of [
-			[{ name: "Asha" }, "Asha"],
+			[answers, submitted],
 			[{}, ""],
 		] as const) {
 			expect(

@@ -1405,7 +1405,12 @@ case search reads them, each row marked `heldOnDevice` by the worker's restore.
 Choosing a row the device does not hold claims it (`searchClaims.ts`). A claim
 is a case row (`claimSearchedCasesAction`), posted where CommCare posts it: at
 the chosen result, or as a case form opens in a menu whose forms read the
-search, or by a Web Apps entry point's launch. A reload keeps it; **Release
+search, or by a Web Apps entry point's launch. A several-case list's saved
+selection is also the source of its claim. The server checks its audience, the
+current app revision and every selected record's membership in the completed
+Search in one transaction. Only records absent from the selection's restore
+are posted as claims. A retry can keep an existing claim, and the browser
+receives a count. A reload keeps it; **Release
 claimed cases** in the identity menu closes the running worker's claims. The
 running screens post through `hooks/useClaimSearchedCases.ts` and go on once
 the claim has landed: a chosen result continues, and a form whose entry holds
@@ -2812,7 +2817,7 @@ ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return
 arrives. Chosen files use the normal staged capture owner and cleanup.
 
-Signed openings for a case write with `fromLinkedRecord` include the selected case, the direct index and its destination. Submission follows the signed index by identifier. It locks both signed cases and checks their actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
+Signed openings for a case write with `fromLinkedRecord` include the case the owning load selected and every record its ordered connections reach. Submission follows the signed index names from that case. It locks the signed route and checks actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
 
 
 An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
