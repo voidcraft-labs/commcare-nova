@@ -83,7 +83,7 @@ def _built_archive(state, app_id, record, directory):
     return arrange(built.files, directory)
 
 
-def _observe(state, core_runner, app, form, answer, *, guard=False, retype=False):
+def _observe(state, core_runner, app, form, answer, *, guard=False, retype=False, inline_retype=False):
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
     trace = core_runner.session(
@@ -107,7 +107,10 @@ def _observe(state, core_runner, app, form, answer, *, guard=False, retype=False
             assert written_type == case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type")
     else:
         assert not following
-        written_type = case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type")
+        if inline_retype:
+            assert case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == f"initial_{answer}"
+        type_action = "update" if inline_retype else "create"
+        written_type = case.findtext(f"{{{CASE}}}{type_action}/{{{CASE}}}case_type")
     case_id = case.attrib["case_id"]
     device, = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_id}']")
     submission, generated = unmarked_submission(run)
@@ -448,9 +451,9 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("retype", [False, True], ids=["create", "retype"])
+@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block"])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
-    hq, core_runner, editor_driver, tmp_path, retype,
+    hq, core_runner, editor_driver, tmp_path, mode,
 ):
     from corehq import privileges
 
@@ -475,8 +478,12 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         original = identities()
         form_id, xmlns = original[0][1][0]
         form = operations.held_app(state, app_id).get_form(form_id)
+        retype = mode in {"retype", "conditional"}
+        inline_retype = mode == "same-block"
+        conditional = mode == "conditional"
+        initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
         source = etree.fromstring(_source(
-            xmlns, "'visit'" if retype else "/data/selection", guard=retype,
+            xmlns, initial_type, guard=retype,
         ).encode())
         case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
         update = etree.SubElement(case, f"{{{CASE}}}update")
@@ -490,6 +497,14 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             block.set(f"{{{VELLUM}}}case_type", "visit")
             bind, = model.xpath("*[@nodeset='/data/scalar_guard/case/update/case_type']")
             bind.set("calculate", "/data/selection")
+            if conditional:
+                bind.set("relevant", "/data/selection != 'same'")
+                change_update = block.find(f"{{{CASE}}}case/{{{CASE}}}update")
+                etree.SubElement(change_update, f"{{{CASE}}}retype_note")
+                etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/scalar_guard/case/update/retype_note", calculate="'Still saved'")
+        if inline_retype:
+            update.insert(0, etree.Element(f"{{{CASE}}}case_type"))
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/case_type", calculate="/data/selection")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
 
         def reopen():
@@ -499,24 +514,32 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             block_name = "scalar_guard" if retype else "make_case"
             (block,) = source.xpath("//*[local-name()=$name]", name=block_name)
             assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "")
-            path = f"/data/{block_name}/case/{'update' if retype else 'create'}/case_type"
+            path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
             assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == ["/data/selection"]
+            if conditional:
+                assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@relevant", path=path) == ["/data/selection != 'same'"]
             return saved.stored_source
 
         def worker(stage):
             rows = []
             with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
                 assert admission["admitted"], admission["problems"]
-                for answer in ("outreach-followup", "late_arrival", "  east region  "):
+                answers = ("outreach-followup", "late_arrival", "  east region  ") + (("same",) if conditional else ())
+                for answer in answers:
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
-                        state, core_runner, admission["app"], form, answer, retype=retype,
+                        state, core_runner, admission["app"], form, answer, retype=retype, inline_retype=inline_retype,
                     )
-                    assert (emitted, device, stored) == (answer, answer.strip(), answer)
+                    if conditional and answer == "same":
+                        assert (emitted, device, stored) == (None, "visit", "visit")
+                    else:
+                        assert (emitted, device, stored) == (answer, answer.strip(), answer)
+                    if conditional:
+                        assert properties["retype_note"] == "Still saved"
                     assert name == "Case from calculation" and owner_id and not closed
                     assert properties["source_category"] == f"Category: {answer}"
                     rows.append({"answer": answer, "deviceType": device, "storedType": stored,
                                  "savedCategory": properties["source_category"]})
-            journey = "open-case-retype" if retype else "open-case-type"
+            journey = "open-case-type" if mode == "create" else f"open-case-{mode}"
             write_evidence(f"{journey}-{stage}-effects", rows)
 
         reopen()
@@ -531,7 +554,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 project, media = retain.project_data_reads(author, app_id, api_user)
             inputs = retain.reading_input(captured, project, media, registry.base("hq-case-management"), claims="full")
             if stage == "source":
-                write_evidence("open-case-retype-reader-source" if retype else "open-case-type-reader-source", inputs)
+                journey = "open-case-type" if mode == "create" else f"open-case-{mode}"
+                write_evidence(f"{journey}-reader-source", inputs)
             [read] = retain.run_bundle([{
                 "id": f"open-case-type-{stage}", "mode": "first-read", "input": inputs,
                 "holds": [{"key": "app", "pointer": "", "value": None}], **extra,

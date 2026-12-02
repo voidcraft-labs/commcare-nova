@@ -630,6 +630,7 @@ function collectFormSlotReferences(
 				case "case_operation_condition":
 				case "case_operation_close_condition":
 				case "case_operation_type_condition":
+				case "case_operation_retype_condition":
 				case "case_operation_owner_condition":
 				case "case_operation_later_owner_condition":
 					out.push(
