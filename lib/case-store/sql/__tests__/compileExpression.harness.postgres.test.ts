@@ -76,7 +76,7 @@ test("reads stored decimal numbers with the pinned OpenJDK spellings for the sam
 	const expected = doubleTextOracle.map(([, text]) => text);
 	const { rows } = await sql<{
 		text: string;
-	}>`select public.nova_java_double_text(spelling::float8) as text
+	}>`select public.nova_device_decimal_text(spelling::float8) as text
 		from unnest(${expected}::text[]) with ordinality as sample(spelling, ordinal)
 		order by ordinal`.execute(db);
 	expect(rows.map((row) => row.text)).toEqual(expected);

@@ -2127,7 +2127,8 @@ function compilePropertyAbsenceCheck(
 	}
 
 	if (
-		ctx.reading === "casedb" &&
+		(ctx.reading === "casedb" ||
+			(ctx.reading === "results" && propertyName === "owner_id")) &&
 		reservedColumnFor(propertyName, ctx)?.blankable !== false
 	) {
 		return blankText(compileStoredText(property, ctx));

@@ -5416,6 +5416,7 @@ describe("the form's own case", () => {
 							{
 								property: "owner_id",
 								value: term(literal(owner)),
+								onlyIfChanged: true,
 								via: [{ identifier: "parent" }],
 							},
 						],
@@ -5442,6 +5443,9 @@ describe("the form's own case", () => {
 			"The household",
 		);
 
+		await sql`update cases set owner_id = null, modified_by = 'group-a' where app_id = ${APP_ID} and case_id = ${HOUSEHOLD_ID}`.execute(
+			dbHandle.db,
+		);
 		await submit(store, {
 			appId: APP_ID,
 			ordinary: followupOrdinary(),

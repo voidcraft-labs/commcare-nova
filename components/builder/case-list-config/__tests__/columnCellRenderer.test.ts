@@ -201,9 +201,13 @@ describe("case-list Preview cell formatting", () => {
 		});
 	});
 
-	it.each(["not an address", "javascript:alert(1)", "   "])(
+	it.each([
+		["not an address", true],
+		["javascript:alert(1)", true],
+		["   ", false],
+	] as const)(
 		"shows a link fallback as written and filters it by the markdown a device holds for %j",
-		(address) => {
+		(address, hasLinkLabel) => {
 			const column = linkColumn(
 				COLUMN_UUID,
 				"photo_url",
@@ -235,9 +239,9 @@ describe("case-list Preview cell formatting", () => {
 				text: address.trim(),
 			});
 			/* The device's field is the column's display expression,
-			 * `[View photo](<value>)`, whatever the cell draws. */
+			 * `[View photo](<value>)` for a nonempty restored leaf. */
 			expect(filterKeepsRow([column], row, "View photo", EMPTY_CONTEXT)).toBe(
-				true,
+				hasLinkLabel,
 			);
 			if (address.trim())
 				expect(

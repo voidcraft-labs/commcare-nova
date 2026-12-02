@@ -98,7 +98,7 @@ def test_vellum_filters_available_cases_by_survey_readiness(
     assert filtered["submitted"] == saved_id
 
 
-@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "unassigned-parent"])
+@pytest.mark.parametrize("projection", ["phase", "restored-owner", "trimmed-phase", "stored-case-id", "padded-case-id", "unassigned-parent"])
 def test_cross_type_choices_display_and_sort_independent_case_properties(hq, editor_driver, formplayer_runner, projection):
     from proof.matrix.registry import named_change
 
@@ -109,7 +109,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             assert refusal is None
         authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
         named_change("cross_type_case_choice_columns")(authoring, app_id)
-        label_ref = {"restored-owner": "userid", "unassigned-parent": "userid", "stored-case-id": "case-id"}.get(projection, "survey_phase")
+        label_ref = {"restored-owner": "userid", "unassigned-parent": "userid", "stored-case-id": "case-id", "padded-case-id": "case-id"}.get(projection, "survey_phase")
         sort_ref = "survey_phase" if projection == "trimmed-phase" else "case_name"
         if projection != "phase":
             edited = ops.builder_save(authoring, app_id, 0, 0, edit={
@@ -136,10 +136,11 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
                     for key, value in case.properties
                 )) if case.case_id in labels else case for case in database.cases
             ))
-        if projection == "stored-case-id":
+        if projection in ("stored-case-id", "padded-case-id"):
             from dataclasses import replace
             database = replace(database, cases=tuple(
-                replace(case, properties=(*case.properties, ("case-id", "paper-code")))
+                replace(case, properties=(*case.properties, ("case-id", "paper-code")),
+                        case_id=" record-7 " if projection == "padded-case-id" else case.case_id)
                 if case.case_id == "ready-clinic" else case for case in database.cases
             ))
         prepare_cases = None
@@ -161,6 +162,7 @@ def test_cross_type_choices_display_and_sort_independent_case_properties(hq, edi
             "restored-owner": ([casedata.USER_ID, casedata.USER_ID], casedata.USER_ID, "ready-outpost"),
             "trimmed-phase": (["Apple", "Zebra"], "Zebra", "ready-clinic"),
             "stored-case-id": (["", "ready-clinic"], "ready-clinic", "ready-clinic"),
+            "padded-case-id": (["", " record-7 "], " record-7 ", " record-7 "),
             "unassigned-parent": ([casedata.USER_ID, "last-editing-worker"], "last-editing-worker", "ready-clinic"),
         }[projection]
         observed = _worker(unit, app_id, document, formplayer_runner, f"cross-type-label-sort-{projection}",

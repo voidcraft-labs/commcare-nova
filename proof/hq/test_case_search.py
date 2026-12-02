@@ -421,7 +421,13 @@ def test_a_case_submission_assigns_an_unassigned_dependency_to_its_worker(hq):
             send([CaseBlock(case_id="parent", update={"notes": "Visited"}), CaseBlock(case_id="child", close=True)])
             parent = CommCareCase.objects.get_case("parent", state.domain)
             assert (parent.owner_id, parent.modified_by, parent.closed) == ("current-worker", "current-worker", False)
-            assert CommCareCase.objects.get_case("child", state.domain).closed
+            child = CommCareCase.objects.get_case("child", state.domain)
+            assert child.closed
+            child.owner_id, child.modified_by = "", "former-worker"
+            child.save(update_fields=["owner_id", "modified_by"])
+            send([CaseBlock(case_id="child", close=True)])
+            closed = CommCareCase.objects.get_case("child", state.domain)
+            assert (closed.closed, closed.owner_id, closed.modified_by) == (True, "current-worker", "current-worker")
 
 
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):

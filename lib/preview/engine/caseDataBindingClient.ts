@@ -287,6 +287,18 @@ function timestampDisplayValue(value: Date | string | null): string {
 export function caseRowDisplaySourceValue(
 	row: CaseRow,
 	field: string,
+	reading?: "casedb" | "results",
+): JsonValue | Date | string | null | undefined {
+	const raw = rawCaseRowValue(row, field);
+	if (reading === "casedb") return restoredCaseValue(row, field, raw);
+	if (reading === "results" && field === "owner_id")
+		return row.owner_id || row.modified_by || "";
+	return raw;
+}
+
+function rawCaseRowValue(
+	row: CaseRow,
+	field: string,
 ): JsonValue | Date | string | null | undefined {
 	switch (field) {
 		case "case_name":
@@ -317,8 +329,7 @@ export function caseRowDisplayValue(
 	field: string,
 	reading?: "results" | "casedb",
 ): string {
-	const raw = caseRowDisplaySourceValue(row, field);
-	const value = reading === "casedb" ? restoredCaseValue(row, field, raw) : raw;
+	const value = caseRowDisplaySourceValue(row, field, reading);
 	if (value instanceof Date) return timestampDisplayValue(value);
 	if (value === undefined) return "";
 	return jsonValueToString(value);

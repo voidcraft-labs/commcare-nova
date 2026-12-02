@@ -487,7 +487,7 @@ function caseScalarText(expr: DomainExpression, ctx: ExpressionCompileContext) {
 	return sql<string>`(select case when jsonb_typeof(v) = 'array' then
 		case when n is null then 'NaN' when abs(n) < 1e-12 then '0'
 		when n between -2147483648 and 2147483647 and abs(n - trunc(n)) < 1e-12 then trunc(n)::int::text
-		else public.nova_java_double_text(n) end
+		else public.nova_device_decimal_text(n) end
 		else v #>> '{}' end
 		from (select (${compileCaseScalar(expr, ctx)}) as v offset 0) as scalar_value
 		cross join lateral (select case when jsonb_typeof(v) = 'array' then (v->>0)::float8 end as n offset 0) as number_value)`;

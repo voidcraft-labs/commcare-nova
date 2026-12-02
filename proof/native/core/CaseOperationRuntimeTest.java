@@ -488,6 +488,39 @@ public class CaseOperationRuntimeTest {
             assertEquals("2026-04-17", record.getPropertyString("seen_on"));
         }
     }
+    @Test public void anEmptySubmittedChildKeepsItsKeyOnTheDevice() throws Exception {
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        Case known = new Case("Patient", "patient");
+        known.setCaseId(" record-7 ");
+        known.setUserId("7.0");
+        sandbox.getCaseStorage().write(known);
+        String prefix = "<data><case xmlns='" + CASE_NAMESPACE
+                + "' case_id=' record-7 ' date_modified='2026-04-17T00:00:00Z' user_id='worker'><update>";
+        for (boolean clear : new boolean[]{false, true}) {
+            String submitted = prefix + (clear ? "<userid/><case-id/>" : "<notes>Visit</notes>") + "</update></case></data>";
+            XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(submitted.getBytes(StandardCharsets.UTF_8)));
+            Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, " record-7 ");
+            assertEquals(clear ? "" : "7.0", saved.getUserId());
+            assertEquals(clear, saved.getProperties().containsKey("case-id"));
+            assertEquals(" record-7 ", saved.getProperty("case-id"));
+        }
+    }
+    @Test public void parsedCaseTextTrimsPaddedInstantsAndBlankLinks() throws Exception {
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        String instant = "2026-01-02T04:30:00Z";
+        String xml = "<data><case xmlns='" + CASE_NAMESPACE
+                + "' case_id='padded' date_modified='2026-04-17T00:00:00Z' user_id='worker'>"
+                + "<create><case_type>visit</case_type><case_name>Visit</case_name><owner_id>worker</owner_id></create>"
+                + "<update><before> " + instant + "</before><after>" + instant + " </after>"
+                + "<nonbreaking>\u00a0" + instant + "</nonbreaking><photo_url>   </photo_url></update></case></data>";
+        XmlFormRecordProcessor.process(sandbox, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+        Case saved = sandbox.getCaseStorage().getRecordForValue(Case.INDEX_CASE_ID, "padded");
+        assertEquals(instant, saved.getPropertyString("before"));
+        assertEquals(instant, saved.getPropertyString("after"));
+        assertEquals("\u00a0" + instant, saved.getPropertyString("nonbreaking"));
+        assertEquals("", saved.getPropertyString("photo_url"));
+    }
+
     @Test public void submittedUnicodeIndexIdentifiersAreExact() throws Exception {
         MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
         Case parent = new Case("Parent", "household");

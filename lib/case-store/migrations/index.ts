@@ -146,6 +146,7 @@ import * as formOpeningData from "./20261208010000_form_opening_data";
 import * as casesLocationId from "./20261208030000_cases_location_id";
 import * as linkedCaseProperties from "./20261210000000_linked_case_properties";
 import * as caseModifier from "./20261210005000_case_modifier";
+import * as deviceDecimalText from "./20261210005100_device_decimal_text";
 import * as coreNumberText from "./20261210010000_core_number_text";
 import * as submittedPropertyValues from "./20261210020000_submitted_property_values";
 
@@ -304,6 +305,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261209000000_hq_round_trip_complete": hqRoundTripComplete,
 	"20261210000000_linked_case_properties": linkedCaseProperties,
 	"20261210005000_case_modifier": caseModifier,
+	"20261210005100_device_decimal_text": deviceDecimalText,
 	"20261210010000_core_number_text": coreNumberText,
 	"20261210020000_submitted_property_values": submittedPropertyValues,
 };

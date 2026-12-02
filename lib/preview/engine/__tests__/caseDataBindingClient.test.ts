@@ -208,6 +208,21 @@ describe("caseRowsToFormPreloads", () => {
 });
 
 describe("caseRowDisplayValue", () => {
+	it("keeps an opaque identity and reads each owner from its native source", () => {
+		const row = {
+			...buildSyntheticRow({ "case-id": 7, userid: " device-owner " }),
+			case_id: " record-7 ",
+			owner_id: null,
+			modified_by: "former",
+		};
+		expect(caseRowDisplayValue(row, "owner_id")).toBe("");
+		expect(caseRowDisplayValue(row, "owner_id", "results")).toBe("former");
+		const preload = caseRowToFormPreload(row);
+		expect(preload.get("owner_id")).toBe("device-owner");
+		expect(preload.get("case_id")).toBe(" record-7 ");
+		expect(preload.get("case-id")).toBe(" record-7 ");
+	});
+
 	it("coerces every JsonValue branch to its display string", () => {
 		const row = buildSyntheticRow({
 			bool_prop: false,

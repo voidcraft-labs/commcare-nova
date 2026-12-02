@@ -115,7 +115,12 @@ import {
 	FLAT_CLOSE_CASE_EFFECTS,
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
-import { restoredCaseValue } from "../restoredCaseValue";
+import {
+	restoredCasePropertyText,
+	restoredCaseValue,
+	schemaDecimalFields,
+	withDeviceDecimals,
+} from "../restoredCaseValue";
 import {
 	compilePredicate,
 	compileSubmissionValue,
@@ -1547,6 +1552,12 @@ export function prepareSubmissionEnvelope(args: ApplySubmissionArgs) {
 	};
 }
 
+export interface DeviceOwner {
+	readonly value: string | null;
+	/** The device's custom property representation before the submission, if unchanged. */
+	readonly storedUser?: JsonValue;
+}
+
 export async function executeSubmissionEnvelope(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -1555,12 +1566,14 @@ export async function executeSubmissionEnvelope(
 ): Promise<
 	SubmissionEnvelopeResult & {
 		readonly deviceExternalIds: DeviceExternalIds;
-		readonly deviceOwners: ReadonlyMap<string, string | null>;
+		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
+		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly reachedWriteCaseIds: readonly string[];
 	}
 > {
 	const deviceExternalIds: DeviceExternalIds = new Map();
-	const deviceOwners = new Map<string, string | null>();
+	const deviceOwners = new Map<string, DeviceOwner>();
+	const deviceCaseIdLeaves = new Set<string>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
 	const currentAccess =
@@ -1625,6 +1638,7 @@ export async function executeSubmissionEnvelope(
 						.selectFrom("cases as c")
 						.select([
 							"c.case_id",
+							"c.case_type",
 							"c.owner_id",
 							"c.modified_by",
 							"c.properties",
@@ -1642,8 +1656,21 @@ export async function executeSubmissionEnvelope(
 						.execute();
 			for (const row of rows) {
 				if (!affected.has(row.case_id)) continue;
+				if (Object.hasOwn(row.properties, "case-id"))
+					deviceCaseIdLeaves.add(row.case_id);
 				const prior = restoredCaseValue(row, "owner_id", row.owner_id);
-				deviceOwners.set(row.case_id, prior == null ? null : storedText(prior));
+				const userType = operations.program.caseTypeSchemas
+					.get(row.case_type)
+					?.properties?.find(
+						(property) => property.name === "userid",
+					)?.data_type;
+				deviceOwners.set(row.case_id, {
+					value:
+						prior == null ? null : restoredCasePropertyText(prior, userType),
+					...(Object.hasOwn(row.properties, "userid") && {
+						storedUser: row.properties.userid,
+					}),
+				});
 			}
 		}
 		await applyOperationEffects(
@@ -1654,6 +1681,7 @@ export async function executeSubmissionEnvelope(
 			args.ordinary,
 			deviceExternalIds,
 			deviceOwners,
+			deviceCaseIdLeaves,
 		);
 	}
 
@@ -1670,6 +1698,7 @@ export async function executeSubmissionEnvelope(
 		reachedWriteCaseIds: [...reachedWriteCaseIds],
 		deviceExternalIds,
 		deviceOwners,
+		deviceCaseIdLeaves,
 	};
 }
 
@@ -2812,17 +2841,19 @@ async function resolveOperationProgram(
 		const storedValuesOf = async (
 			caseId: string,
 		): Promise<StoredCaseValues | undefined> => {
-			if (program.openingReads) {
-				const row = program.openingReads.cases.rows.find(
-					(row) => row.case_id === caseId,
-				);
-				return row;
-			}
 			if (!snapshots.has(caseId)) {
-				snapshots.set(
-					caseId,
-					await readStoredCaseValues(trx, host, appId, caseId),
-				);
+				const captured = program.openingReads?.cases;
+				const row = captured
+					? captured.rows.find((row) => row.case_id === caseId)
+					: await readStoredCaseValues(trx, host, appId, caseId);
+				const storedTypes = row && captured?.propertyTypes?.[row.case_type];
+				const decimals = storedTypes
+					? Object.keys(storedTypes).filter(
+							(key) => storedTypes[key] === "decimal",
+						)
+					: row &&
+						schemaDecimalFields(program.caseTypeSchemas.get(row.case_type));
+				snapshots.set(caseId, row && withDeviceDecimals(row, decimals ?? []));
 			}
 			return snapshots.get(caseId);
 		};
@@ -3077,7 +3108,12 @@ async function resolveOperationProgram(
 								? stored.location_id
 								: stored.properties[write.property]);
 				const before = storedText(
-					stored && restoredCaseValue(stored, write.property, storedValue),
+					// HQ compares the update element's child name, including
+					// owner_id. Only @owner_id reads the restored case owner.
+					stored &&
+						(write.property === "owner_id"
+							? storedValue
+							: restoredCaseValue(stored, write.property, storedValue)),
 				);
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
@@ -3395,7 +3431,8 @@ async function applyOperationEffects(
 	resolved: readonly ResolvedInstance[],
 	ordinary: ApplySubmissionArgs["ordinary"],
 	device: DeviceExternalIds,
-	deviceOwners: Map<string, string | null>,
+	deviceOwners: Map<string, DeviceOwner>,
+	deviceCaseIdLeaves: Set<string>,
 ): Promise<void> {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
@@ -3421,13 +3458,15 @@ async function applyOperationEffects(
 		const earlyOwner =
 			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
 			entry.preparedOwner;
-		if (earlyOwner !== undefined) deviceOwners.set(entry.caseId, earlyOwner);
+		if (earlyOwner !== undefined)
+			deviceOwners.set(entry.caseId, { value: earlyOwner });
 		for (const write of entry.writes) {
+			if (write.property === "case-id") deviceCaseIdLeaves.add(entry.caseId);
 			if (write.property === "userid")
-				deviceOwners.set(entry.caseId, storedText(write.value));
+				deviceOwners.set(entry.caseId, { value: storedText(write.value) });
 		}
 		if (ownerAfterWrites && entry.preparedLaterOwner !== undefined)
-			deviceOwners.set(entry.caseId, entry.preparedLaterOwner);
+			deviceOwners.set(entry.caseId, { value: entry.preparedLaterOwner });
 
 		if (operation.action === "create") {
 			await applyCreateEffect(
@@ -3516,8 +3555,9 @@ async function applyOperationEffects(
 		)) {
 			const caseId = writes[0].caseId;
 			for (const write of writes) {
+				if (write.property === "case-id") deviceCaseIdLeaves.add(caseId);
 				if (write.property === "owner_id" || write.property === "userid")
-					deviceOwners.set(caseId, storedText(write.value));
+					deviceOwners.set(caseId, { value: storedText(write.value) });
 			}
 			const named = writes.findLast((write) => write.property === "case_name");
 			const owned = writes.findLast((write) => write.property === "owner_id");
@@ -4051,14 +4091,16 @@ function blankText(value: string): boolean {
 function storedText(value: JsonValue | undefined): string {
 	if (value === undefined || value === null) return "";
 	if (typeof value === "string") return value;
-	if (typeof value === "number" || typeof value === "boolean")
-		return String(value);
+	if (typeof value === "number") return submittedNumberText(value) ?? "";
+	if (typeof value === "boolean") return String(value);
 	if (Array.isArray(value))
 		return value.map((entry) => storedText(entry)).join(" ");
 	return JSON.stringify(value);
 }
 
 interface StoredCaseValues {
+	readonly case_type: string;
+	readonly decimalProperties?: readonly string[];
 	readonly case_id: string;
 	readonly owner_id: string | null;
 	readonly modified_by?: string | null;
@@ -4079,6 +4121,7 @@ async function readStoredCaseValues(
 		.selectFrom("cases as c")
 		.select([
 			"c.case_id",
+			"c.case_type",
 			"c.owner_id",
 			"c.modified_by",
 			"c.case_name",

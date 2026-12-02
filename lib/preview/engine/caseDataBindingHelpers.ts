@@ -33,6 +33,10 @@ import {
 
 import "server-only";
 
+import {
+	schemaDecimalFields,
+	withDeviceDecimals,
+} from "@/lib/case-store/restoredCaseValue";
 import { workerDistanceValueId } from "@/lib/domain";
 import {
 	entryOperationCaseType,
@@ -1772,6 +1776,7 @@ export async function readCaseData(
 			args.appId,
 			found,
 			args.ancestorDepth,
+			args.caseTypeSchemas,
 		),
 	};
 }
@@ -1828,6 +1833,7 @@ async function walkAncestors(
 	appId: string,
 	anchor: CaseRow,
 	depth: number,
+	schemas?: ReadonlyMap<string, CaseType>,
 ): Promise<CaseRow[]> {
 	const maxDepth = Number.isFinite(depth)
 		? Math.min(Math.max(0, Math.floor(depth)), ANCESTOR_WALK_DEPTH_CEILING)
@@ -1845,7 +1851,12 @@ async function walkAncestors(
 			const parent = parents[0];
 			if (parent === undefined || seen.has(parent.case_id)) break;
 			seen.add(parent.case_id);
-			ancestors.push(parent);
+			ancestors.push(
+				withDeviceDecimals(
+					parent,
+					schemaDecimalFields(schemas?.get(parent.case_type)),
+				),
+			);
 			current = parent;
 		}
 	} catch (err) {

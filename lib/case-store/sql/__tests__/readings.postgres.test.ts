@@ -3,7 +3,11 @@
 // decide a result the other should.
 import { sql } from "kysely";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { type CaseType, calculatedColumn } from "@/lib/domain";
+import {
+	type CasePropertyDataType,
+	type CaseType,
+	calculatedColumn,
+} from "@/lib/domain";
 import {
 	ancestorPath,
 	arith,
@@ -26,6 +30,7 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	CASEDB_READING,
 	type CaseReading,
@@ -211,6 +216,106 @@ test("a case selected by ID exposes literal children and metadata attributes on 
 			leaves.map(([, , expected], index) => [`leaf${index}`, expected]),
 		),
 	);
+});
+
+test("renders binary64 at the same boundaries as the device number printer", async ({
+	db,
+}) => {
+	const values = [
+		0,
+		1,
+		-7,
+		0.001,
+		0.0001,
+		1e7,
+		1e23,
+		Number.MIN_VALUE,
+		Number.MAX_VALUE,
+		Math.PI,
+		1.0000000000000002,
+	];
+	for (let power = -1074; power <= 1023; power += 13) {
+		values.push(2 ** power, -(1.375 * 2 ** power));
+	}
+	const rows = await sql<{
+		text: string;
+	}>`select public.nova_device_decimal_text(v) as text from unnest(${values}::float8[]) with ordinality as numbers(v,n) order by n`.execute(
+		db,
+	);
+	expect(rows.rows.map((row) => row.text)).toEqual(
+		values.map(openJdk17DoubleToString),
+	);
+});
+
+test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
+	db,
+}) => {
+	const caseId = " record-7 ";
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				case_id: caseId,
+				app_id: APP,
+				project_id: PROJECT,
+				case_type: "visit",
+				owner_id: null,
+				modified_by: "former",
+				properties: JSON.stringify({ "case-id": 7, userid: " device-owner " }),
+			}),
+		)
+		.execute();
+	const read = async (
+		reading: CaseReading,
+		field: string,
+		dataType: CasePropertyDataType = "text",
+	) => {
+		const ctx = context(db, "UTC", reading);
+		const value = compileExpression(term(prop("visit", field)), {
+			...ctx,
+			caseTypeSchemas: new Map([
+				[
+					"visit",
+					{
+						name: "visit",
+						properties: [
+							{ name: "case-id", label: proseText("ID"), data_type: dataType },
+							{
+								name: "userid",
+								label: proseText("User"),
+								data_type: "decimal",
+							},
+						],
+					},
+				],
+			]),
+		});
+		const row = await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select(value.as("value"))
+			.executeTakeFirstOrThrow();
+		return row.value;
+	};
+	expect(await read("casedb", "case-id")).toBe(caseId);
+	expect(await read("results", "case-id")).toBe("7");
+	for (const type of ["int", "decimal", "date", "time", "datetime"] as const)
+		expect(await read("casedb", "case-id", type)).toBeNull();
+	expect(await read("casedb", "case-id", "multi_select")).toEqual([
+		"",
+		"record-7",
+		"",
+	]);
+	expect(await read("casedb", "owner_id")).toBe("device-owner");
+	expect(await read("results", "owner_id")).toBe("former");
+	expect(await read("search", "owner_id")).toBeNull();
+	await db
+		.updateTable("cases")
+		.where("case_id", "=", caseId)
+		.set({ properties: JSON.stringify({ userid: 7 }) })
+		.execute();
+	expect(await read("casedb", "owner_id")).toBe("7.0");
+	expect(await read("results", "owner_id")).toBe("former");
 });
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({

@@ -121,6 +121,8 @@ export type CaseRow = Omit<
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
+	/** Properties holding numeric JSON that the device renders as Java decimals. */
+	readonly decimalProperties?: readonly string[];
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the
