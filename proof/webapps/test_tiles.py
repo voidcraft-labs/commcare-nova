@@ -609,3 +609,150 @@ def test_web_apps_keeps_the_selected_case_above_forms_and_expands_the_chosen_det
                     assert [row["value"] for row in run.screens[1]["detail"]["rows"]] == expanded
                 assert run.page_errors == []
     evidence("selected-case-above-form", observed)
+
+
+def test_web_apps_keeps_the_tile_setting_but_uses_it_only_for_a_single_case_datum(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+    from lxml import etree
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.visit_layout_data import visits
+    from proof.webapps.observe import MULTI_SELECT_CONTINUE
+
+    database = visits()
+    case_ids = [case.case_id for case in database.cases]
+    observed = {}
+    with webapps_hq.project(webapps_documents[DOCUMENT], "maximum") as project:
+        for multiple in (False, True):
+            app = operations.held_app(project.unit, project.app_id)
+            short = app.modules[0].case_details.short
+            short.persist_tile_on_forms = True
+            short.multi_select = multiple
+            app.save()
+            with project.released(
+                formplayer_runner, database=database, saves=((pages.CASE_LIST, project.module_id(0)),),
+                driver=editor_driver, label=f"persistent-tile-with-many-{multiple}",
+            ) as release:
+                saved = _tile_columns(release)
+                assert len(saved) == 3
+                stored = release.doc["modules"][0]["case_details"]["short"]
+                assert stored["persist_tile_on_forms"] is True and bool(stored["multi_select"]) == multiple
+                build = operations.held_app(project.unit, release.build_id)
+                suite = etree.fromstring(build.fetch_attachment("files/suite.xml"))
+                datum_kind = "instance-datum" if multiple else "datum"
+                assert suite.xpath(f".//entry/session/{datum_kind}/@detail-persistent") == ["m0_case_short"]
+                for count in (1, 2) if multiple else (1,):
+                    if multiple:
+                        select = [step for case_id in case_ids[:count]
+                                  for step in steps.click(f"#menu-region [id='row-{case_id}'] .select-row-checkbox",
+                                                          within=steps.WITHIN_MS)]
+                        select.extend(steps.navigate(MULTI_SELECT_CONTINUE, steps.arrive(form=True), visible=True))
+                    else:
+                        select = steps.select_case(case_ids[0])
+                    actions = [*TO_THE_LIST, *select, steps.SCREEN,
+                               {"call": "webapps/case_layout", "arg": {"surface": "form"}}]
+                    run = Session(release, editor_driver).run(actions, deadline=45)
+                    screen = run.screens[-1]
+                    tile = run.value(len(actions) - 1)
+                    observed[f"{datum_kind}-{count}"] = {"tile": tile, "screen": screen}
+                    assert not run.page_errors and not run.dialogs, observed
+                    assert screen["form"]["title"] == "Record visit"
+                    assert ([cell["value"] for cell in tile["cells"]] if tile else []) == (
+                        [] if multiple else ["Amina", "West", "Monday"]
+                    ), observed
+
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, DOCUMENT, operation=unit.operation, driver=editor_driver)
+        menu_id = project.module_id(0)
+        native = operations.held_app(unit, app_id).get_module(0).get_form(0)
+        form_id, namespace = native.unique_id, native.xmlns
+
+        def save_list():
+            reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_LIST, app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened
+
+        save_list()
+        # The single-case fixture originally used Previous Screen. HQ builds
+        # that stored setting at the top level, but its Settings editor does
+        # not save it once the list selects several cases.
+        refusal = pages.fresh_section_save(
+            editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id, harness_only=True,
+        )
+        assert (refusal.save.status, refusal.save.raised) == (500, "jsonobject.exceptions.BadValueError")
+        evidence("previous-screen-in-a-multiple-case-menu-is-not-editor-maintainable", {
+            "status": refusal.save.status, "raised": refusal.save.raised,
+        })
+        app = operations.held_app(unit, app_id)
+        app.get_form(form_id).post_form_workflow = "default"
+        app.save()
+        settings = pages.fresh_section_save(editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id)
+        assert settings.save and settings.save.status == 200 and not settings.refused, settings
+
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("persistent-tile-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                source = retain.reading_input(answers, project_data, media, registry.base("hq-case-lists"), claims="full")
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                if stage == "source":
+                    evidence("persistent-tile-multiple-reader-source", source)
+                [result] = retain.run_bundle([{
+                    "id": f"persistent-tile-multiple-{stage}", "mode": "first-read", "input": source,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                raw = result["held"][0]["found"]
+                config = raw["modules"][raw["moduleOrder"][0]]["caseListConfig"]
+                assert config["tile"]["persistOnForms"] is True
+                assert config["selection"]["kind"] == "multiple"
+                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+            original, _ = read("source")
+            [form_uuid] = [uuid for uuid, form in original["forms"].items() if form["name"] == "Record visit"]
+            title = "Review the visit"
+            _, edited = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+            })
+            with author.step("publish-persistent-tile-and-multiple-selection"):
+                application = edited["application"]
+                result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            save_list()
+            reopened = operations.held_app(unit, app_id).get_module(0)
+            stored = reopened.get_form(0)
+            assert (reopened.unique_id, stored.unique_id, stored.xmlns) == (menu_id, form_id, namespace)
+
+            with project.released(formplayer_runner, database=database, label="publish-multiple-with-persistent-tile") as release:
+                actions = [
+                    *steps.open_app("Visit tiles"), *steps.choose("Visits"), *steps.choose(title),
+                    *[step for case_id in case_ids[:2]
+                      for step in steps.click(f"#menu-region [id='row-{case_id}'] .select-row-checkbox", within=steps.WITHIN_MS)],
+                    *steps.navigate(MULTI_SELECT_CONTINUE, steps.arrive(form=True), visible=True),
+                    steps.SCREEN, {"call": "webapps/case_layout", "arg": {"surface": "form"}},
+                ]
+                run = Session(release, editor_driver).run(actions, deadline=45)
+                assert not run.page_errors and not run.dialogs, run
+                assert run.screens[-1]["form"]["title"] == title
+                tile = run.value(len(actions) - 1)
+                assert not tile or not tile["cells"], tile
+
+            published, _ = read("published")
+            later = "Review the completed visit"
+            ops.set_json(author, app_id, "/modules/0/forms/0/name/en", later)
+            settings = pages.fresh_section_save(editor_driver, unit, pages.FORM_SETTINGS, app_id, form_id)
+            assert settings.save and settings.save.status == 200 and not settings.refused, settings
+            _, changed = read("later-HQ-edit", expected=published, reviewChanges=True)
+            assert changed["review"]["kind"] == "changes", changed["review"]
+            assert changed["review"]["target"]["forms"][form_uuid]["name"] == later
+    evidence("persistent-tile-on-scalar-and-collection-entries", observed)
