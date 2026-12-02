@@ -100,10 +100,8 @@ export function agreedStorageType(
  * Whether writers of `types` that agree on no one type
  * (`agreedStorageType`) can be saved as text: every one of them is a type a
  * text property holds as the text a device submits for it
- * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). Whether they are is the
- * property's decision, since a question that opens on the property's value
- * as a number or a date would stop on the others' text
- * (`inference.ts`, the casting readers).
+ * (`casePropertyTypes.ts::TEXT_JOINED_DATA_TYPES`). A question that preloads
+ * a value casts it through its own answer class when it opens.
  */
 export function joinsAsText(types: Iterable<CasePropertyDataType>): boolean {
 	const named = [...new Set(types)];

@@ -3195,7 +3195,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					...(args.opening.submittedCaseIds?.length && {
 						submittedCaseIds: args.opening.submittedCaseIds,
 					}),
-					cases: restoreOpeningCases(args.opening.cases),
+					cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
 					locations: args.opening.cases.locations ?? [],
 				},
 			}),

@@ -28,6 +28,8 @@
 
 import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
+import { TEXT_JOINED_DATA_TYPES } from "./casePropertyTypes";
+import { caseDataTypeForFieldKind } from "./caseTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression } from "./expression/types";
@@ -354,17 +356,15 @@ function rootBasicPropertyDay(
 	if (uuid === undefined || value.kind !== "term") return undefined;
 	const field = f.doc.fields[uuid];
 	return field?.kind === "datetime" &&
-		field.default_value === undefined &&
-		!f.form.openingAssignments?.some(({ field: target }) => target === uuid) &&
 		f.doc.fieldOrder[f.formUuid]?.includes(uuid) &&
 		f.submittedChildren.get(f.formUuid)?.includes(uuid)
 		? value
 		: undefined;
 }
 
-/** HQ source only establishes the text property when another form saves a
- * number here. Otherwise the direct update would read back as an ordinary
- * date property, or be refused because the writer types are ambiguous. */
+/** The Basic action uses the original question for a projected day.
+ * The catalog represents that projection explicitly when other questions
+ * writing the same property contribute a different lexical value. */
 export function basicOwnPropertyCalendarDay(
 	f: CaseSlotFacts,
 	write: CaseOperationWrite,
@@ -372,7 +372,7 @@ export function basicOwnPropertyCalendarDay(
 	const source = rootBasicPropertyDay(f, write);
 	if (source === undefined) return undefined;
 	const type = f.module?.caseType;
-	let hasWholeNumber = false;
+	let hasNonDayWriter = false;
 	let relations: ReturnType<typeof caseTypesWithRelations> | undefined;
 	for (const form of Object.values(f.doc.forms)) {
 		for (const operation of form.caseOperations ?? []) {
@@ -381,37 +381,40 @@ export function basicOwnPropertyCalendarDay(
 				const base =
 					operation.retype ?? operationCaseType(f.doc, form.uuid, operation);
 				if (base === undefined) continue;
-				if (other.via !== undefined) {
+				const choice =
+					operation.action === "create" ? operation.typeChoice : undefined;
+				const alternate = choice?.reapplyPrimaryAtEnd
+					? undefined
+					: choice?.otherwise;
+				if (other.via === undefined) {
+					if (base !== type && alternate !== type) continue;
+				} else {
 					relations ??= caseTypesWithRelations(f.doc);
 					const reached = resolveRelationDestination(
 						{ kind: "ancestor", via: other.via },
 						base,
 						relations,
 					);
-					if (reached.ok && reached.caseType === type) return undefined;
-					continue;
-				}
-				const choice =
-					operation.action === "create" ? operation.typeChoice : undefined;
-				const alternate = choice?.reapplyPrimaryAtEnd
-					? undefined
-					: choice?.otherwise;
-				if (base !== type && alternate !== type) continue;
-				const field = bareRead(other.value);
-				if (field !== undefined && f.doc.fields[field]?.kind === "int") {
-					hasWholeNumber = true;
-					continue;
+					if (!reached.ok || reached.caseType !== type) continue;
 				}
 				if (
-					operation.action !== "own" ||
-					rootBasicPropertyDay(caseSlotFacts(f.doc, form.uuid), other) ===
+					operation.action === "own" &&
+					rootBasicPropertyDay(caseSlotFacts(f.doc, form.uuid), other) !==
 						undefined
 				)
+					continue;
+				const field = bareRead(other.value);
+				const kind =
+					field === undefined ? undefined : f.doc.fields[field]?.kind;
+				const data =
+					kind === undefined ? undefined : caseDataTypeForFieldKind(kind);
+				if (data === undefined || !TEXT_JOINED_DATA_TYPES.has(data))
 					return undefined;
+				if (data !== "date") hasNonDayWriter = true;
 			}
 		}
 	}
-	return hasWholeNumber ? source : undefined;
+	return hasNonDayWriter ? source : undefined;
 }
 
 /** The values a basic slot writes from: the name, the owner and each

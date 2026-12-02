@@ -212,6 +212,7 @@ export const FORM_KEY_PARTS = {
 	caseSelections: "case-changes",
 	openingAssignments: "case-changes",
 	heldBasicOpening: "case-changes",
+	heldOpeningOrder: "case-changes",
 	computedDatums: "settings",
 	submitLabel: "settings",
 	entryPoint: "settings",

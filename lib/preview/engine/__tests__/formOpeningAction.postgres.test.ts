@@ -1,5 +1,6 @@
 /** Real Project membership, worker restore, authenticated opening/submit and
  * entry receipt. The request session is the only external identity supplied. */
+import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -8,6 +9,7 @@ import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { evaluateCommit } from "@/lib/commcare/validator/gate";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { reclaimExpiredFormOpeningData } from "@/lib/db/formOpeningData";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -24,7 +26,9 @@ import {
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { getLookupTable, updateLookupRow } from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { previewCaseChoiceOf } from "../../searchClaims";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
@@ -64,6 +68,182 @@ const h = setupAppStateTestDb("signed_worker_opening_", {
 const project = "signed-entry-project";
 afterEach(() => {
 	vi.unstubAllEnvs();
+});
+
+it("runs the imported mixed-writer form against the signed record", {
+	timeout: 15_000,
+}, async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic mixed writer signed opening");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/mixed-member-writes.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({
+		...input,
+		declaration: { runsOnlyOn: "web-apps", splitDatetime: false },
+		claims: "counts",
+	});
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const app = "signed-mixed-writer-opening";
+	const doc = { ...reading.doc, appId: app };
+	const module = doc.moduleOrder.find(
+		(id) => doc.modules[id].name === "Households",
+	);
+	const form =
+		module &&
+		doc.formOrder[module].find((id) => doc.forms[id].name === "Followup Form");
+	if (!module || !form)
+		throw new Error("Expected the case management form in the HQ source");
+	const members = doc.fieldOrder[form].find(
+		(id) => doc.fields[id]?.id === "members",
+	);
+	if (!members)
+		throw new Error("Expected the whole-number question in the HQ source");
+	const label = "People in this household";
+	const edited = mutationCommitVerdict(
+		doc,
+		[
+			{
+				kind: "updateField",
+				uuid: members,
+				targetKind: "int",
+				patch: { label: { parts: [{ kind: "text", text: label }] } },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(edited.nextDoc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const caseId = "signed-household";
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,$3,'household','Cedar','open',$4,'{"members":"007","village":"west"}')`,
+		[app, project, caseId, member.id],
+	);
+	const device = webAppsDevice();
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "edit",
+		loadBlueprint: true,
+		device,
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const savedDoc = hydratePersistedBlueprint(context.blueprint);
+	const editedQuestion = savedDoc.fields[members];
+	if (editedQuestion?.kind !== "int")
+		throw new Error("The edited question lost its answer type");
+	expect(editedQuestion.label).toEqual({
+		parts: [{ kind: "text", text: label }],
+	});
+	const request = {
+		app,
+		module,
+		form,
+		run: testUuid("mixed-writer-run"),
+		blueprintDigest: await blueprintRevisionDigest(savedDoc),
+		bound: [caseId],
+	};
+	const caseValue = async () =>
+		(
+			await pool.query(
+				"SELECT properties->>'members' AS members FROM cases WHERE app_id=$1 AND case_id=$2",
+				[app, caseId],
+			)
+		).rows[0]?.members;
+	for (const [sample, update] of [
+		["007", undefined],
+		["007", "8"],
+		["several", undefined],
+	] as const) {
+		await pool.query(
+			"UPDATE cases SET properties=jsonb_set(properties, '{members}', to_jsonb($3::text)) WHERE app_id=$1 AND case_id=$2",
+			[app, caseId, sample],
+		);
+		const entry = testUuid(`mixed-writer-entry-${sample}-${update}`);
+		const opened = await readFormOpeningAction({ ...request, entry }, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const { projection, evidence } = opened;
+		const rows = restoreOpeningCases(projection.cases, savedDoc.caseTypes);
+		const row = rows.rows.find((one) => one.case_id === caseId);
+		if (!row)
+			throw new Error("The signed opening omitted the selected household");
+		const store = createBlueprintDocStore();
+		store.getState().load(savedDoc);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(store);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			await engine.activateFormAsync(form, undefined, rows, undefined, {
+				appId: app,
+				boundCases: [previewCaseChoiceOf(row)],
+				openedEntryKey: entry,
+				menuSelections: {},
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			if (sample === "several") {
+				expect(engine.entryStore.getState().refusal).toMatchObject({
+					kind: "setvalue",
+					details: {
+						path: "/data/members",
+						value: "several",
+						answerType: "int",
+					},
+				});
+				expect(await caseValue()).toBe(sample);
+				continue;
+			}
+			expect(engine.entryStore.getState()).toMatchObject({
+				ready: true,
+				refusal: undefined,
+			});
+			expect(String(engine.store.getState()[members]?.value)).toBe("7");
+			if (update !== undefined)
+				expect(await engine.setValueAtAsync("/data/members", update)).toBe(
+					true,
+				);
+			const assembled = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [caseId] },
+				entry,
+			);
+			if (!assembled)
+				throw new Error("Expected the signed worker to prepare a submission");
+			const saved = await submitFormAction(
+				{
+					...assembled.mutation,
+					formOpening: { run: request.run, module, evidence },
+				},
+				app,
+				request.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				request.run,
+			);
+			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
+			expect(await caseValue()).toBe(update ?? sample);
+		} finally {
+			engine.dispose();
+		}
+	}
 });
 
 it("opens assigned lookup choices for the signed Preview worker", async () => {

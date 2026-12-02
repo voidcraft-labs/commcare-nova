@@ -68,6 +68,7 @@ export function validateFormEntryCases(
 			form.caseOperations ||
 			form.openingAssignments ||
 			form.heldBasicOpening ||
+			form.heldOpeningOrder ||
 			form.ownClosePlacement ||
 			form.openCondition ||
 			form.closeCondition ||

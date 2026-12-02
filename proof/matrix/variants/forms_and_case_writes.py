@@ -353,7 +353,7 @@ def child_close_is_true_on_a_choice(authoring, app_id):
 def members_written_as_number_and_text(authoring, app_id):
     """``members`` of the household opened by ``hq-case-management``'s first follow-up form in its whole-number
     question ``members`` (a load from the case on the Case Management tab) and written by its second from the text
-    question ``visit_note``: text a whole-number question cannot read."""
+    question ``visit_note``. The opening casts the value from the selected record."""
     ops.set_json(
         authoring,
         app_id,
@@ -1102,7 +1102,7 @@ def load_writes_a_banner_and_closes(authoring, app_id):
 
 
 def members_written_as_number_and_day_with_casting_preload(authoring, app_id):
-    """A number question opening the shared leaf needs a consistent case property type."""
+    """A number question casts its starting answer at the selected record. The other form saves a day."""
     ops.set_json(authoring, app_id, "/modules/0/forms/3/actions/update_case/update/members", _update("/data/seen_at"))
     ops.set_json(authoring, app_id, "/modules/0/forms/1/actions/case_preload/preload/~1data~1members", "members")
 
