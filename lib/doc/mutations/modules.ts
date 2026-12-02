@@ -688,6 +688,8 @@ export function applyModuleMutation(
 			if (idx !== -1) {
 				config.searchInputs.splice(idx, 1);
 				if (!config.searchInputs.length) delete config.searchInputGroups;
+				for (const group of config.searchInputGroups ?? [])
+					if (group.sharedLabelWith === mut.uuid) delete group.sharedLabelWith;
 			}
 			return;
 		}
