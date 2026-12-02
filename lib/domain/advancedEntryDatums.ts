@@ -521,31 +521,28 @@ export function caseWriteLabelSavesEmpty(
 		: banner === "good" || banner === "caution" || banner === "bad";
 }
 
-/** The earlier record in a two-choice entry can supply one passive label. */
-function earlierManualLabelSource(f: CaseSlotFacts, selection: Uuid): boolean {
-	const choices = explicitFormCaseSelections(f.doc, f.formUuid);
-	if (choices === undefined) {
-		const chain = advancedLoadChain(f.doc, f.formUuid);
-		const first = chain[0];
-		return (
-			chain.length === 2 &&
-			first !== undefined &&
-			implicitFormSelectionId(f.formUuid, first.moduleUuid) === selection
-		);
-	}
+/** A passive label in the Advanced action's submission scope supplies text
+ * just like an ordinary question. Groups do not introduce row cardinality. */
+function readsPassiveLabel(
+	f: CaseSlotFacts,
+	value: Expression,
+	repeat: Uuid | undefined,
+): boolean {
+	const source = caseWriteValueField(value);
+	if (source === undefined || source.link || !f.repeatOf.has(source.field))
+		return false;
+	const field = f.doc.fields[source.field];
+	const sourceRepeat = f.repeatOf.get(source.field);
 	return (
-		choices.length === 2 &&
-		ownFormSelectionIndex(f.doc, f.formUuid) === 1 &&
-		choices[0].uuid === selection &&
-		choices[0].source.kind === "choose" &&
-		choices[1].source.kind === "choose"
+		(sourceRepeat === undefined || sourceRepeat === repeat) &&
+		field?.kind === "label" &&
+		field.askForConfirmation !== true &&
+		field.banner === undefined &&
+		field.default_value === undefined
 	);
 }
 
-function readsOwnRootLabel(
-	f: CaseSlotFacts,
-	write: CaseOperationWrite,
-): boolean {
+function readsOwnLabel(f: CaseSlotFacts, write: CaseOperationWrite): boolean {
 	if (
 		write.via !== undefined ||
 		write.onlyIfChanged ||
@@ -559,35 +556,19 @@ function readsOwnRootLabel(
 		field?.kind === "label" &&
 		field.askForConfirmation !== true &&
 		field.banner === undefined;
-	const starting =
-		f.form.openingAssignments?.filter(
-			({ field: target }) => target === source.field,
-		) ?? [];
-	const [first, last] = starting;
-	const loadedFromEarlier =
-		first?.source.kind === "selection" &&
-		earlierManualLabelSource(f, first.source.selection);
-	const loadedFromSelectedRecords =
-		passive &&
-		(f.form.type === "followup" || f.form.type === "close") &&
-		starting.every(
-			(row) =>
-				row.via === undefined && isAdvancedOwnLabelProperty(row.property),
-		) &&
-		(starting.length === 1
-			? first?.source.kind === "own" || loadedFromEarlier
-			: starting.length === 2 &&
-				loadedFromEarlier &&
-				last?.source.kind === "own");
 	return (
 		field?.kind === "label" &&
 		(passive ||
 			(f.form.type !== "close" &&
 				caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))) &&
 		field.default_value === undefined &&
-		(starting.length === 0 || loadedFromSelectedRecords) &&
-		f.doc.fieldOrder[f.formUuid]?.includes(source.field) === true &&
-		f.submittedChildren.get(f.formUuid)?.includes(source.field) === true
+		(passive
+			? readsPassiveLabel(f, write.value, undefined)
+			: !f.form.openingAssignments?.some(
+					({ field }) => field === source.field,
+				) &&
+				f.doc.fieldOrder[f.formUuid]?.includes(source.field) === true &&
+				f.submittedChildren.get(f.formUuid)?.includes(source.field) === true)
 	);
 }
 
@@ -627,7 +608,7 @@ function ownPassiveLabelNeedsSeparateClose(
 		f.module?.caseType !== USERCASE_CASE_TYPE &&
 		ownFormSelectionIndex(f.doc, f.formUuid) === load.index &&
 		!f.positionedOperations.has(own.uuid) &&
-		own.writes?.some((write) => readsOwnRootLabel(f, write)) === true &&
+		own.writes?.some((write) => readsOwnLabel(f, write)) === true &&
 		(heldOwnOrCreateBlockExpresses(f, own) ||
 			loadClause(f, own, load) === undefined)
 	);
@@ -666,7 +647,14 @@ export function loadClause(
 		writes.some(
 			(write) =>
 				!readsQuestion(f, write.value, undefined) &&
-				!(ownSelectedCase && readsOwnRootLabel(f, write)),
+				!(ownSelectedCase && readsOwnLabel(f, write)) &&
+				!(
+					load.kind === "chain" &&
+					write.via === undefined &&
+					!write.onlyIfChanged &&
+					isAdvancedOwnLabelProperty(write.property) &&
+					readsPassiveLabel(f, write.value, undefined)
+				),
 		)
 	)
 		return "value-not-a-question";
@@ -742,11 +730,21 @@ export function openActionClause(
 		operation.action === "create" || operation.action === "own"
 			? operation.name
 			: undefined;
-	const values: Expression[] = [
-		...(name === undefined ? [] : [name]),
-		...writes.map((write) => write.value),
-	];
-	if (values.some((value) => !readsQuestion(f, value, repeat)))
+	if (
+		(name !== undefined &&
+			!readsQuestion(f, name, repeat) &&
+			!readsPassiveLabel(f, name, repeat)) ||
+		writes.some(
+			(write) =>
+				!readsQuestion(f, write.value, repeat) &&
+				!(
+					write.via === undefined &&
+					!write.onlyIfChanged &&
+					isAdvancedOwnLabelProperty(write.property) &&
+					readsPassiveLabel(f, write.value, repeat)
+				),
+		)
+	)
 		return "value-not-a-question";
 	const nameSource =
 		name === undefined ? undefined : caseWriteValueField(name)?.field;
