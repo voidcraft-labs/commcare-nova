@@ -861,6 +861,7 @@ export interface ProposedBlock {
 	};
 	readonly retype?: string;
 	readonly typeCalculation?: CaseTypeCalculation;
+	readonly typeExpression?: { readonly text: string; readonly site: ClaimSite };
 	readonly typeChoice?: {
 		readonly text: string;
 		readonly site: ClaimSite;
@@ -1723,29 +1724,29 @@ function readBlock(
 			block,
 			primaryType.value,
 		);
-		const undeclared = names.find(
-			(type) =>
-				caseOperationCaseTypeNameProblem(type) !== undefined ||
-				(primaryLabelGuard === undefined && !isDeclared(type)),
+		const invalid = names.find(
+			(type) => caseOperationCaseTypeNameProblem(type) !== undefined,
 		);
-		if (undeclared !== undefined)
+		if (invalid !== undefined)
 			return fail(
 				SAVE_TO_CASE_CLAIMS.caseTypeXPath,
-				{ name: undeclared, reason: "undeclared-output" },
+				{ name: invalid, reason: "invalid-output" },
 				typeBind,
 			);
-		choiceType = {
-			type: primaryType.value,
-			otherwise: alternateType.value,
-			...(primaryLabelGuard === "restore" && {
-				reapplyPrimaryAtEnd: true as const,
-			}),
-			...(primaryLabelGuard === "chosen" && {
-				keepPrimaryGuardLabel: true as const,
-			}),
-			text: createTypeText.slice(caseCondition.from, caseCondition.to),
-			site: { element: typeBind, attribute: "calculate" },
-		};
+		if (primaryLabelGuard !== undefined || names.every(isDeclared)) {
+			choiceType = {
+				type: primaryType.value,
+				otherwise: alternateType.value,
+				...(primaryLabelGuard === "restore" && {
+					reapplyPrimaryAtEnd: true as const,
+				}),
+				...(primaryLabelGuard === "chosen" && {
+					keepPrimaryGuardLabel: true as const,
+				}),
+				text: createTypeText.slice(caseCondition.from, caseCondition.to),
+				site: { element: typeBind, attribute: "calculate" },
+			};
+		}
 	}
 
 	// Vellum removes the declared type when the create's type is an XPath.
@@ -1753,20 +1754,28 @@ function readBlock(
 	// before asking for that static metadata.
 	const typeCalculation =
 		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
-	if (
+	const typeExpression =
+		declaredType === "" &&
+		typeBind !== undefined &&
 		createTypeText !== undefined &&
 		literalType === undefined &&
 		typeCalculation === undefined &&
 		choiceType === undefined &&
 		syntax !== undefined
-	)
-		return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
+			? {
+					text: createTypeText,
+					site: { element: typeBind, attribute: "calculate" } as const,
+				}
+			: undefined;
 	const fixedType =
 		typeCalculation === undefined
 			? undefined
 			: fixedCaseTypeOf(typeCalculation);
 	const caseType = choiceType?.type ?? fixedType ?? declaredType;
-	if (caseType === undefined || (caseType === "" && fixedType === undefined))
+	if (
+		caseType === undefined ||
+		(caseType === "" && typeExpression === undefined)
+	)
 		return { ok: false };
 	// The worker's record is a case a block only updates: a create, a close or
 	// a link of it, and any block of HQ's owner mapping, is the reserved entry.
@@ -1779,7 +1788,10 @@ function readBlock(
 	// A case type the gate refuses by its name (`CASE_OPERATION_INVALID_CASE_TYPE`,
 	// `caseOperationCaseTypeNameProblem`): the block's, and below a `case_type`
 	// row's and a link's.
-	if (caseOperationCaseTypeNameProblem(caseType) !== undefined)
+	if (
+		typeExpression === undefined &&
+		caseOperationCaseTypeNameProblem(caseType) !== undefined
+	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
 	if (bindAt("")?.attribs.relevant !== undefined)
@@ -1831,7 +1843,10 @@ function readBlock(
 	// The target.
 	let target: ProposedTarget;
 	if (creates) {
-		const createType = choiceType?.type ?? fixedType ?? literalType;
+		const createType =
+			typeExpression !== undefined
+				? caseType
+				: (choiceType?.type ?? fixedType ?? literalType);
 		if (createType === undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.caseTypeXPath);
 		if (createType !== caseType) return { ok: false };
@@ -2478,6 +2493,7 @@ function readBlock(
 			...(rename !== undefined && { rename }),
 			...(retype !== undefined && { retype }),
 			...(typeCalculation !== undefined && { typeCalculation }),
+			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
 			writes,
 			links,
@@ -3629,6 +3645,7 @@ function claimAccepted(
 		note(one.closeCondition?.site);
 		note(one.ownerCondition?.site);
 		note(one.typeChoice?.site);
+		note(one.typeExpression?.site);
 		if (one.target.kind === "expression") note(one.target.site);
 		if (one.target.kind === "new") note(one.target.authoredId?.site);
 		for (const write of one.writes) {
@@ -4046,6 +4063,7 @@ function caseSlot(
 		| "case_operation_name"
 		| "case_operation_owner"
 		| "case_operation_type_condition"
+		| "case_operation_type_expression"
 		| "case_operation_owner_condition"
 		| "case_operation_later_owner"
 		| "case_operation_later_owner_condition"
@@ -4118,6 +4136,15 @@ function registerTexts(
 				caseSlot(form.uuid, "case_operation_owner", op),
 				one.owner.text,
 				one.owner.site,
+				one.place,
+				CALC,
+			);
+		if (one.typeExpression !== undefined)
+			register(
+				`${op} type expression`,
+				caseSlot(form.uuid, "case_operation_type_expression", op),
+				one.typeExpression.text,
+				one.typeExpression.site,
 				one.place,
 				CALC,
 			);
@@ -4474,6 +4501,9 @@ function operationOf(
 			caseType: one.caseType,
 			...(one.typeCalculation !== undefined && {
 				typeCalculation: one.typeCalculation,
+			}),
+			...(one.typeExpression !== undefined && {
+				typeExpression: placeholder("value"),
 			}),
 			...(one.typeChoice !== undefined && {
 				typeChoice: {

@@ -114,6 +114,8 @@ function targetPhrase(
 	const type = caseTypePhrase(operation.caseType);
 	switch (operation.target.kind) {
 		case "new": {
+			if (operation.action === "create" && operation.typeExpression !== undefined)
+				return "a new case with a calculated type";
 			if (
 				operation.action === "create" &&
 				operation.typeChoice !== undefined &&

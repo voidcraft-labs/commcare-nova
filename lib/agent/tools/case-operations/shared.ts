@@ -353,7 +353,12 @@ const createOperationInputSchema = z
 			.literal(true)
 			.optional()
 			.describe("Close the same case in this change."),
-		caseType: caseTypeInputSchema,
+		caseType: z.union([caseTypeInputSchema, z.literal("")]).optional(),
+		typeExpression: valueSchema
+			.optional()
+			.describe(
+				"A text expression that supplies the created case's type. Set either caseType or typeExpression.",
+			),
 		target: newTargetInputSchema,
 		condition: conditionSchema.optional(),
 		closeCondition: conditionSchema
@@ -386,6 +391,17 @@ const createOperationInputSchema = z
 		links: z.array(linkInputSchema).optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (
+			(value.caseType === undefined) ===
+			(value.typeExpression === undefined)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["typeExpression"],
+				message:
+					"Use either a named case type or a formula that gives the case type.",
+			});
+		}
 		uniqueWriteKeys(value.writes, ctx);
 		uniqueMemberNames(value.links, "identifier", ctx);
 	});
@@ -557,7 +573,7 @@ export function resolveCaseOperationInput(
 	const common = {
 		uuid,
 		id: input.id,
-		caseType: input.caseType,
+		caseType: input.caseType ?? "",
 		...(input.condition !== undefined && { condition: input.condition }),
 		...(input.closeCondition !== undefined && {
 			closeCondition: input.closeCondition,
@@ -570,6 +586,9 @@ export function resolveCaseOperationInput(
 			return caseOperationSchema.parse({
 				...common,
 				action: "create",
+				...(input.typeExpression !== undefined && {
+					typeExpression: input.typeExpression,
+				}),
 				...(input.closeAfter === true && { closeAfter: true }),
 				target: input.target,
 				name: input.name,

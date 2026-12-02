@@ -142,7 +142,9 @@ export function WritePropertyPicker({
 			</PopoverTrigger>
 			<PopoverContent align="start" className="w-[22rem] p-2">
 				<p className="px-1 pt-1 pb-2 text-[13px] leading-relaxed text-nova-text-secondary">
-					Which property on the {caseTypePhrase(caseTypeName)} case?
+					{caseTypeName === ""
+						? "Which text property on the case this form creates?"
+						: `Which property on the ${caseTypePhrase(caseTypeName)} case?`}
 				</p>
 				<div className="max-h-64 space-y-1 overflow-y-auto">
 					{available.map(({ property, dataType, seed }) => (
@@ -175,7 +177,9 @@ export function WritePropertyPicker({
 					{available.length === 0 && (
 						<p className="px-3 py-2 text-[13px] leading-relaxed text-nova-text-muted">
 							{declaredProperties.length === 0
-								? `The ${caseTypePhrase(caseTypeName)} case has no custom properties yet. Add one below.`
+								? caseTypeName === ""
+									? "Add a property this form can fill with text."
+									: `The ${caseTypePhrase(caseTypeName)} case has no custom properties yet. Add one below.`
 								: `This change already saves every available property on the ${caseTypePhrase(caseTypeName)} case. Add a new one below.`}
 						</p>
 					)}

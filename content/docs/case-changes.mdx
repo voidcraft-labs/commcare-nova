@@ -98,7 +98,6 @@ A form brought in from CommCare HQ can also close an existing case outside the
 repeat and save its new name and owner from a repeated create of the same case
 type. If both changes reach the same case, it stays closed.
 
-
 ## Forms that open an existing case
 
 When a question saves to the case the form opened, Nova gives it a starting
@@ -394,6 +393,19 @@ A calculation can count related cases, such as visits belonging to the selected
 patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
+
+### Let a form choose the case type
+
+On a **Create a case** change, choose a question under **Choose the case type
+from an answer**. The formula can combine answers and other text to return the
+case type. The result can name a type used elsewhere in your app or one the
+worker’s answers determine. The change can save text properties to the case.
+A type chosen by the worker does not add a new definition to Case data.
+
+The submitted type needs a name using letters, numbers, underscores or
+hyphens. Use a case type your app owns when it needs a case list or typed
+properties. Switch to a named type under **Kind of case** to use that type
+every time.
 
 ## How often a change happens
 

@@ -686,6 +686,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				}
 			}
 			for (const block of saveToCaseReading(form)?.proposals ?? []) {
+				if (block.typeExpression !== undefined) continue;
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
@@ -1201,6 +1202,7 @@ export function catalogAsRead(
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			for (const op of form?.caseOperations ?? []) {
+				if (op.action === "create" && op.typeExpression !== undefined) continue;
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);

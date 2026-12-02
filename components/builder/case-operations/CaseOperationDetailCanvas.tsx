@@ -54,11 +54,13 @@ import {
 } from "@/components/builder/shared/ExpressionSlotEditors";
 import { editorAxesOf } from "@/components/builder/shared/editorAxes";
 import type { OperationValueScope } from "@/components/builder/shared/expressionEditorSchemas";
+import { formFieldDisplayLabel } from "@/components/builder/shared/formFieldPresentation";
 import { Button } from "@/components/shadcn/button";
 import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
+	DropdownMenuItem,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
 	DropdownMenuSub,
@@ -108,6 +110,7 @@ import {
 	actingUser,
 	type Expression,
 	fixedLocation,
+	formField,
 	ownerLocationAtLevel,
 	storageAssignmentConstraint,
 	term,
@@ -268,13 +271,16 @@ export function CaseOperationDetailCanvas({
 	}
 
 	const own = operation.action === "own";
+	const computesType =
+		operation.action === "create" && operation.typeExpression !== undefined;
 	const runConditionReason =
 		operation.action === "create"
 			? caseTypeChoiceRunConditionReason(operation.typeChoice)
 			: undefined;
 	const formType = sentenceContext.formType ?? "followup";
-	const destination =
-		operation.retype ?? view.caseTypeOf(operation) ?? expressionCaseType;
+	const destination = computesType
+		? ""
+		: (operation.retype ?? view.caseTypeOf(operation) ?? expressionCaseType);
 	const target = operationTarget(operation, formType);
 	const destinationType = caseTypes.find(
 		(caseType) => caseType.name === destination,
@@ -576,6 +582,76 @@ export function CaseOperationDetailCanvas({
 						</Section>
 					)}
 
+				{operation.action === "create" &&
+					operation.typeExpression !== undefined && (
+						<Section
+							title="How this form chooses the case type"
+							description="The created case uses the text this formula returns."
+						>
+							<ExpressionSlotEditor
+								slot={{
+									entity: "form",
+									uuid: formUuid,
+									slot: "case_operation_type_expression",
+									member: { operationUuid },
+								}}
+								value={operation.typeExpression}
+								onChange={(typeExpression) =>
+									commit({ ...operation, typeExpression })
+								}
+								constraint={caseOperationTextConstraint()}
+								{...editorScope}
+							/>
+						</Section>
+					)}
+
+				{operation.action === "create" &&
+					operation.typeExpression === undefined &&
+					operation.typeChoice === undefined &&
+					operation.typeCalculation === undefined &&
+					operationCanEdit &&
+					formFields.some(
+						({ dataType }) => dataType === undefined || dataType === "text",
+					) && (
+						<Section
+							title="Choose the case type from an answer"
+							description="Pick a question that supplies the case type. You can then edit the formula."
+						>
+							<DropdownMenu>
+								<DropdownMenuTrigger
+									render={<Button type="button" variant="outline" />}
+								>
+									Choose a question
+									<Icon icon={tablerChevronRight} width="14" height="14" />
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="start">
+									{formFields
+										.filter(
+											({ dataType }) =>
+												dataType === undefined || dataType === "text",
+										)
+										.map(({ uuid }) => {
+											const next = {
+												...operation,
+												caseType: "",
+												typeExpression: term(formField(uuid)),
+											};
+											const verdict = view.editVerdict(next);
+											return (
+												<DropdownMenuItem
+													key={uuid}
+													disabled={!verdict.ok}
+													onClick={() => commit(next)}
+												>
+													{formFieldDisplayLabel(uuid, formFields)}
+												</DropdownMenuItem>
+											);
+										})}
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</Section>
+					)}
+
 				{(operation.action === "create" ||
 					(own && formType === "registration")) &&
 					operation.name !== undefined && (
@@ -785,9 +861,11 @@ export function CaseOperationDetailCanvas({
 				<Section
 					title="What it saves"
 					description={
-						destinationType === undefined
-							? `Values saved onto the ${caseTypePhrase(destination)} case.`
-							: `Values saved onto the ${caseTypePhrase(destination)} case. They stay on the case after the form is submitted.`
+						computesType
+							? "Text values saved onto the case this form creates."
+							: destinationType === undefined
+								? `Values saved onto the ${caseTypePhrase(destination)} case.`
+								: `Values saved onto the ${caseTypePhrase(destination)} case. They stay on the case after the form is submitted.`
 					}
 				>
 					<div className="space-y-3">
@@ -808,11 +886,13 @@ export function CaseOperationDetailCanvas({
 								destinationType={
 									write.fromLinkedRecord
 										? undefined
-										: view.writeValueType(
-												operation.uuid,
-												writeCaseType(write),
-												write.property,
-											)
+										: computesType
+											? "text"
+											: view.writeValueType(
+													operation.uuid,
+													writeCaseType(write),
+													write.property,
+												)
 								}
 								viaLine={
 									write.via === undefined
