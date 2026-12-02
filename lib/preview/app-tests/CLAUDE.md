@@ -65,6 +65,12 @@ Test-only persona assignments do not provision workers or establish deployment
 readiness. The narrow store cannot alter schemas or dispatch media effects.
 
 Navigation shares production menu, selection and routing projections.
+On a list that lets the worker check several records, `checkRecords` records
+checked choices from the current page. Paging keeps those choices. A fresh
+search starts its own selection. `continueSelection` checks each saved choice
+against the current eligible list and opens the task in check order. The
+isolated journey's record budget and the author's selection maximum both
+apply. The open form holds its chosen records through submission.
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's
