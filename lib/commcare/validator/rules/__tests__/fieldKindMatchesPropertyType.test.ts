@@ -296,7 +296,7 @@ describe("case writer type admission", () => {
 			).toBe(agreed);
 		},
 	);
-	it("keeps writers apart that a question opening on the property's value would stop on, and names that question", () => {
+	it("accepts a shared text property read by a typed starting answer", () => {
 		const writer = (id: string) =>
 			f({
 				kind: "text",
@@ -324,25 +324,14 @@ describe("case writer type admission", () => {
 				[later.uuid]: { ...later, kind: "int" as const } as typeof later,
 			},
 		});
-		const found = findings(opened).filter((error) => error.code === disagree);
-		expect(found.map((error) => error.location.fieldId).sort()).toEqual([
-			"initial",
-			"updated",
-		]);
-		expect(found.map((error) => error.details?.castBy)).toEqual([
-			"updated",
-			"updated",
-		]);
-		expect(found[0]?.message).toContain(
-			'"updated" in "Followup" opens on its value as a whole number, so it can\'t be saved as text either.',
-		);
+		expect(findings(opened)).toEqual([]);
 		expect(
 			effectiveCaseTypes(opened)
 				.find((type) => type.name === "patient")
 				?.properties.find((property) => property.name === "weight")?.data_type,
-		).toBeUndefined();
+		).toBe("text");
 	});
-	it("names a question an opening assignment fills from the property as one that opens on its value", () => {
+	it("accepts a shared text property supplied by a later opening assignment", () => {
 		const writer = (id: string) =>
 			f({
 				kind: "text",
@@ -393,11 +382,20 @@ describe("case writer type admission", () => {
 				},
 			},
 		});
-		const found = findings(opened).filter((error) => error.code === disagree);
-		expect(found.map((error) => error.details?.castBy)).toEqual([
-			"updated",
-			"updated",
+		expect(findings(opened)).toEqual([]);
+		expect(opened.forms[followup.uuid].openingAssignments).toEqual([
+			{
+				uuid: testUuid("weight-opening"),
+				field: later.uuid,
+				source: { kind: "own" },
+				property: "weight",
+			},
 		]);
+		expect(
+			effectiveCaseTypes(opened)
+				.find((type) => type.name === "patient")
+				?.properties.find((property) => property.name === "weight")?.data_type,
+		).toBe("text");
 	});
 	it("collects a nested group writer and leaves a calculate-driven hidden writer to expression typing", () => {
 		const base = admittedCaseListDoc({

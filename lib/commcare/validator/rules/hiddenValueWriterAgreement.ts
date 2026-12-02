@@ -7,8 +7,8 @@
  * writers agree on (`int` and `decimal` agreeing on `decimal`, `text` and
  * `single_select` on `text`). Writers that agree on no one type, a Hidden
  * Value whose own results do not among them, are saved as text where text
- * holds every one of their types and no question that opens on the
- * property's value casts it (`ruleSets.ts::joinsAsText`); the facts come
+ * holds every one of their types (`ruleSets.ts::joinsAsText`). A starting
+ * answer casts the particular value the case supplies. The facts come
  * from `lib/domain/expression/inference.ts::hiddenWriterVerdicts`. Each
  * writer is one finding, whose `details.paths` lists every offending output
  * and whose reason is the most serious of three:
@@ -29,13 +29,8 @@
  * - `clock-lost`: the value is a date and time whose clock an earlier Hidden
  *   Value dropped, saved to a date-and-time property, so the case would hold
  *   midnight instead of the moment.
- * - `hidden-disagreement`: only Hidden Values type the property and they name
- *   different types, one a question casts, that are not saved as text: one
- *   is a date and time, a time or a location, or a question opens on the
- *   property's value through an answer class that casts it
- *   (`details.castBy`, the question it names), and would stop on the others'
- *   values. A disagreement among text and choices alone leaves the property
- *   untyped, read back as text, which every one of those values is.
+ * - `hidden-disagreement`: only Hidden Values type the property, and their
+ *   outputs do not have a common storage type or a proven text join.
  *   `details.disagreement` says whether the writer's own results disagree
  *   (`own`) or it disagrees with the other Hidden Value writers (`others`).
  *

@@ -23,6 +23,11 @@ export function overlayCaseDatabasePatch(
 		...(entry.propertyTypes !== undefined || patch.propertyTypes !== undefined
 			? { propertyTypes: { ...entry.propertyTypes, ...patch.propertyTypes } }
 			: {}),
+		...((entry.legacyTimeTagsKnown || entry.rows.length === 0) &&
+			(patch.legacyTimeTagsKnown || patch.rows.length === 0) &&
+			(entry.rows.length > 0 || patch.rows.length > 0) && {
+				legacyTimeTagsKnown: true,
+			}),
 		// A submission changes no place: the device keeps its fixture.
 		...(entry.locations === undefined ? {} : { locations: entry.locations }),
 	};

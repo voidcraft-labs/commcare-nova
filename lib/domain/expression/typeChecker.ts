@@ -3,7 +3,10 @@ import { restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
-import type { CasePropertyDataType } from "../casePropertyTypes";
+import {
+	type CasePropertyDataType,
+	CASTING_PROPERTY_TYPES,
+} from "../casePropertyTypes";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
@@ -937,7 +940,16 @@ export function checkExpression(
 		);
 	if (expectation.kind === "value" && expectation.type !== undefined) {
 		const data = scalarDataType(outcome.type?.data);
-		if (data !== undefined && !typesCompatible(data, expectation.type))
+		// A case property is a saved lexical value. The opening assignment
+		// casts that particular value when the typed question opens.
+		const castsCaseText =
+			ctx.slot.entity === "field" &&
+			ctx.slot.slot === "default_value" &&
+			data === "text" &&
+			expression.kind === "term" &&
+			expression.term.kind === "form-case" &&
+			CASTING_PROPERTY_TYPES.has(expectation.type as CasePropertyDataType);
+		if (data !== undefined && !castsCaseText && !typesCompatible(data, expectation.type))
 			errors.push({
 				path: [],
 				code: "expected-value",

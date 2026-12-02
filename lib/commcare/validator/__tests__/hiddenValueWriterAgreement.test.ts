@@ -1,8 +1,6 @@
 // Hidden Value writer agreement through the complete validator: a Hidden
-// Value that saves to a case property is held to the property's type, so a
-// follow-up question that fills itself from the property never opens on a
-// value it can't cast. Each refusal sits beside the neighbour that differs
-// from it in one fact.
+// Value that saves to a declared property follows that declaration. Mixed
+// inferred writers can store their submitted text and cast at form opening.
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -123,9 +121,12 @@ const validate = (built: BlueprintDoc) =>
 	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
 
 describe("the four Hidden-writer documents", () => {
-	it("A: refuses a registration Hidden Value that saves text where a date question reads it back", () => {
+	it("A: refuses a registration Hidden Value that saves text to a declared date", () => {
 		const errors = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [
 					hidden(
 						"stamp",
@@ -154,21 +155,16 @@ describe("the four Hidden-writer documents", () => {
 					valueType: "text",
 					propertyType: "date",
 					consequence: "stops-form",
-					origin: "field",
-					originField: "visit_date",
-					originForm: "Visit",
+					origin: "declared",
 				}),
 			}),
 		]);
-		// The date question opens on the property's value, so text and a date
-		// are not saved as text there, and the message names it.
-		expect(errors[0].details?.castBy).toBe("visit_date");
-		expect(errors[0].message).toBe(
-			'Hidden value "stamp" in "Register" saves text to "visit_date" on "patient", which holds a date (saved by "visit_date" in "Visit"). "visit_date" in "Visit" opens on its value as a date, and would stop on any other kind. You can change the calculation so it gives a date, or save it to another property.',
+		expect(errors[0].message).toContain(
+			"which holds a date (as the case type declares it)",
 		);
 	});
 
-	it("B: keeps a second visible writer under the kind rule", () => {
+	it("B: lets two visible writers infer shared text", () => {
 		const codes = validate(
 			doc({
 				register: [
@@ -182,15 +178,15 @@ describe("the four Hidden-writer documents", () => {
 				followUp: [visitDateQuestion],
 			}),
 		).map(({ code }) => code);
-		expect(codes).toEqual([
-			"FIELD_KIND_WRITERS_DISAGREE",
-			"FIELD_KIND_WRITERS_DISAGREE",
-		]);
+		expect(codes).toEqual([]);
 	});
 
-	it("C: refuses a follow-up Hidden Value copying a text property into the date property", () => {
+	it("C: refuses a follow-up Hidden Value copying a text property into a declared date property", () => {
 		const errors = validate(
 			doc({
+				properties: [
+					{ name: "visit_date", label: "Visit date", data_type: "date" },
+				],
 				register: [noteQuestion],
 				followUp: [visitDateQuestion],
 				checkIn: [hidden("copy", { calculate: "#patient/note" }, "visit_date")],
@@ -618,50 +614,26 @@ describe("Hidden Values that alone type a property", () => {
 		expect(validate(own)).toEqual([]);
 	});
 
-	it("reports each Hidden writer of a disagreement a question that opens on the property would stop on", () => {
-		const errors = validate(
-			doc({
-				register: [hidden("number", { calculate: "1" }, "score")],
-				followUp: [hidden("words", { calculate: "'high'" }, "score")],
-				checkIn: [
-					f({
-						kind: "int",
-						id: "score_seen",
-						label: "Score seen",
-						default_value: "#patient/score",
-					}),
-				],
-			}),
-		);
+	it("lets a whole-number question open on the text two Hidden writers share", () => {
+		const built = doc({
+			register: [hidden("number", { calculate: "1" }, "score")],
+			followUp: [hidden("words", { calculate: "'high'" }, "score")],
+			checkIn: [
+				f({
+					kind: "int",
+					id: "score_seen",
+					label: "Score seen",
+					default_value: "#patient/score",
+				}),
+			],
+		});
+		expect(validate(built)).toEqual([]);
 		expect(
-			errors.map(({ code, location, details }) => [
-				code,
-				location.fieldUuid,
-				details?.reason,
-			]),
-		).toEqual([
-			[
-				"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				uuid("number"),
-				"hidden-disagreement",
-			],
-			[
-				"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-				uuid("words"),
-				"hidden-disagreement",
-			],
-		]);
-		expect(errors[0].message).toBe(
-			'Hidden value "number" in "Register" saves a whole number to "score" on "patient", and other hidden values save text there, so the property has no one type. "score_seen" in "Check-in" opens on its value as a whole number, and would stop on the others. You can make every hidden value that saves there give the same kind of value, change "score_seen" so it starts another way, or save this one to another property.',
-		);
-		expect(errors.map(({ details }) => details?.disagreement)).toEqual([
-			"others",
-			"others",
-		]);
-		expect(errors.map(({ details }) => details?.castBy)).toEqual([
-			"score_seen",
-			"score_seen",
-		]);
+			inferExpressionTypes(built).propertyTypes.get("patient")?.get("score"),
+		).toMatchObject({
+			type: "text",
+			origin: { kind: "joined", types: ["int", "text"] },
+		});
 	});
 
 	it("saves Hidden writers that agree on no type as text where no question opens on the property, a whole number with text and a whole number with a date", () => {
@@ -696,7 +668,7 @@ describe("Hidden Values that alone type a property", () => {
 		});
 	});
 
-	it("leaves a property whose visible writers disagree to their own rule, not to a Hidden Value beside them", () => {
+	it("accepts visible and Hidden writers whose answers share text", () => {
 		const errors = validate(
 			doc({
 				register: [
@@ -722,12 +694,7 @@ describe("Hidden Values that alone type a property", () => {
 				],
 			}),
 		);
-		expect(errors.map((error) => error.code)).toContain(
-			"FIELD_KIND_WRITERS_DISAGREE",
-		);
-		expect(errors.map((error) => error.code)).not.toContain(
-			"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
-		);
+		expect(errors).toEqual([]);
 	});
 
 	it("reports a writer whose own results disagree once, as its own disagreement", () => {
