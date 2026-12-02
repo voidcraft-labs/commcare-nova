@@ -1,8 +1,12 @@
 import { z } from "zod";
-import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
+import {
+	restoreRetainedCaseClocks,
+	withSnapshotDecimals,
+} from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
+	type CaseType,
 	operationSavesOnlyChanged,
 	type Uuid,
 	uuidSchema,
@@ -55,10 +59,12 @@ export function openingCaseData(
 
 export function restoreOpeningCases(
 	snapshot: FormOpeningCaseData,
+	caseTypes?: readonly CaseType[] | null,
 ): CaseDatabaseSnapshot {
+	const restored = restoreRetainedCaseClocks(snapshot, caseTypes);
 	return {
-		...snapshot,
-		rows: withSnapshotDecimals(snapshot.rows, snapshot.propertyTypes).map(
+		...restored,
+		rows: withSnapshotDecimals(restored.rows, restored.propertyTypes).map(
 			(row) => ({
 				...row,
 				opened_on: row.opened_on === null ? null : new Date(row.opened_on),
