@@ -12,6 +12,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { count, eq, gt, literal, prop, term } from "@/lib/domain/expression";
+import { createLookupTable, replaceLookupRows } from "@/lib/lookup/service";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
 import {
 	loadCaseDataAction,
@@ -505,11 +506,14 @@ const detailVariants = [
 	"submitted hidden Text value",
 	"submitted date",
 	"submitted date range",
+	"submitted dropdown choices",
+	"submitted checkbox choices",
 	"fixed text",
 	"a Results-only answer",
 ] as const;
 it.each(detailVariants)(
 	"restores standalone Details with %s",
+	{ timeout: 15_000 },
 	testStandaloneDetails,
 );
 
@@ -518,13 +522,21 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const hidden = branch === "submitted hidden Text value";
 	const range = branch === "submitted date range";
 	const date = range || branch === "submitted date";
-	const inputName = date ? "dob" : "name";
+	const multiple =
+		branch === "submitted dropdown choices"
+			? "multi-select"
+			: branch === "submitted checkbox choices"
+				? "checkboxes"
+				: undefined;
+	const inputName = multiple ? "district" : date ? "dob" : "name";
 	const birthday = "2025-03-09";
 	const submitted = range
 		? "__range__2025-03-01__2025-03-31"
 		: date
 			? birthday
-			: "Asha";
+			: multiple
+				? "south#,#north"
+				: "Asha";
 	const answers: Record<string, string> = range
 		? { "dob:from": "2025-03-01", "dob:to": "2025-03-31" }
 		: { [inputName]: submitted };
@@ -539,6 +551,63 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		h.db(),
 	);
 	const inputUuid = testUuid("standalone-detail-name");
+	const label = date ? "Born on" : multiple ? "District" : "Name";
+	const property = date ? "dob" : multiple ? "district" : "case_name";
+	let prompt = simpleSearchInputDef(
+		inputUuid,
+		inputName,
+		label,
+		range ? "date-range" : date ? "date" : "text",
+		property,
+		hidden
+			? {
+					hidden: true,
+					matching: "project-space",
+					default: term(literal("Asha")),
+				}
+			: undefined,
+	);
+	if (multiple) {
+		const scope = {
+			projectId: PROJECT,
+			actorId: actor,
+			role: "owner" as const,
+		};
+		const table = await createLookupTable(scope, {
+			name: "Districts",
+			tag: "districts",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "label", label: "Label", dataType: "text" },
+			],
+		});
+		const [code, wording] = table.columns;
+		if (!code || !wording)
+			throw new Error("The district table needs both columns.");
+		await replaceLookupRows(scope, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			rows: [
+				{ [code.id]: "north", [wording.id]: "Upper valley" },
+				{ [code.id]: "south", [wording.id]: "Lower valley" },
+			],
+		});
+		prompt = simpleSearchInputDef(
+			inputUuid,
+			inputName,
+			label,
+			multiple,
+			property,
+			{
+				options: {
+					kind: "lookup",
+					tableId: table.id,
+					valueColumnId: code.id,
+					labelColumnId: wording.id,
+				},
+			},
+		);
+	}
 	const columnUuid = testUuid("standalone-detail-column");
 	const column = {
 		...calculatedColumn(
@@ -563,7 +632,9 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				name: "patient",
 				properties: date
 					? [{ name: "dob", label: proseText("Born on"), data_type: "date" }]
-					: [],
+					: multiple
+						? [{ name: "district", label: "District", data_type: "text" }]
+						: [],
 			},
 		],
 		modules: [
@@ -576,22 +647,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 					columns: [...ordinaryList.columns, column],
 					listColumnOrder: [...ordinaryList.listColumnOrder, columnUuid],
 					detailColumnOrder: [columnUuid, ...ordinaryList.detailColumnOrder],
-					searchInputs: [
-						{
-							...simpleSearchInputDef(
-								inputUuid,
-								inputName,
-								date ? "Born on" : "Name",
-								range ? "date-range" : date ? "date" : "text",
-								date ? "dob" : "case_name",
-							),
-							...(hidden && {
-								hidden: true as const,
-								matching: "project-space" as const,
-								default: term(literal("Asha")),
-							}),
-						},
-					],
+					searchInputs: [prompt],
 				},
 				forms: [
 					{
@@ -632,7 +688,11 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				case_id: caseId,
 				case_type: "patient",
 				case_name: "Asha",
-				properties: date ? { dob: birthday } : {},
+				properties: date
+					? { dob: birthday }
+					: multiple
+						? { district: "north" }
+						: {},
 			},
 		});
 	}

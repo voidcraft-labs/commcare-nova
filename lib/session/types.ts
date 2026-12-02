@@ -125,6 +125,7 @@ export interface PreviewEntryChoice extends PreviewCaseChoice {
 
 export interface PreviewCaseTarget {
 	recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	recordSelectionCount?: number;
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
