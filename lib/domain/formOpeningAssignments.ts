@@ -114,26 +114,24 @@ function hqQuestionScores(
 }
 
 /**
- * `assignments`, starting record values of the form `formUuid`, in the order
- * CommCare runs them: by the record that supplies each, as the gate holds
- * them, and within one record by where CommCare HQ's form builder lists the
- * question each fills, the order its Case Management save writes a record's
- * map in (`case_config_utils.js`, sorted by `questionScores`). A record's
- * values fill distinct questions, so their order tells only where one fills
- * a question another's calculation reads; the export, Preview and the
- * reading all take this one order, so a save in CommCare HQ keeps it.
+ * Run each source in its load position. The Case Management editor writes
+ * each source's map in question order. Older saved maps can keep another
+ * order. HQ's XForm builder iterates those keys in the order it receives them.
  */
 export function openingAssignmentsInRunOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	assignments: readonly FormOpeningAssignment[],
+	preserveMapOrder = doc.forms[formUuid]?.heldOpeningOrder === true,
 ): FormOpeningAssignment[] {
-	const scores = hqQuestionScores(doc, formContentUuid(doc, formUuid));
+	const scores = preserveMapOrder
+		? undefined
+		: hqQuestionScores(doc, formContentUuid(doc, formUuid));
 	const keyed = assignments.map((assignment, index) => ({
 		assignment,
 		index,
 		rank: openingAssignmentSource(doc, formUuid, assignment.source).rank,
-		score: scores.get(assignment.field) ?? Number.MAX_SAFE_INTEGER,
+		score: scores?.get(assignment.field) ?? Number.MAX_SAFE_INTEGER,
 	}));
 	keyed.sort(
 		(a, b) => a.rank - b.rank || a.score - b.score || a.index - b.index,
