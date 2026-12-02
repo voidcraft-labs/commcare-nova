@@ -197,6 +197,7 @@ import {
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "./searchCsqlRuntime";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import {
 	evaluatePreviewSearchExpression,
 	type PreviewSearchEnvironment,
@@ -539,8 +540,16 @@ type PreparedRunningCaseRead =
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
 ): Promise<PreparedRunningCaseRead> {
+	const fieldNames = new Set(
+		args.caseListConfig?.searchInputs.map(({ name }) => name),
+	);
 	const inputValues = args.inputValues
-		? searchInputValuesFromWire(args.inputValues)
+		? new Map(
+				Array.from(
+					searchInputValuesFromWire(args.inputValues),
+					([key, value]) => [readSearchAnswerKey(key, fieldNames), value],
+				),
+			)
 		: undefined;
 	if (
 		args.previewRun !== undefined &&
@@ -924,10 +933,19 @@ const expiredSelection = {
 } as const;
 
 export async function openPreviewSelectionAction(
-	args: RunningCaseReadArgs & SelectionRequest,
+	args: RunningCaseReadArgs &
+		SelectionRequest & {
+			snapshotOf?: { id: string; editRevision: string };
+		},
 ) {
 	try {
-		const request = selectionRequest.safeParse(args);
+		const request = selectionRequest
+			.extend({
+				snapshotOf: z
+					.object({ id: uuidSchema, editRevision: uuidSchema })
+					.optional(),
+			})
+			.safeParse(args);
 		if (!request.success || args.caseIds !== undefined) return expiredSelection;
 		const prepared = await prepareRunningCaseRead({ ...args, page: undefined });
 		if (prepared.kind !== "read") return prepared;
@@ -956,6 +974,7 @@ export async function openPreviewSelectionAction(
 			audience,
 			saved.selection.maximum,
 			saved.selection.autoSelect === true,
+			request.data.snapshotOf,
 		);
 		return built
 			? { kind: "selection" as const, selection: built }
@@ -976,6 +995,7 @@ const selectionPage = z.object({
 	kind: z.literal("page"),
 	after: z.number().int().nonnegative(),
 	size: z.number().int().min(1).max(100),
+	chosenOnly: z.boolean().optional(),
 });
 
 const selectionEdit = z.discriminatedUnion("kind", [
@@ -990,12 +1010,12 @@ const selectionEdit = z.discriminatedUnion("kind", [
 	}),
 	z.object({ kind: z.literal("all") }),
 	z.object({ kind: z.literal("clear") }),
-	z.object({ kind: z.literal("seal") }),
 ]);
 
 export async function updatePreviewSelectionAction(
 	args: SelectionRequest & {
 		selection: string;
+		editRevision?: string;
 		device?: PreviewDevice;
 		operation: z.input<typeof selectionPage> | z.input<typeof selectionEdit>;
 	},
@@ -1004,6 +1024,7 @@ export async function updatePreviewSelectionAction(
 		const request = selectionRequest
 			.extend({
 				selection: uuidSchema,
+				editRevision: uuidSchema.optional(),
 				operation: z.union([selectionPage, selectionEdit]),
 			})
 			.safeParse(args);
@@ -1019,7 +1040,7 @@ export async function updatePreviewSelectionAction(
 		const audience = selectionAudience(request.data, context);
 		if (!audience) return expiredSelection;
 		const db = await getCaseStoreDatabase();
-		const { operation, selection } = request.data;
+		const { operation, selection, editRevision } = request.data;
 		if (operation.kind === "page") {
 			const page = await readPreviewSelectionPage(
 				db,
@@ -1027,13 +1048,15 @@ export async function updatePreviewSelectionAction(
 				selection,
 				operation.after,
 				operation.size,
+				operation.chosenOnly,
 			);
 			return page ? { kind: "page" as const, ...page } : expiredSelection;
 		}
+		if (!editRevision) return expiredSelection;
 		const updated = await editPreviewSelection(
 			db,
 			audience,
-			selection,
+			{ id: selection, editRevision },
 			operation,
 		);
 		return updated

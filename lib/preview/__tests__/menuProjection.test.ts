@@ -1006,6 +1006,15 @@ describe("the cases a screen's session holds, and the tile it pins", () => {
 				web,
 			),
 		).toEqual({ moduleUuid: CHILD, caseId: "bo" });
+		const modules = keepsTile(doc, [ROOT, CHILD]);
+		const config = modules[ROOT].caseListConfig;
+		if (!config) throw new Error("Expected the parent list.");
+		config.selection = { kind: "multiple", maximum: 101 };
+		expect(previewPinnedCaseTile(modules, [held[0]], "form", web)).toBeUndefined();
+		expect(previewPinnedCaseTile(modules, held, "form", web)).toEqual({
+			moduleUuid: CHILD,
+			caseId: "bo",
+		});
 	});
 
 	it("pins the tile above a search on Web Apps and not on Android", () => {

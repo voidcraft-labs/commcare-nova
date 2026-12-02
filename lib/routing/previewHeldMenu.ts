@@ -63,6 +63,9 @@ function menuOf(held: PreviewEntryHeldMenu): PreviewHeldCaseListMenu {
 		moduleUuid: held.moduleUuid,
 		cases: held.cases,
 		...(held.recordSelection && { recordSelection: held.recordSelection }),
+		...(held.recordSelectionCount !== undefined && {
+			recordSelectionCount: held.recordSelectionCount,
+		}),
 	};
 }
 
@@ -289,6 +292,7 @@ function sameHeldMenu(
 		a.moduleUuid === b.moduleUuid &&
 		a.recordSelection?.id === b.recordSelection?.id &&
 		a.recordSelection?.revision === b.recordSelection?.revision &&
+		a.recordSelectionCount === b.recordSelectionCount &&
 		a.cases.length === b.cases.length &&
 		a.cases.every((choice, i) => choice.caseId === b.cases[i]?.caseId)
 	);
