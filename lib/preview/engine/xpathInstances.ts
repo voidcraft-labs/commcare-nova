@@ -431,6 +431,13 @@ function caseElement(
 	);
 	// Core stores the restored owner under Case.USER_ID_KEY. A later
 	// <update><userid> writes that same entry in the device case map.
+	const externalId = row.external_id;
+	const hasExternalId =
+		externalId !== null &&
+		(externalId !== "" || row.deviceEmptyExternalId === true);
+	const hasLocationId =
+		typeof row.location_id === "string" &&
+		(row.location_id !== "" || row.deviceEmptyLocationId === true);
 	const hasStoredUserId = Object.hasOwn(row.properties, "userid");
 	const restoreOwner = row.owner_id || row.modified_by;
 	const deviceOwner = normalizeCaseScalarTextValue(
@@ -452,9 +459,9 @@ function caseElement(
 			case_type: row.case_type,
 			owner_id: deviceOwner,
 			status: row.status ?? "open",
-			...(row.external_id === null
+			...(!hasExternalId
 				? {}
-				: { external_id: normalizeCaseScalarTextValue(row.external_id) }),
+				: { external_id: normalizeCaseScalarTextValue(externalId) }),
 			// Core also carries category/state as separate case metadata. Nova's
 			// case row has no corresponding persisted values, so their template
 			// attributes remain valid while live rows honestly leave them absent.
@@ -474,19 +481,19 @@ function caseElement(
 				? [{ name: "userid", value: deviceOwner }]
 				: []),
 			// Core also copies external_id from Case.data into a child element.
-			...(row.external_id === null
+			...(!hasExternalId
 				? []
 				: [
 						{
 							name: "external_id",
-							value: normalizeCaseScalarTextValue(row.external_id),
+							value: normalizeCaseScalarTextValue(externalId),
 						},
 					]),
 			// The case's own location column, which CommCare HQ's restore
 			// writes as a `location_id` element where it holds text
 			// (`V2CaseXMLGenerator.add_custom_properties`) and a device's own
 			// write keeps as a property of that name (`CaseXmlParser.updateCase`).
-			...(typeof row.location_id === "string" && row.location_id !== ""
+			...(hasLocationId
 				? [
 						{
 							name: "location_id",

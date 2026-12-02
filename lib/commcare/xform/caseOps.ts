@@ -651,23 +651,32 @@ function sharedRowReadsTrimmedNode(
 	);
 }
 
-/** Rows whose presence check in the several-case update reads a trimmed generated value. */
-export function sharedCaseUpdateTrimmedProperties(
+/** Physical dependencies shared by the several-case update and Preview. */
+export function sharedCaseUpdateLeaves(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	own: CaseOperation,
 	generated: GeneratedNodePlan,
-): ReadonlySet<string> {
-	return new Set(
-		sharedOwnRows(doc, formUuid, own, null).flatMap((row) => {
-			const source = caseWriteValueField(row.value);
-			return source !== undefined &&
-				!source.link &&
-				sharedRowReadsTrimmedNode(generated, row.property, source.field)
-				? [row.property]
-				: [];
-		}),
-	);
+): {
+	readonly sharedTrimmedProperties: ReadonlySet<string>;
+	readonly sharedOwnerFollowsUserId: boolean;
+} {
+	const rows = sharedOwnRows(doc, formUuid, own, null);
+	const userId = rows.findIndex((row) => row.property === "userid");
+	const owner = rows.findIndex((row) => row.property === "owner_id");
+	return {
+		sharedOwnerFollowsUserId: userId >= 0 && owner > userId,
+		sharedTrimmedProperties: new Set(
+			rows.flatMap((row) => {
+				const source = caseWriteValueField(row.value);
+				return source !== undefined &&
+					!source.link &&
+					sharedRowReadsTrimmedNode(generated, row.property, source.field)
+					? [row.property]
+					: [];
+			}),
+		),
+	};
 }
 
 /**

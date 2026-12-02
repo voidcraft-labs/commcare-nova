@@ -127,6 +127,9 @@ export type CaseRow = Omit<
 	readonly deviceLocalOpenedOn?: true;
 	/** The last modification still uses the device transaction date. */
 	readonly deviceLocalModifiedOn?: true;
+	/** The device still holds a scalar leaf that HQ's fresh restore omits when empty. */
+	readonly deviceEmptyExternalId?: true;
+	readonly deviceEmptyLocationId?: true;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the

@@ -205,6 +205,31 @@ describe("Preview structural XPath instances", () => {
 		).toBe(1);
 	});
 
+	it("counts cleared scalar children locally and omits them from fresh restores", () => {
+		const instance = caseDatabaseXPathInstance({
+			rows: [
+				row({ case_id: "restored", external_id: "", location_id: "" }),
+				row({
+					case_id: "device",
+					external_id: "",
+					location_id: "",
+					deviceEmptyExternalId: true,
+					deviceEmptyLocationId: true,
+				}),
+			],
+			indices: [],
+		});
+		const ctx = context(new Map([["casedb", instance]]));
+		for (const [id, count] of [
+			["restored", 0],
+			["device", 1],
+		] as const) {
+			const path = `instance('casedb')/casedb/case[@case_id='${id}']`;
+			for (const leaf of ["@external_id", "external_id", "location_id"])
+				expect(evaluate(`count(${path}/${leaf})`, ctx)).toBe(count);
+		}
+	});
+
 	it("projects the device casedb attributes, properties, and parent index", () => {
 		const openedAt = new Date(2026, 7, 1, 12);
 		const modifiedAt = new Date(2026, 7, 2, 12);
