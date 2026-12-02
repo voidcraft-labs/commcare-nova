@@ -33,7 +33,10 @@ import {
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import type { Uuid } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain";
-import { claimSearchedCasesAction } from "@/lib/preview/engine/caseDataBinding";
+import {
+	claimSearchedCasesAction,
+	type PreviewSearchClaimHandle,
+} from "@/lib/preview/engine/caseDataBinding";
 import type { ClaimSearchedCasesResult } from "@/lib/preview/engine/caseDataBindingTypes";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
@@ -63,6 +66,7 @@ const NO_CASE_IDS: readonly string[] = [];
 interface ClaimInFlight {
 	readonly token: number;
 	readonly caseIds: readonly string[];
+	readonly sealedSelection?: true;
 	/** Undefined while the claim posts; once it settled, the device snapshot
 	 *  that was showing then. The claim stops waiting when a newer snapshot
 	 *  lands. */
@@ -75,8 +79,10 @@ export function useClaimSearchedCases(): {
 	claim(
 		caseIds: readonly string[],
 		choices: readonly PreviewCaseChoice[],
+		selection?: PreviewSearchClaimHandle,
 	): Promise<ClaimOutcome>;
 	inFlightCaseIds: readonly string[];
+	selectionWaitingForRestore: boolean;
 } {
 	const session = useBuilderSessionApi();
 	const doc = useBlueprintDocApi();
@@ -95,8 +101,9 @@ export function useClaimSearchedCases(): {
 		async (
 			caseIds: readonly string[],
 			choices: readonly PreviewCaseChoice[],
+			selection?: PreviewSearchClaimHandle,
 		): Promise<ClaimOutcome> => {
-			if (caseIds.length === 0)
+			if (caseIds.length === 0 && selection === undefined)
 				return { kind: "claimed", created: [], alreadyClaimed: [] };
 			const before = session.getState();
 			const appId = before.appId;
@@ -113,7 +120,11 @@ export function useClaimSearchedCases(): {
 					(entry) =>
 						entry.settledOver === undefined || entry.settledOver === showing,
 				),
-				{ token, caseIds: ids },
+				{
+					token,
+					caseIds: ids,
+					...(selection && { sealedSelection: true as const }),
+				},
 			]);
 			let result: ClaimOutcome;
 			try {
@@ -162,6 +173,7 @@ export function useClaimSearchedCases(): {
 					caseIds: ids,
 					sources,
 					prior,
+					...(selection && { selection }),
 					...(before.previewPersonaUuid === undefined
 						? {}
 						: { personaUuid: before.previewPersonaUuid }),
@@ -172,8 +184,10 @@ export function useClaimSearchedCases(): {
 			}
 			const rules = previewPlatformRules(device.platform);
 			const rereads =
-				result.kind === "claimed" &&
-				(result.created.length > 0 || rules.claimThenSync);
+				(result.kind === "claimed" &&
+					(result.created.length > 0 || rules.claimThenSync)) ||
+				(result.kind === "claimed-selection" &&
+					(result.created > 0 || rules.claimThenSync));
 			if (rereads) {
 				for (const caseType of effectiveCaseTypes(doc.getState()))
 					invalidateCaseData(appId, caseType.name);
@@ -203,15 +217,24 @@ export function useClaimSearchedCases(): {
 		[controller, device, doc, markSynced, session],
 	);
 
-	const inFlightCaseIds = useMemo(() => {
-		const waiting = claims.filter(
-			(entry) =>
-				entry.settledOver === undefined || entry.settledOver === snapshot,
-		);
-		return waiting.length === 0
-			? NO_CASE_IDS
-			: [...new Set(waiting.flatMap((entry) => entry.caseIds))];
-	}, [claims, snapshot]);
-
-	return { claim, inFlightCaseIds };
+	const waiting = useMemo(
+		() =>
+			claims.filter(
+				(entry) =>
+					entry.settledOver === undefined || entry.settledOver === snapshot,
+			),
+		[claims, snapshot],
+	);
+	const inFlightCaseIds = useMemo(
+		() =>
+			waiting.length === 0
+				? NO_CASE_IDS
+				: [...new Set(waiting.flatMap((entry) => entry.caseIds))],
+		[waiting],
+	);
+	return {
+		claim,
+		inFlightCaseIds,
+		selectionWaitingForRestore: waiting.some((entry) => entry.sealedSelection),
+	};
 }

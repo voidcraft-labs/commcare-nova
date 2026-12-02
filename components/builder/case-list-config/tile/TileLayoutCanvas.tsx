@@ -131,7 +131,11 @@ export function TileLayoutCanvas({
 			{canEdit && (
 				<ToggleRow
 					label="Keep the tile on screen once a case is chosen"
-					description="Workers see the case they picked above the menu it opens and above every question of its forms."
+					description={
+						config.selection?.kind === "multiple"
+							? "A several-case selection keeps this setting for later. Workers see the tile when this list chooses one case at a time."
+							: "Workers see the case they picked above the menu it opens and above every question of its forms."
+					}
 					checked={tile.persistOnForms === true}
 					onChange={onPersistOnFormsChange}
 				/>

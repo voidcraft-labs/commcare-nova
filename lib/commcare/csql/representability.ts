@@ -666,6 +666,7 @@ function checkRuntimeNode(
 		case "here":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
 		case "selected-cases":
 			issues.push({
 				reason: "form-context-value-not-csql",

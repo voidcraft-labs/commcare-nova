@@ -1,3 +1,8 @@
+import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { entrySelections } from "@/lib/domain/entryDatumSupplies";
+import { formRouteUuids } from "@/lib/domain/listedForms";
+import type { Uuid } from "@/lib/domain/uuid";
+
 /**
  * The complete closed namespace CommCare Core materializes under
  * `instance('commcaresession')/session/context`.
@@ -38,3 +43,32 @@ export const CASE_LIST_SEARCH_TEXT_DATA_NAME = "stringquery";
 
 /** The count of distinct keys returned by Android's companion lookup for a selection. */
 export const CASE_LIST_LOOKUP_COUNT_DATA_NAME = "fingerprintquery";
+export const SHARED_COMPANION_VALUES_MESSAGE =
+	"This entry shares its opening value with companion results. You can read them together with case-list-lookup-values().";
+
+/** A named opening value can occupy the same native slot as the ordered
+ * companion results. Detect the collision across the form's listing routes. */
+export function companionOpeningCanHaveResults(
+	doc: BlueprintDoc,
+	module: Uuid,
+	form: Uuid,
+): boolean {
+	return formRouteUuids(doc, module, form).some((route) =>
+		entrySelections(doc, { kind: "form", module: route, form }).some(
+			(selection) =>
+				doc.modules[selection.module]?.caseListConfig?.deviceLookup !==
+				undefined,
+		),
+	);
+}
+
+export function hasCompanionOpeningValue(
+	doc: BlueprintDoc,
+	form: Uuid,
+): boolean {
+	return (
+		doc.forms[form]?.computedDatums?.some(
+			(value) => value.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+		) === true
+	);
+}

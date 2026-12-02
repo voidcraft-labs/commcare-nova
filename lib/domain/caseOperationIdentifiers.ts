@@ -11,7 +11,10 @@
  * than restating a regex on each authoring surface.
  */
 
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "./casePropertyName";
+import {
+	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
+	isReadableCasePropertyName,
+} from "./casePropertyName";
 import { suffixUntilFree } from "./idSlug";
 import { isPortableName } from "./portableName";
 import { questionIdProblem } from "./questionId";
@@ -73,7 +76,7 @@ export function advancedCaseIndexNeedsAndroid(value: string): boolean {
 }
 
 export function isCaseOperationProperty(value: string): boolean {
-	return CASE_OPERATION_PROPERTY_REGEX.test(value);
+	return isReadableCasePropertyName(value);
 }
 
 /**
