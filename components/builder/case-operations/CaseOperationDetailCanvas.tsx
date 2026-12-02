@@ -276,6 +276,13 @@ export function CaseOperationDetailCanvas({
 			? operation.typeExpression
 			: operation.retypeExpression;
 	const computesType = caseTypeFormula !== undefined;
+	const caseTypeFields = formFields.filter(
+		({ dataType }) =>
+			dataType === undefined ||
+			dataType === "text" ||
+			dataType === "single_select" ||
+			dataType === "multi_select",
+	);
 	const runConditionReason =
 		operation.action === "create"
 			? caseTypeChoiceRunConditionReason(operation.typeChoice)
@@ -619,9 +626,7 @@ export function CaseOperationDetailCanvas({
 					operation.action === "update") &&
 					caseTypeFormula === undefined &&
 					operationCanEdit &&
-					formFields.some(
-						({ dataType }) => dataType === undefined || dataType === "text",
-					) && (
+					caseTypeFields.length > 0 && (
 						<Section
 							title="Choose the case type from an answer"
 							description="Pick a question that supplies the case type. You can then edit the formula."
@@ -634,36 +639,31 @@ export function CaseOperationDetailCanvas({
 									<Icon icon={tablerChevronRight} width="14" height="14" />
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="start">
-									{formFields
-										.filter(
-											({ dataType }) =>
-												dataType === undefined || dataType === "text",
-										)
-										.map(({ uuid }) => {
-											const formula = term(formField(uuid));
-											const next =
-												operation.action === "create"
-													? {
-															...operation,
-															caseType: "",
-															typeExpression: formula,
-														}
-													: {
-															...operation,
-															retype: undefined,
-															retypeExpression: formula,
-														};
-											const verdict = view.editVerdict(next);
-											return (
-												<DropdownMenuItem
-													key={uuid}
-													disabled={!verdict.ok}
-													onClick={() => commit(next)}
-												>
-													{formFieldDisplayLabel(uuid, formFields)}
-												</DropdownMenuItem>
-											);
-										})}
+									{caseTypeFields.map(({ uuid }) => {
+										const formula = term(formField(uuid));
+										const next =
+											operation.action === "create"
+												? {
+														...operation,
+														caseType: "",
+														typeExpression: formula,
+													}
+												: {
+														...operation,
+														retype: undefined,
+														retypeExpression: formula,
+													};
+										const verdict = view.editVerdict(next);
+										return (
+											<DropdownMenuItem
+												key={uuid}
+												disabled={!verdict.ok}
+												onClick={() => commit(next)}
+											>
+												{formFieldDisplayLabel(uuid, formFields)}
+											</DropdownMenuItem>
+										);
+									})}
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</Section>

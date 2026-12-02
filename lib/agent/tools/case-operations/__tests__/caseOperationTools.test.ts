@@ -540,7 +540,9 @@ describe("shared case-operation tools", () => {
 		const h = makeToolWorkspaceHarness(doc);
 		const { caseType, ...create } = createVisit;
 		const calculated = { ...create, typeExpression: fieldValue };
-		expect(caseOperationInputSchema.safeParse({ ...calculated, caseType }).success).toBe(false);
+		expect(
+			caseOperationInputSchema.safeParse({ ...calculated, caseType }).success,
+		).toBe(false);
 		expect(caseOperationInputSchema.safeParse(create).success).toBe(false);
 		const added = await h.runTool(addCaseOperationsTool, {
 			moduleUuid,
@@ -548,25 +550,65 @@ describe("shared case-operation tools", () => {
 			operations: [{ operationUuid: CREATE_UUID, operation: calculated }],
 		});
 		expect(added.result).toMatchObject({ ok: true });
-		const read = await h.runTool(getCaseOperationsTool, { moduleUuid, formUuid });
-		if (!("operations" in read.data)) throw new Error(JSON.stringify(read.data));
-		const operation = read.data.operations.find(({ uuid }) => uuid === CREATE_UUID);
-		if (!operation || operation.action !== "create") throw new Error("Missing computed create.");
+		const read = await h.runTool(getCaseOperationsTool, {
+			moduleUuid,
+			formUuid,
+		});
+		if (!("operations" in read.data))
+			throw new Error(JSON.stringify(read.data));
+		const operation = read.data.operations.find(
+			({ uuid }) => uuid === CREATE_UUID,
+		);
+		if (!operation || operation.action !== "create")
+			throw new Error("Missing computed create.");
 		const { uuid: operationUuid, ...authored } = operation;
-		expect(authored).toMatchObject({ caseType: "", typeExpression: fieldValue });
+		expect(authored).toMatchObject({
+			caseType: "",
+			typeExpression: fieldValue,
+		});
 		const name = term(literal("Outreach visit"));
+		const typeExpression = term(literal("another open type"));
 		const updated = await h.runTool(updateCaseOperationTool, {
 			moduleUuid,
 			formUuid,
 			operationUuid,
-			operation: { ...calculated, caseType: authored.caseType, name },
+			operation: {
+				...calculated,
+				caseType: authored.caseType,
+				name,
+				typeExpression,
+			},
 		});
 		expect(updated.result).toMatchObject({ ok: true, operationUuid });
 		expect(h.currentDoc().forms[formUuid].caseOperations).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ uuid: operationUuid, caseType: "", typeExpression: fieldValue, name }),
+				expect.objectContaining({
+					uuid: operationUuid,
+					caseType: "",
+					typeExpression,
+					name,
+				}),
 			]),
 		);
+		for (const [replacement, expected] of [
+			[createVisit, { caseType, typeExpression: undefined }],
+			[calculated, { caseType: "", typeExpression: fieldValue }],
+		] as const) {
+			const result = await h.runTool(updateCaseOperationTool, {
+				moduleUuid,
+				formUuid,
+				operationUuid,
+				operation: replacement,
+			});
+			expect(result.result).toMatchObject({ ok: true, operationUuid });
+			const saved = h
+				.currentDoc()
+				.forms[formUuid].caseOperations?.find(
+					({ uuid }) => uuid === operationUuid,
+				);
+			expect(saved?.caseType).toBe(expected.caseType);
+			expect(saved?.typeExpression).toEqual(expected.typeExpression);
+		}
 	});
 
 	it("commits create as a connection name only where the emitted block creates the case", async () => {

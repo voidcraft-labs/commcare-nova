@@ -533,6 +533,9 @@ function authoredCasePlacement(
 			...(held.editorCaseType !== undefined && {
 				editorCaseType: held.editorCaseType,
 			}),
+			...(held.noRetypeKeyGuard !== undefined && {
+				noRetypeKeyGuard: held.noRetypeKeyGuard,
+			}),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
 			}),

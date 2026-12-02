@@ -54,3 +54,20 @@ export function prepareCaseScalarTextValue(
 	}
 	return { ok: true, value: normalized };
 }
+
+/** A source without Nova's text guard sends the raw value. Core checks its
+ * trimmed UTF-16 value and HQ stores the raw text in a character column. */
+export function prepareNativeCaseScalarTextValue(
+	value: string,
+	blank: "allow" | "reject",
+): PreparedCaseScalarTextValue {
+	const device = normalizeCaseScalarTextValue(value);
+	if (blank === "reject" && device === "")
+		return { ok: false, value, reason: "blank" };
+	if (
+		device.length > MAX_CASE_SCALAR_TEXT_LENGTH ||
+		Array.from(value).length > MAX_CASE_SCALAR_TEXT_LENGTH
+	)
+		return { ok: false, value, reason: "too-long" };
+	return { ok: true, value };
+}

@@ -2775,21 +2775,15 @@ export class PostgresCaseStore implements CaseStore {
 		},
 	): Promise<string> {
 		const propertiesObject = parseJsonbInput(args.row.properties);
-		if (args.neutralTextProperties === undefined) {
-			await this.validateProperties({
-				appId: args.appId,
-				caseType: args.row.case_type,
-				properties: propertiesObject,
-				executor: trx,
-			});
-		} else {
-			assertNeutralTextProperties(
-				args.appId,
-				args.row.case_type,
-				propertiesObject,
-				args.neutralTextProperties,
-			);
-		}
+		await this.validateProperties({
+			appId: args.appId,
+			caseType: args.row.case_type,
+			properties: propertiesObject,
+			executor: trx,
+			...(args.neutralTextProperties !== undefined && {
+				neutralTextProperties: args.neutralTextProperties,
+			}),
+		});
 		let parentTargetType: string | undefined;
 		if (
 			args.row.parent_case_id !== null &&
@@ -3124,7 +3118,8 @@ export class PostgresCaseStore implements CaseStore {
 		// lifecycle order, but require a schema only if the submission uses it.
 		const computedCandidates = program?.operations.some(
 			({ operation }) =>
-				(operation.action === "create" && operation.typeExpression !== undefined) ||
+				(operation.action === "create" &&
+					operation.typeExpression !== undefined) ||
 				operation.retypeExpression !== undefined,
 		)
 			? [...program.caseTypeSchemas.keys()].filter(
@@ -3297,6 +3292,9 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: a.caseType,
 					properties: a.properties,
 					executor: trx,
+					...(a.neutralTextProperties !== undefined && {
+						neutralTextProperties: a.neutralTextProperties,
+					}),
 				}),
 			declaredProperties: async (trx, appId, caseType) =>
 				(await this.getValidator(appId, caseType, trx)).declared,
@@ -3603,12 +3601,13 @@ export class PostgresCaseStore implements CaseStore {
 			const incoming = parseJsonbInput(args.patch.properties);
 			writtenProperties = Object.keys(incoming);
 			if (args.neutralTextProperties !== undefined) {
-				assertNeutralTextProperties(
-					args.appId,
-					existing.case_type,
-					incoming,
-					args.neutralTextProperties,
-				);
+				await this.validateProperties({
+					appId: args.appId,
+					caseType: existing.case_type,
+					properties: incoming,
+					executor: trx,
+					neutralTextProperties: args.neutralTextProperties,
+				});
 				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
 				const inherited: Record<string, unknown> = {};
@@ -3624,7 +3623,11 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: existing.case_type,
 					properties: mergedProperties,
 				});
-				if (validator.linkedOnly || args.preserveExistingProperties)
+				if (
+					submitted ||
+					validator.linkedOnly ||
+					args.preserveExistingProperties
+				)
 					mergedProperties = { ...existing.properties, ...mergedProperties };
 			}
 		}
@@ -6043,13 +6046,29 @@ export class PostgresCaseStore implements CaseStore {
 		caseType: string;
 		properties: Record<string, unknown>;
 		executor: Transaction<Database>;
+		neutralTextProperties?: ReadonlySet<string>;
 	}): Promise<void> {
+		let properties = args.properties;
+		if (args.neutralTextProperties !== undefined) {
+			const allowed = args.neutralTextProperties;
+			const pairs = Object.entries(properties);
+			assertNeutralTextProperties(
+				args.appId,
+				args.caseType,
+				Object.fromEntries(pairs.filter(([key]) => allowed.has(key))),
+				allowed,
+			);
+			properties = Object.fromEntries(
+				pairs.filter(([key]) => !allowed.has(key)),
+			);
+			if (Object.keys(properties).length === 0) return;
+		}
 		const validator = await this.getValidator(
 			args.appId,
 			args.caseType,
 			args.executor,
 		);
-		this.assertValidProperties(validator, args);
+		this.assertValidProperties(validator, { ...args, properties });
 	}
 
 	/**

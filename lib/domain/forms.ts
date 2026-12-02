@@ -815,6 +815,7 @@ type CaseOperationFacets = {
 export type OwnCaseOperation = CaseOperationFacets & {
 	action: "own";
 	caseType?: undefined;
+	typeExpression?: undefined;
 	target?: undefined;
 	condition?: undefined;
 	ownerCondition?: undefined;
