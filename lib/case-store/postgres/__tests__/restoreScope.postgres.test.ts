@@ -186,6 +186,70 @@ describe("the outer scan", () => {
 		).resolves.toBe(2);
 	});
 
+	it("selects a case by its restored type while Search reads the submitted spelling", async () => {
+		const padded = "\t patient \r";
+		await addCase({ id: "plain", caseType: "patient", owner: WORKER });
+		await addCase({ id: "padded", caseType: padded, owner: WORKER });
+		await addCase({
+			id: "nonbreaking",
+			caseType: "\u00a0patient\u00a0",
+			owner: WORKER,
+		});
+		await addCase({ id: "outside", caseType: padded, owner: OTHER });
+		await addCase({ id: "parent", caseType: "  household  ", owner: WORKER });
+		await addEdge({
+			caseId: "padded",
+			ancestorId: "parent",
+			identifier: "parent",
+			relationship: "child",
+		});
+		const base = {
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: schemas,
+			restoreScope: RESTORE,
+		};
+		const local = {
+			...base,
+			reading: CASEDB_READING,
+			predicate: eq(
+				{ kind: "case-row-type" },
+				{ kind: "case-type", caseType: "patient" },
+			),
+		};
+		const records = store();
+		const restored = await records.query(local);
+		expect(restored.map((row) => [row.case_id, row.case_type]).sort()).toEqual([
+			["padded", padded],
+			["plain", "patient"],
+		]);
+		await expect(records.count(local)).resolves.toBe(2);
+		const byParent = {
+			...local,
+			parentCases: { caseType: "household", caseIds: ["parent"] },
+			predicate: exists(
+				ancestorPath(relationStep("parent", "household")),
+				eq(
+					{ kind: "case-row-type" },
+					{ kind: "case-type", caseType: "household" },
+				),
+			),
+		};
+		await expect(records.count(byParent)).resolves.toBe(1);
+		expect((await records.query(byParent)).map((row) => row.case_id)).toEqual([
+			"padded",
+		]);
+		const search = { ...base, reading: SEARCH_READING };
+		await expect(records.count(search)).resolves.toBe(1);
+		expect((await records.query(search)).map((row) => row.case_id)).toEqual([
+			"plain",
+		]);
+		const { rows } = await h.pool.query(
+			"select case_type from cases where case_id = 'padded'",
+		);
+		expect(rows).toEqual([{ case_type: padded }]);
+	});
+
 	it.each([
 		{ threshold: 1, divide: false },
 		{ threshold: 2, divide: false },
