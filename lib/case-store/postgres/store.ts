@@ -3833,7 +3833,7 @@ private async readCaseDatabasePropertyTypes(
 				.execute();
 			// Strip the bound-tenant key off the `selectAll` rows — the
 			// non-self arms below already omit it via explicit projection.
-			return rows.map(publicCaseRow);
+			return this.restoreDecimalMetadata(this.db, args.appId, rows.map(publicCaseRow), "casedb");
 		}
 
 		// Non-self path: compile the relation-walk subquery, join it
@@ -3888,7 +3888,7 @@ private async readCaseDatabasePropertyTypes(
 		// runtime-suffixed alias strings widens the leaf's column
 		// type. The projection above pulls each `CaseRow` field by
 		// name; the runtime shape matches exactly.
-		return rows as unknown as CaseRow[];
+		return this.restoreDecimalMetadata(this.db, args.appId, rows as unknown as CaseRow[], "casedb");
 	}
 
 	/**
