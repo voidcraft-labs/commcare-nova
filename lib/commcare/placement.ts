@@ -536,6 +536,7 @@ function authoredCasePlacement(
 			...(held.noRetypeKeyGuard !== undefined && {
 				noRetypeKeyGuard: held.noRetypeKeyGuard,
 			}),
+			...(held.retypeIndex !== undefined && { retypeIndex: held.retypeIndex }),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
 			}),
@@ -1043,6 +1044,8 @@ function corePlan(
 								operation.typeChoice !== undefined ||
 								operation.typeExpression !== undefined)) ||
 						operation.closeAfter === true ||
+						operation.retype !== undefined ||
+						operation.retypeExpression !== undefined ||
 						operation.closeCondition !== undefined ||
 						operation.ownerCondition !== undefined ||
 						operation.ownerAfterCreate !== undefined,

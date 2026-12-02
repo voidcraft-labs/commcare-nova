@@ -604,6 +604,7 @@ export const ownCaseOperationSchema = z.strictObject({
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
 	retypeExpression: z.never().optional(),
+	retypeCondition: z.never().optional(),
 });
 
 // An imported create can retain a calculation without making its case type
@@ -669,8 +670,9 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		links: z.array(caseOperationLinkSchema).optional(),
 		rename: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
-		retype: z.never().optional(),
-		retypeExpression: z.never().optional(),
+		retype: z.string().optional(),
+		retypeExpression: valueSchema.optional(),
+		retypeCondition: conditionSchema.optional(),
 	}),
 	z.strictObject({
 		...caseOperationCommonShape,
@@ -687,6 +689,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		retype: z.string().optional(),
 		/** The value a case's update submits for its new type. */
 		retypeExpression: valueSchema.optional(),
+		retypeCondition: conditionSchema.optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
 	}),
 	z.strictObject({
@@ -703,6 +706,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
 		retypeExpression: z.never().optional(),
+		retypeCondition: z.never().optional(),
 		links: z.never().optional(),
 	}),
 ]);
@@ -827,6 +831,7 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
 	retypeExpression?: undefined;
+	retypeCondition?: undefined;
 };
 
 /** A create, update or close: it names its case type and its target. */
@@ -849,6 +854,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	renameOnlyIfChanged?: true;
 	retype?: string;
 	retypeExpression?: Expression;
+	retypeCondition?: Expression;
 };
 
 /**
