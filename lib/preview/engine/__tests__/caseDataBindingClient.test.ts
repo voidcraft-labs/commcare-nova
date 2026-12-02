@@ -81,6 +81,14 @@ describe("caseRowToFormPreload", () => {
 });
 
 describe("caseRowsToFormPreloads", () => {
+	it("preloads the owner attribute and userid child as the same restored text", () => {
+		const row = { ...buildSyntheticRow({ userid: ["east", "west"] }), owner_id: "owner" };
+		const values = caseRowToFormPreload(row);
+		expect(values.get("owner_id")).toBe("east west");
+		expect(values.get("userid")).toBe("east west");
+		expect(caseRowDisplayValue(row, "owner_id", "results")).toBe("owner");
+	});
+
 	it("binds each reachable namespace to the row at its blueprint depth", () => {
 		const patient = {
 			...buildSyntheticRow({}),

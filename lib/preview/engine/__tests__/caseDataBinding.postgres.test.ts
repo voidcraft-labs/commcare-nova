@@ -44,6 +44,7 @@ import {
 	not,
 	or,
 	prop,
+	selfPath,
 	sessionContext,
 	sessionUser,
 	term,
@@ -84,6 +85,8 @@ afterEach(() => vi.restoreAllMocks());
 const dbHandle = setupPerTestDatabase({
 	schema: "migrated",
 	databaseNamePrefix: "binding_test_",
+	// The schema-race witness commits a writer while a reader keeps its snapshot.
+	poolMax: 2,
 });
 
 beforeEach(async () => {
@@ -2458,6 +2461,50 @@ describe("readCaseData", () => {
 		expect(none.kind).toBe("row");
 		if (none.kind !== "row") return;
 		expect(none.ancestors).toEqual([]);
+	});
+
+	it.each(["list", "traverse"] as const)("reads stored %s rows and their declarations in one snapshot", async (path) => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const earlier: CaseType = {
+			name: "household",
+			properties: [{ name: "score", label: proseText("Score"), data_type: "decimal" }],
+		};
+		const later: CaseType = {
+			...earlier, properties: [{ ...earlier.properties[0], data_type: "date" }],
+		};
+		await seedSchema(store, buildBlueprint([earlier]), "household");
+		await store.insert({
+			appId: APP_ID,
+			row: { case_id: HOUSEHOLD_CASE_ID, case_type: "household", case_name: "Household",
+				status: "open", properties: { score: 7 } },
+		});
+		let changed = false;
+		const db = (dbHandle.db as Kysely<Database>).withPlugin({
+			transformQuery: ({ node }) => node,
+			async transformResult({ result }) {
+				if (!changed && result.rows.some((row) => row.case_id === HOUSEHOLD_CASE_ID)) {
+					changed = true;
+					// The read already fetched the old device row. Change its
+					// declaration and park the old value before metadata is read.
+					await seedSchema(store, buildBlueprint([later]), "household");
+				}
+				return result;
+			},
+		});
+		const snapshot = new PostgresCaseStore({
+			projectId: PROJECT_A, actorUserId: OWNER_A, ownerId: OWNER_A, db,
+			sampleGenerator: new HeuristicCaseGenerator(),
+		});
+		const args = {
+			appId: APP_ID, caseType: "household", reading: CASEDB_READING, includeHeld: true,
+		} as const;
+		const [oldRow] = path === "list"
+			? await snapshot.query(args)
+			: await snapshot.traverse({ appId: APP_ID, caseId: HOUSEHOLD_CASE_ID, via: selfPath() });
+		expect(changed).toBe(true);
+		expect(caseRowToFormPreload(oldRow).get("score")).toBe("7.0");
+		const [newRow] = await store.query(args);
+		expect(newRow.properties).not.toHaveProperty("score");
 	});
 
 	it("preloads a parent's number using its stored declaration while the blueprint changes", async () => {
