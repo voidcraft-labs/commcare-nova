@@ -698,7 +698,7 @@ export function loadClause(
 		return "via-on-indexed-load";
 	const owner = operation.action === "close" ? undefined : operation.owner;
 	if (!ownerExpressible(f, owner, undefined, false)) return "owner";
-	if (operation.action === "update" && operation.retype !== undefined)
+	if (operation.action === "update" && (operation.retype !== undefined || operation.retypeExpression !== undefined))
 		return "retype";
 	if (operation.action !== "close" && (operation.links ?? []).length > 0)
 		return "link-target";
@@ -731,6 +731,7 @@ export function openActionClause(
 	view: OpenActionView,
 ): AdvancedIneligibility | undefined {
 	if (!opensCase(f, operation)) return "scope";
+	if (operation.retype !== undefined || operation.retypeExpression !== undefined) return "retype";
 	if (operation.ownerAfterCreate !== undefined) return "write-condition";
 	const repeat =
 		operation.action === "create" ? operation.forEach?.repeat : undefined;

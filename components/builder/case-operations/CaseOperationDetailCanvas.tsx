@@ -190,6 +190,10 @@ export function CaseOperationDetailCanvas({
 		member: { operationUuid },
 	} as const;
 	const conditionContext = useExpressionSlotContext(conditionSlot);
+	const retypeConditionSlot = {
+		entity: "form", uuid: formUuid, slot: "case_operation_retype_condition", member: { operationUuid },
+	} as const;
+	const retypeConditionContext = useExpressionSlotContext(retypeConditionSlot);
 	const laterOwnerConditionSlot = {
 		entity: "form",
 		uuid: formUuid,
@@ -688,6 +692,40 @@ export function CaseOperationDetailCanvas({
 								constraint={caseOperationTextConstraint()}
 								{...editorScope}
 							/>
+						</Section>
+					)}
+
+				{operation.action === "create" && operation.retypeExpression !== undefined && (
+					<Section title="Type after creating the case" description="The created case changes to the type this formula returns.">
+						<ExpressionSlotEditor
+							slot={{ entity: "form", uuid: formUuid, slot: "case_operation_retype_expression", member: { operationUuid } }}
+							value={operation.retypeExpression}
+							onChange={(retypeExpression) => commit({ ...operation, retypeExpression })}
+							constraint={caseOperationTextConstraint()}
+							{...editorScope}
+						/>
+					</Section>
+				)}
+
+				{(operation.action === "create" || operation.action === "update") &&
+					(operation.retype !== undefined || operation.retypeExpression !== undefined) && (
+						<Section title="When the type changes" description="Other case changes still run when this condition is false."
+							action={operation.retypeCondition && <Button type="button" variant="ghost" disabled={!operationCanEdit}
+								onClick={() => commit({ ...operation, retypeCondition: undefined })}>Always change the type</Button>}
+						>
+							{operation.retypeCondition === undefined ? (
+								<AddSlotButton label="Add a condition" disabled={!operationCanEdit} onClick={() => commit({
+									...operation,
+									retypeCondition: firstComparisonDefault({ expressionContext: retypeConditionContext, caseTypes,
+										currentCaseType: expressionCaseType, knownInputs: [], userProperties, formFields, operationScope,
+										...editorAxesOf(retypeConditionContext) }),
+								})} />
+							) : (
+								<ConditionSlotEditor slot={retypeConditionSlot} value={operation.retypeCondition}
+									onChange={(retypeCondition) => commit({ ...operation, retypeCondition })}
+									rootLabel="when the type changes" caseTypes={caseTypes} currentCaseType={expressionCaseType}
+									userProperties={userProperties} formFields={formFields} operationScope={operationScope} />
+							)}
 						</Section>
 					)}
 

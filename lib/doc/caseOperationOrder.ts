@@ -115,6 +115,7 @@ export function caseOperationDependencyUuids(
 		operation.action === "create" ? operation.typeChoice?.condition : undefined,
 		operation.action === "create" ? operation.typeExpression : undefined,
 		operation.retypeExpression,
+		operation.retypeCondition,
 		operation.name,
 		operation.owner,
 		operation.rename,
@@ -776,6 +777,10 @@ export function possibleFinalSessionCaseTypes(
 			includeCondition(guardUuid);
 		}
 		if (operation.condition !== undefined) includeCondition(operation.uuid);
+		const retypeCondition = operation.retypeCondition;
+		if (retypeCondition?.kind === "match-none") continue;
+		if (retypeCondition !== undefined && retypeCondition.kind !== "match-all")
+			requiredFacts.add(`type-change:${operation.uuid}`);
 		if (aliasFact !== undefined) requiredFacts.add(aliasFact);
 		if (neverExecutes) continue;
 
@@ -1011,31 +1016,32 @@ function analyzeCaseOperationTargetOrder(
 		// needed by a link also guards the created identity or retype result.
 		const outputGuards = new Set(requiredGuards);
 		if (operation.condition !== undefined) outputGuards.add(operation.uuid);
+		const results = operation.retypeExpression === undefined
+			? undefined
+			: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
+		const calculated = operation.retypeExpression === undefined
+			? operation.retype
+			: results?.size === 1 ? [...results][0] : "";
+		const changedType = operation.retypeCondition?.kind === "match-none"
+			? undefined
+			: operation.retypeCondition !== undefined && operation.retypeCondition.kind !== "match-all" && calculated !== operation.caseType
+				? ""
+				: calculated;
 		if (operation.action === "create") {
 			createsByUuid.set(operation.uuid, operation);
 			rememberTargetState(
 				state,
 				{ kind: "op", opUuid: operation.uuid },
-				operation.caseType,
+				changedType ?? operation.caseType,
 				outputGuards,
 			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
 				{ kind: "op", opUuid: operation.uuid },
-				operation.caseType,
+				changedType ?? operation.caseType,
 				operation.uuid,
 			);
 		} else if (operation.target.kind !== "new") {
-			const results =
-				operation.retypeExpression === undefined
-					? undefined
-					: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
-			const changedType =
-				operation.retypeExpression === undefined
-					? operation.retype
-					: results?.size === 1
-						? [...results][0]
-						: "";
 			if (changedType === undefined) continue;
 			if (
 				changedType !== operation.caseType &&

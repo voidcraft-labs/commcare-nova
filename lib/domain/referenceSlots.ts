@@ -737,6 +737,13 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_retype_condition",
+		path: "caseOperations[].retypeCondition",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_alternate_type",
 		path: "caseOperations[].typeChoice.otherwise",
 		kind: "case-type-ref",
@@ -1594,6 +1601,7 @@ function expressionRefForEntry(
 		case "case_operation_type_condition":
 		case "case_operation_type_expression":
 		case "case_operation_retype_expression":
+		case "case_operation_retype_condition":
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":

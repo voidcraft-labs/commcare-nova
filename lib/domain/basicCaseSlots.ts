@@ -786,6 +786,8 @@ export function subcaseReasons(
 	context: SubcaseContext,
 ): PlacementIneligibility[] {
 	if (operation.action !== "create") return [SUBJECT_CANNOT_HOLD];
+	if (operation.retype !== undefined || operation.retypeExpression !== undefined)
+		return [SUBJECT_CANNOT_HOLD];
 	const repeat = operation.forEach?.repeat;
 	const reasons: PlacementIneligibility[] = [];
 	if (f.severalCases) reasons.push({ reason: "several-cases" });

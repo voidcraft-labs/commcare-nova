@@ -2219,6 +2219,7 @@ async function resolveOperationProgram(
 		instance: number;
 		write?: number;
 		laterOwner?: true;
+		retype?: true;
 	}> = [];
 	const skippedWrites = new Map<number, Set<number>>();
 	const skipWrite = (instance: number, write: number) => {
@@ -2251,6 +2252,11 @@ async function resolveOperationProgram(
 				operationId: operation.id,
 				slot: "condition to change the owner after creation",
 			});
+		}
+		if (operation.retypeCondition !== undefined) {
+			leafGuardSlots.push({ instance: index, retype: true });
+			leafGuardRequests.push({ instance: index, predicate: operation.retypeCondition,
+				operationUuid: operation.uuid, operationId: operation.id, slot: "case type change condition" });
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			// The repeated worker block's direct-answer write has a wire
@@ -2289,8 +2295,13 @@ async function resolveOperationProgram(
 	);
 	const skippedOwners = new Set<number>();
 	const skippedLaterOwners = new Set<number>();
+	const skippedRetypes = new Set<number>();
 	for (const [slotIndex, slot] of leafGuardSlots.entries()) {
 		if (leafGuardResults[slotIndex] === true) continue;
+		if (slot.retype) {
+			skippedRetypes.add(slot.instance);
+			continue;
+		}
 		if (slot.laterOwner) {
 			skippedLaterOwners.add(slot.instance);
 			continue;
@@ -2313,6 +2324,7 @@ async function resolveOperationProgram(
 			| "target"
 			| "close"
 			| "case type"
+			| "new case type"
 			| { write: number }
 			| { link: number };
 	}
@@ -2355,8 +2367,9 @@ async function resolveOperationProgram(
 				request(index, "case type", {
 					predicate: operation.typeChoice.condition,
 				});
-		} else if (operation.retypeExpression !== undefined) {
-			request(index, "case type", { expression: operation.retypeExpression });
+		}
+		if (operation.retypeExpression !== undefined && !skippedRetypes.has(index)) {
+			request(index, "new case type", { expression: operation.retypeExpression });
 		}
 		if (operation.rename !== undefined) {
 			request(index, "rename", { expression: operation.rename });
@@ -2425,6 +2438,7 @@ async function resolveOperationProgram(
 			target?: unknown;
 			close?: unknown;
 			caseType?: unknown;
+			newCaseType?: unknown;
 			writes: Map<number, unknown>;
 			links: Map<number, unknown>;
 		}
@@ -2446,6 +2460,7 @@ async function resolveOperationProgram(
 		else if (slot.kind === "target") bag.target = value;
 		else if (slot.kind === "close") bag.close = value;
 		else if (slot.kind === "case type") bag.caseType = value;
+		else if (slot.kind === "new case type") bag.newCaseType = value;
 		else if ("write" in slot.kind) bag.writes.set(slot.kind.write, value);
 		else bag.links.set(slot.kind.link, value);
 	}
@@ -2580,12 +2595,8 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		const caseTypeExpression =
-			operation.action === "create"
-				? operation.typeExpression
-				: operation.retypeExpression;
-		if (caseTypeExpression !== undefined) {
-			const rawType = evaluatedText(bag?.caseType);
+		const readType = (value: unknown, expression: DomainExpression): string => {
+			const rawType = evaluatedText(value);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
 			if (
@@ -2600,14 +2611,23 @@ async function resolveOperationProgram(
 					operationUuid: operation.uuid,
 					operationId: operation.id,
 					slot: "case type",
-					fieldUuids: submissionExpressionFields(caseTypeExpression),
+					fieldUuids: submissionExpressionFields(expression),
 				});
 			deviceCaseType = deviceType === caseType ? undefined : deviceType;
-			operation =
-				operation.action === "create"
-					? { ...operation, caseType }
-					: { ...operation, retype: caseType };
+			return caseType;
+		};
+		const createsWithFormula = operation.action === "create" && operation.typeExpression !== undefined;
+		if (createsWithFormula && operation.typeExpression !== undefined)
+			operation = { ...operation, caseType: readType(bag?.caseType, operation.typeExpression) };
+		if (skippedRetypes.has(index))
+			operation = { ...operation, retype: undefined, retypeExpression: undefined };
+		if (operation.retypeExpression !== undefined)
+			operation = { ...operation, retype: readType(bag?.newCaseType, operation.retypeExpression) };
+		else if (operation.retype !== undefined) deviceCaseType = undefined;
+		if (operation !== openedInstance.envelope.operation)
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+		if (createsWithFormula || operation.retypeExpression !== undefined) {
+			const caseType = operation.retype ?? operation.caseType;
 			const schema = program.caseTypeSchemas.get(caseType);
 			const textProperties = new Set(
 				operation.writes
@@ -4122,16 +4142,19 @@ async function applyCreateEffect(
 		(operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
-		await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 		// Create-of-existing merges (duplicate authored key, a retry of
 		// the same definition): the create block's facets apply over the
 		// existing row, exactly as Core/HQ accept a create for a known
 		// id. The rolling proof already refused a stored-type mismatch.
-		if (
+		if (operation.retype !== undefined && operation.retype !== operation.caseType) {
+			await applyRetypeEffect(trx, host, appId,
+				{ ...entry, preparedRename: entry.preparedName }, operation.retype, device);
+		} else if (
 			entry.preparedName !== undefined ||
 			Object.keys(scalars).length > 0 ||
 			Object.keys(patch).length > 0
 		) {
+			await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 			await host.updateCase(trx, {
 				appId,
 				caseId: entry.caseId,
@@ -4173,7 +4196,7 @@ async function applyCreateEffect(
 		appId,
 		...neutral,
 		seed: {
-			caseType: operation.caseType,
+			caseType: operation.retype ?? operation.caseType,
 			caseName: receivedCaseDatetimeText(entry.preparedName),
 			...(scalars.external_id === undefined
 				? {}

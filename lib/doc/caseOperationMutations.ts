@@ -65,6 +65,7 @@ const OPERATION_PATCH_KEYS = [
 	"renameOnlyIfChanged",
 	"retype",
 	"retypeExpression",
+	"retypeCondition",
 ] as const satisfies readonly (keyof CaseOperation)[];
 
 /** An operation as a payload carries it: without its held placement, which
@@ -189,7 +190,9 @@ function scalarOperationUpdate(
 				...(before.renameOnlyIfChanged !== undefined
 					? { renameOnlyIfChanged: null }
 					: {}),
-				...(before.retype !== undefined ? { retype: null } : {}),
+				...(!deepEqual(before.retype, after.retype) ? { retype: clearable(after.retype) } : {}),
+				...(!deepEqual(before.retypeExpression, after.retypeExpression) ? { retypeExpression: clearable(after.retypeExpression) } : {}),
+				...(!deepEqual(before.retypeCondition, after.retypeCondition) ? { retypeCondition: clearable(after.retypeCondition) } : {}),
 			};
 			return {
 				operation: "update",
@@ -240,6 +243,7 @@ function scalarOperationUpdate(
 				...(!deepEqual(before.retypeExpression, after.retypeExpression)
 					? { retypeExpression: clearable(after.retypeExpression) }
 					: {}),
+				...(!deepEqual(before.retypeCondition, after.retypeCondition) ? { retypeCondition: clearable(after.retypeCondition) } : {}),
 			};
 			return {
 				operation: "update",
