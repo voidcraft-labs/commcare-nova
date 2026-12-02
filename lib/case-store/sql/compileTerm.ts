@@ -94,7 +94,7 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { legacyWallClockText } from "./restoredCaseText";
+import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
 
 // ---------------------------------------------------------------
 // Public types
@@ -387,7 +387,7 @@ export function compileTerm(
 				"A project-space result field requires a search run in its project space.",
 			);
 		case "case-row-type":
-			return (eb as DynamicExprBuilder).ref(`${ctx.anchorAlias}.case_type`);
+			return caseTypeAt(ctx.anchorAlias, ctx.reading);
 		case "choice":
 			throw new Error(
 				compilerBugMessage({
@@ -723,7 +723,7 @@ export function compileChosenCaseProperty(
 		.selectFrom(`cases as ${CHOSEN_CASE_ALIAS}`)
 		.where(`${CHOSEN_CASE_ALIAS}.app_id`, "=", ctx.appId)
 		.where(`${CHOSEN_CASE_ALIAS}.project_id`, "=", ctx.projectId)
-		.where(`${CHOSEN_CASE_ALIAS}.case_type`, "=", caseType)
+		.where(caseTypeAt(CHOSEN_CASE_ALIAS, "casedb"), "=", caseType)
 		.where((builder) =>
 			builder(builder.ref(`${CHOSEN_CASE_ALIAS}.case_id`), "=", caseId),
 		)

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AUTHORED_CASE_ID_VERSION } from "@/lib/domain";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 
 /** Client-originated data. It carries one opaque CommCare identity only,
  * never authority. Case ids are strings by wire contract, matching the
@@ -32,6 +33,17 @@ export type CaseOperationTargetVerdict =
 			readonly reason: "not-found-or-out-of-scope" | "case-type-mismatch";
 	  };
 
+/** Check the type visible to an operation against the actual stored type. */
+function matchesRestoredType(
+	actual: string | undefined,
+	expected: string,
+): boolean {
+	return (
+		actual !== undefined &&
+		(actual === expected || normalizeCaseScalarTextValue(actual) === expected)
+	);
+}
+
 /**
  * Re-authorize a runtime target against server-owned Project and immutable
  * pre-submission type facts. A later operation may have a different rolling
@@ -60,7 +72,12 @@ export function validateCaseOperationTargetDescriptor(
 	) {
 		return { ok: false, reason: "not-found-or-out-of-scope" };
 	}
-	if (parsedResolved.data.caseType !== expected.snapshotCaseType) {
+	if (
+		!matchesRestoredType(
+			parsedResolved.data.caseType,
+			expected.snapshotCaseType,
+		)
+	) {
 		return { ok: false, reason: "case-type-mismatch" };
 	}
 	return { ok: true, descriptor: parsedResolved.data };
@@ -127,7 +144,7 @@ export function validateResolvedCaseOperationTypeSequence(
 			rollingTypes.get(step.target.caseId) ??
 			step.target.snapshotCaseType ??
 			(step.action === "create" ? step.expectedCaseType : undefined);
-		if (currentType !== step.expectedCaseType) {
+		if (!matchesRestoredType(currentType, step.expectedCaseType)) {
 			return {
 				ok: false,
 				reason: "rolling-case-type-mismatch",
@@ -150,7 +167,7 @@ export function validateResolvedCaseOperationTypeSequence(
 			}
 			const linkType =
 				rollingTypes.get(link.target.caseId) ?? link.target.snapshotCaseType;
-			if (linkType !== link.expectedCaseType) {
+			if (!matchesRestoredType(linkType, link.expectedCaseType)) {
 				return {
 					ok: false,
 					reason: "rolling-case-type-mismatch",

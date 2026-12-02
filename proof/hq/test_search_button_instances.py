@@ -347,3 +347,54 @@ def test_first_case_list_row_already_witnesses_its_restored_case_type(hq, core_r
                 count_column=True, property_filter="[village = 'north']",
             )
             assert {key: fields[-1] for key, fields in matched.items()} == {"one": expected, "two": expected}
+
+
+def test_hq_restore_lets_core_select_the_trimmed_case_type(hq, core_runner, tmp_path):
+    from casexml.apps.case.const import CASE_ACTION_CREATE, CASE_ACTION_UPDATE
+    from casexml.apps.case.mock import CaseBlock
+    from casexml.apps.case.xml import V2
+    from casexml.apps.phone.xml import get_case_xml
+    from corehq.apps.app_manager.models import CaseSearch
+    from corehq.apps.app_manager.tests.util import patch_get_xform_resource_overrides
+    from corehq.apps.hqcase.utils import submit_case_blocks
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.core.artifacts import SESSION_RESTORE
+    from proof.core.test_session import CASE_XMLNS
+    from proof.hq import redis as hq_redis
+    from proof.observe.build import arrange
+    from proof.observe.sessions import admitted
+
+    with hq_check(Configuration()) as (state, _):
+        restore = etree.fromstring(SESSION_RESTORE.read_bytes())
+        cases = {"plain-client": "client", "padded-client": "  client  ", "different": "  contact  "}
+        with hq_redis.shared(None), state.committing(), state.operation("restored case types", b"padded"):
+            for case_id, case_type in cases.items():
+                submission = CaseBlock(
+                    case_id=case_id, case_type=case_type, case_name=case_id,
+                    owner_id="test_user", create=True,
+                )
+                submit_case_blocks([submission.as_text()], state.domain, user_id="test_user", device_id="proof")
+                case = CommCareCase.objects.get_case(case_id, state.domain)
+                assert case.type == case_type
+                saved = etree.fromstring(get_case_xml(case, [CASE_ACTION_CREATE, CASE_ACTION_UPDATE], V2))
+                assert saved.findtext(f"{{{CASE_XMLNS}}}create/{{{CASE_XMLNS}}}case_type") == case_type
+                restore.append(saved)
+
+        app = _search_app(state.domain)
+        app.modules[0].search_config = CaseSearch()
+        app._id = "padded-type-restoration"
+        app.version = 1
+        with patch_get_xform_resource_overrides():
+            output = app.create_all_files()
+        archive = arrange(output, tmp_path / "padded-type")
+        with admitted(core_runner, archive) as installed:
+            assert installed["admitted"], installed["problems"]
+            walk = core_runner.session(installed["app"], restore=etree.tostring(restore))
+            visible = {
+                row["caseId"]
+                for run in walk["runs"] for step in run["trace"]
+                if step.get("screen") == "case-list"
+                for row in step["rows"]
+            }
+        assert visible == {"plain-client", "padded-client"}

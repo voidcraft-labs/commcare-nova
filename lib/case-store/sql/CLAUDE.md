@@ -55,6 +55,12 @@ through the projection `lib/commcare/suite/case-search/xpathQuery.ts` reads for
 the wire. Calculated columns and sort keys, ordinary and grouped, compile under
 the columns half, the filter under the filter half.
 
+A restored case type uses Core’s boundary trim for local list membership,
+case-type expressions, related records and the signed form selection. HQ
+keeps the submitted type for Search and server processing. PostgreSQL
+keeps that spelling on the row. The existing exact type index covers
+ordinary rows and a partial index covers only types Core trims on restore.
+
 Under `casedb`, `date_opened` and `last_modified` read as the date of
 `javaLocalTimestamp(viewerTimeZone, stored_timestamp)`, Core's casedb `DateData`. Under
 `results`, `date_opened` is the UTC calendar date of `opened_on` (HQ's

@@ -292,9 +292,15 @@ it.each(typeFormulaCases)(
 	},
 );
 
-it("runs the imported mixed-writer form against the signed record", {
-	timeout: 15_000,
-}, async () => {
+it.each(["household", "\t household  "])(
+	"runs the imported mixed-writer form against the signed record (%j)",
+	{
+		timeout: 15_000,
+	},
+	runMixedWriterForm,
+);
+
+async function runMixedWriterForm(storedType: string) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic mixed writer signed opening");
 	const input = JSON.parse(
 		readFileSync(
@@ -346,14 +352,14 @@ it("runs the imported mixed-writer form against the signed record", {
 	const pool = h.pool();
 	await pool.query(
 		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
-		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+	VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
 	);
 	const caseId = "signed-household";
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,$3,'household','Cedar','open',$4,'{"members":"007","village":"west"}')`,
-		[app, project, caseId, member.id],
+	VALUES ($1,$2,$3,$5,'Cedar','open',$4,'{"members":"007","village":"west"}')`,
+		[app, project, caseId, member.id, storedType],
 	);
 	const device = webAppsDevice();
 	const context = await resolveAuthorizedPreviewContext({
@@ -462,11 +468,16 @@ it("runs the imported mixed-writer form against the signed record", {
 			);
 			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
 			expect(await caseValue()).toBe(update ?? sample);
+			const { rows: actual } = await pool.query(
+				"select case_type from cases where app_id = $1 and project_id = $2 and case_id = $3",
+				[app, project, caseId],
+			);
+			expect(actual).toEqual([{ case_type: storedType }]);
 		} finally {
 			engine.dispose();
 		}
 	}
-});
+}
 
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");
