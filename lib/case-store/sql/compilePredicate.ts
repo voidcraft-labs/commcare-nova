@@ -626,6 +626,23 @@ function compileEquality(
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
+	if (ctx.reading === "casedb") {
+		const a = numericDeviceCaseLeaf(left, ctx);
+		const b = numericDeviceCaseLeaf(right, ctx);
+		if (a && b) {
+			// Core compares two case leaves as strings before numeric conversion.
+			const text = (leaf: typeof a) =>
+				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+			return eb(text(a), "=", text(b));
+		}
+		const other = a ? right : b ? left : undefined;
+		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
+			const sqlCtx = expressionContextFor(ctx);
+			const x = compileExpression(left, sqlCtx);
+			const y = compileExpression(right, sqlCtx);
+			return sql<SqlBool>`abs((${x})::float8 - (${y})::float8) < 1e-12`;
+		}
+	}
 	const typed = compileOrderedComparison(left, "=", right, ctx);
 	if (
 		leftConstant !== undefined ||
@@ -638,6 +655,15 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+function numericDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (type === "int" || type === "decimal") return expr.term;
 }
 
 /**

@@ -2473,7 +2473,8 @@ describe("engine → builder → executor acceptance", () => {
 			expect(row?.properties).toEqual({
 				quotient,
 				remainder,
-				mixed: 10 / Number(denominator),
+				mixed:
+					denominator === "3" ? "3.3333333333333335" : "-3.3333333333333335",
 				large: 715827882,
 			});
 		},

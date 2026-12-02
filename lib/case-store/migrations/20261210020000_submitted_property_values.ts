@@ -24,30 +24,63 @@ const conversions = previous.map((before) => ({
 	},
 }));
 
+interface CaseTables {
+	readonly declarations: string;
+	readonly records: string;
+}
+
+async function caseTables<DB>(db: Kysely<DB>): Promise<CaseTables[]> {
+	const namespaces = await sql<{ namespace: string }>`
+		select n.nspname as namespace from pg_class c
+			join pg_namespace n on n.oid = c.relnamespace
+		where n.nspname ~ '^nova_app_test_[0-9a-f]{32}$'
+			and c.relname = 'case_type_schemas' and c.relkind = 'r'
+		order by n.nspname`.execute(db);
+	return [
+		{ declarations: "public.case_type_schemas", records: "cases" },
+		...namespaces.rows.map(({ namespace }) => ({
+			declarations: `${namespace}.case_type_schemas`,
+			records: `${namespace}.cases`,
+		})),
+	];
+}
+
 async function convert<DB>(db: Kysely<DB>, reverse: boolean) {
 	const pairs = reverse
 		? conversions.map(({ before, after }) => ({ before: after, after: before }))
 		: conversions;
-	await sql`
-		with changes as (select * from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as m(before jsonb, after jsonb))
-		update case_type_schemas s set schema = jsonb_set(s.schema, '{properties}', (
-			select jsonb_object_agg(p.name, coalesce(c.after, p.declaration))
-			from jsonb_each(s.schema->'properties') as p(name,declaration)
-			left join changes c on c.before = p.declaration
-		)) where exists (
-			select 1 from jsonb_each(s.schema->'properties') as p(name,declaration)
-			join changes c on c.before = p.declaration
-		)
-	`.execute(db);
+	for (const { declarations } of await caseTables(db)) {
+		await sql`
+			with changes as (select * from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) as m(before jsonb, after jsonb))
+			update ${sql.table(declarations)} s set schema = jsonb_set(s.schema, '{properties}', (
+				select jsonb_object_agg(p.name, coalesce(c.after, p.declaration))
+				from jsonb_each(s.schema->'properties') as p(name,declaration)
+				left join changes c on c.before = p.declaration
+			)) where exists (
+				select 1 from jsonb_each(s.schema->'properties') as p(name,declaration)
+				join changes c on c.before = p.declaration
+			)
+		`.execute(db);
+	}
+}
+
+async function lockTestCopies<DB>(db: Kysely<DB>) {
+	// Start, advance and disposal take a row lock on this table before
+	// touching a copy. Wait for those transactions before listing copies.
+	await sql`LOCK TABLE public.app_test_sessions IN EXCLUSIVE MODE`.execute(db);
 }
 
 export async function up<DB>(db: Kysely<DB>) {
+	await lockTestCopies(db);
 	await convert(db, false);
 }
 
 /** Read-only checkpoint inventory. Old schemas, including retired ones, may
  * still have tagged clocks. Their provenance cannot be inferred from "Z". */
-export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
+async function inventory<DB>(
+	db: Kysely<DB>,
+	{ declarations, records }: CaseTables,
+) {
 	const result = await sql<{
 		old_declarations: number;
 		new_declarations: number;
@@ -58,11 +91,11 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 			select * from jsonb_to_recordset(${JSON.stringify(conversions)}::jsonb) as m(before jsonb, after jsonb)
 		), declarations as (
 			select s.app_id, s.case_type, p.name, m.before, m.after = p.declaration as converted
-			from case_type_schemas s cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
+			from ${sql.table(declarations)} s cross join lateral jsonb_each(s.schema->'properties') as p(name,declaration)
 			join mapping m on p.declaration in (m.before,m.after)
 		), stored as (
 			select d.before, c.properties -> d.name as value
-			from declarations d join cases c using (app_id, case_type)
+			from declarations d join ${sql.table(records)} c using (app_id, case_type)
 			where c.properties ? d.name
 		)
 		select (select count(*)::integer from declarations where not converted) as old_declarations,
@@ -77,7 +110,24 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 	return result.rows[0];
 }
 
+export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
+	const tables = await caseTables(db);
+	const totals = {
+		old_declarations: 0,
+		new_declarations: 0,
+		tagged_clocks: 0,
+		requires_new_reader: 0,
+	};
+	for (const tablesInSchema of tables) {
+		const count = await inventory(db, tablesInSchema);
+		for (const key of Object.keys(totals) as (keyof typeof totals)[])
+			totals[key] += count[key];
+	}
+	return { ...totals, test_namespaces: tables.length - 1 };
+}
+
 export async function down<DB>(db: Kysely<DB>) {
+	await lockTestCopies(db);
 	if ((await submittedPropertyInventory(db)).requires_new_reader)
 		throw new Error(
 			"Saved case values require forward recovery or restoration of the cutover checkpoint.",
