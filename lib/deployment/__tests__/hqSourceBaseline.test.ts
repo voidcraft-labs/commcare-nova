@@ -127,6 +127,35 @@ describe("normalizing a read", () => {
 		expect(text).not.toContain("orphan.xml");
 	});
 
+	it("stores HQ's starting-value order and finds an order-only form edit", () => {
+		const edit = (keys: readonly string[]) =>
+			edited((app) => {
+				const form = app.modules[0].forms[0];
+				form.actions = {
+					case_preload: {
+						preload: Object.fromEntries(
+							keys.map((key) => [`/data/${key}`, key]),
+						),
+					},
+				};
+			});
+		const prior = edit(["zeta", "alpha"]);
+		const after = edit(["alpha", "zeta"]);
+		const encoded = normalized(prior);
+		const decoded = sourceFromBaseline(JSON.parse(encoded.text));
+		const retained = (decoded.raw as Source).modules[0].forms[0].actions as {
+			case_preload: { preload: unknown };
+		};
+		expect(Object.keys(retained.case_preload.preload as object)).toEqual([
+			"/data/zeta",
+			"/data/alpha",
+		]);
+		expect(normalized(after).digest).not.toBe(encoded.digest);
+		expect(
+			diff(prior, after, retainedOwnership(NAVIGATION_BASE_OWNERSHIP)),
+		).toEqual([expect.objectContaining({ kind: "form", menu: 0, form: 0 })]);
+	});
+
 	it("rewrites the four form-id reference paths to tokens and marks one that names no form", () => {
 		const source = edited((app) => {
 			const module = app.modules[0];

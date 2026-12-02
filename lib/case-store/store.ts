@@ -117,10 +117,12 @@ export interface SearchClaimSelection {
  */
 export type CaseRow = Omit<
 	Selectable<CasesTable>,
-	PrivateCaseColumn | "location_id" | "modified_by"
+	PrivateCaseColumn | "location_id" | "modified_by" | "legacy_time_tags"
 > & {
 	readonly location_id?: string | null;
 	readonly modified_by?: string | null;
+	/** The migration's exact old clock spellings, optional in saved receipts. */
+	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	/** Properties holding numeric JSON that the device renders as Java decimals. */
 	readonly decimalProperties?: readonly string[];
 	/** The device created this row and has yet to receive HQ's calendar-date restore. */
@@ -144,6 +146,8 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Absent only in device snapshots saved before legacy clock provenance. */
+	readonly legacyTimeTagsKnown?: true;
 	/** Receipt rows carried from the opening without a device case action.
 	 * A later opening can retain them only while the worker can see them. */
 	readonly unchangedCaseIds?: readonly string[] | "all";
@@ -169,7 +173,12 @@ export interface DeviceCaseDatabase {
  */
 export type CaseInsert = Omit<
 	Insertable<CasesTable>,
-	"app_id" | PrivateCaseColumn | "owner_id" | "modified_by" | "properties"
+	| "app_id"
+	| PrivateCaseColumn
+	| "owner_id"
+	| "modified_by"
+	| "properties"
+	| "legacy_time_tags"
 > & {
 	properties: JsonObject | string;
 };

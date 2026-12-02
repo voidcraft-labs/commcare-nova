@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { castAnswerText } from "@/lib/preview/engine/answerCast";
 import { storageValueFromEvaluation } from "../submissionEnvelope";
 
 describe("storageValueFromEvaluation", () => {
@@ -26,11 +27,15 @@ describe("storageValueFromEvaluation", () => {
 		);
 	});
 
-	it("saves a Time answer as Core’s untyped case update spells its wall clock", () => {
-		expect(storageValueFromEvaluation("05:12:11", "time")).toBe("05:12:11.000");
-		expect(storageValueFromEvaluation("05:12:11+02:00", "time")).toBe(
+	it("saves a typed Time answer and a copied case clock with their own spellings", () => {
+		const answer = castAnswerText("time", "05:12:11", "UTC");
+		if (!answer.ok) throw new Error("The typed clock was refused.");
+		expect(storageValueFromEvaluation(answer.text, "time")).toBe(
 			"05:12:11.000",
 		);
+		for (const copied of ["05:12:11+02:00", "05:12:11.000Z", "05:12:11"]) {
+			expect(storageValueFromEvaluation(copied, "time")).toBe(copied);
+		}
 	});
 
 	it("reads a naive datetime answer in the submitting viewer's zone, and stores its moment as CommCare HQ does", () => {

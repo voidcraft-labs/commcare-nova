@@ -1,5 +1,8 @@
 import type { CaseIndexRow } from "@/lib/case-store";
-import { restoredCasePropertyText } from "@/lib/case-store/restoredCaseValue";
+import {
+	restoredCasePropertyText,
+	restoredLegacyWallClock,
+} from "@/lib/case-store/restoredCaseValue";
 import { workerFixtureRow } from "@/lib/commcare/lookup/row";
 import { INLINE_SEARCH_RESULTS_INSTANCE } from "@/lib/commcare/session";
 import { COMMCARE_SESSION_CONTEXT_FIELDS } from "@/lib/commcare/sessionContext";
@@ -54,6 +57,7 @@ export interface CaseDatabaseSnapshot {
 	readonly workerGroups?: readonly import("@/lib/domain/workerGroups").WorkerGroupRow[];
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	readonly legacyTimeTagsKnown?: true;
 	/** Stored-schema types survive case-type retirement and let Preview preserve
 	 * the exact Java lexical form of typed JSONB values. */
 	readonly propertyTypes?: Readonly<
@@ -425,7 +429,10 @@ function caseElement(
 				name === "case-id"
 					? row.case_id
 					: normalizeCaseScalarTextValue(
-							restoredCasePropertyText(value, propertyTypes.get(name)),
+							restoredCasePropertyText(
+								restoredLegacyWallClock(row, name, value),
+								propertyTypes.get(name),
+							),
 						),
 		}),
 	);

@@ -22,7 +22,6 @@ import {
 	CaseRelationCatalog,
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
-import { formCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import {
 	effectiveCaseTypes,
@@ -71,7 +70,6 @@ import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
-import { hasCaseManagementStartingValue } from "./preloads";
 import { saveToCaseReading } from "./saveToCase";
 
 type Catalog = NonNullable<BlueprintDoc["caseTypes"]>;
@@ -352,10 +350,10 @@ function declareDays(
 	}
 }
 
-/** The specific mixed writes whose Basic case leaf stores a local day or a whole number.
- * A date conversion keeps the day separate from the source clock. The ordinary writer
- * inference can then join it with the number as text only when no typed opening reads it. */
-function retainBasicDaysBesideNumbers(
+/** A direct Basic Date and Time write contributes the device's calendar day.
+ * Make that conversion explicit when another writer may save a different
+ * shape, then let the ordinary property inference settle all the writers. */
+function retainMixedBasicDays(
 	ctx: ReadContext,
 	writes: readonly CatalogWrite[],
 ): ReadonlySet<string> {
@@ -364,17 +362,7 @@ function retainBasicDaysBesideNumbers(
 		const day = write.basicOwnDay;
 		if (day === undefined) continue;
 		const others = writersOf(writes, write);
-		if (
-			!others.some(
-				(other) => other.field?.kind === "int" && other.linked !== true,
-			) ||
-			others.some(
-				(other) =>
-					other.linked === true ||
-					(other.basicOwnDay === undefined && other.field?.kind !== "int"),
-			)
-		)
-			continue;
+		if (others.every(writesDay)) continue;
 		const operation = day.form.form.caseOperations?.find(
 			({ uuid }) => uuid === day.operation,
 		);
@@ -390,8 +378,6 @@ function retainBasicDaysBesideNumbers(
 	}
 	return converted;
 }
-
-const RETAINED_BASIC_DAYS = new WeakMap<ReadContext, ReadonlySet<string>>();
 
 /** Each property a date-and-time question's day is saved straight to beside
  *  a writer that gives it no day: a pair of writers no one type holds
@@ -613,8 +599,6 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 						field.kind === "datetime" &&
 						field.parent === null &&
 						field.dataParent === null &&
-						!field.expressions.some((slot) => slot.slot === "default_value") &&
-						!hasCaseManagementStartingValue(form, field) &&
 						write.via === undefined &&
 						write.onlyIfChanged === undefined &&
 						!isStandardCaseListProperty(write.property) &&
@@ -805,8 +789,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		declareToldTypes(draft, ctx.input.knownCaseTypes, writes);
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
-	const retainedBasicDays = retainBasicDaysBesideNumbers(ctx, writes);
-	RETAINED_BASIC_DAYS.set(ctx, retainedBasicDays);
+	const retainedBasicDays = retainMixedBasicDays(ctx, writes);
 	for (const mixed of mixedDays(writes)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
 		if (retainedBasicDays.has(key)) continue;
@@ -840,31 +823,7 @@ function reportedPairs(ctx: ReadContext): Set<string> {
 
 const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
 	otherPair: refuse(`forms-and-case-writes/any-other-mixed-writer-pair`, null),
-	wholeNumberPreloadFromText: refuse(
-		`forms-and-case-writes/whole-number-starting-answer-from-free-text`,
-		null,
-	),
 });
-
-/** The free-text destinations written directly by a visible follow-up answer. */
-function ownFreeTextDestinations(doc: BlueprintDoc): ReadonlySet<string> {
-	const destinations = new Set<string>();
-	for (const form of Object.values(doc.forms)) {
-		if (form.type !== "followup") continue;
-		for (const [fieldUuid, writes] of formCaseWriteViews(doc, form.uuid)) {
-			const field = doc.fields[fieldUuid];
-			if (field?.kind !== "text" || field.validate !== undefined) continue;
-			for (const write of writes)
-				if (
-					write.destination === "own" &&
-					write.slot === "write" &&
-					!write.link
-				)
-					destinations.add(JSON.stringify([write.caseType, write.property]));
-		}
-	}
-	return destinations;
-}
 
 /**
  * The writers of each property judged over the bound document
@@ -912,38 +871,13 @@ export function settleWriterTypes(
 			name: property,
 		});
 	};
-	let freeText: ReadonlySet<string> | undefined;
 	for (const [caseType, byProperty] of inference.writerOpinions) {
 		if (NOT_CATALOGUED.has(caseType)) continue;
 		for (const [property, types] of byProperty) {
 			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
 			const agreement = inference.propertyTypes.get(caseType)?.get(property);
-			if (
-				agreement?.origin?.kind === "joined" &&
-				RETAINED_BASIC_DAYS.get(ctx)?.has(JSON.stringify([caseType, property]))
-			)
-				continue;
-			const cast = agreement?.castBy;
-			let integerOpeningReadsFreeText = false;
-			if (
-				types.size === 2 &&
-				types.has("int") &&
-				types.has("text") &&
-				cast?.type === "int" &&
-				doc.fields[cast.field]?.kind === "int"
-			) {
-				freeText ??= ownFreeTextDestinations(doc);
-				integerOpeningReadsFreeText = freeText.has(
-					JSON.stringify([caseType, property]),
-				);
-			}
-			finding(
-				caseType,
-				property,
-				integerOpeningReadsFreeText
-					? WRITER_CLAIMS.wholeNumberPreloadFromText
-					: WRITER_CLAIMS.otherPair,
-			);
+			if (agreement?.origin?.kind === "joined") continue;
+			finding(caseType, property, WRITER_CLAIMS.otherPair);
 		}
 	}
 	for (const verdict of verdicts) {

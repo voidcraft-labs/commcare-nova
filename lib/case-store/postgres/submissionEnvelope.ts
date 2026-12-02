@@ -85,6 +85,7 @@ import {
 	compilerBugMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
+import { literalStoredInstantText } from "@/lib/domain/expression/instantOperand";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import type { Expression as DomainExpression } from "@/lib/domain/expression/types";
 import {
@@ -96,7 +97,6 @@ import {
 	caseInstantText,
 	instantDatetimeValue,
 	storageDatetimeValue,
-	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
 import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
@@ -859,7 +859,7 @@ async function readOpeningValues(
 				case_id text, app_id text, case_type text, owner_id text, modified_by text, status text,
 				opened_on timestamptz, modified_on timestamptz, closed_on timestamptz,
 				case_name text, external_id text, location_id text, parent_case_id text,
-				properties jsonb)
+				properties jsonb, legacy_time_tags jsonb)
 		), case_indices AS (
 			SELECT * FROM jsonb_to_recordset(${JSON.stringify(opening.cases.indices)}::jsonb)
 			AS opening_index(case_id text, ancestor_id text, target_case_type text, identifier text, relationship text, depth int)
@@ -1170,7 +1170,9 @@ export function storageValueFromEvaluation(
 			return caseDatetimeValue(String(value), zone);
 		}
 		case "time": {
-			return wireTimeOfDay(String(value));
+			// A typed Time answer already has Core's bare-clock spelling.
+			// Copying an untyped case leaf keeps the source's offset and text.
+			return String(value);
 		}
 		case "text":
 		case "single_select":
@@ -1199,6 +1201,22 @@ export function storageValueFromEvaluation(
 			);
 		}
 	}
+}
+
+/** HQ normalizes datetime text in the received XForm JSON before applying
+ * case updates. The device applies the XML's lexical value. */
+export function receivedCaseDatetimeText(value: string): string {
+	const parts =
+		/^(\d{4}-\d{2}-\d{2})[ T]((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d))?([.,]\d{3,6})?([zZ]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?$/.exec(
+			value,
+		);
+	if (!parts || parts[1].startsWith("0000")) return value;
+	const [, date, minute, second = "00", fraction = "", zone = "Z"] = parts;
+	return (
+		literalStoredInstantText(
+			`${date}T${minute}:${second}${fraction.replace(",", ".")}${zone}`,
+		) ?? value
+	);
 }
 
 /**
@@ -1272,6 +1290,14 @@ function evaluatedText(value: unknown): string {
 // The executor
 // ---------------------------------------------------------------
 
+interface SubmittedCaseProperty {
+	readonly property: string;
+	readonly value: JsonValue;
+	readonly deviceText?: string;
+}
+
+export type DevicePropertySpellings = Map<string, Record<string, string>>;
+
 interface ResolvedInstance {
 	readonly instance: PhysicalInstance;
 	readonly index: number;
@@ -1300,10 +1326,7 @@ interface ResolvedInstance {
 	 * operation retypes — the wire applies writes and the type change in
 	 * one block). A present empty leaf has a value. Only omitted leaves
 	 * are absent from this list. */
-	readonly writes: ReadonlyArray<{
-		property: string;
-		value: JsonValue;
-	}>;
+	readonly writes: readonly SubmittedCaseProperty[];
 	readonly links: ReadonlyArray<ResolvedLink>;
 	/** Executing writes that save through an index to a case above, each
 	 * on the case the chain reached in the pre-submission snapshot. A chain
@@ -1317,12 +1340,10 @@ interface ResolvedInstance {
 	readonly closes: boolean;
 }
 
-interface ResolvedViaWrite {
+interface ResolvedViaWrite extends SubmittedCaseProperty {
 	readonly path: string;
 	readonly caseId: string;
 	readonly linkedCaseType?: string;
-	readonly property: string;
-	readonly value: JsonValue;
 }
 
 export interface ResolvedLink {
@@ -1606,6 +1627,7 @@ export async function executeSubmissionEnvelope(
 ): Promise<
 	SubmissionEnvelopeResult & {
 		readonly deviceExternalIds: DeviceExternalIds;
+		readonly devicePropertySpellings: DevicePropertySpellings;
 		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
 		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly deviceModifiedIds: ReadonlySet<string>;
@@ -1614,6 +1636,7 @@ export async function executeSubmissionEnvelope(
 	}
 > {
 	const deviceExternalIds: DeviceExternalIds = new Map();
+	const devicePropertySpellings: DevicePropertySpellings = new Map();
 	const deviceOwners = new Map<string, DeviceOwner>();
 	const deviceCaseIdLeaves = new Set<string>();
 	const deviceModifiedIds = new Set<string>();
@@ -1810,6 +1833,7 @@ export async function executeSubmissionEnvelope(
 			deviceExternalIds,
 			deviceOwners,
 			deviceCaseIdLeaves,
+			devicePropertySpellings,
 		);
 	}
 
@@ -1824,6 +1848,7 @@ export async function executeSubmissionEnvelope(
 		createdChildren: [],
 		operations: operationRecords,
 		deviceExternalIds,
+		devicePropertySpellings,
 		deviceOwners,
 		deviceCaseIdLeaves,
 		deviceModifiedIds,
@@ -2957,7 +2982,7 @@ async function resolveOperationProgram(
 		// `retype ?? caseType` and the wire applies the writes and the
 		// type change in one block. A write with `via` is converted against
 		// the type its chain reaches and saves to that case instead.
-		const writes: Array<{ property: string; value: JsonValue }> = [];
+		const writes: SubmittedCaseProperty[] = [];
 		const viaWrites: ResolvedViaWrite[] = [];
 		const requiredTypes = instance.envelope.parentUserCaseTypes;
 		if (
@@ -3284,16 +3309,29 @@ async function resolveOperationProgram(
 				}
 			}
 			if (linkedWrite) await host.linkedPropertyType(trx, linkedWrite, "save");
+			const received =
+				typeof value === "string" &&
+				!isScalarColumnWrite(write.property) &&
+				!isFacetWriteThroughIndex(write) &&
+				write.property !== "userid" &&
+				write.property !== "case-id"
+					? receivedCaseDatetimeText(value)
+					: value;
+			const submitted = {
+				property: write.property,
+				value: received,
+				...(typeof value === "string" &&
+					received !== value && { deviceText: value }),
+			};
 			if (write.via !== undefined) {
 				viaWrites.push({
 					path: write.via.map((step) => step.identifier).join("/"),
 					caseId: destinationCaseId,
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
-					property: write.property,
-					value,
+					...submitted,
 				});
 			} else {
-				writes.push({ property: write.property, value });
+				writes.push(submitted);
 			}
 		}
 
@@ -3619,6 +3657,7 @@ async function applyOperationEffects(
 	device: DeviceExternalIds,
 	deviceOwners: Map<string, DeviceOwner>,
 	deviceCaseIdLeaves: Set<string>,
+	devicePropertySpellings: DevicePropertySpellings,
 ): Promise<void> {
 	// Ids this envelope has already created: a later duplicate-key
 	// create of the SAME submission (duplicate repeat values) merges
@@ -3629,6 +3668,14 @@ async function applyOperationEffects(
 	const oneCaseForm =
 		(ordinary.kind === "followup" || ordinary.kind === "close") &&
 		ordinary.selection.kind === "single";
+	const keepDeviceText = (caseId: string, write: SubmittedCaseProperty) => {
+		const kept = devicePropertySpellings.get(caseId);
+		if (write.deviceText !== undefined) {
+			const spellings = kept ?? (Object.create(null) as Record<string, string>);
+			spellings[write.property] = write.deviceText;
+			if (!kept) devicePropertySpellings.set(caseId, spellings);
+		} else if (kept) delete kept[write.property];
+	};
 	for (const entry of resolved) {
 		if (!entry.executed) {
 			if (entry.childlessBlock && entry.snapshotCaseType !== undefined)
@@ -3647,6 +3694,7 @@ async function applyOperationEffects(
 		if (earlyOwner !== undefined)
 			deviceOwners.set(entry.caseId, { value: earlyOwner });
 		for (const write of entry.writes) {
+			keepDeviceText(entry.caseId, write);
 			if (write.property === "case-id") deviceCaseIdLeaves.add(entry.caseId);
 			if (write.property === "userid")
 				deviceOwners.set(entry.caseId, { value: storedText(write.value) });
@@ -3749,6 +3797,7 @@ async function applyOperationEffects(
 		for (const writes of blocks.values()) {
 			const caseId = writes[0].caseId;
 			for (const write of writes) {
+				keepDeviceText(caseId, write);
 				if (write.property === "case-id") deviceCaseIdLeaves.add(caseId);
 				if (write.property === "owner_id" || write.property === "userid")
 					deviceOwners.set(caseId, { value: storedText(write.value) });
@@ -4145,6 +4194,7 @@ async function applyRetypeEffect(
 		.set({
 			case_type: toCaseType,
 			properties: JSON.stringify(finalDocument),
+			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined
 				? {}
 				: { case_name: entry.preparedRename }),
@@ -4286,6 +4336,7 @@ function storedText(value: JsonValue | undefined): string {
 interface StoredCaseValues {
 	readonly case_type: string;
 	readonly decimalProperties?: readonly string[];
+	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	readonly case_id: string;
 	readonly owner_id: string | null;
 	readonly modified_by?: string | null;
@@ -4313,6 +4364,7 @@ async function readStoredCaseValues(
 			"c.external_id",
 			"c.location_id",
 			"c.properties",
+			"c.legacy_time_tags",
 		])
 		.where("c.app_id", "=", appId)
 		.where("c.project_id", "=", host.projectId)
