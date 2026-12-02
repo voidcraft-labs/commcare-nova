@@ -160,6 +160,8 @@ export interface EnvelopeCaseOperation {
 	readonly declaresOwnUpdate?: true;
 	/** Several-case group presence uses the generated trimmed value for these leaves. */
 	readonly sharedTrimmedProperties?: ReadonlySet<string>;
+	/** The several-case update emits the owner facet after its userid leaf. */
+	readonly sharedOwnerFollowsUserId?: boolean;
 	/** What HQ emits for the root of an advanced case load, apart from a relevant close. */
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */

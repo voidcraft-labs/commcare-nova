@@ -1187,7 +1187,13 @@ function jsonbColumnRead(args: {
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
-	if (dataType === "date")
+	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
+	if (
+		dataType === "date" ||
+		dataType === "time" ||
+		dataType === "int" ||
+		dataType === "decimal"
+	)
 		return eb.cast(eb.fn("nullif", [jsonRead, eb.val("")]), cast);
 	return eb.cast(jsonRead, cast);
 }

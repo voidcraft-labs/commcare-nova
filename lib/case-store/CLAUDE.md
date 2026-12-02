@@ -166,6 +166,15 @@ a custom text property, the case executor compares the old lexical value
 with the typed answer using Core's number coercion. It renders the answer
 as submission text for storage when the comparison finds a change.
 
+The submitting device’s receipt keeps the spelling of a newly submitted numeric
+leaf and the presence of an explicitly cleared child. The next form reads the
+empty child as blank, including when copying it into another typed property.
+A fresh HQ restore uses its own rules for blank external and location IDs. If
+both owner spellings are submitted, Core reads the last physical leaf as both
+`@owner_id` and `userid`. HQ applies the owner to its case column and stores the
+custom `userid` in its property map. Preview uses the physical form order for the
+receipt, including the question order in a several-case update.
+
 The bounded flat close has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
 
 
