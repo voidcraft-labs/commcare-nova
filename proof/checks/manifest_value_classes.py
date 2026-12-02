@@ -5825,20 +5825,11 @@ def search_group_layout_unreadable(use, manifest):
         return None
     properties = [row for row in search.get("properties") or [] if isinstance(row, dict)]
     has_fields = any(row.get("is_group") is not True for row in properties)
-    seen = set()
-    heading = None
-    for row in properties:
-        key = row.get("group_key")
-        if row.get("is_group") is True:
-            valid = isinstance(key, str) and bool(key) and row.get("name") == key and key not in seen and has_fields
-            if row is prompt:
-                return not valid
-            heading = key if valid else None
-            if valid:
-                seen.add(key)
-        elif row is prompt:
-            return bool(key) and key != heading
-    return None
+    key = prompt.get("group_key")
+    if prompt.get("is_group") is True:
+        return not (isinstance(key, str) and key and prompt.get("name") == key and has_fields)
+    return bool(key) and not any(row.get("is_group") is True and row.get("group_key") == key for row in properties)
+
 
 
 def search_group_heading_unreadable(use, manifest):

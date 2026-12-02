@@ -1873,6 +1873,8 @@ export const searchInputGroupSchema = z.strictObject({
 	sharedLabelWith: uuidSchema.optional(),
 	/** Identity shared by imported headings that use the same saved key without a field. */
 	sharedHeadingKey: uuidSchema.optional(),
+	/** Saved placement when HQ puts a heading somewhere other than before its own fields. */
+	afterInput: uuidSchema.nullable().optional(),
 	/** Imported headings can leave a language absent or explicitly blank.
 	 * Both resolve through the installation's language order. */
 	labelFallbacks: z
@@ -4123,12 +4125,33 @@ export const caseListConfigSchema = z
 						"Share the heading's worker label with one field in this Search.",
 				});
 		}
+		const savedHeadingPlacement =
+			config.searchInputGroups?.some(
+				(group) => group.afterInput !== undefined,
+			) ?? false;
+		if (savedHeadingPlacement)
+			for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
+				const after = group.afterInput;
+				if (
+					after === undefined ||
+					(after !== null && !searchFieldIds.has(after))
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["searchInputGroups", index, "afterInput"],
+						message:
+							"Place each heading before the first field or after a field in this Search.",
+					});
+			}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
 			if (!groupOrder.size && input.group === undefined) continue;
 			const position =
 				input.group === undefined ? undefined : groupOrder.get(input.group);
-			if (position === undefined || position < lastGroup) {
+			if (
+				position === undefined ||
+				(!savedHeadingPlacement && position < lastGroup)
+			) {
 				ctx.addIssue({
 					code: "custom",
 					path: ["searchInputs", index, "group"],
@@ -4368,33 +4391,61 @@ export function normalizeSharedSearchHeadingKeys(
 	});
 }
 
+/** Physical Search rows as the editor saves them. Membership is separate
+ * from placement whenever a saved field names a different heading. */
+export function searchInputRowsInSavedOrder(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const groups = searchInputGroupsWithMembers(config);
+	const heading = (group: (typeof groups)[number]) => ({
+		kind: "heading" as const,
+		group,
+	});
+	const field = (input: SearchInputDef) => ({ kind: "field" as const, input });
+	if (groups.length === 0) return config.searchInputs.map(field);
+	if (groups.every((group) => group.afterInput === undefined))
+		return groups.flatMap((group) => [
+			heading(group),
+			...group.inputs.map(field),
+		]);
+	const after = new Map<Uuid | null, ReturnType<typeof heading>[]>();
+	for (const group of groups) {
+		const anchor = group.afterInput ?? null;
+		const held = after.get(anchor);
+		if (held === undefined) after.set(anchor, [heading(group)]);
+		else held.push(heading(group));
+	}
+	return [
+		...(after.get(null) ?? []),
+		...config.searchInputs.flatMap((input) => [
+			field(input),
+			...(after.get(input.uuid) ?? []),
+		]),
+	];
+}
+
 /** HQ generates one label per key in physical row order. */
 export function searchGroupLabelShares(config: {
 	searchInputGroups?: readonly SearchInputGroup[];
 	searchInputs: readonly SearchInputDef[];
 }) {
-	const groups = searchInputGroupsWithMembers(config);
-	const fields = new Map(
-		groups.flatMap((group, position) =>
-			group.inputs.map((field) => [field.uuid, { field, position }] as const),
-		),
-	);
+	const rows = searchInputRowsInSavedOrder(config);
+	const fields = new Map<Uuid, { field: SearchInputDef; position: number }>();
 	const lastHeadingByField = new Map<Uuid, { group: Uuid; position: number }>();
-	for (const [position, group] of groups.entries())
-		if (group.sharedLabelWith !== undefined)
-			lastHeadingByField.set(group.sharedLabelWith, {
-				group: group.uuid,
+	for (const [position, row] of rows.entries()) {
+		if (row.kind === "field")
+			fields.set(row.input.uuid, { field: row.input, position });
+		else if (row.group.sharedLabelWith !== undefined)
+			lastHeadingByField.set(row.group.sharedLabelWith, {
+				group: row.group.uuid,
 				position,
 			});
-	return groups.flatMap((group) => {
-		const match =
-			group.sharedLabelWith === undefined
-				? undefined
-				: fields.get(group.sharedLabelWith);
-		const heading =
-			group.sharedLabelWith === undefined
-				? undefined
-				: lastHeadingByField.get(group.sharedLabelWith);
+	}
+	return (config.searchInputGroups ?? []).flatMap((group) => {
+		if (group.sharedLabelWith === undefined) return [];
+		const match = fields.get(group.sharedLabelWith);
+		const heading = lastHeadingByField.get(group.sharedLabelWith);
 		return match === undefined || heading === undefined
 			? []
 			: [

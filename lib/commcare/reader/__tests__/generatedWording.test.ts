@@ -653,6 +653,32 @@ it("projects the last wording to separated headings sharing a key", async () => 
 	).toEqual([key, rows[2].group_key, key]);
 });
 
+it("keeps a saved heading's physical placement separate from field membership", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	rows[1].group_key = rows[2].group_key;
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+	const [first, second] = list?.searchInputGroups ?? [];
+	expect(list?.searchInputs.map((input) => input.group)).toEqual([
+		second.uuid,
+		second.uuid,
+	]);
+	expect(first.afterInput).toBeNull();
+	expect(second.afterInput).toBe(list?.searchInputs[0].uuid);
+	expect(
+		expandDoc(doc).modules[0].search_config.properties.map(
+			({ name, group_key }) => [name, group_key],
+		),
+	).toEqual(rows.map(({ name, group_key }) => [name, group_key]));
+});
+
 it("uses a later Search heading's own hint for the field sharing its key", async () => {
 	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];

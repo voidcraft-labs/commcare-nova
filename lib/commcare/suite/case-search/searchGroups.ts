@@ -5,7 +5,7 @@ import {
 	searchInputGroupHintUnitId,
 	searchInputGroupKeyIdentity,
 	searchInputGroupLabelUnitId,
-	searchInputGroupsWithMembers,
+	searchInputRowsInSavedOrder,
 	searchInputRequestKey,
 } from "@/lib/domain";
 import { el } from "../../elementBuilders";
@@ -16,39 +16,37 @@ export function groupedSearchWire(
 	searchInputGroups: readonly SearchInputGroup[] | undefined,
 ) {
 	const config = { searchInputs, searchInputGroups };
-	const groups = searchInputGroupsWithMembers(config);
+	const rows = searchInputRowsInSavedOrder(config);
 	const keyByField = new Map(
 		searchInputs.map((input) => [input.uuid, searchInputRequestKey(input)]),
 	);
 	const fieldKeys = new Set(keyByField.values());
-	let row = 0;
-	const positions = groups.map((group) => {
-		const position = row;
-		row += 1 + group.inputs.length;
-		return position;
-	});
-	let spare = row;
+	let spare = rows.length;
 	const independentKeys = new Map<Uuid, string>();
-	return groups.map((group, index) => {
+	return rows.flatMap((row, position) => {
+		if (row.kind !== "heading") return [];
+		const { group } = row;
 		const identity = searchInputGroupKeyIdentity(group);
 		let key =
 			group.sharedLabelWith === undefined
 				? independentKeys.get(identity)
 				: keyByField.get(group.sharedLabelWith);
 		if (key === undefined) {
-			key = `group_header_${positions[index]}`;
+			key = `group_header_${position}`;
 			while (fieldKeys.has(key)) key = `group_header_${spare++}`;
 			independentKeys.set(identity, key);
 		}
-		return {
-			...group,
-			key,
-			labelUnit: searchInputGroupLabelUnitId(group.uuid),
-			hintUnit:
-				group.hint === undefined
-					? undefined
-					: searchInputGroupHintUnitId(group.uuid),
-		};
+		return [
+			{
+				...group,
+				key,
+				labelUnit: searchInputGroupLabelUnitId(group.uuid),
+				hintUnit:
+					group.hint === undefined
+						? undefined
+						: searchInputGroupHintUnitId(group.uuid),
+			},
+		];
 	});
 }
 
@@ -58,20 +56,27 @@ export function searchRowsWire(
 	searchInputs: readonly SearchInputDef[],
 	searchInputGroups: readonly SearchInputGroup[] | undefined,
 ) {
-	if (searchInputGroups === undefined)
-		return searchInputs.map((input) => ({
-			kind: "field" as const,
-			input,
-			groupKey: undefined,
-		}));
-	return groupedSearchWire(searchInputs, searchInputGroups).flatMap((group) => [
-		{ kind: "heading" as const, group },
-		...group.inputs.map((input) => ({
-			kind: "field" as const,
-			input,
-			groupKey: group.key,
-		})),
-	]);
+	const rows = searchInputRowsInSavedOrder({ searchInputs, searchInputGroups });
+	const byUuid = new Map(
+		groupedSearchWire(searchInputs, searchInputGroups).map((group) => [
+			group.uuid,
+			group,
+		]),
+	);
+	return rows.map((row) => {
+		if (row.kind === "field")
+			return {
+				...row,
+				groupKey:
+					row.input.group === undefined
+						? undefined
+						: byUuid.get(row.input.group)?.key,
+			};
+		const group = byUuid.get(row.group.uuid);
+		if (group === undefined)
+			throw new Error("A physical Search row has no matching heading.");
+		return { kind: "heading" as const, group };
+	});
 }
 
 export function searchGroupLocaleId(moduleId: string, key: string): string {

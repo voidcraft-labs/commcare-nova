@@ -742,6 +742,46 @@ function carriesWidget(prompt: JsonCursor): boolean {
  * (`PromptReading.refused`); a group's own entry, which is no field, has no reading.
  */
 /** Read physical heading rows separately from the fields that send answers. */
+/** Workers group fields by their saved key, independent of where the
+ * editor holds each heading. Keep the physical row order when they differ. */
+function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
+	const first = new Map<string, JsonCursor>();
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (
+			row.peek("is_group") === true &&
+			typeof key === "string" &&
+			key &&
+			!first.has(key)
+		)
+			first.set(key, row);
+	}
+	const last = new Map<string, JsonCursor>();
+	const members = new Map<JsonCursor, JsonCursor[]>();
+	const afterPrompt = new Map<JsonCursor, JsonCursor | null>();
+	let previousField: JsonCursor | null = null;
+	let previousHeading: JsonCursor | undefined;
+	let differs = false;
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (row.peek("is_group") === true) {
+			if (typeof key === "string" && key) last.set(key, row);
+			afterPrompt.set(row, previousField);
+			previousHeading = row;
+			continue;
+		}
+		previousField = row;
+		const heading =
+			typeof key === "string" ? (last.get(key) ?? first.get(key)) : undefined;
+		if (heading === undefined) continue;
+		if (heading !== previousHeading) differs = true;
+		const rows = members.get(heading);
+		if (rows === undefined) members.set(heading, [row]);
+		else rows.push(row);
+	}
+	return { members, afterPrompt: differs ? afterPrompt : undefined };
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -749,6 +789,8 @@ function readSearchGroups(
 	place: HqPlace,
 ) {
 	const groups: SearchInputGroup[] = [];
+	const placement = searchHeadingPlacement(prompts);
+	const headingAnchors = new Map<Uuid, JsonCursor | null>();
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
 	const sharedLabels = new Map<Uuid, string>();
@@ -770,16 +812,7 @@ function readSearchGroups(
 			refused = true;
 			continue;
 		}
-		const members: JsonCursor[] = [];
-		for (let next = index + 1; next < prompts.length; next++) {
-			const member = prompts[next];
-			if (member.peek("is_group") === true) break;
-			if (member.peek("group_key") !== key) {
-				refused = true;
-				continue;
-			}
-			members.push(member);
-		}
+		const members = placement.members.get(row) ?? [];
 		const codes = appCodes(ctx);
 		const copy = promptText(
 			ctx,
@@ -813,6 +846,8 @@ function readSearchGroups(
 			continue;
 		}
 		groupKeys.set(uuid, key);
+		const anchor = placement.afterPrompt?.get(row);
+		if (anchor !== undefined) headingAnchors.set(uuid, anchor);
 		const firstHeading = headingsByKey.get(key);
 		if (firstHeading === undefined) headingsByKey.set(key, { uuid, index });
 		row.take("is_group", P.group, Boolean).value;
@@ -882,6 +917,7 @@ function readSearchGroups(
 			}),
 		),
 		sharedLabels,
+		headingAnchors,
 		memberships,
 		headingRefusals,
 		refused:
@@ -1066,6 +1102,9 @@ export function readSearchPrompts(
 			},
 		};
 	});
+	const inputIds = new Map(
+		linkedPrompts.map((prompt) => [prompt.cursor, prompt.uuid]),
+	);
 	return {
 		prompts: linkedPrompts,
 		groups: groupReading.groups.map((group) => {
@@ -1074,9 +1113,13 @@ export function readSearchPrompts(
 				name === undefined
 					? undefined
 					: linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
-			return field === undefined
-				? group
-				: { ...group, sharedLabelWith: field.uuid };
+			const anchor = groupReading.headingAnchors.get(group.uuid);
+			const afterInput = anchor == null ? anchor : inputIds.get(anchor);
+			return {
+				...group,
+				...(field !== undefined && { sharedLabelWith: field.uuid }),
+				...(afterInput !== undefined && { afterInput }),
+			};
 		}),
 		groupRefused: groupReading.refused,
 	};
