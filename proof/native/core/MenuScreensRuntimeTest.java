@@ -521,6 +521,33 @@ public class MenuScreensRuntimeTest {
    assertEquals(label,SessionFrame.STATE_DATUM_VAL,fresh.getNeededData(fresh.getEvaluationContext()));
   }
  }
+ /** The other menu's actual form writes through that same retained datum. */
+ @Test public void aCarriedCaseTakesTheOtherMenusUpdateWithoutChangingType()throws Exception{
+  String scenario="first-menu-previous-other-type";
+  for(boolean hq:new boolean[]{false,true}){
+   String label=scenario+" writes hq="+hq;
+   String command="m1-f0";
+   String xmlns=suite(scenario,hq).getEntries().get(command).getXFormNamespace();
+   SuiteFormRun run=new SuiteFormRun("menu-screens",scenario,hq,
+    scenario+".m1f0"+(hq?".hq.xml":".xml"),xmlns,command,record->{},(session,runtime,entry)->{
+     session.clearAllState();
+     session.setCommand("m0-f0");
+     EvaluationContext context=session.getEvaluationContext(runtime);
+     assertEquals(label,SessionFrame.STATE_DATUM_VAL,session.getNeededData(context));
+     session.setEntityDatum(session.getNeededDatum().getDataId(),"patient-a");
+     assertNull(label,session.getNeededData(session.getEvaluationContext(runtime)));
+     assertTrue(label,session.finishExecuteAndPop(session.getEvaluationContext(runtime)));
+     session.setCommand("m1");
+     session.setCommand(command);
+     assertNull(label,session.getNeededData(session.getEvaluationContext(runtime)));
+    }).fill();
+   assertEquals(label,"patient-a",run.datum("case_id"));
+   run.apply();
+   assertEquals(label,"Answer 1",run.record("patient-a").getProperty("note"));
+   assertEquals(label,"patient",run.record("patient-a").getTypeId());
+   assertNull(label,run.record("clinic-a").getProperty("note"));
+  }
+ }
  /** The submenu's explicit module return copies the patient before its command. After
   * stepping back, the other form on Home opens on precisely that patient. */
  @Test public void returningToTheSubmenuKeepsThePatientUnderItsCommand()throws Exception{

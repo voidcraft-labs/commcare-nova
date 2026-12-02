@@ -364,6 +364,8 @@ function programSteps(
 
 interface PhysicalInstance {
 	readonly envelope: ProgramStep;
+	/** The form's declared type when a signed menu datum supplies another type. */
+	readonly authoredCaseType?: string;
 	readonly scopeRepeat: Uuid | undefined;
 	readonly iteration: number;
 	readonly selection: number;
@@ -1782,6 +1784,7 @@ async function resolveOperationProgram(
 			return instance;
 		return {
 			...instance,
+			authoredCaseType: instance.envelope.operation.caseType,
 			envelope: {
 				...instance.envelope,
 				operation: { ...instance.envelope.operation, caseType: row.caseType },
@@ -2990,6 +2993,29 @@ async function resolveOperationProgram(
 				if (opening) emptyBlocks.add(reached);
 			}
 			if (skipped) continue;
+			if (
+				instance.authoredCaseType !== undefined &&
+				actualType !== undefined &&
+				write.via === undefined &&
+				!isScalarColumnWrite(write.property) &&
+				actualType !== USERCASE_CASE_TYPE
+			) {
+				// A carried datum supplies the actual case ID. Apply the
+				// authored update keys and learn an undeclared key on that case.
+				const catalog = program.caseTypeSchemas.get(actualType);
+				const authored = program.caseTypeSchemas
+					.get(instance.authoredCaseType)
+					?.properties.find((field) => field.name === write.property);
+				linkedWrite = {
+					appId,
+					caseType: actualType,
+					caseId: destinationCaseId,
+					property: write.property,
+					answerType: authored?.data_type ?? "text",
+					catalog,
+				};
+				linkedType = await host.linkedPropertyType(trx, linkedWrite, "lookup");
+			}
 			if (
 				actualType === USERCASE_CASE_TYPE &&
 				(USERCASE_BUILT_IN_KEYS.includes(write.property) ||

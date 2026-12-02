@@ -1530,7 +1530,9 @@ export class PostgresCaseStore implements CaseStore {
 							"c.case_id",
 							"c.case_type",
 							"c.case_name",
-							sql<boolean | null>`${heldBy?.holds("c") ?? sql`NULL::boolean`}`.as(
+							sql<
+								boolean | null
+							>`${heldBy?.holds("c") ?? sql`NULL::boolean`}`.as(
 								"held_on_device",
 							),
 							sql<number>`row_number() OVER (ORDER BY ${sql.join(order)})::integer`.as(

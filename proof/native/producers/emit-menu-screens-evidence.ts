@@ -1078,6 +1078,19 @@ function write(name: string, doc: BlueprintDoc, readings: Readings): void {
 		resolve(output, `${name}.suite.xml`),
 		zip.readAsText("suite.xml"),
 	);
+	if (name === "first-menu-previous-other-type") {
+		writeFileSync(
+			resolve(output, `${name}.m1f0.xml`),
+			zip.readAsText("modules-1/forms-0.xml"),
+		);
+		writeFileSync(
+			resolve(output, `${name}.cases.json`),
+			JSON.stringify([
+				{ id: "patient-a", type: "patient", name: "Patient" },
+				{ id: "clinic-a", type: "clinic", name: "Clinic" },
+			]),
+		);
+	}
 	if (name === "menu-badge-readings")
 		writeFileSync(
 			resolve(output, `${name}.properties`),
@@ -1331,7 +1344,7 @@ function previousOnFirstMenu(otherType = false): BlueprintDoc {
 		appName: "Return to visits",
 		caseTypes: [
 			{ name: "patient", properties: [] },
-			{ name: "clinic", properties: [] },
+			{ name: "clinic", properties: [{ name: "note", label: "Note" }] },
 		],
 		modules: ["Daily visits", "Reviews"].map((name, i) => ({
 			uuid: `first-menu-previous-menu-${i}`,
@@ -1343,7 +1356,14 @@ function previousOnFirstMenu(otherType = false): BlueprintDoc {
 					uuid: `first-menu-previous-form-${i}`,
 					name: i === 0 ? "Visit patient" : "Review visit",
 					type: "followup",
-					fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
+					fields: [f({
+						kind: "text",
+						id: "note",
+						label: proseText("Note"),
+						...(otherType && i === 1 && {
+							caseWrite: { caseType: "clinic", property: "note" },
+						}),
+					})],
 				},
 			],
 		})),
