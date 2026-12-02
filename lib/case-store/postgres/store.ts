@@ -1684,7 +1684,7 @@ export class PostgresCaseStore implements CaseStore {
 			CaseRow & Record<string, unknown>
 		>;
 
-		return rows.map((row) =>
+		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
 				row,
 				calcAliases,
@@ -1692,6 +1692,12 @@ export class PostgresCaseStore implements CaseStore {
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,
 			),
+		);
+		return this.restoreDecimalMetadata(
+			exprCtx.db,
+			args.appId,
+			shaped,
+			args.reading.columns,
 		);
 	}
 
@@ -2040,7 +2046,7 @@ export class PostgresCaseStore implements CaseStore {
 		Table extends keyof Schema,
 		Row extends object,
 	>(
-		trx: Transaction<Database>,
+		trx: Kysely<Database>,
 		query: SelectQueryBuilder<Schema, Table, Row>,
 		order: RawBuilder<unknown>,
 	): Promise<Row[]> {
@@ -2109,8 +2115,27 @@ export class PostgresCaseStore implements CaseStore {
 			.execute();
 	}
 
+	private async restoreDecimalMetadata<T extends CaseRow>(
+		db: Kysely<Database>,
+		appId: string,
+		rows: T[],
+		reading: QueryArgs["reading"]["columns"],
+	): Promise<T[]> {
+		if (reading !== "casedb") return rows;
+		const types = rows.flatMap((row) =>
+			Object.values(row.properties).some((value) => typeof value === "number")
+				? [row.case_type]
+				: [],
+		);
+		if (types.length === 0) return rows;
+		return withSnapshotDecimals(
+			rows,
+			await this.readCaseDatabasePropertyTypes(db, appId, types),
+		);
+	}
+
 	private async readCaseDatabasePropertyTypes(
-		trx: Transaction<Database>,
+		trx: Kysely<Database>,
 		appId: string,
 		caseTypes: readonly string[],
 		boundedFlatClose?: true,
@@ -2329,17 +2354,25 @@ export class PostgresCaseStore implements CaseStore {
 		// Rows arrive already clustered and already in member order, so
 		// one linear pass on adjacent keys rebuilds the groups — the same
 		// adjacency `getEntitiesForCurrentPage` counts boundaries on.
+		const ready = await this.restoreDecimalMetadata(
+			db,
+			args.appId,
+			rows.map((row) =>
+				this.shapeCaseRow(
+					row,
+					calcAliases,
+					GROUPED_ROW_ALIASES,
+					args.searchPopulation !== undefined,
+					args.caseTypeSchemas,
+				),
+			),
+			args.reading.columns,
+		);
 		const groups: { key: string; rows: CaseRowWithCalculated[] }[] = [];
-		for (const row of rows) {
+		for (const [index, row] of rows.entries()) {
 			const key = String(row[GROUP_KEY_ALIAS] ?? "");
 			const last = groups.at(-1);
-			const shaped = this.shapeCaseRow(
-				row,
-				calcAliases,
-				GROUPED_ROW_ALIASES,
-				args.searchPopulation !== undefined,
-				args.caseTypeSchemas,
-			);
+			const shaped = ready[index];
 			if (last !== undefined && last.key === key) last.rows.push(shaped);
 			else groups.push({ key, rows: [shaped] });
 		}
@@ -3962,7 +3995,12 @@ export class PostgresCaseStore implements CaseStore {
 				.execute();
 			// Strip the bound-tenant key off the `selectAll` rows — the
 			// non-self arms below already omit it via explicit projection.
-			return rows.map(publicCaseRow);
+			return this.restoreDecimalMetadata(
+				this.db,
+				args.appId,
+				rows.map(publicCaseRow),
+				"casedb",
+			);
 		}
 
 		// Non-self path: compile the relation-walk subquery, join it
@@ -4017,7 +4055,12 @@ export class PostgresCaseStore implements CaseStore {
 		// runtime-suffixed alias strings widens the leaf's column
 		// type. The projection above pulls each `CaseRow` field by
 		// name; the runtime shape matches exactly.
-		return rows as unknown as CaseRow[];
+		return this.restoreDecimalMetadata(
+			this.db,
+			args.appId,
+			rows as unknown as CaseRow[],
+			"casedb",
+		);
 	}
 
 	/**

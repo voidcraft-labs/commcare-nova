@@ -269,10 +269,14 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 		reading: CaseReading,
 		field: string,
 		dataType: CasePropertyDataType = "text",
+		decimalSource: "authored" | "stored" | "opening" = "authored",
 	) => {
 		const ctx = context(db, "UTC", reading);
 		const value = compileExpression(term(prop("visit", field)), {
 			...ctx,
+			...(decimalSource === "opening" && {
+				devicePropertyTypes: { visit: { userid: "decimal" } },
+			}),
 			caseTypeSchemas: new Map([
 				[
 					"visit",
@@ -280,11 +284,15 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 						name: "visit",
 						properties: [
 							{ name: "case-id", label: proseText("ID"), data_type: dataType },
-							{
-								name: "userid",
-								label: proseText("User"),
-								data_type: "decimal",
-							},
+							...(decimalSource === "authored"
+								? [
+										{
+											name: "userid",
+											label: proseText("User"),
+											data_type: "decimal" as const,
+										},
+									]
+								: []),
 						],
 					},
 				],
@@ -316,6 +324,26 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 		.execute();
 	expect(await read("casedb", "owner_id")).toBe("7.0");
 	expect(await read("results", "owner_id")).toBe("former");
+	await db
+		.insertInto("case_type_schemas")
+		.values({
+			app_id: APP,
+			case_type: "visit",
+			schema: JSON.stringify({
+				type: "object",
+				additionalProperties: false,
+				properties: { userid: { type: "number" } },
+			}),
+			linked_properties: ["userid"],
+		})
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await db
+		.deleteFrom("case_type_schemas")
+		.where("app_id", "=", APP)
+		.where("case_type", "=", "visit")
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "opening")).toBe("7.0");
 });
 
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({

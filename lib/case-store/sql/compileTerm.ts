@@ -282,6 +282,9 @@ export interface TermCompileContext {
 	 * term compiler throws rather than emit ambiguous SQL.
 	 */
 	caseTypeSchemas: ReadonlyMap<string, CaseType>;
+	/** Stored-schema types captured when a signed form opened. Linked record
+	 * writes can give a case a property absent from the authored catalog. */
+	devicePropertyTypes?: import("../store").DeviceCaseDatabase["propertyTypes"];
 	/** Declared types survive binding values such as the form answer "10". */
 	formFieldTypes?: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
 	formFieldCalculations?: ReadonlyMap<Uuid, DomainExpression>;
@@ -746,19 +749,16 @@ export function compileRestoredCaseLeaf(
 	id: AliasableExpression<unknown>,
 	ctx: TermCompileContext,
 ) {
-	const raw = (property: string) => {
-		const json = sql`${sql.ref(`${CHOSEN_CASE_ALIAS}.properties`)} -> ${property}::text`;
-		const text = storedJsonbText(
-			`${CHOSEN_CASE_ALIAS}.properties`,
+	const raw = (property: string) =>
+		casePropertyText(
+			CHOSEN_CASE_ALIAS,
 			property,
-			true,
+			"casedb",
+			storedJsonbText(`${CHOSEN_CASE_ALIAS}.properties`, property, true),
+			ctx,
+			// A child named owner_id is distinct from the device owner attribute.
+			property === "owner_id",
 		);
-		const spelled = sql`(case when jsonb_typeof(${json})='number' then public.nova_case_number_text((${json} #>> '{}')::float8) else ${text} end)`;
-		// A child named owner_id is distinct from the device owner attribute.
-		return property === "owner_id"
-			? eb.fn("btrim", [spelled, eb.val(JAVA_TRIMMED_CHARACTERS)])
-			: casePropertyText(CHOSEN_CASE_ALIAS, property, "casedb", spelled);
-	};
 	const { name, attribute } = leaf;
 	const read = () => {
 		if (attribute && (name === "category" || name === "state"))
@@ -784,7 +784,7 @@ export function compileRestoredCaseLeaf(
 				name,
 				"typed",
 				"casedb",
-				ctx.caseTypeSchemas,
+				ctx,
 			);
 			return compileReadingDate(value, name, ctx);
 		}
@@ -879,7 +879,7 @@ function compileWorkerProperty(
 							field,
 							"casedb",
 							storedJsonbText("worker_case.properties", field, true),
-							ctx.caseTypeSchemas,
+							ctx,
 						)
 					: eb.cast(
 							compileReadingDate(
@@ -889,7 +889,7 @@ function compileWorkerProperty(
 									field,
 									"typed",
 									"casedb",
-									ctx.caseTypeSchemas,
+									ctx,
 								),
 								field,
 								{ ...ctx, reading: "casedb" },
@@ -1059,12 +1059,12 @@ function compileSelfViaPropertyRef(args: {
 			property,
 			read,
 			ctx.reading,
-			ctx.caseTypeSchemas,
+			ctx,
 		);
 	}
 	const dataType = lookupDataType(caseType, property, ctx.caseTypeSchemas);
 	return jsonbColumnRead({
-		schemas: ctx.caseTypeSchemas,
+		types: ctx,
 		sourceAlias: anchorAlias,
 		viewerTimeZone: ctx.bindings.viewerTimeZone,
 		reading: ctx.reading,
@@ -1142,7 +1142,7 @@ function compileNonSelfViaPropertyRef(args: {
 			property,
 			read,
 			ctx.reading,
-			ctx.caseTypeSchemas,
+			ctx,
 		);
 	} else {
 		const dataType =
@@ -1162,11 +1162,11 @@ function compileNonSelfViaPropertyRef(args: {
 						property,
 						ctx.reading,
 						storedJsonbText(`${leafAlias}.properties`, property, true),
-						ctx.caseTypeSchemas,
+						ctx,
 					)
 				: jsonbColumnRead({
 						sourceAlias: leafAlias,
-						schemas: ctx.caseTypeSchemas,
+						types: ctx,
 						viewerTimeZone: ctx.bindings.viewerTimeZone,
 						reading: ctx.reading,
 						property,
@@ -1215,26 +1215,17 @@ function jsonbColumnRead(args: {
 	property: string;
 	dataType: CasePropertyDataType;
 	read?: PropertyRead;
-	schemas: ReadonlyMap<string, CaseType>;
+	types: DeviceTextTypes;
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
-	if (read === "stored-text" && dataType === "decimal") {
-		const raw = (eb as DynamicExprBuilder)
-			.ref(propertiesRef, "->")
-			.key(property);
-		const value = sql<string>`(select case when jsonb_typeof(v) = 'number'
-			then public.nova_case_number_text((v #>> '{}')::float8)
-			else v #>> '{}' end from (select ${raw} as v offset 0) as decimal_value)`;
-		return casePropertyText(sourceAlias, property, args.reading, value);
-	}
 	if (read === "stored-text")
 		return casePropertyText(
 			sourceAlias,
 			property,
 			args.reading,
 			storedJsonbText(propertiesRef, property, dataType === "multi_select"),
-			args.schemas,
+			args.types,
 		);
 	// Core's dynamic case-id leaf resolves to the opaque ID, irrespective
 	// of the declared type of the property that put the leaf on the case.
@@ -1247,7 +1238,7 @@ function jsonbColumnRead(args: {
 			property,
 			args.reading,
 			storedJsonbText(propertiesRef, property, true),
-			args.schemas,
+			args.types,
 		);
 		if (dataType === "int" || dataType === "decimal") {
 			const [number] = coreSortNumber(text, "decimal", args.viewerTimeZone);
@@ -1285,7 +1276,7 @@ function jsonbColumnRead(args: {
 		.key(property);
 	const jsonRead =
 		readOperator === "->>"
-			? casePropertyText(sourceAlias, property, args.reading, raw, args.schemas)
+			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
 	if (dataType === "int" || dataType === "decimal") {
 		// CommCare retypes leave text untouched. Only read that text as a
@@ -1378,6 +1369,11 @@ export function storedJsonbText(
 		.end();
 }
 
+type DeviceTextTypes = Pick<
+	TermCompileContext,
+	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
+>;
+
 /** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
  * with its own special slots for a case's ID and user. */
 function casePropertyText(
@@ -1385,7 +1381,8 @@ function casePropertyText(
 	property: string,
 	reading: CaseReading,
 	raw: AliasableExpression<unknown>,
-	schemas?: ReadonlyMap<string, CaseType>,
+	types: DeviceTextTypes,
+	literalOwnerChild = false,
 ): AliasableExpression<unknown> {
 	if (reading === "results" && property === "owner_id")
 		return sql`coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")})`;
@@ -1395,24 +1392,31 @@ function casePropertyText(
 	if (property === "case-id") {
 		return sql`case when jsonb_exists(${properties}, 'case-id') then ${scalarColumnRef(alias, "case_id")} end`;
 	}
-	const owner = property === "owner_id" || property === "userid";
+	const owner =
+		(property === "owner_id" && !literalOwnerChild) || property === "userid";
 	const key = owner ? "userid" : property;
-	if (owner) value = storedJsonbText(alias + ".properties", key, true);
-	const decimalTypes = [...(schemas?.values() ?? [])]
+	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
+	const decimalTypes = [...types.caseTypeSchemas.values()]
 		.filter((type) =>
 			type.properties.some(
 				(field) => field.name === key && field.data_type === "decimal",
 			),
 		)
 		.map((type) => type.name);
-	if (decimalTypes.length) {
-		const json = (eb as DynamicExprBuilder)
-			.ref(alias + ".properties", "->")
-			.key(key);
-		value = sql`case when jsonb_typeof(${json}) = 'number'
-			and ${scalarColumnRef(alias, "case_type")} = any(${decimalTypes}::text[])
-			then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
-	}
+	const json = (eb as DynamicExprBuilder)
+		.ref(`${alias}.properties`, "->")
+		.key(key);
+	const caseType = scalarColumnRef(alias, "case_type");
+	const isDecimal =
+		types.devicePropertyTypes === undefined
+			? sql`(select coalesce(field->>'type', field->'anyOf'->0->>'type') = 'number'
+			from case_type_schemas decl
+			cross join lateral (select decl.schema->'properties'->${key}::text as field) prop
+			where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
+			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
+	value = sql`case when jsonb_typeof(${json}) = 'number' and
+		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
+		then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
 	if (owner) {
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;
@@ -1428,7 +1432,7 @@ function reservedColumnRead(
 	property: string,
 	read: PropertyRead,
 	reading: CaseReading,
-	schemas: ReadonlyMap<string, CaseType>,
+	types: DeviceTextTypes,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1442,7 +1446,7 @@ function reservedColumnRead(
 	const value = scalarColumnRef(alias, reserved.column);
 	return reserved.blankable &&
 		["case_name", "external_id", "owner_id", "location_id"].includes(property)
-		? casePropertyText(alias, property, reading, value, schemas)
+		? casePropertyText(alias, property, reading, value, types)
 		: value;
 }
 
