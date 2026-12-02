@@ -204,6 +204,8 @@ export function operationSentence(
 	if (operation.retype !== undefined) {
 		details.push(`changes its type to ${caseTypePhrase(operation.retype)}`);
 	}
+	if (operation.retypeExpression !== undefined)
+		details.push("changes its type using a formula");
 	if (operation.owner !== undefined) details.push("sets who owns it");
 
 	const writeCount = operation.writes?.length ?? 0;

@@ -271,8 +271,11 @@ export function CaseOperationDetailCanvas({
 	}
 
 	const own = operation.action === "own";
-	const computesType =
-		operation.action === "create" && operation.typeExpression !== undefined;
+	const caseTypeFormula =
+		operation.action === "create"
+			? operation.typeExpression
+			: operation.retypeExpression;
+	const computesType = caseTypeFormula !== undefined;
 	const runConditionReason =
 		operation.action === "create"
 			? caseTypeChoiceRunConditionReason(operation.typeChoice)
@@ -582,33 +585,39 @@ export function CaseOperationDetailCanvas({
 						</Section>
 					)}
 
-				{operation.action === "create" &&
-					operation.typeExpression !== undefined && (
-						<Section
-							title="How this form chooses the case type"
-							description="The created case uses the text this formula returns."
-						>
-							<ExpressionSlotEditor
-								slot={{
-									entity: "form",
-									uuid: formUuid,
-									slot: "case_operation_type_expression",
-									member: { operationUuid },
-								}}
-								value={operation.typeExpression}
-								onChange={(typeExpression) =>
-									commit({ ...operation, typeExpression })
-								}
-								constraint={caseOperationTextConstraint()}
-								{...editorScope}
-							/>
-						</Section>
-					)}
+				{caseTypeFormula !== undefined && (
+					<Section
+						title="How this form chooses the case type"
+						description="The case uses the type this formula returns."
+					>
+						<ExpressionSlotEditor
+							slot={{
+								entity: "form",
+								uuid: formUuid,
+								slot:
+									operation.action === "create"
+										? "case_operation_type_expression"
+										: "case_operation_retype_expression",
+								member: { operationUuid },
+							}}
+							value={caseTypeFormula}
+							onChange={(formula) => {
+								if (operation.action === "create")
+									commit({ ...operation, typeExpression: formula });
+								else if (operation.action === "update")
+									commit({ ...operation, retypeExpression: formula });
+							}}
+							constraint={caseOperationTextConstraint()}
+							{...editorScope}
+						/>
+					</Section>
+				)}
 
-				{operation.action === "create" &&
-					operation.typeExpression === undefined &&
+				{((operation.action === "create" &&
 					operation.typeChoice === undefined &&
-					operation.typeCalculation === undefined &&
+					operation.typeCalculation === undefined) ||
+					operation.action === "update") &&
+					caseTypeFormula === undefined &&
 					operationCanEdit &&
 					formFields.some(
 						({ dataType }) => dataType === undefined || dataType === "text",
@@ -631,11 +640,19 @@ export function CaseOperationDetailCanvas({
 												dataType === undefined || dataType === "text",
 										)
 										.map(({ uuid }) => {
-											const next = {
-												...operation,
-												caseType: "",
-												typeExpression: term(formField(uuid)),
-											};
+											const formula = term(formField(uuid));
+											const next =
+												operation.action === "create"
+													? {
+															...operation,
+															caseType: "",
+															typeExpression: formula,
+														}
+													: {
+															...operation,
+															retype: undefined,
+															retypeExpression: formula,
+														};
 											const verdict = view.editVerdict(next);
 											return (
 												<DropdownMenuItem

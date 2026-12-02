@@ -1309,6 +1309,7 @@ export function basicOwnTextOverlap(doc: BlueprintDoc, formUuid: Uuid) {
 		early.rename !== undefined ||
 		early.owner !== undefined ||
 		early.retype !== undefined ||
+		early.retypeExpression !== undefined ||
 		early.closeAfter ||
 		early.links?.length ||
 		early.writes?.length !== 1 ||
