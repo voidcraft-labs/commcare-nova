@@ -1314,6 +1314,112 @@ it("pins the original form's write with each entry's own lookup choice", async (
 	expect(saved.rows[2].first).toBe("Shared route");
 });
 
+it("keeps a childless Basic case on the device without carrying its access after it leaves restore", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic childless opening secret");
+	const app = "signed-childless-case";
+	const doc = buildDoc({
+		appId: app,
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "person",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Record a visit",
+						type: "followup",
+						fields: [{ kind: "text", id: "note", label: "Note" }],
+					},
+					{
+						name: "Review a visit",
+						type: "followup",
+						fields: [{ kind: "text", id: "review", label: "Review" }],
+					},
+				],
+			},
+		],
+	});
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const before = new Date("2025-09-30T10:00:00Z");
+	const caseId = "training-childless";
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,modified_on,properties)
+		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,'{}')`,
+		[app, project, caseId, member.id, before],
+	);
+	const module = doc.moduleOrder[0];
+	const [form, review] = doc.formOrder[module];
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const device = webAppsDevice();
+	const run = testUuid("childless-device-run");
+	const entry = testUuid("childless-device-entry");
+	const bind = { app, module, run, blueprintDigest, bound: [caseId] };
+	const opening = await readFormOpeningAction({ ...bind, form, entry }, device);
+	if (opening.kind !== "opening")
+		throw new Error(`Expected an opening, got ${opening.kind}`);
+	const result = await submitFormAction(
+		{
+			kind: "followup",
+			caseIds: [caseId],
+			entryKey: entry,
+			formUuid: form,
+			attachmentRefs: [],
+			formOpening: { module, run, evidence: opening.evidence },
+		},
+		app,
+		blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		run,
+	);
+	expect(result.kind).toBe("followup");
+	const history = await pool.query<{ modified_on: Date }>(
+		"SELECT modified_on FROM cases WHERE app_id=$1 AND case_id=$2",
+		[app, caseId],
+	);
+	expect(history.rows[0].modified_on.getTime()).toBeGreaterThan(
+		before.getTime(),
+	);
+	const next = {
+		...bind,
+		form: review,
+		entry: testUuid("childless-signed-review"),
+		afterSubmission: [entry],
+	};
+	const carried = await readFormOpeningAction(next, device);
+	if (carried.kind !== "opening")
+		throw new Error(`Expected a continuing opening, got ${carried.kind}`);
+	expect(
+		carried.projection.cases.rows.find((row) => row.case_id === caseId)
+			?.modified_on,
+	).toBe(before.toISOString());
+	expect(carried.projection.submittedCaseIds ?? []).not.toContain(caseId);
+	await pool.query(
+		"UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id=$2",
+		[app, caseId],
+	);
+	expect((await readFormOpeningAction(next, device)).kind).toBe(
+		"record-unavailable",
+	);
+});
+
 it("carries the submission into its continuing device run even when the signed entry ran separately", async () => {
 	const otherWorker = testUuid("carry-other-worker");
 	const continuingRun = testUuid("carry-continuing-run");

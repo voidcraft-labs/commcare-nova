@@ -137,6 +137,9 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
+	/** Receipt rows carried from the opening without a device case action.
+	 * A later opening can retain them only while the worker can see them. */
+	readonly unchangedCaseIds?: readonly string[];
 	/** Exact retained stored-schema types for every projected case type. Optional
 	 * only because durable submission receipts written before this slot exist. */
 	readonly propertyTypes?: Readonly<

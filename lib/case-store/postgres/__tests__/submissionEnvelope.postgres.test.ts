@@ -4970,6 +4970,65 @@ describe("the form's own case", () => {
 		},
 	);
 
+	it("retains the signed childless primary while an empty ancestor update advances the device clock", async () => {
+		const store = makeStore();
+		const parentId = "device-clock-parent";
+		await seedPatient(store, parentId, "Parent");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: SESSION_CASE_ID,
+				case_type: "patient",
+				case_name: "Child",
+				status: "open",
+				parent_case_id: parentId,
+				properties: "{}",
+			},
+		});
+		const before = new Date("2025-09-30T10:00:00Z");
+		await sql`UPDATE cases SET modified_on = ${before} WHERE case_id IN (${parentId}, ${SESSION_CASE_ID})`.execute(
+			dbHandle.db,
+		);
+		const opening = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary(),
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{
+								property: "notes",
+								value: term(literal("irrelevant")),
+								via: [{ identifier: "parent" }],
+								condition: eq(literal("same"), literal("different")),
+							},
+						],
+					}),
+				]),
+				openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const patch = result.caseDatabasePatch;
+		expect(patch?.unchangedCaseIds).toEqual([SESSION_CASE_ID]);
+		expect(patch?.rows.find((row) => row.case_id === SESSION_CASE_ID)).toEqual(
+			opening.rows.find((row) => row.case_id === SESSION_CASE_ID),
+		);
+		expect(patch?.indices).toEqual(opening.indices);
+		const linked = patch?.rows.find((row) => row.case_id === parentId);
+		expect(linked?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
+		expect(linked?.properties).toEqual({ notes: "original" });
+		expect(
+			(await patientRow(store, SESSION_CASE_ID))?.modified_on?.getTime(),
+		).toBeGreaterThan(before.getTime());
+		expect((await patientRow(store, parentId))?.modified_on).toEqual(
+			linked?.modified_on,
+		);
+	});
+
 	it.each(["parent", "user"] as const)(
 		"saves through the %s index to the linked case",
 		async (identifier) => {

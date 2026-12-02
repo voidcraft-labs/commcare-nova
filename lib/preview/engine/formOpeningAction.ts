@@ -383,6 +383,7 @@ async function readOpening(
 			 * each of those submissions' committed patches, read from this
 			 * actor's own receipts, laid over it in order. */
 			let restored = restore;
+			let visibleCaseIds: ReadonlySet<string> | undefined;
 			const carryScope = openingCarryScope(audience);
 			for (const entryKey of args.afterSubmission ?? []) {
 				const submitted = await context.store.readSubmittedCaseDatabasePatch({
@@ -391,8 +392,26 @@ async function readOpening(
 					openingCarryScope: carryScope,
 				});
 				if (submitted === undefined) return reopen;
-				restored = overlayCaseDatabasePatch(restored, submitted);
-				for (const row of submitted.rows) submittedCaseIds.add(row.case_id);
+				const unchanged = new Set(submitted.unchangedCaseIds);
+				let patch = submitted;
+				if (unchanged.size > 0) {
+					const visible = (visibleCaseIds ??= new Set(
+						restore.rows.map((row) => row.case_id),
+					));
+					const excluded = new Set(
+						[...unchanged].filter((caseId) => !visible.has(caseId)),
+					);
+					patch = {
+						...submitted,
+						rows: submitted.rows.filter((row) => !excluded.has(row.case_id)),
+						indices: submitted.indices.filter(
+							(edge) => !excluded.has(edge.case_id),
+						),
+					};
+				}
+				restored = overlayCaseDatabasePatch(restored, patch);
+				for (const row of patch.rows)
+					if (!unchanged.has(row.case_id)) submittedCaseIds.add(row.case_id);
 			}
 			const cases = appReadsPlaces(doc)
 				? {

@@ -1261,6 +1261,8 @@ interface ResolvedInstance {
 	readonly snapshotCaseType?: string;
 	/** Holds the submitted id for HQ history without changing device state. */
 	readonly childlessBlock?: true;
+	/** The main case block contains a child Core acts on. */
+	readonly deviceCaseAction?: true;
 	/** True when an authored-key create resolved to an existing row —
 	 * the create-of-existing merge arm. */
 	readonly mergesExisting: boolean;
@@ -1567,12 +1569,15 @@ export async function executeSubmissionEnvelope(
 		readonly deviceExternalIds: DeviceExternalIds;
 		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
 		readonly deviceCaseIdLeaves: ReadonlySet<string>;
-		readonly reachedWriteCaseIds: readonly string[];
+		readonly deviceModifiedIds: ReadonlySet<string>;
+		readonly deviceUnchangedTimes: ReadonlyMap<string, Date | null>;
 	}
 > {
 	const deviceExternalIds: DeviceExternalIds = new Map();
 	const deviceOwners = new Map<string, DeviceOwner>();
 	const deviceCaseIdLeaves = new Set<string>();
+	const deviceModifiedIds = new Set<string>();
+	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
 	const currentAccess =
@@ -1608,6 +1613,7 @@ export async function executeSubmissionEnvelope(
 		);
 		registeredCaseId = program.registeredCaseId;
 		for (const entry of program.resolved) {
+			if (entry.deviceCaseAction) deviceModifiedIds.add(entry.caseId);
 			for (const write of entry.viaWrites)
 				reachedWriteCaseIds.add(write.caseId);
 			for (const id of entry.emptyLinkedCaseIds ?? [])
@@ -1622,12 +1628,27 @@ export async function executeSubmissionEnvelope(
 				...(entry.childlessBlock && { childlessBlock: true }),
 			});
 		}
+		for (const id of reachedWriteCaseIds) deviceModifiedIds.add(id);
 		const affected = new Set([
 			...reachedWriteCaseIds,
 			...program.resolved
 				.filter((entry) => entry.executed || entry.childlessBlock)
 				.map((entry) => entry.caseId),
 		]);
+		const unmodified = [...affected].filter((id) => !deviceModifiedIds.has(id));
+		// Direct legacy callers have no sealed opening. Read their pre-submit
+		// clock inside the same transaction before any HQ history stamp.
+		if (!opening && unmodified.length > 0) {
+			const rows = await trx
+				.selectFrom("cases")
+				.select(["case_id", "modified_on"])
+				.where("app_id", "=", args.appId)
+				.where("project_id", "=", host.projectId)
+				.where("case_id", "in", unmodified)
+				.execute();
+			for (const row of rows)
+				deviceUnchangedTimes.set(row.case_id, row.modified_on);
+		}
 		// A signed opening includes any previous unsynced owner. Legacy callers
 		// read the pre-update owner for rows where HQ and the device can diverge.
 		if (affected.size) {
@@ -1694,10 +1715,11 @@ export async function executeSubmissionEnvelope(
 					: [registeredCaseId],
 		createdChildren: [],
 		operations: operationRecords,
-		reachedWriteCaseIds: [...reachedWriteCaseIds],
 		deviceExternalIds,
 		deviceOwners,
 		deviceCaseIdLeaves,
+		deviceModifiedIds,
+		deviceUnchangedTimes,
 	};
 }
 
@@ -2053,7 +2075,7 @@ async function resolveOperationProgram(
 			// The repeated worker block's direct-answer write has a wire
 			// presence guard. A relevant blank still participates.
 			if (
-				(write.fromLinkedRecord ||
+				(write.via !== undefined ||
 					(operation.target.kind === "worker-record" &&
 						operation.forEach !== undefined)) &&
 				instance.absentFields !== undefined
@@ -2171,7 +2193,11 @@ async function resolveOperationProgram(
 			request(index, "target", { expression: operation.target.expr });
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
-			if (skippedWrites.get(index)?.has(writeIndex)) continue;
+			if (
+				skippedWrites.get(index)?.has(writeIndex) &&
+				!(instance.envelope.blankSavesNothing && write.via === undefined)
+			)
+				continue;
 			request(
 				index,
 				{ write: writeIndex },
@@ -2370,9 +2396,12 @@ async function resolveOperationProgram(
 		const closes =
 			closeLeaf !== undefined &&
 			(closeLeaf.condition === undefined || bag?.close === true);
+		const advancedLoadBlock = instance.envelope.advancedLoadBlock;
 		const childlessClose =
 			operation.action === "close" &&
 			!closes &&
+			advancedLoadBlock !== "omitted" &&
+			advancedLoadBlock !== "update" &&
 			(operation.writes?.length ?? 0) === 0;
 		const resolveTargetId = (): {
 			caseId: string;
@@ -2860,9 +2889,10 @@ async function resolveOperationProgram(
 			string,
 			{ caseId: string; caseType: string }
 		>();
+		const linkedBlocks = new Map<string, string>();
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const skipped = skippedWrites.get(index)?.has(writeIndex);
-			if (skipped && !write.fromLinkedRecord) continue;
+			if (skipped && write.via === undefined) continue;
 			// HQ calculates the linked case ID from the entry snapshot. A
 			// missing link produces an empty ID, which Core rejects. Preserve the
 			// legacy unsigned fallback for old parent and host submissions.
@@ -2971,6 +3001,9 @@ async function resolveOperationProgram(
 				actualType = destination.caseType;
 				destinationCaseId = reached;
 			}
+			if (write.via !== undefined && actualType !== undefined)
+				linkedBlocks.set(destinationCaseId, actualType);
+			if (skipped) continue;
 			if (
 				actualType === USERCASE_CASE_TYPE &&
 				(USERCASE_BUILT_IN_KEYS.includes(write.property) ||
@@ -3139,17 +3172,41 @@ async function resolveOperationProgram(
 			}
 		}
 
-		const targetTypes = new Map<string, string>();
+		const targetTypes = new Map(linkedBlocks);
 		for (const linked of linkedTargets.values())
 			targetTypes.set(linked.caseId, linked.caseType);
 		const emptyBlocks = new Set(targetTypes.keys());
 		if (parentUserCaseId !== undefined) emptyBlocks.add(parentUserCaseId);
 		for (const write of viaWrites) emptyBlocks.delete(write.caseId);
 
+		const ownUpdate = instance.envelope.blankSavesNothing
+			? [
+					bag?.rename,
+					bag?.owner,
+					...[...(bag?.writes ?? [])]
+						.filter(
+							([writeIndex]) =>
+								operation.writes?.[writeIndex]?.via === undefined,
+						)
+						.map(([, value]) => value),
+				].some((value) => evaluatedText(value) !== "")
+			: instance.envelope.declaresOwnUpdate === true ||
+				operation.rename !== undefined ||
+				operation.owner !== undefined ||
+				operation.writes?.some((write) => write.via === undefined) === true;
+		const hasDeviceAction =
+			advancedLoadBlock === undefined
+				? !instance.envelope.own ||
+					operation.action === "create" ||
+					closes ||
+					links.length > 0 ||
+					ownUpdate
+				: advancedLoadBlock === "update" || closes;
 		resolvedInstances.push({
 			instance,
 			index,
 			executed: true,
+			...(hasDeviceAction && { deviceCaseAction: true as const }),
 			caseId: target.caseId,
 			...(target.snapshotCaseType === undefined
 				? {}
@@ -3510,12 +3567,17 @@ async function applyOperationEffects(
 			(operation.retype === undefined ||
 				operation.retype === operation.caseType);
 		const own = entry.instance.envelope.own;
+		const advancedLoadBlock = entry.instance.envelope.advancedLoadBlock;
 		if (
 			writesNothing &&
-			(!own ||
-				(operation.action === "update" &&
-					!entry.closes &&
-					(entry.links.length > 0 || oneCaseForm)))
+			(advancedLoadBlock === undefined
+				? !own ||
+					(operation.action === "update" &&
+						!entry.closes &&
+						(entry.links.length > 0 ||
+							oneCaseForm ||
+							entry.deviceCaseAction === true))
+				: advancedLoadBlock !== "omitted" && !entry.closes)
 		) {
 			await stampModified(trx, host, appId, entry.caseId);
 		}
