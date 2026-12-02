@@ -12,6 +12,7 @@
 import {
 	type LanguageTag,
 	type LocalizedValue,
+	languageWireCodeSchema,
 	makeTranslationUnitId,
 	type TranslationUnitId,
 	type Uuid,
@@ -206,7 +207,7 @@ const FORM = defineClaims("structure.form", {
 	...perClass(
 		"submitNotificationLabel",
 		FORM_CLASSES,
-		account,
+		take,
 		`${F}/submit-notification-label`,
 		"submit_notification_label",
 	),
@@ -812,7 +813,45 @@ function readFormKeys(
 	json.account("version", claim("version"));
 	json.account("validation_cache", claim("validationCache"));
 	json.account("comment", claim("comment"));
-	json.account("submit_notification_label", claim("submitNotificationLabel"));
+	const notificationKey = "submit_notification_label";
+	const confirmation = json.peek(notificationKey);
+	const languages = applicationReading(ctx)?.languages;
+	const notificationClaim = claim<"take">("submitNotificationLabel");
+	if (!json.used(notificationKey))
+		json.takeDefault(notificationKey, notificationClaim);
+	else if (
+		isJsonObject(confirmation) &&
+		languages?.source !== undefined &&
+		Object.entries(confirmation).every(
+			([code, value]) =>
+				languageWireCodeSchema.safeParse(code).success &&
+				typeof value === "string",
+		)
+	) {
+		read(json.take(notificationKey, notificationClaim, (raw) => raw));
+		const targets = new Map<LanguageTag, LocalizedValue>();
+		const other: Array<[string, string]> = [];
+		for (const [code, value] of Object.entries(confirmation)) {
+			if (typeof value !== "string" || code === languages.source) continue;
+			const tag = languages.tagOf.get(code);
+			if (tag === undefined) other.push([code, value]);
+			else targets.set(tag, value);
+		}
+		const text = confirmation[languages.source];
+		ctx.writeDraft(() => {
+			draft.form.submissionConfirmation = {
+				...(typeof text === "string" && { text }),
+				...(other.length > 0 && {
+					otherAccountLanguages: Object.fromEntries(other),
+				}),
+			};
+		});
+		ctx.translations.set(
+			makeTranslationUnitId("form", draft.uuid, "submission-confirmation"),
+			"text",
+			targets,
+		);
+	}
 	json.account(
 		"show_count",
 		json.peek("show_count") === true
@@ -823,7 +862,6 @@ function readFormKeys(
 	if (submitLabelIsDefault(configured)) {
 		json.account("submit_label", claim("submitLabelDefault"));
 	} else if (isJsonObject(configured)) {
-		const languages = applicationReading(ctx)?.languages;
 		if (
 			languages?.source !== undefined &&
 			Object.entries(configured).every(

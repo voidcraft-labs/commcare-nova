@@ -1442,6 +1442,22 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/sort-calculation-without-a-typed-value",
 		"schema:SortElement.sort_calculation",
 	),
+	"lookup-extras-global-calculations": take(
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-extra-expression-other": refuse(
+		"menus-and-case-lists/lookup-extras-key-value",
+		"schema:Detail.lookup_extras",
+	),
+	"lookup-case-row-result-expression": take(
+		"menus-and-case-lists/lookup-case-row-result-expression",
+		"schema:Detail.lookup_field_template",
+	),
+	"lookup-result-column-expression-other": refuse(
+		"menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template",
+		"schema:Detail.lookup_field_template",
+	),
 	"usexpathexpression-field-xpath-lifting-into-valueexpression": take(
 		"menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"schema:DetailColumn.field",
@@ -2040,6 +2056,14 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	case_list_sort_expression: fixed(
 		C["calculated-order"].entry,
 		C["calculated-order-untyped"].entry,
+	),
+	device_lookup_extra_value: fixed(
+		C["lookup-extras-global-calculations"].entry,
+		C["lookup-extra-expression-other"].entry,
+	),
+	device_lookup_result_key: fixed(
+		C["lookup-case-row-result-expression"].entry,
+		C["lookup-result-column-expression-other"].entry,
 	),
 	case_list_column_expression: fixed(
 		C["usexpathexpression-field-xpath-lifting-into-valueexpression"].entry,
