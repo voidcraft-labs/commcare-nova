@@ -3293,8 +3293,8 @@ describe("loadCasesAction", () => {
 				...opened.fields.map((field) => field.answers),
 			) as Record<string, string>;
 			expect(held).toMatchObject({
-				"dob:starting": "opening 1 0",
-				"last_seen:starting": "opening 1 1",
+				"=starting:dob": "opening 1 0",
+				"=starting:last_seen": "opening 1 1",
 			});
 			expect(readWorkerLookupProjectionMock).toHaveBeenCalledExactlyOnceWith(
 				{
@@ -3318,6 +3318,20 @@ describe("loadCasesAction", () => {
 				kind: "rows",
 				rows: [first],
 			});
+			// Receipts opened before the answer keys used a separate namespace
+			// still authenticate the same ordered values.
+			const legacy = {
+				"dob:starting": held["=starting:dob"],
+				"dob:opening": held["=opening:dob"],
+				"last_seen:starting": held["=starting:last_seen"],
+				"last_seen:opening": held["=opening:last_seen"],
+			};
+			expect(
+				await readCasesForSavedRange({ ...request, inputValues: legacy }),
+			).toMatchObject({
+				kind: "rows",
+				rows: [first],
+			});
 			expect(
 				await readCasesForSavedRange({
 					...request,
@@ -3328,19 +3342,19 @@ describe("loadCasesAction", () => {
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "last_seen:starting": "later date" },
+					inputValues: { ...held, "=starting:last_seen": "later date" },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "last_seen:opening": held["dob:opening"] },
+					inputValues: { ...held, "=opening:last_seen": held["=opening:dob"] },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
 				await readCasesForSavedRange({
 					...request,
-					inputValues: { ...held, "dob:from": "2024-05-01" },
+					inputValues: { ...held, "=from:dob": "2024-05-01" },
 				}),
 			).toMatchObject({ kind: "invalid-search", repair: "inputs" });
 			expect(
@@ -3352,7 +3366,7 @@ describe("loadCasesAction", () => {
 			expect(
 				again.kind === "opened" &&
 					again.fields.map(
-						({ field, answers }) => answers[`${field.name}:starting`],
+						({ field, answers }) => answers[`=starting:${field.name}`],
 					),
 			).toEqual(["opening 2 0", "later date"]);
 			if (again.kind !== "opened")
@@ -3372,7 +3386,7 @@ describe("loadCasesAction", () => {
 				viewerTimeZone: "UTC",
 			});
 			expect(
-				utc.kind === "opened" && utc.fields[1].answers["last_seen:starting"],
+				utc.kind === "opened" && utc.fields[1].answers["=starting:last_seen"],
 			).toBe("opening 2 1");
 			const { LookupError } = await import("@/lib/lookup/errors");
 			readWorkerLookupProjectionMock.mockRejectedValueOnce(

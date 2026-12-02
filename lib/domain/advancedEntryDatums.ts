@@ -542,6 +542,47 @@ function earlierManualLabelSource(f: CaseSlotFacts, selection: Uuid): boolean {
 	);
 }
 
+function labelStartsOnSelectedRecords(f: CaseSlotFacts, field: Uuid): boolean {
+	const starting =
+		f.form.openingAssignments?.filter((row) => row.field === field) ?? [];
+	if (starting.length === 0) return true;
+	const [first, last] = starting;
+	const fromEarlier =
+		first?.source.kind === "selection" &&
+		earlierManualLabelSource(f, first.source.selection);
+	return (
+		(f.form.type === "followup" || f.form.type === "close") &&
+		starting.every(
+			(row) =>
+				row.via === undefined && isAdvancedOwnLabelProperty(row.property),
+		) &&
+		(starting.length === 1
+			? first?.source.kind === "own" || fromEarlier
+			: starting.length === 2 && fromEarlier && last?.source.kind === "own")
+	);
+}
+
+/** A directly submitted passive root label can supply more than the final load.
+ * Other label variants have separate confirmation and opening-value rules. */
+function readsPassiveRootLabel(
+	f: CaseSlotFacts,
+	value: Expression,
+	repeat: Uuid | undefined,
+): boolean {
+	const source = caseWriteValueField(value);
+	if (source === undefined || source.link || repeat !== undefined) return false;
+	const field = f.doc.fields[source.field];
+	return (
+		field?.kind === "label" &&
+		field.askForConfirmation !== true &&
+		field.banner === undefined &&
+		field.default_value === undefined &&
+		labelStartsOnSelectedRecords(f, source.field) &&
+		f.doc.fieldOrder[f.formUuid]?.includes(source.field) === true &&
+		f.submittedChildren.get(f.formUuid)?.includes(source.field) === true
+	);
+}
+
 function readsOwnRootLabel(
 	f: CaseSlotFacts,
 	write: CaseOperationWrite,
@@ -559,33 +600,17 @@ function readsOwnRootLabel(
 		field?.kind === "label" &&
 		field.askForConfirmation !== true &&
 		field.banner === undefined;
-	const starting =
-		f.form.openingAssignments?.filter(
-			({ field: target }) => target === source.field,
-		) ?? [];
-	const [first, last] = starting;
-	const loadedFromEarlier =
-		first?.source.kind === "selection" &&
-		earlierManualLabelSource(f, first.source.selection);
-	const loadedFromSelectedRecords =
-		passive &&
-		(f.form.type === "followup" || f.form.type === "close") &&
-		starting.every(
-			(row) =>
-				row.via === undefined && isAdvancedOwnLabelProperty(row.property),
-		) &&
-		(starting.length === 1
-			? first?.source.kind === "own" || loadedFromEarlier
-			: starting.length === 2 &&
-				loadedFromEarlier &&
-				last?.source.kind === "own");
 	return (
 		field?.kind === "label" &&
 		(passive ||
 			(f.form.type !== "close" &&
 				caseWriteLabelSavesEmpty(field.askForConfirmation, field.banner))) &&
 		field.default_value === undefined &&
-		(starting.length === 0 || loadedFromSelectedRecords) &&
+		(passive
+			? labelStartsOnSelectedRecords(f, source.field)
+			: !f.form.openingAssignments?.some(
+					({ field }) => field === source.field,
+				)) &&
 		f.doc.fieldOrder[f.formUuid]?.includes(source.field) === true &&
 		f.submittedChildren.get(f.formUuid)?.includes(source.field) === true
 	);
@@ -666,7 +691,14 @@ export function loadClause(
 		writes.some(
 			(write) =>
 				!readsQuestion(f, write.value, undefined) &&
-				!(ownSelectedCase && readsOwnRootLabel(f, write)),
+				!(ownSelectedCase && readsOwnRootLabel(f, write)) &&
+				!(
+					load.kind === "chain" &&
+					write.via === undefined &&
+					!write.onlyIfChanged &&
+					isAdvancedOwnLabelProperty(write.property) &&
+					readsPassiveRootLabel(f, write.value, undefined)
+				),
 		)
 	)
 		return "value-not-a-question";
@@ -742,11 +774,21 @@ export function openActionClause(
 		operation.action === "create" || operation.action === "own"
 			? operation.name
 			: undefined;
-	const values: Expression[] = [
-		...(name === undefined ? [] : [name]),
-		...writes.map((write) => write.value),
-	];
-	if (values.some((value) => !readsQuestion(f, value, repeat)))
+	if (
+		(name !== undefined &&
+			!readsQuestion(f, name, repeat) &&
+			!readsPassiveRootLabel(f, name, repeat)) ||
+		writes.some(
+			(write) =>
+				!readsQuestion(f, write.value, repeat) &&
+				!(
+					write.via === undefined &&
+					!write.onlyIfChanged &&
+					isAdvancedOwnLabelProperty(write.property) &&
+					readsPassiveRootLabel(f, write.value, repeat)
+				),
+		)
+	)
 		return "value-not-a-question";
 	const nameSource =
 		name === undefined ? undefined : caseWriteValueField(name)?.field;
