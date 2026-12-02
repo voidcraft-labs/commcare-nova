@@ -80,6 +80,10 @@ import {
 import { detailBindings } from "../../suite/case-list/detailBindings";
 import { detailTabConditionWire } from "../../suite/case-list/detailTabCondition";
 import { detailRowExpressionWire } from "../../suite/case-list/detailTabRows";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import { mappingCondition } from "../../suite/case-list/mappingCondition";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../../suite/case-list/nodesetFilter";
 import {
@@ -612,12 +616,12 @@ function reachedSlot(
 	const module = doc.modules[ref.uuid];
 	if (module === undefined || effectiveCaseSearchConfig(module) !== undefined)
 		return undefined;
-	if (ref.slot === "case_list_column_expression") return "column";
+	if (ref.slot === "case_list_column_expression") return true;
 	return ref.slot === "case_list_filter" &&
 		ordinaryDeviceCaseList(doc, ref.uuid) &&
 		mode.target === "hq-json" &&
 		mode.interpolation === "case"
-		? "host-filter"
+		? true
 		: undefined;
 }
 
@@ -1316,6 +1320,25 @@ function printSlotWith(
 						searchInstanceOf(mod),
 						naming,
 						caseListStepDatumId(doc, ref.uuid),
+					),
+				);
+			case "device_lookup_extra_value":
+				return text(
+					deviceLookupExtraFormulaWire(
+						expression,
+						ref.member.extraUuid,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
+			case "device_lookup_result_key":
+				return text(
+					deviceLookupResultFormulaWire(
+						expression,
+						expressions,
+						"hq-json",
+						naming,
 					),
 				);
 			case "case_list_column_expression": {

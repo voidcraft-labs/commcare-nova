@@ -1657,7 +1657,7 @@ export function compileCczParts(
 		return base === undefined
 			? appStrings[key]
 			: ((typeof base === "string"
-					? localization.searchGroupLabelText(language, base, forDefault)
+					? localization.searchGroupText(language, base, forDefault)
 					: undefined) ?? localization.wireTextFor(language, base));
 	};
 	const defaultHeldText =

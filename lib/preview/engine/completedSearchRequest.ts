@@ -43,6 +43,7 @@ import {
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
 import { searchesForBlank } from "./runtimeBindings";
+import { searchDraftKey } from "./searchDraftKeys";
 
 /** Core splits even a text prompt in its request and discards trailing
  * empty values. A leading blank is a separate HQ matching argument. */
@@ -150,8 +151,8 @@ export function completedSearchRequest(
 			continue;
 		}
 		const type = input.kind === "hidden" ? "text" : input.type;
-		const start = answers?.get(`${input.name}:from`);
-		const end = answers?.get(`${input.name}:to`);
+		const start = answers?.get(searchDraftKey(input.name, "from"));
+		const end = answers?.get(searchDraftKey(input.name, "to"));
 		const answer =
 			type === "date-range"
 				? start && end && `__range__${start}__${end}`

@@ -12,6 +12,7 @@ export const BLUEPRINT_AUTHORED_IDENTITY_KINDS = [
 	"caseListColumn",
 	"caseMappingRow",
 	"caseListSort",
+	"deviceLookupExtra",
 	"caseDetailTab",
 	"searchInput",
 	"searchInputGroup",
@@ -121,6 +122,13 @@ export function authoredBlueprintIdentities(
 				}
 			}
 		}
+		for (const extra of module.caseListConfig?.deviceLookup?.extras ?? [])
+			if ("uuid" in extra)
+				identities.push({
+					uuid: extra.uuid,
+					kind: "deviceLookupExtra",
+					ownerUuid: module.uuid,
+				});
 		for (const rule of module.caseListConfig?.calculatedSorts ?? [])
 			identities.push({
 				uuid: rule.uuid,
