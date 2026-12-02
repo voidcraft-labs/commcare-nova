@@ -568,6 +568,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 					current !== undefined &&
 					((sameJson(entry?.value, current.source) &&
 						units.get(unit)?.role !== "search-input-group-label" &&
+						units.get(unit)?.role !== "search-input-group-hint" &&
 						(generated === undefined || generated.dormant === true)) ||
 						(entry?.value === "" && generated))
 				)
@@ -2030,7 +2031,11 @@ function fillShownWordings(
 		const base = units.get(output)?.generated?.base;
 		const baseUnit = base === undefined ? undefined : units.get(base);
 		if (base === undefined || baseUnit === undefined) continue;
-		if (baseUnit.role === "search-input-group-label") continue;
+		if (
+			baseUnit.role === "search-input-group-label" ||
+			baseUnit.role === "search-input-group-hint"
+		)
+			continue;
 		if (typeof baseUnit.source !== "string") continue;
 		const baseSource = baseUnit.source;
 		/* What Nova prints of the base in a language. */

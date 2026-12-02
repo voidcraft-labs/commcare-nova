@@ -10,6 +10,7 @@ import {
 	makeTranslationUnitId,
 	snapshotTranslationUnits,
 } from "@/lib/domain";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { inSpanish, readMenusOf } from "./menuReading";
 
 it.each([
@@ -77,6 +78,69 @@ it.each([
 			expect(expandDoc(rebased).modules[0]?.forms[0]?.submit_label).toEqual(
 				held,
 			);
+		}
+	},
+);
+
+it.each<[Record<string, string>, string | undefined]>([
+	[{ en: "**Sent.**", es: "" }, "**Sent.**"],
+	[{ en: "Sent.", es: "Guardado." }, "Guardado."],
+	[{ es: "Guardado.", fra: "Enregistré." }, "Guardado."],
+	[{ en: "" }, undefined],
+])(
+	"keeps sparse submission confirmations and resolves the account/default languages (%j)",
+	async (held, expected) => {
+		const doc = inSpanish(
+			buildDoc({
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								name: "Visit",
+								type: "survey",
+								fields: [f({ kind: "text", id: "note", label: "Note" })],
+							},
+						],
+					},
+				],
+			}),
+			new Map(),
+		);
+		const read = await readMenusOf(doc, (app) => {
+			const form = app.modules[0]?.forms[0];
+			if (!form) throw new Error("Missing visit form");
+			form.submit_notification_label = held;
+		});
+		expect(read.findings).toEqual([]);
+		if (!read.doc) throw new Error("The visit form could not be read");
+		const form = Object.values(read.doc.forms)[0];
+		if (!form) throw new Error("The visit form disappeared");
+		const formUuid = form.uuid;
+		expect(formSubmissionConfirmation(read.doc, formUuid, "spa")).toBe(
+			expected,
+		);
+		const fromRead = resourcedDocument(read.doc, "spa");
+		const fromSaved = produce(read.doc, (draft) => {
+			applyMutations(draft, [
+				{ kind: "rebaseSourceLanguage", from: "eng", to: "spa" },
+			]);
+		});
+		const afterRemovingTranslationLanguage = produce(read.doc, (draft) => {
+			applyMutations(draft, [{ kind: "removeLanguage", code: "spa" }]);
+		});
+		for (const candidate of [
+			read.doc,
+			fromRead,
+			fromSaved,
+			afterRemovingTranslationLanguage,
+		]) {
+			expect(formSubmissionConfirmation(candidate, formUuid, "eng")).toBe(
+				held.en || undefined,
+			);
+			expect(
+				expandDoc(candidate).modules[0]?.forms[0]?.submit_notification_label,
+			).toEqual(held);
 		}
 	},
 );
