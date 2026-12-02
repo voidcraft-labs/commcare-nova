@@ -59,6 +59,8 @@ export type ModuleWireSlotSurface =
 	| "detail-tab"
 	| "case-form-context"
 	| "calculated-column"
+	| "lookup-result-key"
+	| "lookup-value"
 	| "mapping-condition"
 	| "calculated-sort"
 	| "search-input-default"
@@ -218,6 +220,42 @@ export function collectModuleWireSlotFindings(
 			}),
 		);
 	}
+
+	const lookup = mod.caseListConfig?.deviceLookup;
+	for (const [index, extra] of (lookup?.extras ?? []).entries()) {
+		if (!("formula" in extra)) continue;
+		collect(
+			judge.judgeExpression(extra.formula, {
+				mod,
+				moduleUuid,
+				slot: `caseListConfig.deviceLookup.extras[${index}].formula`,
+				ref: {
+					entity: "module",
+					uuid: moduleUuid,
+					slot: "device_lookup_extra_value",
+					member: { extraUuid: extra.uuid },
+				},
+				slotLabel: `the Android lookup value "${extra.name}"`,
+				surface: "lookup-value",
+			}),
+		);
+	}
+	const lookupResult = lookup?.resultFormula;
+	if (lookupResult !== undefined)
+		collect(
+			judge.judgeExpression(lookupResult, {
+				mod,
+				moduleUuid,
+				slot: "caseListConfig.deviceLookup.resultFormula",
+				ref: {
+					entity: "module",
+					uuid: moduleUuid,
+					slot: "device_lookup_result_key",
+				},
+				slotLabel: "the Android lookup result key",
+				surface: "lookup-result-key",
+			}),
+		);
 
 	const columns = mod.caseListConfig?.columns ?? [];
 	for (let index = 0; index < columns.length; index += 1) {
