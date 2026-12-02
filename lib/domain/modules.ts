@@ -1867,10 +1867,18 @@ const searchInputBase = z.strictObject({
  */
 export const searchInputGroupSchema = z.strictObject({
 	uuid: uuidSchema,
-	label: z.string().trim().min(1),
+	/** An unnamed group keeps its fields together without a worker heading. */
+	label: z.string().trim(),
+	/** The field sharing this heading's saved worker label. The later row supplies both labels. */
+	sharedLabelWith: uuidSchema.optional(),
 	/** Imported headings can leave a language absent or explicitly blank.
 	 * Both resolve through the installation's language order. */
 	labelFallbacks: z
+		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
+		.optional(),
+	/** A heading contributes its saved hint when it shares a key with a field. */
+	hint: z.string().optional(),
+	hintFallbacks: z
 		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
 		.optional(),
 });
@@ -2251,7 +2259,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
@@ -4092,6 +4102,8 @@ export const caseListConfigSchema = z
 				message: "Add a Search field before adding headings.",
 			});
 		const groupOrder = new Map<Uuid, number>();
+		const searchFieldIds = new Set(config.searchInputs.map(({ uuid }) => uuid));
+		const sharedFields = new Set<Uuid>();
 		for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
 			if (groupOrder.has(group.uuid)) {
 				ctx.addIssue({
@@ -4101,6 +4113,16 @@ export const caseListConfigSchema = z
 				});
 			}
 			groupOrder.set(group.uuid, index);
+			const shared = group.sharedLabelWith;
+			if (shared === undefined) continue;
+			if (!searchFieldIds.has(shared) || sharedFields.has(shared))
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "sharedLabelWith"],
+					message:
+						"Share the heading's worker label with one field in this Search.",
+				});
+			sharedFields.add(shared);
 		}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
@@ -4313,6 +4335,34 @@ export function searchInputGroupsWithMembers(config: {
 	for (const input of config.searchInputs)
 		if (input.group !== undefined) byUuid.get(input.group)?.inputs.push(input);
 	return groups;
+}
+
+/** HQ generates one label per key in physical row order. */
+export function searchGroupLabelShares(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const groups = searchInputGroupsWithMembers(config);
+	const fields = new Map(
+		groups.flatMap((group, position) =>
+			group.inputs.map((field) => [field.uuid, { field, position }] as const),
+		),
+	);
+	return groups.flatMap((group, position) => {
+		const match =
+			group.sharedLabelWith === undefined
+				? undefined
+				: fields.get(group.sharedLabelWith);
+		return match === undefined
+			? []
+			: [
+					{
+						group: group.uuid,
+						field: match.field,
+						headingWins: position > match.position,
+					},
+				];
+	});
 }
 
 /** Whether HQ keeps a load behavior on this column: one it reads through an

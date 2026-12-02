@@ -103,7 +103,7 @@ function writeReadTexts(
 			// A generated unit's own wording, read from the override HQ holds for its key, is an
 			// entry even where it equals the text its base gives: the app holds the two apart.
 			const read =
-				((current.generated || current.role === "search-input-group-label") &&
+				((current.generated || current.role === "search-input-group-label" || current.role === "search-input-group-hint") &&
 					own.has(language)) ||
 				current.role === "form-submit-label"
 					? ownWordingEntryFor(current.valueKind, fallback, value, source, {

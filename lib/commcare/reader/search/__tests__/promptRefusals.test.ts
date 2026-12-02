@@ -832,7 +832,7 @@ const CASES: readonly Case[] = [
 		},
 		findings: [
 			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+				`${S}legacy-address-input-without-address-appearance`,
 				"search",
 				"case_name",
 			],
@@ -853,22 +853,6 @@ const CASES: readonly Case[] = [
 				`${S}appearance-address-with-required-or-validations`,
 				"search",
 				"status",
-			],
-		],
-	},
-	{
-		title: "an address input type beside an address appearance",
-		edit: (body) => {
-			const prompt = first(body);
-			delete prompt.required;
-			prompt.appearance = "address";
-			prompt.input_ = "address";
-		},
-		findings: [
-			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-				"search",
-				"case_name",
 			],
 		],
 	},
@@ -1473,6 +1457,21 @@ describe("a plain native parent Search field", () => {
 	);
 });
 
+it("keeps an address appearance when an old input spells the same widget", async () => {
+	const { doc, respelled } = await documentOf((body) => {
+		const prompt = first(body);
+		delete prompt.required;
+		prompt.appearance = "address";
+		prompt.input_ = "address";
+	});
+	expect(doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0].kind).toBe("address");
+	expect(respelled).toContainEqual([
+		`${S}address-picker-on-a-search-screen`,
+		"/modules/0/search_config/properties/0/input_",
+		"list-settings-respelled",
+	]);
+});
+
 describe("a Search field Nova cannot hold", () => {
 	it("is no finding where nothing was edited", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(PROMPTS)));
@@ -1536,6 +1535,7 @@ describe("a Search field Nova cannot hold", () => {
 					label: { en: "Find an address" },
 					appearance: "address",
 					exclude: true,
+					allow_blank_value: true,
 					group_key: "g",
 				},
 			);
@@ -1545,6 +1545,13 @@ describe("a Search field Nova cannot hold", () => {
 		expect(address).toMatchObject({
 			kind: "address",
 			group: config?.searchInputGroups?.[0].uuid,
+			allowBlank: true,
+		});
+		expect(
+			promptsOf(exportedBody(doc)).find((prompt) => prompt.name === "home"),
+		).toMatchObject({
+			appearance: "address",
+			allow_blank_value: true,
 		});
 		expect(receiver).toMatchObject({
 			group: address?.group,
@@ -1626,19 +1633,27 @@ describe("a Search field Nova cannot hold", () => {
 		).toEqual([[`${S}search-group-layout-unreadable`, "search", "case_name"]]);
 	});
 
-	it("places one blank-heading refusal over valid group members", async () => {
-		expect(
-			await account((body) => {
-				const prompts = promptsOf(body);
-				for (const prompt of prompts) prompt.group_key = "g";
-				prompts.unshift({
-					name: "g",
-					label: { en: "" },
-					is_group: true,
-					group_key: "g",
-				});
-			}),
-		).toEqual([[`${S}search-group-heading-unreadable`, "search", "g"]]);
+	it("keeps every member and the explicitly blank wording of an unnamed group", async () => {
+		const body = exportedBody(PROMPTS);
+		const prompts = promptsOf(body);
+		for (const prompt of prompts) prompt.group_key = "g";
+		prompts.unshift({
+			name: "g",
+			label: { en: "" },
+			is_group: true,
+			group_key: "g",
+		});
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const emitted = promptsOf(exportedBody(outcome.draft.doc));
+		expect(emitted[0]).toMatchObject({
+			name: "group_header_0",
+			label: { en: "" },
+			is_group: true,
+		});
+		expect(emitted.slice(1).map((row) => [row.name, row.group_key])).toEqual(
+			prompts.slice(1).map((row) => [row.name, "group_header_0"]),
+		);
 	});
 
 	// The filter keyed by a plain property is a finding of its own, and its value stands under it.

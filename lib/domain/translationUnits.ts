@@ -89,6 +89,7 @@ export const translationUnitRoles = [
 	"case-list-lookup-result-heading",
 	"search-input-label",
 	"search-input-group-label",
+	"search-input-group-hint",
 	"search-input-hint",
 	"search-input-required-message",
 	"search-input-validation-message",
@@ -141,6 +142,10 @@ export function caseListWordingUnitId(
 
 export function searchInputGroupLabelUnitId(uuid: Uuid): TranslationUnitId {
 	return makeTranslationUnitId("search-input-group", uuid, "label");
+}
+
+export function searchInputGroupHintUnitId(uuid: Uuid): TranslationUnitId {
+	return makeTranslationUnitId("search-input-group", uuid, "hint");
 }
 
 export const translationUnitOwnerKinds = [
@@ -250,7 +255,6 @@ const NONBLANK_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set([
 	"search-screen-title",
 	"search-screen-subtitle",
 	"search-input-label",
-	"search-input-group-label",
 	"search-input-required-message",
 	"search-input-validation-message",
 	"search-runtime-validation-message",
@@ -1056,6 +1060,16 @@ export function collectTranslationUnits(
 					context: { moduleName: module.name },
 				}),
 			);
+			if (group.hint !== undefined)
+				out.push(unit({
+					id: searchInputGroupHintUnitId(group.uuid),
+					valueKind: "text",
+					role: "search-input-group-hint",
+					source: group.hint,
+					owner: { kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
+					breadcrumb: [...moduleBreadcrumb, "Search", group.label, "hint"],
+					context: { moduleName: module.name },
+				}));
 		}
 		for (const input of list?.searchInputs ?? []) {
 			hasSearchInputs = true;
@@ -1686,7 +1700,9 @@ export function searchGroupBaseWording(
 	]?.caseListConfig?.searchInputGroups?.find(
 		(candidate) => candidate.uuid === owner.groupUuid,
 	);
-	if (group?.labelFallbacks === undefined) return undefined;
+	const hint = unit.role === "search-input-group-hint";
+	if (group === undefined || (hint ? group.hintFallbacks : group.labelFallbacks) === undefined)
+		return undefined;
 	const localization = effectiveAppLocalization(doc.localization);
 	return searchGroupLabelIn(
 		searchGroupLabels(doc, group, unit),
@@ -1696,7 +1712,7 @@ export function searchGroupBaseWording(
 	);
 }
 
-/** The ordinary labels written on a Search heading. Imported omissions are
+/** The ordinary text written on a Search heading. Imported omissions are
  * kept distinct from saved blank strings and from explicit translations. */
 export function searchGroupLabels(
 	doc: BlueprintDoc,
@@ -1705,8 +1721,9 @@ export function searchGroupLabels(
 ): ReadonlyMap<LanguageTag, string> {
 	const localization = effectiveAppLocalization(doc.localization);
 	const labels = new Map<LanguageTag, string>();
+	const hint = unit.role === "search-input-group-hint";
 	for (const language of localization.languageOrder) {
-		const state = group.labelFallbacks?.[language];
+		const state = (hint ? group.hintFallbacks : group.labelFallbacks)?.[language];
 		const stored = storedTranslation(doc, language, unit);
 		if (
 			stored.explicit !== undefined &&
@@ -1717,7 +1734,7 @@ export function searchGroupLabels(
 		} else if (state === "blank") {
 			labels.set(language, "");
 		} else if (state === undefined) {
-			labels.set(language, group.label);
+			labels.set(language, hint ? group.hint ?? "" : group.label);
 		}
 	}
 	return labels;
