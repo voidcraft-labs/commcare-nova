@@ -1946,6 +1946,13 @@ export function buildCaseOperations(
 		// read of the operation's block goes through `current()`, which HQ's
 		// form builder does not take for an unknown question.
 		const guardType = operation.retype ?? caseType;
+		const computedGuardTypePath =
+			operation.retypeExpression !== undefined
+				? casePath.child("update").child("case_type")
+				: typeExpression !== undefined ||
+						(typeChoice && !typeChoice.reapplyPrimaryAtEnd)
+					? casePath.child("create").child("case_type")
+					: undefined;
 		const guards: Element[] = [];
 		const guardBinds: Element[] = [];
 		for (const kind of operationGuardKinds(operation)) {
@@ -2023,12 +2030,11 @@ export function buildCaseOperations(
 								.child("case_type")
 								.toWire(),
 							calculate:
-								typeExpression === undefined &&
-								(typeChoice === undefined || typeChoice.reapplyPrimaryAtEnd)
+								computedGuardTypePath === undefined
 									? w.str(guardType)
 									: originalContextWirePath(
 											guardCasePath.child("update").child("case_type"),
-											casePath.child("create").child("case_type"),
+											computedGuardTypePath,
 										),
 						},
 					},

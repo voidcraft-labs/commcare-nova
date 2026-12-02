@@ -836,6 +836,7 @@ export interface ProposedBlock {
 	readonly action: "own" | "create" | "update" | "close";
 	readonly caseType: string;
 	readonly editorCaseType?: string;
+	readonly noRetypeKeyGuard?: true;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
 	readonly block: ReadSaveToCaseBlock;
 	/** The segments its path's wrappers say, then `block`. */
@@ -3143,7 +3144,12 @@ export function readSaveToCaseBlocks(
 		});
 	}
 	for (const candidate of proposed) {
-		const { read } = candidate;
+		let { read } = candidate;
+		const guardKinds = guardKindsBeside(read.block, guards);
+		if (read.retypeExpression !== undefined && !guardKinds.includes("retype")) {
+			read = { ...read, noRetypeKeyGuard: true };
+			candidate.read = read;
+		}
 		if (read.kind !== "create") continue;
 		const binds = bindsUnder(xform, read.block.path);
 		const raw = (key: string) => {
@@ -3152,7 +3158,7 @@ export function readSaveToCaseBlocks(
 		};
 		const rawName = raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
-		const noTextGuard = !guardKindsBeside(read.block, guards).includes("text");
+		const noTextGuard = !guardKinds.includes("text");
 		if (rawName || rawOwner || noTextGuard)
 			candidate.read = {
 				...read,
@@ -4434,6 +4440,9 @@ function operationOf(
 		path,
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
+		}),
+		...(one.noRetypeKeyGuard !== undefined && {
+			noRetypeKeyGuard: true as const,
 		}),
 		...(one.createScalars !== undefined && {
 			createScalars: one.createScalars,

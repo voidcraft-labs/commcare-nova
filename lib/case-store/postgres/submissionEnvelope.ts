@@ -67,6 +67,7 @@ import {
 	isParentUserWritePath,
 	normalizeCaseScalarTextValue,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
 	USERCASE_BUILT_IN_KEYS,
@@ -178,7 +179,12 @@ export interface SubmissionEnvelopeHost {
 	/** Throws `CasePropertiesValidationError` / `SchemaNotSyncedError`. */
 	validateProperties(
 		trx: Transaction<Database>,
-		args: { appId: string; caseType: string; properties: JsonObject },
+		args: {
+			appId: string;
+			caseType: string;
+			properties: JsonObject;
+			neutralTextProperties?: ReadonlySet<string>;
+		},
 	): Promise<void>;
 	/** The schema row's declared property names — the retype shed's
 	 * source-side orphan proof. */
@@ -1303,6 +1309,7 @@ function writeDataType(
 function evaluatedText(value: unknown): string {
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
+	if (Array.isArray(value)) return value.map(String).join(" ");
 	return String(value);
 }
 
@@ -2601,12 +2608,18 @@ async function resolveOperationProgram(
 					? { ...operation, caseType }
 					: { ...operation, retype: caseType };
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
-			if (!program.caseTypeSchemas.has(caseType))
-				neutralTextProperties = new Set(
-					operation.writes
-						?.filter(({ via }) => via === undefined)
-						.map(({ property }) => property),
-				);
+			const schema = program.caseTypeSchemas.get(caseType);
+			const textProperties = new Set(
+				operation.writes
+					?.filter(
+						({ property, via }) =>
+							via === undefined &&
+							!schema?.properties?.some(({ name }) => name === property),
+					)
+					.map(({ property }) => property),
+			);
+			if (schema === undefined || textProperties.size > 0)
+				neutralTextProperties = textProperties;
 		}
 		const closeLeaf = instance.envelope.closeLeaf;
 		const closes =
@@ -2962,9 +2975,12 @@ async function resolveOperationProgram(
 			facet: "name" | "rename" | "owner",
 			raw: string,
 			blank: "allow" | "reject" = "reject",
-			keepText = false,
+			spelling?: "guarded-raw" | "native-raw",
 		): string => {
-			const prepared = prepareCaseScalarTextValue(raw, blank, keepText);
+			const prepared =
+				spelling === "native-raw"
+					? prepareNativeCaseScalarTextValue(raw, blank)
+					: prepareCaseScalarTextValue(raw, blank, spelling === "guarded-raw");
 			if (!prepared.ok) {
 				throw new SubmissionRejectedError({
 					kind: "text-value",
@@ -2985,7 +3001,11 @@ async function resolveOperationProgram(
 				"name",
 				evaluatedText(bag?.name),
 				createScalars?.noTextGuard ? "allow" : "reject",
-				createScalars?.rawName || operation.keepNameText,
+				createScalars?.rawName && createScalars.noTextGuard
+					? "native-raw"
+					: createScalars?.rawName || operation.keepNameText
+						? "guarded-raw"
+						: undefined,
 			);
 		}
 		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
@@ -3016,12 +3036,13 @@ async function resolveOperationProgram(
 					? UNOWNED_OWNER_ID
 					: prepareText(
 							"owner",
-							createScalars?.rawOwner &&
-								normalizeCaseScalarTextValue(ownerValue) === ""
-								? ""
-								: ownerValue,
+							ownerValue,
 							"reject",
-							createScalars?.rawOwner,
+							createScalars?.rawOwner
+								? createScalars.noTextGuard
+									? "native-raw"
+									: "guarded-raw"
+								: undefined,
 						);
 		} else if (
 			operation.action === "update" &&
@@ -3794,12 +3815,14 @@ async function applyOperationEffects(
 		if (operation.action === "create" || operation.retype !== undefined)
 			keepDeviceText(entry.caseId, "case_type", entry.deviceCaseType);
 		const name = entry.preparedRename ?? entry.preparedName;
-		if (name !== undefined)
+		if (name !== undefined) {
+			const deviceName = normalizeCaseScalarTextValue(name);
 			keepDeviceText(
 				entry.caseId,
 				"case_name",
-				receivedCaseDatetimeText(name) === name ? undefined : name,
+				receivedCaseDatetimeText(name) === deviceName ? undefined : deviceName,
 			);
+		}
 
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
@@ -3873,7 +3896,7 @@ async function applyOperationEffects(
 				appId,
 				caseId: entry.caseId,
 				...(entry.neutralTextProperties !== undefined && {
-					neutralCaseType: operation.caseType,
+					neutralCaseType: operation.retype ?? operation.caseType,
 				}),
 			});
 		}
@@ -4200,7 +4223,8 @@ async function applyMutationEffect(
 ): Promise<void> {
 	if (
 		operation.retype !== undefined &&
-		operation.retype !== operation.caseType
+		(operation.retype !== operation.caseType ||
+			operation.retypeExpression !== undefined)
 	) {
 		// A retyping operation applies its writes, rename, and the type
 		// change as ONE unit — the wire emits them in a single <update>
@@ -4333,11 +4357,14 @@ async function applyRetypeEffect(
 
 	await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 	const finalDocument: JsonObject = { ...retained, ...patch };
-	if (Object.keys(patch).length > 0 && !computed) {
+	if (Object.keys(patch).length > 0) {
 		await host.validateProperties(trx, {
 			appId,
 			caseType: toCaseType,
-			properties: finalDocument,
+			properties: computed ? patch : finalDocument,
+			...(entry.neutralTextProperties !== undefined && {
+				neutralTextProperties: entry.neutralTextProperties,
+			}),
 		});
 	}
 	await trx

@@ -360,6 +360,42 @@ def test_hq_keeps_a_calculated_retype_and_preserves_the_previous_case_value(
             write_evidence("calculated-retype-keeps-the-case", observed)
 
 
+def test_hq_applies_both_case_type_calculations_in_a_single_save_to_case_block(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(CONFIGURATION) as (state, record):
+        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
+        form = operations.held_app(state, app_id).modules[0].forms[0]
+        source = etree.fromstring(_source(form.xmlns, "concat('new_', /data/selection)").encode())
+        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
+        update = etree.SubElement(case, f"{{{CASE}}}update")
+        etree.SubElement(update, f"{{{CASE}}}case_type")
+        etree.SubElement(update, f"{{{CASE}}}old_code")
+        model, = source.xpath("//*[local-name()='model']")
+        type_path = "/data/make_case/case/update/case_type"
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=type_path, calculate="/data/selection")
+        etree.SubElement(model, f"{{{XFORMS}}}bind",
+                         nodeset="/data/make_case/case/update/old_code", calculate="'007'")
+        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "one block with two types")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        persisted = etree.fromstring(saved.stored_source.encode())
+        assert persisted.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=type_path) == ["/data/selection"]
+        observations = []
+        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
+            assert admission["admitted"], admission["problems"]
+            for answer in ("outreach", "facility"):
+                intermediate, device, stored, _, _, _, properties = _observe(
+                    state, core_runner, admission["app"], form, answer,
+                )
+                assert (intermediate, device, stored) == (f"new_{answer}", answer, answer)
+                assert properties["old_code"] == "007"
+                observations.append({"createType": intermediate, "deviceType": device, "serverType": stored})
+        write_evidence("two-type-calculations-in-one-case-block", observations)
+
+
 def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_path):
     from proof.editors.conftest import write_evidence
 

@@ -310,8 +310,13 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		kinds.push("type");
 	if (
 		operation.action === "update" &&
-		operation.retype !== undefined &&
-		operation.retype !== operation.caseType
+		((operation.retype !== undefined &&
+			operation.retype !== operation.caseType) ||
+			(operation.retypeExpression !== undefined &&
+				!(
+					operation.placement?.kind === "save-to-case" &&
+					operation.placement.noRetypeKeyGuard
+				)))
 	)
 		kinds.push("retype");
 	const withoutNativeTextGuard =

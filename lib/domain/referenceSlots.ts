@@ -2444,6 +2444,10 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.index": "config",
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
+	"caseOperations[].placement.noRetypeKeyGuard": "config",
+	"caseOperations[].placement.createScalars.rawName": "config",
+	"caseOperations[].placement.createScalars.rawOwner": "config",
+	"caseOperations[].placement.createScalars.noTextGuard": "config",
 	// An advanced action's tag is the element name HQ writes its block at
 	// (`case_<tag>`); `row` is a flag.
 	"caseOperations[].placement.tag": "wire-token",
