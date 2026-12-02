@@ -213,6 +213,43 @@ async function inventory<DB>(
 	return result.rows[0];
 }
 
+/** A receipt or worker test may still carry a new value after the live
+ * case has changed. An older renderer cannot continue that device state. */
+async function retainedRuntimeClocks<DB>(db: Kysely<DB>): Promise<number> {
+	const found = await sql<{ count: number }>`
+		with device_snapshots as (
+			select intent.result->'caseDatabasePatch' as snapshot
+			from public.form_submission_intents intent
+			join public.apps app on app.id = intent.app_id and app.project_id = intent.project_id
+			where intent.result->'caseDatabasePatch'->>'legacyTimeTagsKnown' = 'true'
+			union all
+			select retained.snapshot
+			from public.app_test_sessions test
+			cross join lateral jsonb_path_query(
+				test.state, 'strict $.** ? (@.type() == "object" && @.legacyTimeTagsKnown == true && @.rows.type() == "array")'
+			) retained(snapshot)
+			where test.disposed_at is null and test.expires_at > statement_timestamp()
+		)
+		select count(*)::integer as count
+		from device_snapshots d
+		where exists (
+			select 1
+			from jsonb_array_elements(d.snapshot->'rows') as saved(row)
+			cross join lateral jsonb_each(saved.row->'properties') as leaf(name, value)
+			cross join lateral (select
+				d.snapshot->'propertyTypes'->(saved.row->>'case_type')->leaf.name as type,
+				saved.row->'legacy_time_tags'->leaf.name as legacy
+			) as reading
+			where jsonb_typeof(leaf.value) = 'string' and (
+				(reading.type = '"time"'::jsonb and leaf.value is distinct from reading.legacy)
+				or (reading.type is distinct from '"time"'::jsonb and leaf.value = reading.legacy
+					and (leaf.value #>> '{}') ~* 'Z$')
+			)
+		)
+	`.execute(db);
+	return found.rows[0].count;
+}
+
 export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 	const tables = await caseTables(db);
 	const totals = {
@@ -227,7 +264,13 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 		for (const key of Object.keys(totals) as (keyof typeof totals)[])
 			totals[key] += count[key];
 	}
-	return { ...totals, test_namespaces: tables.length - 1 };
+	const retainedDeviceStates = await retainedRuntimeClocks(db);
+	return {
+		...totals,
+		retained_device_states: retainedDeviceStates,
+		requires_new_reader: totals.requires_new_reader + retainedDeviceStates,
+		test_namespaces: tables.length - 1,
+	};
 }
 
 export async function down<DB>(db: Kysely<DB>) {

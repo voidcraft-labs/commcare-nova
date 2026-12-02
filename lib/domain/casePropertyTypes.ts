@@ -141,16 +141,20 @@ export const CASTING_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> =
  * which a case leaf's calculate copies, and which Preview's location value
  * already spells, `preview/engine/geopointValue.ts`). A Time answer
  * contributes `TimeData.uncast()`'s bare wall clock. CommCare HQ stores
- * that text as it comes. HQ rewrites a datetime's instant to UTC, and
- * several choices remain a list.
+ * that text as it comes. Several choices share the property as their
+ * ordered, space-separated values when a different kind of answer also
+ * writes it. A property with choice writers alone keeps its list shape.
+ * HQ rewrites a datetime's instant to UTC.
  */
 export const TEXT_JOINED_DATA_TYPES: ReadonlySet<CasePropertyDataType> =
 	new Set([
 		"text",
 		"single_select",
+		"multi_select",
 		"int",
 		"decimal",
 		"date",
+		"datetime",
 		"time",
 		"geopoint",
 	]);

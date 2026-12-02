@@ -21,7 +21,7 @@ import type {
 } from "./formOpeningSnapshot";
 import { previewAndroidInstallId } from "./previewDevice";
 
-const purpose = "nova:worker-form-opening:v1\u0000";
+const openingVersion = 2;
 const reopen =
 	"This form's opening records could not be verified. Reopen the form to load them again.";
 const compress = promisify(gzip);
@@ -146,13 +146,14 @@ function signature(
 	secret: string,
 	audience: FormOpeningAudience,
 	content: string,
+	version: SignedFormOpening["version"],
 ) {
 	if (!secret)
 		throw new Error(
 			"Signing a form opening requires the configured service secret.",
 		);
 	return createHmac("sha256", secret)
-		.update(purpose)
+		.update(`nova:worker-form-opening:v${version}\u0000`)
 		.update(canonicalJsonText(audience))
 		.update("\u0000")
 		.update(canonicalTextDigest(content))
@@ -209,9 +210,11 @@ export async function signFormOpening(
 		data,
 	} satisfies Manifest);
 	return {
-		version: 1,
+		version: openingVersion,
 		content,
-		signature: signature(secret, audience, content).toString("hex"),
+		signature: signature(secret, audience, content, openingVersion).toString(
+			"hex",
+		),
 	};
 }
 
@@ -221,13 +224,13 @@ function authenticatedManifest(
 	value: SignedFormOpening,
 ): Manifest {
 	if (
-		value.version !== 1 ||
+		(value.version !== 1 && value.version !== openingVersion) ||
 		typeof value.content !== "string" ||
 		typeof value.signature !== "string" ||
 		!/^[0-9a-f]{64}$/.test(value.signature) ||
 		!timingSafeEqual(
 			Buffer.from(value.signature, "hex"),
-			signature(secret, audience, value.content),
+			signature(secret, audience, value.content, value.version),
 		)
 	)
 		throw new CaptureSubmissionRejectedError(reopen);

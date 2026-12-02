@@ -8,15 +8,15 @@
  * `date` property: its export names the question itself, with no
  * `nova_datetime_` sibling, its reading declares the property `date` and
  * holds the write, and the document read back exports the same update. A
- * moment still goes through its sibling into a `datetime` property, a day
- * beside a moment of one property is a pair of writers no one type holds,
+ * moment still goes through its sibling into a `datetime` property. When
+ * both write the same property, the leaf holds their text,
  * and a day saved as the external ID of its own basic follow-up remains
  * calendar text. Direct writes to the worker's record remain held.
  *
  * Plausible failures: the export keeping the sibling for a day (Nova then
  * saves the moment's text to a date property), the reading typing the
  * property `datetime` (the write then comes back through the sibling), a
- * day and a moment read into one property the gate refuses, and a day as an
+ * calendar day and an instant becoming the same writer, and a day as an
  * external id or a worker property held as a write Nova exports as the
  * moment.
  */
@@ -162,7 +162,7 @@ describe("a date-and-time question saved straight to a case", () => {
 		expect(update(again.modules).seen_on?.question_path).toBe("/data/seen");
 	});
 
-	it("beside a moment saved to the same property is a pair of writers no one type holds", async () => {
+	it("keeps a day and a moment as different writes to the same case property", async () => {
 		const body = exportedBody(visits("datetime", 2));
 		const mixed = {
 			...body,
@@ -173,9 +173,18 @@ describe("a date-and-time question saved straight to a case", () => {
 			}),
 		};
 		const outcome = await read(mixed);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
 		expect(
-			outcome.kind === "account" ? outcome.findings.map((one) => one.code) : [],
-		).toEqual([`${F}/any-other-mixed-writer-pair`]);
+			effectiveCaseTypes(outcome.draft.doc)
+				.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === "seen_on"),
+		).toMatchObject({ data_type: "text" });
+		const output = exportedBody(outcome.draft.doc);
+		expect(update(output.modules, 0).seen_on?.question_path).toBe(
+			"/data/nova_datetime_seen",
+		);
+		expect(update(output.modules, 1).seen_on?.question_path).toBe("/data/seen");
 	});
 
 	it("preserves the same leaf when a whole number and a calendar day alternate", async () => {

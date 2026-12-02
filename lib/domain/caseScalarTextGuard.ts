@@ -23,7 +23,13 @@ export type CaseScalarTextGuard = "reject" | "allow";
 
 type GuardDoc = Pick<
 	BlueprintDoc,
-	"forms" | "modules" | "formOrder" | "caseTypes" | "fieldParent" | "refIndex"
+	| "forms"
+	| "fields"
+	| "modules"
+	| "formOrder"
+	| "caseTypes"
+	| "fieldParent"
+	| "refIndex"
 >;
 
 /** A case property Nova trims before submitting it to CommCare: the case's
