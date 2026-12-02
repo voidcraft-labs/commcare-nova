@@ -1071,7 +1071,9 @@ function projectSearchProperties(
 		);
 	if (!config?.searchInputGroups) return inputs.map(project);
 
-	const out: CaseSearchProperty<HqXPath>[] = [];
+	const out: CaseSearchProperty<HqXPath>[] = inputs.flatMap((input) =>
+		input.group === undefined ? [{ ...project(input), group_key: "" }] : [],
+	);
 	for (const group of groupedSearchWire(inputs, config.searchInputGroups)) {
 		out.push({
 			name: group.key,

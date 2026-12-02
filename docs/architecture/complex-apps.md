@@ -1703,8 +1703,8 @@ paths outside those three shapes stay unsupported.
 
 #### Search headings
 
-A Search heading has a UUID and its own translation unit. Each field belongs
-to one heading when the screen is grouped. Reordering or removing a heading
+A Search heading has a UUID and its own translation unit. A field sits
+before all headings or belongs to a heading. Reordering or removing a heading
 changes the field sequence with it in one mutation batch. The heading never
 becomes a Search request parameter.
 
@@ -1718,6 +1718,9 @@ A named locale reads the label in the app's language order. The installation's
 default locale uses the profile's language order. Nova preserves the source
 label map when it publishes and follows the same fallback in Preview. Web
 Apps renders collapsible headings and keeps their answers when collapsed.
+When the query contains a grouped prompt, Web Apps drops the leading
+ungrouped prompts from the screen and sends no manual answers for them.
+Automatic searches still use the query manager's saved defaults.
 Android renders the fields in the same order.
 
 #### Starting dates on a Search field
