@@ -36,7 +36,7 @@ LOOKUP = {
 
 def _lookup_case_list(
     state, editor_driver, *, name=LOOKUP["lookup_name"], icon=None, extras=None,
-    result_heading=LOOKUP["lookup_field_header"], result_template=LOOKUP["lookup_field_template"],
+    result_heading=LOOKUP["lookup_field_header"], result_template=LOOKUP["lookup_field_template"], responses=None,
 ):
     app_id = _case_list_app(state, editor_driver)
     module = operations.held_app(state, app_id).modules[0]
@@ -47,6 +47,8 @@ def _lookup_case_list(
         lookup["lookup_field_header"] = result_heading
     if extras is not None:
         lookup["lookup_extras"] = extras
+    if responses is not None:
+        lookup["lookup_responses"] = responses
     if icon is not None:
         lookup["lookup_image"] = icon
     _hq(
@@ -65,7 +67,7 @@ def _lookup_case_list(
     held = operations.held_app(state, app_id).modules[0].case_details.short
     assert held.lookup_enabled and held.lookup_action == ACTION
     assert held.lookup_extras == lookup["lookup_extras"]
-    assert [response["key"] for response in held.lookup_responses] == ["first", "second"]
+    assert held.lookup_responses == lookup["lookup_responses"]
     assert held.lookup_field_header == ({} if result_heading is None else {"en": result_heading})
     assert held.lookup_field_template == result_template
     return app_id, module.unique_id

@@ -12,6 +12,7 @@ import {
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
 import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
 	type GeneratedWordingRole,
 	generatedWordingId,
@@ -1828,6 +1829,14 @@ async function advanceAppTestOnScreen(
 			next = saved.state;
 			extra = {
 				savedInTest: saved.effects !== undefined,
+				...(saved.effects !== undefined &&
+					context.rules.submitLabel === "submit" && {
+						submissionConfirmation: formSubmissionConfirmation(
+							context.doc,
+							screen.formUuid,
+							context.language,
+						),
+					}),
 				effects: saved.effects,
 				evidence: {
 					collectionScope: "disposable-case-store",
