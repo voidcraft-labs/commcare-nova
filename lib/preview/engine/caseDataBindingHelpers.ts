@@ -78,8 +78,8 @@ import type {
 	CaseQueryReading,
 	CaseRow,
 	CaseStore,
-	EnvelopeCaseOperation,
 	SortKey as CaseStoreSortKey,
+	EnvelopeCaseOperation,
 	LookupTableSchemas,
 	OpeningReadSet,
 	OperationScopeIterations,
@@ -2818,6 +2818,9 @@ export function buildCaseOperationProgramFromDoc(args: {
 				)
 			: [],
 	);
+	const ownSaveToCase = own !== undefined && caseWire.saveToCase.some(
+		({ subject }) => subject.kind === "operation" && subject.operationUuid === own.uuid,
+	);
 	const ownCaseType = record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
@@ -3067,7 +3070,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 			guardConditions,
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(boundOperation.action === "own" &&
-				(boundOperation.name !== undefined ||
+				(ownSaveToCase ||
+					boundOperation.name !== undefined ||
 					boundOperation.owner !== undefined ||
 					boundOperation.writes?.some((write) => write.via === undefined)) && {
 					declaresOwnUpdate: true as const,

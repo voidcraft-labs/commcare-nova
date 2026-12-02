@@ -1725,6 +1725,42 @@ describe("ordered selected-case batches", () => {
 		}
 	});
 
+	it.each([false, true])("keeps Advanced load history when its separate close leaf is %s", async (closes) => {
+		const store = makeStore();
+		await seedSessionPatient(store);
+		const before = new Date("2025-09-30T10:00:00Z");
+		await sql`UPDATE cases SET modified_on = ${before} WHERE case_id = ${SESSION_CASE_ID}`.execute(dbHandle.db);
+		const opening = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const operation: TargetedCaseOperation = {
+			uuid: OP_A,
+			id: "close_patient",
+			action: "close",
+			caseType: "patient",
+			target: { kind: "expression", expr: term(literal(SESSION_CASE_ID)) },
+			condition: eq(literal(closes ? "yes" : "no"), literal("yes")),
+		};
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...rootProgram([{ ...envOp(operation), advancedLoadBlock: "childless" }], { sessionCaseId: null }),
+				openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
+			},
+		});
+		const stored = await patientRow(store, SESSION_CASE_ID);
+		expect(stored?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
+		expect(stored?.status).toBe(closes ? "closed" : "open");
+		expect(result.operations[0]).toMatchObject(
+			closes ? { executed: true } : { executed: false, childlessBlock: true },
+		);
+		const device = result.caseDatabasePatch?.rows.find((row) => row.case_id === SESSION_CASE_ID);
+		expect(device?.modified_on).toEqual(closes ? stored?.modified_on : before);
+		expect(result.caseDatabasePatch?.unchangedCaseIds).toEqual(closes ? undefined : "all");
+	});
+
 	it("separates a childless close's server history from an active close and an absent block", async () => {
 		const store = makeStore();
 		await seedSessionPatient(store);
@@ -4970,10 +5006,59 @@ describe("the form's own case", () => {
 		},
 	);
 
+	it("keeps a bounded no-effect follow-up within its opening budget at 300 records", async () => {
+		const store = makeStore();
+		const caseIds = Array.from({ length: 300 }, (_, index) =>
+			`00000000-0000-7000-8000-${String(index).padStart(12, "0")}`,
+		);
+		await sql`
+			insert into cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, modified_by, modified_on, properties)
+			select ${APP_ID}, ${PROJECT_A}, id, 'patient', 'Training case', 'open', ${ACTOR}, ${ACTOR}, now(), '{"notes":""}'::jsonb
+			from unnest(${caseIds}::text[]) as id
+		`.execute(dbHandle.db);
+		const read = () => store.readFlatCloseSelection({
+			appId: APP_ID, caseType: "patient", caseIds,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const empty = await read();
+		if (empty === undefined) throw new Error("Expected the bounded opening.");
+		const width = Math.floor((250_900 - Buffer.byteLength(JSON.stringify(empty))) / caseIds.length);
+		await sql`
+			update cases set properties = jsonb_build_object('notes', repeat('x', ${width}))
+			where app_id = ${APP_ID} and case_id = any(${caseIds}::text[])
+		`.execute(dbHandle.db);
+		const cases = await read();
+		if (cases === undefined) throw new Error("Expected the populated bounded opening.");
+		expect(Buffer.byteLength(JSON.stringify({ ...cases, unchangedCaseIds: caseIds }))).toBeGreaterThan(256 * 1024);
+		const request = {
+			appId: APP_ID,
+			ordinary: { kind: "followup", caseIds, caseType: "patient",
+				selection: { kind: "multiple", maximum: caseIds.length } },
+			boundedFlatClose: true,
+			operations: {
+				...ownProgram("followup", [ownOp()]),
+				sessionCaseIds: caseIds,
+				openingReads: { cases, currentOwnerIds: [ACTOR] },
+			},
+		} as const;
+		const receipt = receiptFor(request);
+		const result = await submit(store, { ...request, submissionReceipt: receipt });
+		expect(result.caseDatabasePatch).toEqual({ ...cases, unchangedCaseIds: "all" });
+		expect(await submit(store, { ...request, submissionReceipt: receipt })).toEqual(result);
+	});
+
 	it("retains the signed childless primary while an empty ancestor update advances the device clock", async () => {
 		const store = makeStore();
 		const parentId = "device-clock-parent";
+		const grandparentId = "device-clock-grandparent";
+		await seedPatient(store, grandparentId, "Grandparent");
 		await seedPatient(store, parentId, "Parent");
+		await store.update({
+			appId: APP_ID,
+			caseId: parentId,
+			patch: { external_id: "device-original", parent_case_id: grandparentId },
+			parentRelationship: "child",
+		});
 		await store.insert({
 			appId: APP_ID,
 			row: {
@@ -4992,6 +5077,11 @@ describe("the form's own case", () => {
 		const opening = await store.readDeviceCaseDatabase({
 			appId: APP_ID,
 			restoreScope: { ownerIds: [ACTOR] },
+		});
+		await store.update({
+			appId: APP_ID,
+			caseId: parentId,
+			patch: { external_id: "server-edit", parent_case_id: null },
 		});
 		const result = await submit(store, {
 			appId: APP_ID,
@@ -5020,13 +5110,16 @@ describe("the form's own case", () => {
 		expect(patch?.indices).toEqual(opening.indices);
 		const linked = patch?.rows.find((row) => row.case_id === parentId);
 		expect(linked?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
+		expect(linked?.external_id).toBe("device-original");
 		expect(linked?.properties).toEqual({ notes: "original" });
 		expect(
 			(await patientRow(store, SESSION_CASE_ID))?.modified_on?.getTime(),
 		).toBeGreaterThan(before.getTime());
-		expect((await patientRow(store, parentId))?.modified_on).toEqual(
-			linked?.modified_on,
-		);
+		expect(await patientRow(store, parentId)).toMatchObject({
+			modified_on: linked?.modified_on,
+			external_id: "server-edit",
+			parent_case_id: null,
+		});
 	});
 
 	it.each(["parent", "user"] as const)(

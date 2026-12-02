@@ -392,12 +392,15 @@ async function readOpening(
 					openingCarryScope: carryScope,
 				});
 				if (submitted === undefined) return reopen;
-				const unchanged = new Set(submitted.unchangedCaseIds);
+				const unchanged = new Set(submitted.unchangedCaseIds === "all"
+					? submitted.rows.map((row) => row.case_id)
+					: submitted.unchangedCaseIds);
 				let patch = submitted;
 				if (unchanged.size > 0) {
-					const visible = (visibleCaseIds ??= new Set(
+					const visible = visibleCaseIds ?? new Set(
 						restore.rows.map((row) => row.case_id),
-					));
+					);
+					visibleCaseIds = visible;
 					const excluded = new Set(
 						[...unchanged].filter((caseId) => !visible.has(caseId)),
 					);

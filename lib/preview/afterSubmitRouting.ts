@@ -718,12 +718,13 @@ export function carriedCasesFromPatch(args: {
 	readonly caseDatabasePatch:
 		| {
 				readonly rows: readonly CaseDatabaseSnapshot["rows"][number][];
-				readonly unchangedCaseIds?: readonly string[];
+				readonly unchangedCaseIds?: readonly string[] | "all";
 		  }
 		| undefined;
 	readonly primaryCaseIds: readonly string[];
 }): CarriedSubmission["childCases"] {
 	const primary = new Set(args.primaryCaseIds);
+	if (args.caseDatabasePatch?.unchangedCaseIds === "all") return [];
 	const unchanged = new Set(args.caseDatabasePatch?.unchangedCaseIds);
 	return (args.caseDatabasePatch?.rows ?? []).flatMap((row) =>
 		primary.has(row.case_id) || unchanged.has(row.case_id)
