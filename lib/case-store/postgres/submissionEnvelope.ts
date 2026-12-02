@@ -271,6 +271,19 @@ function programSteps(
 		const stored = entry.operation;
 		if (stored.action !== "own") {
 			const closes = stored.action === "close" || stored.closeAfter === true;
+			if (stored.action === "close" && entry.advancedLoadBlock !== undefined) {
+				// Advanced Case Management puts its close condition on the leaf
+				// of the load's case block. Its updates and history remain present.
+				const { condition, ...operation } = stored;
+				return {
+					...entry,
+					operation,
+					recordAction: stored.action,
+					own: false,
+					closeLeaf: { condition },
+					blankSavesNothing: false,
+				};
+			}
 			return {
 				...entry,
 				operation: stored,
@@ -1570,6 +1583,7 @@ export async function executeSubmissionEnvelope(
 		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
 		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly deviceModifiedIds: ReadonlySet<string>;
+		readonly devicePayloadIds: ReadonlySet<string>;
 		readonly deviceUnchangedTimes: ReadonlyMap<string, Date | null>;
 	}
 > {
@@ -1577,6 +1591,7 @@ export async function executeSubmissionEnvelope(
 	const deviceOwners = new Map<string, DeviceOwner>();
 	const deviceCaseIdLeaves = new Set<string>();
 	const deviceModifiedIds = new Set<string>();
+	const devicePayloadIds = new Set<string>();
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
@@ -1613,9 +1628,22 @@ export async function executeSubmissionEnvelope(
 		);
 		registeredCaseId = program.registeredCaseId;
 		for (const entry of program.resolved) {
-			if (entry.deviceCaseAction) deviceModifiedIds.add(entry.caseId);
-			for (const write of entry.viaWrites)
+			if (entry.deviceCaseAction) {
+				deviceModifiedIds.add(entry.caseId);
+				const operation = entry.instance.envelope.operation;
+				if (
+					operation.action === "create" || operation.retype !== undefined ||
+					entry.closes || entry.links.length > 0 || entry.writes.length > 0 ||
+					entry.preparedRename !== undefined ||
+					entry.preparedOwner !== undefined ||
+					entry.preparedLaterOwner !== undefined
+				)
+					devicePayloadIds.add(entry.caseId);
+			}
+			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
+				devicePayloadIds.add(write.caseId);
+			}
 			for (const id of entry.emptyLinkedCaseIds ?? [])
 				reachedWriteCaseIds.add(id);
 			operationRecords.push({
@@ -1635,7 +1663,12 @@ export async function executeSubmissionEnvelope(
 				.filter((entry) => entry.executed || entry.childlessBlock)
 				.map((entry) => entry.caseId),
 		]);
-		const unmodified = [...affected].filter((id) => !deviceModifiedIds.has(id));
+		const unmodified = program.resolved.flatMap((entry) =>
+			!deviceModifiedIds.has(entry.caseId) &&
+			(entry.childlessBlock ||
+				(entry.executed && entry.instance.envelope.advancedLoadBlock !== "omitted"))
+				? [entry.caseId] : [],
+		);
 		// Direct legacy callers have no sealed opening. Read their pre-submit
 		// clock inside the same transaction before any HQ history stamp.
 		if (!opening && unmodified.length > 0) {
@@ -1719,6 +1752,7 @@ export async function executeSubmissionEnvelope(
 		deviceOwners,
 		deviceCaseIdLeaves,
 		deviceModifiedIds,
+		devicePayloadIds,
 		deviceUnchangedTimes,
 	};
 }

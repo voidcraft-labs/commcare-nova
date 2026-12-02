@@ -1314,7 +1314,7 @@ it("pins the original form's write with each entry's own lookup choice", async (
 	expect(saved.rows[2].first).toBe("Shared route");
 });
 
-it("keeps a childless Basic case on the device without carrying its access after it leaves restore", async () => {
+it.each([false, true])("keeps the childless Basic case clock and access only when a Save to Case update is present (%s)", async (heldUpdate) => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic childless opening secret");
 	const app = "signed-childless-case";
 	const doc = buildDoc({
@@ -1342,6 +1342,13 @@ it("keeps a childless Basic case on the device without carrying its access after
 			},
 		],
 	});
+	const module = doc.moduleOrder[0];
+	const [form, review] = doc.formOrder[module];
+	if (heldUpdate) {
+		const own = doc.forms[form].caseOperations?.find((operation) => operation.action === "own");
+		if (own === undefined) throw new Error("The fixture has no own case operation.");
+		own.placement = { kind: "save-to-case", path: ["nova_operations", "patient"] };
+	}
 	await h.seedAppWithBlueprint(doc, {
 		id: app,
 		owner: member.id,
@@ -1361,8 +1368,6 @@ it("keeps a childless Basic case on the device without carrying its access after
 		VALUES ($1,$2,$3,'person','Training case','open',$4,$5,'{}')`,
 		[app, project, caseId, member.id, before],
 	);
-	const module = doc.moduleOrder[0];
-	const [form, review] = doc.formOrder[module];
 	const blueprintDigest = await blueprintRevisionDigest(doc);
 	const device = webAppsDevice();
 	const run = testUuid("childless-device-run");
@@ -1409,14 +1414,14 @@ it("keeps a childless Basic case on the device without carrying its access after
 	expect(
 		carried.projection.cases.rows.find((row) => row.case_id === caseId)
 			?.modified_on,
-	).toBe(before.toISOString());
-	expect(carried.projection.submittedCaseIds ?? []).not.toContain(caseId);
+	).toBe((heldUpdate ? history.rows[0].modified_on : before).toISOString());
+	expect(carried.projection.submittedCaseIds ?? []).toEqual(heldUpdate ? [caseId] : []);
 	await pool.query(
 		"UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id=$2",
 		[app, caseId],
 	);
 	expect((await readFormOpeningAction(next, device)).kind).toBe(
-		"record-unavailable",
+		heldUpdate ? "opening" : "record-unavailable",
 	);
 });
 

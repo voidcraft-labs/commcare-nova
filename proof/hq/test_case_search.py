@@ -441,6 +441,10 @@ def test_hq_keeps_the_later_modified_time_across_an_older_update_and_close(hq):
 
     later = datetime(2026, 10, 2, 10, tzinfo=timezone.utc)
     earlier = datetime(2026, 9, 30, 10, tzinfo=timezone.utc)
+
+    def utc_stamp(stored):
+        return stored.replace(tzinfo=timezone.utc) if stored.tzinfo is None else stored.astimezone(timezone.utc)
+
     with hq_check(Configuration()) as (state, _):
         with hq_redis.shared(None), state.committing(), state.operation("out-of-order case actions", b"case clocks"):
             def send(block):
@@ -449,10 +453,10 @@ def test_hq_keeps_the_later_modified_time_across_an_older_update_and_close(hq):
             send(CaseBlock(case_id="case", date_modified=later, create=True, case_type="patient", case_name="Patient"))
             send(CaseBlock(case_id="case", date_modified=earlier, update={"notes": "Earlier form"}))
             updated = CommCareCase.objects.get_case("case", state.domain)
-            assert updated.modified_on == later and updated.case_json["notes"] == "Earlier form"
+            assert utc_stamp(updated.modified_on) == later and updated.case_json["notes"] == "Earlier form"
             send(CaseBlock(case_id="case", date_modified=earlier, close=True))
             closed = CommCareCase.objects.get_case("case", state.domain)
-            assert closed.closed and closed.closed_on == earlier and closed.modified_on == later
+            assert closed.closed and utc_stamp(closed.closed_on) == earlier and utc_stamp(closed.modified_on) == later
 
 
 def test_native_filters_distinguish_missing_cleared_and_current_values(hq):

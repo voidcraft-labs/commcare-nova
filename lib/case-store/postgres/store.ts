@@ -2932,6 +2932,7 @@ export class PostgresCaseStore implements CaseStore {
 				deviceOwners,
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
+				devicePayloadIds,
 				deviceUnchangedTimes,
 				...effects
 			} = await executeSubmissionEnvelope(
@@ -2946,15 +2947,6 @@ export class PostgresCaseStore implements CaseStore {
 				if (effect.childlessBlock || effect.executed)
 					unchanged.add(effect.caseId);
 			for (const id of deviceModifiedIds) unchanged.delete(id);
-			const unchangedRows = (opening?.rows ?? []).filter((row) =>
-				unchanged.has(row.case_id),
-			);
-			const unchangedIds = new Set(unchangedRows.map((row) => row.case_id));
-			const affectedCaseIds = [
-				...effects.primaryCaseIds.filter((id) => !unchangedIds.has(id)),
-				...effects.createdChildren.map((child) => child.caseId),
-				...deviceModifiedIds,
-			];
 			// Core assigns the submitted block's time on-device. The persisted
 			// row can keep a later time that HQ already knew.
 			const submittedOn =
@@ -2965,6 +2957,25 @@ export class PostgresCaseStore implements CaseStore {
 								.selectNoFrom(sql<Date>`now()`.as("submitted_on"))
 								.executeTakeFirstOrThrow()
 						).submitted_on;
+			// A childless block leaves Core alone. An empty update advances the
+			// clock of that same device row, preserving the rest of the opening.
+			const fromOpening = (opening?.rows ?? []).flatMap((row) => {
+				const id = row.case_id;
+				if (unchanged.has(id)) return [row];
+				if (deviceModifiedIds.has(id) && !devicePayloadIds.has(id))
+					return [{ ...row, modified_on: submittedOn ?? row.modified_on }];
+				return [];
+			});
+			const keptIds = new Set(fromOpening.map((row) => row.case_id));
+			const unchangedIds = fromOpening.flatMap(({ case_id }) =>
+				unchanged.has(case_id) ? [case_id] : [],
+			);
+			const affectedCaseIds = [
+				...effects.primaryCaseIds,
+				...effects.createdChildren.map((child) => child.caseId),
+				...deviceModifiedIds,
+				...deviceUnchangedTimes.keys(),
+			].filter((id) => !keptIds.has(id));
 			const caseDatabasePatch = devicePatch(
 				await this.readCaseDatabasePatchInTransaction(trx, {
 					appId: args.appId,
@@ -2980,24 +2991,26 @@ export class PostgresCaseStore implements CaseStore {
 				deviceUnchangedTimes,
 			);
 			const patch =
-				unchangedRows.length === 0
+				fromOpening.length === 0
 					? caseDatabasePatch
 					: {
 							...caseDatabasePatch,
-							rows: [...caseDatabasePatch.rows, ...unchangedRows],
+							rows: [...caseDatabasePatch.rows, ...fromOpening],
 							indices: [
 								...caseDatabasePatch.indices,
 								...(opening?.indices ?? []).filter((edge) =>
-									unchangedIds.has(edge.case_id),
+									keptIds.has(edge.case_id),
 								),
 							],
-							unchangedCaseIds: [
-								...(caseDatabasePatch.unchangedCaseIds ?? []),
-								...unchangedIds,
-							],
+							...(unchangedIds.length > 0 && {
+								unchangedCaseIds: [
+									...(caseDatabasePatch.unchangedCaseIds ?? []),
+									...unchangedIds,
+								],
+							}),
 							propertyTypes: {
 								...Object.fromEntries(
-									unchangedRows.flatMap(({ case_type: type }) => {
+									fromOpening.flatMap(({ case_type: type }) => {
 										const properties = opening?.propertyTypes?.[type];
 										return properties === undefined ? [] : [[type, properties]];
 									}),
