@@ -1454,7 +1454,7 @@ describe("a plain native parent Search field", () => {
 	);
 
 	it.each([["parent/village", "daterange"]])(
-		"refuses an unproved field %s with widget %s",
+		"reports the HQ Date Range matcher for %s with widget %s",
 		async (key, widget) => {
 			expect(
 				await account((body) => {
@@ -1465,7 +1465,7 @@ describe("a plain native parent Search field", () => {
 					});
 				}),
 			).toContainEqual([
-				`${S}prompt-key-outside-nova-s-name-grammar`,
+				`${S}date-range-matching-a-related-case-property`,
 				"search",
 				key,
 			]);

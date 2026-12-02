@@ -2417,6 +2417,27 @@
 		"gates": ["toggle/CASE_SEARCH_RELATED_LOOKUPS"]
 	},
 	{
+		"id": "case-search/date-range-matching-a-related-case-property",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "a Date Range field that matches a date through a parent or host link",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "related-date-range",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: CommCare HQ applies the range to a property of the result case. It takes the entire related path as one property name.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "CommCare HQ searches the date on the result case and does not follow the related case. Choose a date on the result case for this Date Range field."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/prompt-key-outside-nova-s-name-grammar",
 		"area": "case-search",
 		"section": "Case search",
