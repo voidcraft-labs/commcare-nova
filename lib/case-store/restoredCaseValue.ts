@@ -69,18 +69,25 @@ export function restoredCaseValue(
 	if (key === "case_id") return row.case_id;
 	if (key === "case-id")
 		return Object.hasOwn(row.properties, key) ? row.case_id : undefined;
-	let value = stored;
 	if (key === "owner_id" || key === "userid") {
-		value = Object.hasOwn(row.properties, "userid")
+		const owner = Object.hasOwn(row.properties, "userid")
 			? row.properties.userid
 			: row.owner_id || row.modified_by || undefined;
-		key = "userid";
+		if (owner === undefined || owner === null) return owner;
+		// Both names expose the same scalar on the device. List-valued
+		// properties arrive as space-separated text in a case restore.
+		return normalizeCaseScalarTextValue(
+			restoredCasePropertyText(
+				owner,
+				row.decimalProperties?.includes("userid") ? "decimal" : undefined,
+			),
+		);
 	}
-	if (typeof value === "number" && row.decimalProperties?.includes(key))
-		return openJdk17DoubleToString(value);
-	return typeof value === "string"
-		? normalizeCaseScalarTextValue(value)
-		: value;
+	if (typeof stored === "number" && row.decimalProperties?.includes(key))
+		return openJdk17DoubleToString(stored);
+	return typeof stored === "string"
+		? normalizeCaseScalarTextValue(stored)
+		: stored;
 }
 
 export function restoredCasePropertyText(
