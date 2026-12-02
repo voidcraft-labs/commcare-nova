@@ -139,10 +139,8 @@ Pure functions that read or produce a `BlueprintDoc` (or a subtree of one) live 
   three editors. `planCaseSelectionChange` is the one-module leaf: `undefined`
   means the canonical one-case document and emits an explicit `selection: null`
   clear through `setCaseListMeta`; a multiple shape carries its complete
-  `{kind, maximum}` value. Enabling it also removes only
-  `tile.persistOnForms` in the SAME mutation because that presentation needs one
-  scalar case, while preserving the Results tile, grouping, placements, and
-  every peer-authored facet. `planCaseSelectionTransition` follows the
+  `{kind, maximum}` value. The setting keeps `tile.persistOnForms`, which
+  takes effect with a scalar case selection. `planCaseSelectionTransition` follows the
   transitive, bidirectional same-case/no-custom-datum form-link component and
   any required case-list-only parent/child consumer. It proposes every actual
   linked-module setting first, requires their exact identities back as
