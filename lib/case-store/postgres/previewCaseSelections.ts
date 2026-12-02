@@ -262,7 +262,7 @@ export async function readSealedPreviewSelection(
 	const found =
 		await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
 		WHERE s.id = ${id} AND s.sealed_revision = ${revision} AND ${audienceFilter(audience)}
-		AND s.selected_count BETWEEN 1 AND ${maximum} AND s.maximum = ${maximum}
+		AND s.selected_count BETWEEN 1 AND ${maximum}
 		FOR SHARE OF s`.execute(tx);
 	const row = found.rows[0];
 	if (!row) return;

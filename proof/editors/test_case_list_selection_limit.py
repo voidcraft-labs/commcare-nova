@@ -75,7 +75,7 @@ def test_current_case_list_editor_keeps_large_selection_maxima(hq, editor_driver
 
         evidence = []
         prior = 100
-        for maximum in (100, 101, 2_147_483_647):
+        for maximum in (100, 1, 99, 100, 101, 102, 2_147_483_647):
             edited = None
             if maximum != prior:
                 edited = _posted_maximum(_edit_maximum(editor_driver, state, app_id, module_id, prior, maximum))

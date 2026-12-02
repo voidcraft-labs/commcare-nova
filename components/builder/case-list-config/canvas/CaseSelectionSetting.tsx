@@ -3,10 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { Input } from "@/components/shadcn/input";
 import type { CaseSelection } from "@/lib/domain";
-import {
-	BOUNDED_FLAT_CLOSE_MAXIMUM,
-	STANDARD_CASE_SELECTION_MAXIMUM,
-} from "@/lib/domain/caseSelectionLimits";
+import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { selectableSegmentCls } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 
@@ -93,9 +90,7 @@ export function CaseSelectionSetting({
 
 	const sharedForm = `People choose up to ${maximum} ${maximum === 1 ? "case" : "cases"} and complete the form once.`;
 	const modeHelp = multiple
-		? maximumAllowed > BOUNDED_FLAT_CLOSE_MAXIMUM
-			? `${sharedForm} Submitting leaves the selected cases unchanged.`
-			: `${sharedForm} Existing case information does not fill this shared form. Answers entered in the shared form save to every selected case.`
+		? `${sharedForm} Existing case information does not fill this shared form. Answers saved to case properties go to every selected case.`
 		: "People choose one case. Its saved information fills the form.";
 	const maximumProblemMessage =
 		maximumProblem === "peer-change"

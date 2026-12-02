@@ -1,7 +1,7 @@
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import {
 	BOUNDED_FLAT_CLOSE_MAXIMUM,
-	BOUNDED_FLAT_FOLLOWUP_MAXIMUM,
+	CASE_SELECTION_MAXIMUM,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
 import { bindCalculationText } from "./calculationText";
@@ -1988,7 +1988,7 @@ function readSelection(
 		return { ok: false };
 	}
 	// Core's SessionDatumParser parses the suite attribute as a signed Java integer.
-	if (max > BOUNDED_FLAT_FOLLOWUP_MAXIMUM) {
+	if (max > CASE_SELECTION_MAXIMUM) {
 		short.refuse("max_select_value", D.maxSelectOutsideRuntime);
 		return { ok: false };
 	}

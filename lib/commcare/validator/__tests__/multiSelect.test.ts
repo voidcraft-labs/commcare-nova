@@ -276,10 +276,12 @@ function linkExpressionDoc(options: {
 describe("multi-select absolute validation", () => {
 	it.each([
 		["close", 101],
+		["close", 102],
 		["followup", 101],
-		["followup", 500],
+		["followup", 501],
+		["followup", 2_147_483_647],
 	] as const)(
-		"allows a bounded %s form to choose %s cases",
+		"allows a Web Apps %s form to choose %s cases",
 		(type, maximum) => {
 			const doc = buildDoc({
 				appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -313,30 +315,10 @@ describe("multi-select absolute validation", () => {
 			expectAdmittedDoc(doc);
 			const [module] = doc.moduleOrder;
 			const [form] = doc.formOrder[module];
-			if (type === "close") {
-				const larger = produce(doc, (draft) => {
-					const selection = draft.modules[module].caseListConfig?.selection;
-					if (!selection) throw new Error("Expected several-case selection.");
-					selection.maximum = 102;
-				});
-				expect(codes(larger)).toContain(
-					"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
-				);
-			}
 			const changed = produce(doc, (draft) => {
 				draft.forms[form].postSubmit = "module";
 			});
-			expect(codes(changed)).toContain(
-				"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
-			);
-			const ordinary = produce(changed, (draft) => {
-				const selection = draft.modules[module].caseListConfig?.selection;
-				if (!selection) throw new Error("Expected several-case selection.");
-				selection.maximum = 100;
-			});
-			expect(codes(ordinary)).not.toContain(
-				"MULTI_SELECT_LARGE_BATCH_REQUIRES_FLAT_CLOSE",
-			);
+			expectAdmittedDoc(changed);
 		},
 	);
 
