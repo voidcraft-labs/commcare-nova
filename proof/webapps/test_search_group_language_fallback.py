@@ -115,3 +115,38 @@ def test_out_of_range_legacy_search_heading_keeps_the_same_words_after_rekey(
         after = observe(CANONICAL)
         assert after == before
         evidence("positional-search-group-wording", {"legacy": before, "rekeyed": after})
+
+
+def test_web_apps_keeps_or_hides_ungrouped_search_fields_by_position(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """Read the worker screen and Formplayer payload for a field above the first heading."""
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        native = operations.held_app(project.unit, project.app_id)
+        rows = [row.to_json() for row in native.modules[0].search_config.properties]
+        first_prompt = rows.pop(1)
+        assert rows[0]["is_group"] and first_prompt["name"] == "name"
+        first_prompt["group_key"] = ""
+        rows.insert(0, first_prompt)
+        ops.set_json(author, project.app_id, "/modules/0/search_config/properties", rows)
+        with project.released(formplayer_runner) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                {"eval": """() => [...document.querySelectorAll('#query-list-contents .query-caption label')]
+                    .filter(label => label.getClientRects().length).map(label => label.textContent.trim())"""},
+            ], deadline=60)
+            candidates = [exchange.json() for exchange in run.formplayer
+                          if exchange.status == 200 and "json" in dict(exchange.headers).get("Content-Type", "json")]
+            queries = [row.get("queryResponse") or row for row in candidates
+                       if isinstance(row, dict) and (row.get("type") == "query" or row.get("queryResponse"))]
+            displays = [entry for query in queries for entry in query.get("displays", []) if entry.get("key") == "name"]
+            assert displays and all(not entry.get("groupKey") for entry in displays), queries
+            visible = run.value(-1)
+            evidence("ungrouped-leading-search-field", {"plainPrompt": displays, "visiblePrompts": visible})
+            assert not run.page_errors and not run.dialogs
+            assert visible == ["Record name"]

@@ -2,7 +2,7 @@
  * locale. Editable values and raw emitters keep their original spelling. */
 import {
 	type BlueprintDoc,
-	effectiveAppLocalization,
+	installationLanguages,
 	type LanguageTag,
 	type LocalizedTranslationUnit,
 	type LocalizedValue,
@@ -11,6 +11,8 @@ import {
 	type TranslationUnit,
 	type TranslationUnitId,
 } from "@/lib/domain";
+import { searchGroupBaseWording } from "@/lib/domain/translationUnits";
+import type { Uuid } from "@/lib/domain/uuid";
 import { defaultTableText } from "./appStringKeys";
 import { presentedSearchWording } from "./generatedSearchWording";
 import { readLocaleValueAsCore } from "./localeFile";
@@ -21,6 +23,7 @@ function workerOutput(
 	doc: BlueprintDoc,
 	raw: TranslationUnit,
 	row: LocalizedTranslationUnit,
+	profileUuid?: Uuid,
 ): Output | undefined {
 	if (!row.generated || row.generated.dormant) return undefined;
 	const unit = presentedSearchWording(doc, row);
@@ -37,15 +40,23 @@ function workerOutput(
 	}
 	// HQ drops zero-length values from named files. Its default merge takes
 	// the first written language with nonblank text after dumps/loads.
-	const languages = effectiveAppLocalization(doc.localization).languageOrder;
+	const languages = installationLanguages(doc, profileUuid);
+	const base = raw.generated?.base === undefined
+		? undefined
+		: snapshotTranslationUnits(doc).get(raw.generated.base);
 	for (const language of languages) {
-		if (language === row.language) continue;
 		const other = presentedSearchWording(
 			doc,
 			localizeTranslationUnit(doc, language, raw),
 		);
 		if (typeof other.effective !== "string") continue;
-		const value = defaultTableText(other.effective);
+		const hasOwnWording = other.explicit !== undefined &&
+			other.effective !== "" &&
+			(other.status !== "out-of-date" || other.explicit.workerFallback !== undefined);
+		const fallback = base && !hasOwnWording
+			? searchGroupBaseWording(doc, base, language, languages)
+			: undefined;
+		const value = defaultTableText(fallback ?? other.effective);
 		if (value === "") continue;
 		text = readLocaleValueAsCore("wording", value);
 		if (text !== undefined) return { text, override: true };
@@ -65,11 +76,12 @@ export function workerWording(
 	language: LanguageTag,
 	id: TranslationUnitId,
 	overrideOnly = false,
+	profileUuid?: Uuid,
 ): string | undefined {
 	const unit = snapshotTranslationUnits(doc).get(id);
 	const output =
 		unit &&
-		workerOutput(doc, unit, localizeTranslationUnit(doc, language, unit));
+		workerOutput(doc, unit, localizeTranslationUnit(doc, language, unit), profileUuid);
 	return output && (!overrideOnly || output.override) ? output.text : undefined;
 }
 
@@ -77,23 +89,24 @@ interface WorkerValues {
 	readonly values: ReadonlyMap<TranslationUnitId, LocalizedValue>;
 	readonly overrides: ReadonlyMap<TranslationUnitId, string>;
 }
-const bySnapshot = new WeakMap<BlueprintDoc, Map<LanguageTag, WorkerValues>>();
-function workerValues(doc: BlueprintDoc, language: LanguageTag): WorkerValues {
+const bySnapshot = new WeakMap<BlueprintDoc, Map<string, WorkerValues>>();
+function workerValues(doc: BlueprintDoc, language: LanguageTag, profileUuid?: Uuid): WorkerValues {
 	const byLanguage =
-		bySnapshot.get(doc) ?? new Map<LanguageTag, WorkerValues>();
-	const cached = byLanguage.get(language);
+		bySnapshot.get(doc) ?? new Map<string, WorkerValues>();
+	const key = `${language}\u0000${profileUuid ?? ""}`;
+	const cached = byLanguage.get(key);
 	if (cached) return cached;
 	const values = new Map<TranslationUnitId, LocalizedValue>(),
 		overrides = new Map<TranslationUnitId, string>();
 	for (const unit of snapshotTranslationUnits(doc).values()) {
 		if (unit.generated?.dormant) continue;
 		const row = localizeTranslationUnit(doc, language, unit);
-		const output = workerOutput(doc, unit, row);
+		const output = workerOutput(doc, unit, row, profileUuid);
 		values.set(row.id, output?.text ?? row.effective);
 		if (output?.override) overrides.set(row.id, output.text);
 	}
 	const result = { values, overrides };
-	byLanguage.set(language, result);
+	byLanguage.set(key, result);
 	bySnapshot.set(doc, byLanguage);
 	return result;
 }
@@ -108,6 +121,7 @@ export function workerOutputOverrides(
 export function workerLocalizedValues(
 	doc: BlueprintDoc,
 	language: LanguageTag,
+	profileUuid?: Uuid,
 ) {
-	return workerValues(doc, language).values;
+	return workerValues(doc, language, profileUuid).values;
 }

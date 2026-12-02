@@ -18,7 +18,7 @@ import {
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
-import { compileCcz } from "@/lib/commcare/compiler";
+import { compileCcz, compileCczParts } from "@/lib/commcare/compiler";
 import { emissionPlan } from "@/lib/commcare/emissionPlan";
 import { expandDoc } from "@/lib/commcare/expander";
 import {
@@ -212,26 +212,12 @@ it("keeps Search group worker wording on the route’s group when menus and grou
 		}),
 		{ claims: "full" },
 	);
-	if (legacy.kind !== "account")
-		throw Error("The legacy override should stop the read");
-	expect(legacy.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-		}),
-	);
-	expect([...legacy.claims.records()]).toContainEqual(
-		expect.objectContaining({
-			entry:
-				"application-and-settings/translations-generated-key-anything-else",
-			at: "/translations/en/search_property.m0.group_header_2",
-		}),
-	);
-	expect([...legacy.claims.records()]).not.toContainEqual(
-		expect.objectContaining({
-			entry: "application-and-settings/translations-generated-wording",
-			at: `/translations/en/${key}`,
-		}),
-	);
+	if (legacy.kind !== "read") throw Error(JSON.stringify(legacy.findings));
+	const legacyLabels = expandDoc(legacy.draft.doc).translations?.en;
+	expect(legacyLabels).toMatchObject({
+		"search_property.m0.group_header_0": "Legacy worker wording",
+	});
+	expect(legacyLabels?.["search_property.m0.group_header_2"]).toBeUndefined();
 
 	// A valid first group cannot rescue an unassigned prompt later in the
 	// same Search or let its generated key stand for a partially read panel.
@@ -406,15 +392,14 @@ it("rekeys only a unique live legacy Search heading and records both source posi
 	body.langs = ["en", "es"];
 	body.build_langs = ["en", "es"];
 	body.translations = { en: { [oldKey]: "Find a client" } };
-	const incomplete = await read();
-	if (incomplete.kind !== "account")
-		throw Error("An absent ordinary locale needs its own fallback review");
-	expect(incomplete.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-			detail: { name: oldKey },
-		}),
-	);
+	const sparse = await read();
+	if (sparse.kind !== "read") throw Error(JSON.stringify(sparse.findings));
+	expect(
+		expandDoc(sparse.draft.doc).modules[0].search_config.properties[0].label,
+	).toEqual({ en: "Personal details" });
+	expect(
+		localAppStringTable(sparse.draft.doc, []).languages.es[currentKey],
+	).toBe("Personal details");
 
 	body.translation_strategy = "select-known";
 	body.translations = {
@@ -476,17 +461,89 @@ it("rekeys only a unique live legacy Search heading and records both source posi
 	expect(table.languages.en[currentKey]).toBe("Find a client");
 	expect(table.languages.es[currentKey]).toBe("Datos personales");
 	menus[0].search_config.properties.splice(1, 1);
-	const orphan = await read();
-	if (orphan.kind !== "account")
-		throw Error(
-			"An unoccupied heading cannot establish active generated wording",
-		);
-	expect(orphan.findings).toContainEqual(
-		expect.objectContaining({
-			code: "application-and-settings/translations-generated-key-anything-else",
-			detail: { name: oldKey },
-		}),
+	const empty = await read();
+	if (empty.kind !== "read") throw Error(JSON.stringify(empty.findings));
+	expect(
+		localAppStringTable(empty.draft.doc, []).languages.en[currentKey],
+	).toBe("Find a client");
+});
+
+it("moves each live heading through a key swap and keeps sparse named and profile locales", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const [first, firstMember, second, secondMember] =
+		menus[0].search_config.properties;
+	first.name = first.group_key = firstMember.group_key = "group_header_2";
+	second.name = second.group_key = secondMember.group_key = "group_header_0";
+	first.label = { en: "Local details", es: "Información local" };
+	second.label = { es: "Registro", fr: "Dossier" };
+	const firstKey = "search_property.m0.group_header_0";
+	const secondKey = "search_property.m0.group_header_2";
+	body.langs = ["en", "es", "fr"];
+	body.build_langs = ["en", "es", "fr"];
+	body.build_profiles = {
+		"french-first": {
+			doc_type: "BuildProfile",
+			name: "French first",
+			langs: ["fr", "es"],
+		},
+	};
+	body.translations = {
+		en: { [secondKey]: "Find a client", [firstKey]: "Find a record" },
+		fr: { [firstKey]: "Chercher un dossier" },
+	};
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
 	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const options = { runtimeTarget: TEST_RUNTIME_TARGET };
+	const emitted = expandDoc(doc, options);
+	expect(emitted.modules[0].search_config.properties[0].label).toEqual(
+		first.label,
+	);
+	expect(emitted.modules[0].search_config.properties[2].label).toEqual(
+		second.label,
+	);
+	expect(emitted.translations?.en).toMatchObject({
+		[firstKey]: "Find a client",
+		[secondKey]: "Find a record",
+	});
+	expect(emitted.translations?.fr).toMatchObject({
+		[secondKey]: "Chercher un dossier",
+	});
+	const [profile] = Object.values(doc.appSettings.installationProfiles ?? {});
+	expect(profile).toBeDefined();
+	const { tables } = compileCczParts(emitted, doc.appName, doc, {
+		...options,
+		installationProfileUuid: profile.uuid,
+	});
+	expect(tables.fr.get(firstKey)).toBe("Local details");
+	expect(tables.es.get(firstKey)).toBe("Información local");
+	expect(tables.default.get(firstKey)).toBe("Información local");
+	expect(tables.default.get(secondKey)).toBe("Chercher un dossier");
+	const french = doc.localization?.languageOrder[2];
+	if (french === undefined) throw Error("Expected a French locale.");
+	const preview = projectWorkerModule(doc, french, doc.moduleOrder[0]);
+	expect(
+		preview?.caseListConfig?.searchInputGroups?.map((group) => group.label),
+	).toEqual(["Local details", "Chercher un dossier"]);
+
+	first.label.fr = "";
+	const withBlank = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (withBlank.kind !== "read")
+		throw Error(JSON.stringify(withBlank.findings));
+	const blankDoc = withBlank.draft.doc;
+	const [blankProfile] = Object.values(blankDoc.appSettings.installationProfiles ?? {});
+	if (!blankProfile) throw new Error("Expected the French-first profile.");
+	expect(localAppStringTable(blankDoc, []).languages.fr[firstKey]).toBe("Find a client");
+	const installed = projectWorkerModule(blankDoc, french, blankDoc.moduleOrder[0], blankProfile.uuid);
+	expect(installed?.caseListConfig?.searchInputGroups?.[0].label).toBe("Información local");
+
 });
 
 it("moves an out-of-range positional Search heading to its own row", async () => {

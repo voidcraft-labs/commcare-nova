@@ -18,7 +18,6 @@ import {
 	DEFAULT_CASE_SEARCH_TITLE,
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
-	searchInputGroupsWithMembers,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
@@ -432,18 +431,17 @@ export function generatedWordingUnits(
 				id,
 			);
 		}
-		if (mod.caseListConfig)
-			for (const group of searchInputGroupsWithMembers(mod.caseListConfig)) {
-				add(
-					!search || group.inputs.length === 0,
-					{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
-					group.uuid,
-					"searchGroupHeading",
-					[...path, "Search", group.label],
-					group.label,
-					searchInputGroupLabelUnitId(group.uuid),
-				);
-			}
+		for (const group of mod.caseListConfig?.searchInputGroups ?? []) {
+			add(
+				!search,
+				{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
+				group.uuid,
+				"searchGroupHeading",
+				[...path, "Search", group.label],
+				group.label,
+				searchInputGroupLabelUnitId(group.uuid),
+			);
+		}
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
 			const hidden = !search || input.kind === "hidden";
 			const field = {
