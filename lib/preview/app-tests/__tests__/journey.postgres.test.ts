@@ -507,7 +507,9 @@ it("submits both guarded owner outcomes for a fresh case through App Tests", {
 	}
 });
 
-it("shows shared worker wording for a menu, form, record choice and submit button in each language", async () => {
+it("shows shared worker wording for a menu, form, record choice submit button and confirmation in each language", {
+	timeout: 15_000,
+}, async () => {
 	const initial = buildDoc({
 		modules: [
 			{
@@ -534,6 +536,13 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 	});
 	const menu = initial.moduleOrder[0],
 		form = initial.formOrder[menu][0];
+	initial.forms[form].submissionConfirmation = { text: "**Visit saved.**" };
+	const receipts = ["**Visit saved.**", "Visite enregistrée."] as const;
+	const receiptId = makeTranslationUnitId(
+		"form",
+		form,
+		"submission-confirmation",
+	);
 	const labels = [
 		[generatedWordingId(menu, "menuTitle"), "Worker visits", "Visites"],
 		[generatedWordingId(form, "formTitle"), "Record visit", "Noter la visite"],
@@ -558,10 +567,28 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 		const units = new Map(
 			collectTranslationUnits(from).map((unit) => [unit.id, unit]),
 		);
+		const receipt = units.get(receiptId);
+		if (!receipt) throw new Error("Missing submission confirmation");
 		const verdict = mutationCommitVerdict(
 			from,
 			[
 				...head,
+				...(language === "fra"
+					? [
+							{
+								kind: "setTranslation" as const,
+								language,
+								unitId: receiptId,
+								entry: {
+									value: receipts[1],
+									sourceFingerprint: receipt.sourceFingerprint,
+									origin: "human" as const,
+									review: "reviewed" as const,
+									translatedFrom: "eng",
+								},
+							},
+						]
+					: []),
 				...labels.map(([id, english, french]) => {
 					const unit = units.get(id);
 					if (!unit) throw Error(`Missing wording for ${id}`);
@@ -647,6 +674,10 @@ it("shows shared worker wording for a menu, form, record choice and submit butto
 		expect(await step({ kind: "continue" })).toMatchObject({
 			screen: "form",
 			controls: { submit: labels[3][index] },
+		});
+		expect(await step({ kind: "submit" })).toMatchObject({
+			savedInTest: true,
+			submissionConfirmation: receipts[index - 1],
 		});
 		await step({ kind: "home" });
 	}

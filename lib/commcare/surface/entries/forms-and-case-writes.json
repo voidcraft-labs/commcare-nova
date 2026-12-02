@@ -2073,16 +2073,19 @@
 			"schema:AdvancedForm.submit_notification_label",
 			"schema:ShadowForm.submit_notification_label"
 		],
-		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ emits it as an app string (`app_strings.py::_create_forms_app_strings`) that no runtime reads",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The released form supplies its submission confirmation in the worker’s account language, then in the build’s default language. Android shows its standard receipt.",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / IGNORED (standard receipt)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "standard receipt" }
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "The per-language form submission confirmation in submit_notification_label",
+			"markers": []
 		},
+		"slotChanges": [],
 		"gates": []
 	},
 	{
