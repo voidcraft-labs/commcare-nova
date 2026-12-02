@@ -1701,6 +1701,12 @@ native request compiler and uses the selected project's matching settings. The
 answer belongs to the match itself. Dependent formulas, other widgets and
 paths outside those three shapes stay unsupported.
 
+Web Apps Details can display the submitted value of this related-case
+prompt. The HQ reader resolves the saved request key to the prompt UUID.
+Preview keeps the submitted answer with its signed result and reads that
+answer when the worker opens a case. Edits to the current Search draft
+have no effect on the result the worker already opened.
+
 #### Search headings
 
 A Search heading has a UUID and its own translation unit. Each field belongs
