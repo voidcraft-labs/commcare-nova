@@ -678,6 +678,7 @@ it("submits the case retained before the first command after Back on Android", a
 });
 
 it("materializes a worker’s ordered case list and seals choices across pages", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic paged selection signing secret");
 	const app = "signed-selection-pages";
 	const doc = buildDoc({
 		appId: app,
@@ -715,12 +716,13 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		device: webAppsDevice(),
 		blueprintDigest: await blueprintRevisionDigest(doc),
 	};
-	const opened = await openPreviewSelectionAction({
+	const open = () => openPreviewSelectionAction({
 		...args,
 		caseType: "person",
 		blueprint: doc,
 		caseListConfig: doc.modules[moduleUuid].caseListConfig,
 	});
+	const opened = await open();
 	expect(opened).toMatchObject({kind:"selection",selection:{offered:130,selected:0,maximum:101}});
 	if (opened.kind !== "selection") throw new Error("Expected a worker selection");
 	const run = {...args, selection: opened.selection.id};
@@ -746,6 +748,48 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		operation:{kind:"page",after:0,size:100}})).toMatchObject({kind:"error"});
 	await pool.query("UPDATE preview_case_selections SET expires_at=now() WHERE id=$1", [run.selection]);
 	expect(await update({kind:"page",after:0,size:100})).toMatchObject({kind:"error"});
+	await pool.query(`UPDATE cases SET owner_id='another-worker' WHERE app_id=$1
+		AND case_id IN (SELECT 'visit-'||i FROM generate_series(102,130) i)`, [app]);
+	const next = await open();
+	expect(next).toMatchObject({kind:"selection",selection:{offered:101}});
+	if (next.kind !== "selection") throw new Error("Expected 101 available cases");
+	const newRun = {...run, selection: next.selection.id};
+	expect(await updatePreviewSelectionAction({...newRun, operation:{kind:"all"}}))
+		.toMatchObject({kind:"selection",selection:{selected:101}});
+	const finalized = await updatePreviewSelectionAction({...newRun, operation:{kind:"seal"}});
+	if (finalized.kind !== "selection" || !finalized.selection.revision)
+		throw new Error("Expected the sealed ordered selection");
+	const form = doc.formOrder[moduleUuid][0];
+	const openingRequest = {
+		app,
+		module: moduleUuid,
+		form,
+		run: args.previewRun,
+		entry: testUuid("paged-close-entry"),
+		blueprintDigest: args.blueprintDigest,
+		recordSelection: {id: next.selection.id, revision: finalized.selection.revision},
+	};
+	const opening = await readFormOpeningAction(openingRequest,args.device);
+	if(opening.kind !== "opening") throw new Error("Expected the signed case collection");
+	const expectedIds = Array.from({length:101},(_,i) => "visit-" + (i + 1));
+	expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
+	const submit = () => submitFormAction({
+		kind: "close", selectionFromOpening:true,
+		formUuid: form, entryKey: openingRequest.entry, attachmentRefs:[],
+		operationAnswers: {root:[], repeats:[]},
+		formOpening:{module:moduleUuid,run:args.previewRun,evidence:opening.evidence},
+	}, app,args.blueprintDigest,undefined,undefined,undefined,args.device);
+	await pool.query("UPDATE cases SET owner_id='another-worker' WHERE app_id=$1 AND case_id='visit-101'", [app]);
+	expect(await submit()).toMatchObject({kind:"error"});
+	expect((await pool.query("SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",[app])).rows)
+		.toEqual([{count:0}]);
+	await pool.query("UPDATE cases SET owner_id=$2 WHERE app_id=$1 AND case_id='visit-101'", [app,member.id]);
+	const submitted = await submit();
+	expect(submitted).toMatchObject({kind:"close",caseIds:expectedIds});
+	await pool.query("UPDATE preview_case_selections SET expires_at=now() WHERE id=$1", [next.selection.id]);
+	expect(await submit()).toMatchObject({kind:"close",caseIds:expectedIds});
+	expect((await pool.query("SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",[app])).rows)
+		.toEqual([{count:101}]);
 });
 
 it.each([false, true])(

@@ -2506,6 +2506,11 @@ function normalizeSubmissionWireMutation(
 	const record = mutation as unknown as Record<string, unknown>;
 	const hasCaseIds = Object.hasOwn(record, "caseIds");
 	const hasCaseId = Object.hasOwn(record, "caseId");
+	if (record.selectionFromOpening === true) {
+		if (hasCaseIds || hasCaseId || !record.formOpening)
+			throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
+		return {...mutation, caseIds: []};
+	}
 	if (hasCaseIds && hasCaseId) {
 		throw new CaptureSubmissionRejectedError(
 			"A form submission cannot name both one case and a case selection.",
@@ -2547,7 +2552,7 @@ function submittedPlaceIds(value: unknown): readonly string[] | undefined {
 }
 
 export async function submitFormAction(
-	mutation: SubmissionMutation,
+	mutation: SubmissionMutation | import("./caseDataBindingTypes").StoredSelectionSubmission,
 	appId: string,
 	expectedBlueprintDigest: string,
 	viewerTimeZone?: string,
@@ -2577,7 +2582,7 @@ export async function submitFormAction(
 		 * receipt, capture-intent, or committed-operation derivation. */
 		const wireMutation = mutation as unknown as SubmissionWireMutation;
 		const projection = validateCaptureSubmissionProjection(wireMutation);
-		const normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
+		let normalizedMutation = normalizeSubmissionWireMutation(wireMutation);
 		if (!/^[a-f0-9]{64}$/.test(expectedBlueprintDigest)) {
 			return {
 				kind: "blueprint-changed",
@@ -2764,6 +2769,13 @@ export async function submitFormAction(
 				},
 				binding.evidence,
 			));
+		const recordSelection = opening?.recordSelection;
+		const usesSavedSelection = "selectionFromOpening" in wireMutation;
+		if (!!recordSelection !== usesSavedSelection)
+			throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
+		if (recordSelection && opening && "caseIds" in normalizedMutation) {
+			normalizedMutation = {...normalizedMutation, caseIds: opening.primaryCaseIds};
+		}
 		if (
 			opening &&
 			(!opening.complete ||
@@ -2781,7 +2793,7 @@ export async function submitFormAction(
 		}
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
-			boundedFlatClose !== (boundedOpening !== undefined) ||
+			(!recordSelection && boundedFlatClose !== (boundedOpening !== undefined)) ||
 			(boundedOpening &&
 				(!previewPlatformRules(admitted.device.platform).severalCaseSelection ||
 					boundedOpening.expiresAt <= Date.now()))
@@ -2862,6 +2874,17 @@ export async function submitFormAction(
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
+			...(recordSelection && binding && {
+				recordSelection: {
+					...recordSelection,
+					audience: {
+						...receiptAudience,
+						run: uuidSchema.parse(binding.run),
+						module: binding.module,
+						blueprintDigest: expectedBlueprintDigest,
+					},
+				},
+			}),
 			submissionReceipt: {
 				...envelope.submissionReceipt,
 				openingCarryScope: run

@@ -8,6 +8,7 @@ import {
 } from "../flatCloseBudget";
 import {
 	materializePreviewSelection,
+	readSealedPreviewSelection,
 	type PreviewSelectionAudience,
 } from "./previewCaseSelections";
 import { searchSupportingIds } from "./searchSupportingIds";
@@ -2929,6 +2930,27 @@ export class PostgresCaseStore implements CaseStore {
 			if (prepared.flatClose)
 				await this.checkFlatCloseSelection(trx, prepared.flatClose);
 			await this.lockRelationshipWrites(trx, args.appId);
+			if (args.recordSelection) {
+				const {audience, id, revision} = args.recordSelection;
+				const ordinary = args.ordinary;
+				if (
+					(ordinary.kind !== "followup" && ordinary.kind !== "close") ||
+					ordinary.selection.kind !== "multiple" ||
+					audience.app !== args.appId ||
+					audience.project !== this.requireProjectId() ||
+					audience.actor !== this.requireActorUserId() ||
+					audience.worker !== this.ownerId
+				)
+					throw new CaptureSubmissionRejectedError("Reopen the form with its saved case choices.");
+				const selected = await readSealedPreviewSelection(trx, audience, id, revision, ordinary.selection.maximum);
+				if (
+					!selected ||
+					selected.length !== ordinary.caseIds.length ||
+					selected.some(({caseId}, index) => caseId !== ordinary.caseIds[index])
+				)
+					throw new CaptureSubmissionRejectedError("The case selection changed. Open the case list again to choose cases.");
+			}
+
 			const flatCloseCaseType = prepared.flatClose?.caseType;
 			if (flatCloseCaseType !== undefined)
 				await this.lockFlatCloseCaseType(trx, args.appId, flatCloseCaseType);

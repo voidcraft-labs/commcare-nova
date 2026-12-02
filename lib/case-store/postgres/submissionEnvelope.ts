@@ -1372,7 +1372,9 @@ function validatedSelectedCaseIds(
 	}
 	const caseIds = ordinary.caseIds;
 	const authoredMaximum = ordinary.selection.maximum;
-	const selectedRecordBudget = args.boundedFlatClose
+	const selectedRecordBudget = args.recordSelection
+		? BOUNDED_FLAT_FOLLOWUP_MAXIMUM
+		: args.boundedFlatClose
 		? ordinary.kind === "close"
 			? FLAT_CLOSE_CASE_EFFECTS
 			: FLAT_CLOSE_SELECTED_RECORDS
@@ -3307,7 +3309,7 @@ async function loadSelectedCaseAnchors(
 			.selectFrom("cases as c")
 			.select(["c.case_id", "c.case_type"])
 			.where("c.app_id", "=", appId)
-			.where("c.case_id", "in", ids)
+			.where(sql<boolean>`c.case_id = ANY(${ids}::text[])`)
 			.where("c.project_id", "=", host.projectId)
 			.where(workerRowAvailable(host.actingUserId))
 			.orderBy("c.case_id")

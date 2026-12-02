@@ -105,7 +105,15 @@ export interface ReceiptRunTransition {
 	readonly signature: string;
 }
 
+export const sealedPreviewSelectionSchema = z.strictObject({
+	id: uuidSchema,
+	revision: uuidSchema,
+});
+
+export type SealedPreviewSelection = z.infer<typeof sealedPreviewSelectionSchema>;
+
 export interface FormOpeningProjection {
+	readonly recordSelection?: SealedPreviewSelection;
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */

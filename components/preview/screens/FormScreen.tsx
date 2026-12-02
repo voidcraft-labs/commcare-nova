@@ -3257,9 +3257,14 @@ function ReadyFormScreen({
 						} as const;
 					receiptTransition = resumed;
 				}
+				let submittedMutation: typeof mutation | import("@/lib/preview/engine/caseDataBindingTypes").StoredSelectionSubmission = mutation;
+				if (opening?.projection.recordSelection && "caseIds" in mutation) {
+					const {caseIds: _caseIds, ...payload} = mutation;
+					submittedMutation = {...payload, selectionFromOpening:true};
+				}
 				return await submitFormAction(
 					{
-						...mutation,
+						...submittedMutation,
 						...(entrySupplies && { entrySupplies }),
 						...(opening && { formOpening: opening.binding }),
 						...(recordFix && { locationFix: sensor.fix }),

@@ -312,6 +312,11 @@ export interface CaseOperationProgram {
 }
 
 export interface ApplySubmissionArgs {
+	readonly recordSelection?: {
+		readonly id: Uuid;
+		readonly revision: Uuid;
+		readonly audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience;
+	};
 	readonly webActivity?: WebFormActivityEntry;
 	/** Empty when the requested location was unavailable; absent when the form requested none. */
 	readonly submissionLocation?: DeviceLocation | null;

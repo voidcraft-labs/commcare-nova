@@ -253,6 +253,7 @@ function ConfiguredFormEntry({
 	const bound = held ?? autoBound;
 	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
+	const recordSelection = target?.recordSelection;
 	const selectingMenu = firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
@@ -279,6 +280,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
 		}),
 		[
@@ -292,6 +294,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			recordSelection,
 			linkedChoices,
 		],
 	);
@@ -333,7 +336,7 @@ function ConfiguredFormEntry({
 							...(stored
 								? { previous: stored.binding.evidence, restore: true as const }
 								: {
-										bound: bound?.map((choice) => choice.caseId),
+										...(recordSelection ? {recordSelection} : {bound: bound?.map((choice) => choice.caseId)}),
 										firstMenuSupplier,
 										parentChoices,
 										carried: linkedChoices?.map((row) => ({

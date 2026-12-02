@@ -780,6 +780,7 @@ export function compileRestoredCaseLeaf(
 				name,
 				"typed",
 				"casedb",
+				ctx.caseTypeSchemas,
 			);
 			return compileReadingDate(value, name, ctx);
 		}
@@ -1164,7 +1165,6 @@ function compileNonSelfViaPropertyRef(args: {
 						schemas: ctx.caseTypeSchemas,
 						viewerTimeZone: ctx.bindings.viewerTimeZone,
 						reading: ctx.reading,
-						viewerTimeZone: ctx.bindings.viewerTimeZone,
 						property,
 						dataType,
 						read,
@@ -1205,7 +1205,6 @@ function compileNonSelfViaPropertyRef(args: {
  * validated identifiers, so inlining can't inject.
  */
 function jsonbColumnRead(args: {
-	viewerTimeZone: string | undefined;
 	sourceAlias: string;
 	reading: CaseReading;
 	viewerTimeZone?: string;

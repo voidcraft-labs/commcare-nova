@@ -1,6 +1,8 @@
 "use server";
 
 import { z } from "zod";
+import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -50,6 +52,7 @@ import {
 	openingCaseData,
 	restoreOpeningCases,
 	restoreOpeningLookup,
+	sealedPreviewSelectionSchema,
 	type SignedFormOpening,
 	signedOpeningSchema,
 } from "./formOpeningSnapshot";
@@ -89,6 +92,7 @@ const requestSchema = z.strictObject({
 	blueprintDigest: z.string().regex(/^[0-9a-f]{64}$/),
 	persona: uuidSchema.optional(),
 	bound: z.array(z.string().min(1)).optional(),
+	recordSelection: sealedPreviewSelectionSchema.optional(),
 	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
@@ -212,6 +216,31 @@ async function readOpening(
 			args.previous &&
 			(await verifyFormOpening(secret, audience, args.previous));
 		const profile = authoredBoundedFlatSelection(doc, args.module, args.form);
+		let sealedRecords: readonly { caseId: string; caseType: string }[] | undefined;
+		if (args.recordSelection) {
+			const selection = doc.modules[args.module].caseListConfig?.selection;
+			if (
+				!selection || !platformRules.severalCaseSelection ||
+				args.previous || args.bound || args.choice || args.firstMenuSupplier ||
+				args.boundedFlatClose || args.restore || args.resumeInto ||
+				doc.forms[args.form]?.caseSelections !== undefined
+			) return reopen;
+			const db = await getCaseStoreDatabase();
+			const {id, revision} = args.recordSelection;
+			sealedRecords = await db.transaction().execute(tx =>
+				readSealedPreviewSelection(tx, {
+					app: audience.app,
+					project: audience.project,
+					actor: audience.actor,
+					session: audience.session,
+					worker: audience.worker,
+					run: uuidSchema.parse(args.run),
+					module: args.module,
+					blueprintDigest: args.blueprintDigest,
+				}, id, revision, selection.maximum));
+			if (!sealedRecords?.length) return unavailable;
+		}
+
 		if (
 			args.firstMenuSupplier &&
 			(args.previous ||
@@ -221,7 +250,7 @@ async function readOpening(
 				doc.forms[args.form]?.caseSelections !== undefined)
 		)
 			return reopen;
-		if (profile || args.boundedFlatClose || previous?.boundedFlatClose) {
+		if (!args.recordSelection && !previous?.recordSelection && (profile || args.boundedFlatClose || previous?.boundedFlatClose)) {
 			if (
 				!profile ||
 				!platformRules.severalCaseSelection ||
@@ -516,7 +545,7 @@ async function readOpening(
 			return result.kind === "rows" && result.rows.length === toChoose.length;
 		}
 		const owner = doc.forms[args.form];
-		const bound = args.bound ?? prior.primaryCaseIds;
+		const bound = sealedRecords?.map(({caseId}) => caseId) ?? args.bound ?? prior.primaryCaseIds;
 		const parentChoices: Readonly<Record<string, readonly string[]>> =
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const chain: Uuid[] = [];
@@ -580,7 +609,10 @@ async function readOpening(
 			)
 				return reopen;
 			if (
-				!(await available(selectingMenu, bound, under, false, undefined, true))
+				sealedRecords
+					? sealedRecords.some(({caseId,caseType}) => rows.get(caseId)?.case_type !== caseType ||
+						!menuOffersRecordType(doc.modules[selectingMenu], caseType))
+					: !(await available(selectingMenu, bound, under, false, undefined, true))
 			)
 				return unavailable;
 		} else if (args.bound) return reopen;
@@ -691,6 +723,7 @@ async function readOpening(
 		const activity = actions?.activity;
 		const projection: FormOpeningProjection = {
 			...prior,
+			...(args.recordSelection && { recordSelection: args.recordSelection }),
 			...(args.firstMenuSupplier && {
 				firstMenuSupplier: args.firstMenuSupplier,
 			}),

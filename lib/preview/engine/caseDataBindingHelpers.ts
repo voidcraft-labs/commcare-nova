@@ -2731,7 +2731,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const firstMenuRows = args.opening?.firstMenuSupplier
+	const firstMenuRows = (args.opening?.firstMenuSupplier || args.opening?.recordSelection)
 		? args.opening.cases.rows
 		: args.testOpening?.firstMenuSupplier
 			? args.testOpening.reads.cases.rows
