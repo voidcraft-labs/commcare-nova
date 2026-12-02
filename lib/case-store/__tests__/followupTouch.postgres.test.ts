@@ -389,38 +389,60 @@ describe("a follow-up that writes nothing", () => {
 		const store = makeStore();
 		await seedPatient(store, ALICE, "Alice");
 		const db = dbHandle.db as Kysely<Database>;
-		const changeWeight = (weight: number) => sql`UPDATE cases SET properties = properties || jsonb_build_object('weight', ${weight}::float8)
+		const changeWeight = (weight: number) =>
+			sql`UPDATE cases SET properties = properties || jsonb_build_object('weight', ${weight}::float8)
 			WHERE app_id = ${APP_ID} AND case_id = ${ALICE}`.execute(db);
 		await changeWeight(7);
-		const cases = await store.readDeviceCaseDatabase({appId:APP_ID, restoreScope:{ownerIds:[ACTOR]}});
+		const cases = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
 		await changeWeight(8);
-		const declared = {kind:"followup",caseType:"patient",caseIds:[ALICE],selection:{kind:"single",maximum:1}} as const;
+		const declared = {
+			kind: "followup",
+			caseType: "patient",
+			caseIds: [ALICE],
+			selection: { kind: "single", maximum: 1 },
+		} as const;
 		const weight = testUuid("retained-decimal-answer");
 		const coreProgram = ownCaseProgram("followup", [ALICE]);
 		await store.applySubmission({
-			appId:APP_ID,
-			ordinary:declared,
-			operations:{
+			appId: APP_ID,
+			ordinary: declared,
+			operations: {
 				...coreProgram,
-				operations:[envOp({uuid:OWN_UUID, id:"patient", action:"own", writes:[{
-					property:"weight",
-					value:{kind:"term",term:{kind:"field",uuid:weight}},
-					onlyIfChanged:true,
-				}]})],
-				openingReads:{currentOwnerIds:[ACTOR],cases},
-				formFieldHeld:new Map([[weight,"number"]]),
-				formFieldTypes:new Map([[weight,"decimal"]]),
-				scopes:[{iterations:[{formFields:new Map([[weight,7]])}]}],
+				operations: [
+					envOp({
+						uuid: OWN_UUID,
+						id: "patient",
+						action: "own",
+						writes: [
+							{
+								property: "weight",
+								value: { kind: "term", term: { kind: "field", uuid: weight } },
+								onlyIfChanged: true,
+							},
+						],
+					}),
+				],
+				openingReads: { currentOwnerIds: [ACTOR], cases },
+				formFieldHeld: new Map([[weight, "number"]]),
+				formFieldTypes: new Map([[weight, "decimal"]]),
+				scopes: [{ iterations: [{ formFields: new Map([[weight, "7"]]) }] }],
 			},
-			submissionReceipt:{
-				entryKey:"unchanged-decimal",
-				formUuid:FORM_UUID,
-				expectedAppMutationSeq:0,
-				blueprintDigest:"0".repeat(64),
-				requestDigest:"unchanged-decimal-request",
+			submissionReceipt: {
+				entryKey: "unchanged-decimal",
+				formUuid: FORM_UUID,
+				expectedAppMutationSeq: 0,
+				blueprintDigest: "0".repeat(64),
+				requestDigest: "unchanged-decimal-request",
 			},
 		});
-		const row = await db.selectFrom("cases").select("properties").where("case_id","=",ALICE).executeTakeFirstOrThrow();
+		const row = await db
+			.selectFrom("cases")
+			.select("properties")
+			.where("case_id", "=", ALICE)
+			.executeTakeFirstOrThrow();
 		expect(row.properties.weight).toBe(8);
 	});
 
