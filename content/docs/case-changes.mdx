@@ -504,14 +504,13 @@ saved and the response says what to adjust.
 An operation can save a text value into a single-choice property, or an integer
 into a decimal property, without adding a helper question. Choice labels and
 options belong to the question; saved values can also come from an operation.
-A number, a date or a location saved into a text property is kept as the text a
-phone saves for it: a whole number as its digits, a decimal number as Java
-writes it, a date as `2024-05-01`, a location as its four numbers. Writers of
-one property that agree on no one kind of value are kept as text the same way,
-unless one of them is a date and time or a time, or a question opens showing
-the property as a number, a date, a time or a location. Nova still checks every possible result of an expression against
-the destination type, so a fractional value cannot be assigned to an integer
-property.
+A number, date, time or location saved into a text property keeps the text the
+worker's app submits. A date looks like `2024-05-01`. A Time question saves the
+wall clock the worker saw. Writers with these shapes can share a text property.
+If a question opens with saved text it cannot read as its answer type, CommCare
+stops the form for that record. Preview shows which question and value stopped
+the form. A full date and time has its own storage rules. A new whole-number
+answer still has to be a whole number.
 
 ## Remove unused property definitions
 

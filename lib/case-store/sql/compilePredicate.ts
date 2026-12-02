@@ -1082,7 +1082,8 @@ function readsAsDeviceText(
 	ctx: PredicateCompileContext,
 ): boolean {
 	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
-	if (type === "date" || type === "datetime" || type === "time") return false;
+	if (type === "date" || type === "datetime") return false;
+	if (type === "time") return ctx.reading === "casedb";
 	if (expr.kind === "term" && expr.term.kind === "prop") return true;
 	return type !== "int" && type !== "decimal" && type !== "boolean";
 }

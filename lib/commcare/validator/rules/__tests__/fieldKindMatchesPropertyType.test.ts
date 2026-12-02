@@ -195,16 +195,15 @@ describe("case writer type admission", () => {
 	// Writers agree on the one of their types that holds every other: an
 	// integer and a decimal on decimal, a choice and text on text, one choice
 	// and several on several. Where none
-	// does, text holds a number, a date, a location, a choice and text as the
-	// text a device submits, so those are saved as text; any other pair, a
-	// moment or a time among them, is a finding for each writer.
+	// does, writers with a supported lexical representation share text. The
+	// full timestamp plus free-text pair still has no common storage type.
 	it.each([
 		{ first: "int", second: "decimal", agreed: "decimal" },
 		{ first: "single_select", second: "text", agreed: "text" },
 		{ first: "int", second: "text", agreed: "text" },
 		{ first: "date", second: "text", agreed: "text" },
 		{ first: "geopoint", second: "text", agreed: "text" },
-		{ first: "int", second: "time", agreed: undefined },
+		{ first: "int", second: "time", agreed: "text" },
 		{ first: "datetime", second: "text", agreed: undefined },
 		{ first: "single_select", second: "multi_select", agreed: "multi_select" },
 	] satisfies {
@@ -296,7 +295,7 @@ describe("case writer type admission", () => {
 			).toBe(agreed);
 		},
 	);
-	it("keeps writers apart that a question opening on the property's value would stop on, and names that question", () => {
+	it("accepts a shared text property read by a typed starting answer", () => {
 		const writer = (id: string) =>
 			f({
 				kind: "text",
@@ -324,25 +323,14 @@ describe("case writer type admission", () => {
 				[later.uuid]: { ...later, kind: "int" as const } as typeof later,
 			},
 		});
-		const found = findings(opened).filter((error) => error.code === disagree);
-		expect(found.map((error) => error.location.fieldId).sort()).toEqual([
-			"initial",
-			"updated",
-		]);
-		expect(found.map((error) => error.details?.castBy)).toEqual([
-			"updated",
-			"updated",
-		]);
-		expect(found[0]?.message).toContain(
-			'"updated" in "Followup" opens on its value as a whole number, so it can\'t be saved as text either.',
-		);
+		expect(findings(opened)).toEqual([]);
 		expect(
 			effectiveCaseTypes(opened)
 				.find((type) => type.name === "patient")
 				?.properties.find((property) => property.name === "weight")?.data_type,
-		).toBeUndefined();
+		).toBe("text");
 	});
-	it("names a question an opening assignment fills from the property as one that opens on its value", () => {
+	it("accepts a shared text property supplied by a later opening assignment", () => {
 		const writer = (id: string) =>
 			f({
 				kind: "text",
@@ -393,11 +381,20 @@ describe("case writer type admission", () => {
 				},
 			},
 		});
-		const found = findings(opened).filter((error) => error.code === disagree);
-		expect(found.map((error) => error.details?.castBy)).toEqual([
-			"updated",
-			"updated",
+		expect(findings(opened)).toEqual([]);
+		expect(opened.forms[followup.uuid].openingAssignments).toEqual([
+			{
+				uuid: testUuid("weight-opening"),
+				field: later.uuid,
+				source: { kind: "own" },
+				property: "weight",
+			},
 		]);
+		expect(
+			effectiveCaseTypes(opened)
+				.find((type) => type.name === "patient")
+				?.properties.find((property) => property.name === "weight")?.data_type,
+		).toBe("text");
 	});
 	it("collects a nested group writer and leaves a calculate-driven hidden writer to expression typing", () => {
 		const base = admittedCaseListDoc({

@@ -230,9 +230,17 @@ describe("a date-and-time question saved straight to a case", () => {
 		const refused = await readHqApp(
 			await inputFor(casting, { saveOnlyEditedApplied: true }),
 		);
+		if (refused.kind !== "read")
+			throw new Error(JSON.stringify(refused.findings));
+		const followup =
+			refused.draft.doc.forms[
+				refused.draft.doc.formOrder[refused.draft.doc.moduleOrder[0]][1]
+			];
 		expect(
-			refused.kind === "account" && refused.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			followup.openingAssignments?.some(
+				({ property }) => property === "members",
+			),
+		).toBe(true);
 		const opening = produce(mixed, (draft) => {
 			const action = (draft.modules as Modules)[0].forms[3].actions
 				.case_preload;
@@ -256,10 +264,14 @@ describe("a date-and-time question saved straight to a case", () => {
 		const linkedWriter = await readHqApp(
 			await inputFor(linked, { saveOnlyEditedApplied: true }),
 		);
+		if (linkedWriter.kind !== "read")
+			throw new Error(JSON.stringify(linkedWriter.findings));
+		const linkedDoc = linkedWriter.draft.doc;
 		expect(
-			linkedWriter.kind === "account" &&
-				linkedWriter.findings.map(({ code }) => code),
-		).toContain(`${F}/any-other-mixed-writer-pair`);
+			effectiveCaseTypes(linkedDoc)
+				.find(({ name }) => name === "household")
+				?.properties.find(({ name }) => name === "members"),
+		).toMatchObject({ data_type: "text" });
 		const competing = produce(doc, (draft) => {
 			const member = draft.caseTypes?.find(({ name }) => name === "member");
 			if (!member) throw new Error("Expected the member case type.");
@@ -283,9 +295,9 @@ describe("a date-and-time question saved straight to a case", () => {
 			});
 		});
 		const timestamp = competing.formOrder[competing.moduleOrder[0]][3];
-		expect(planPlacements(competing, timestamp).inexpressible).not.toHaveLength(
-			0,
-		);
+		expect(planPlacements(competing, timestamp).inexpressible).toHaveLength(0);
+		// The parent relation was removed from the competing form. Its
+		// unresolved link cannot change the household's own update placement.
 	});
 
 	it("keeps a standalone date calculation in Save to Case and lets its question split", () => {

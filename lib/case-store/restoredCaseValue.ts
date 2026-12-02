@@ -6,8 +6,63 @@ import type { CaseRow, DeviceCaseDatabase } from "./store";
 
 type RestoredRow = Pick<
 	CaseRow,
-	"case_id" | "owner_id" | "modified_by" | "properties" | "decimalProperties"
+	| "case_id"
+	| "owner_id"
+	| "modified_by"
+	| "properties"
+	| "decimalProperties"
+	| "legacy_time_tags"
 >;
+
+/** Old Nova used Z to tag a local clock. Match the saved spelling so a
+ * different value that arrived by schema migration cannot inherit the tag. */
+export function restoredLegacyWallClock<T>(
+	row: Pick<CaseRow, "legacy_time_tags">,
+	property: string,
+	value: T,
+): T | string {
+	return typeof value === "string" && row.legacy_time_tags?.[property] === value
+		? value.slice(0, -1)
+		: value;
+}
+
+/** Old signed openings and receipts keep their own snapshot and schema. Use
+ * those bytes to identify old clock tags instead of looking at a live row
+ * that an entirely different transaction may have edited. */
+export function restoreRetainedCaseClocks<
+	Row extends Pick<CaseRow, "case_type" | "properties" | "legacy_time_tags">,
+	Snapshot extends Pick<
+		DeviceCaseDatabase,
+		"legacyTimeTagsKnown" | "propertyTypes"
+	> & { readonly rows: readonly Row[] },
+>(snapshot: Snapshot, caseTypes: readonly CaseType[] | null = null): Snapshot {
+	if (snapshot.legacyTimeTagsKnown || snapshot.rows.length === 0)
+		return snapshot;
+	const declared = new Map(
+		caseTypes?.map((type) => [
+			type.name,
+			new Map(type.properties.map((field) => [field.name, field.data_type])),
+		]),
+	);
+	return {
+		...snapshot,
+		legacyTimeTagsKnown: true,
+		rows: snapshot.rows.map((row) => {
+			const stored = snapshot.propertyTypes?.[row.case_type];
+			const authored = declared.get(row.case_type);
+			if (!stored && !authored) return row;
+			const tags = Object.entries(row.properties).filter(
+				([key, value]) =>
+					(stored?.[key] ?? authored?.get(key)) === "time" &&
+					typeof value === "string" &&
+					/^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$/i.test(value),
+			);
+			return tags.length === 0
+				? row
+				: { ...row, legacy_time_tags: Object.fromEntries(tags) };
+		}),
+	};
+}
 
 /** Carry the stored types needed to spell numeric JSON values when the row
  * leaves its snapshot, for example as a case-list choice or a form preload. */
@@ -86,7 +141,7 @@ export function restoredCaseValue(
 	if (typeof stored === "number" && row.decimalProperties?.includes(key))
 		return openJdk17DoubleToString(stored);
 	return typeof stored === "string"
-		? normalizeCaseScalarTextValue(stored)
+		? normalizeCaseScalarTextValue(restoredLegacyWallClock(row, key, stored))
 		: stored;
 }
 

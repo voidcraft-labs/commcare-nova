@@ -62,6 +62,23 @@ function eachObject(list: unknown, visit: (item: JsonObject) => void): void {
 	for (const item of list) if (isObject(item)) visit(item);
 }
 
+/** Canonical source text keeps the ordered map HQ turns into setvalues. */
+export function hqSourceBaselineText(source: unknown): string {
+	return canonicalJsonText(
+		source,
+		(path) =>
+			path[0] === "modules" &&
+			path[2] === "forms" &&
+			path[4] === "actions" &&
+			((path.length === 7 &&
+				(path[5] === "case_preload" || path[5] === "usercase_preload") &&
+				path[6] === "preload") ||
+				(path.length === 8 &&
+					path[5] === "load_update_cases" &&
+					path[7] === "preload")),
+	);
+}
+
 /**
  * The stored form of one app source read.
  *
@@ -87,7 +104,7 @@ export function normalizeHqAppSource(source: unknown):
 	| { readonly malformed: string } {
 	const read = normalizedHqAppSource(source);
 	if ("malformed" in read) return read;
-	const text = canonicalJsonText(read.normalized);
+	const text = hqSourceBaselineText(read.normalized);
 	return {
 		normalized: read.normalized,
 		text,
