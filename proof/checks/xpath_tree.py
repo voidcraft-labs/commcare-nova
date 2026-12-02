@@ -309,6 +309,21 @@ def fixture_itemset_ordinal_spelling(before, after, instances):
     )
 
 
+def case_itemset_external_id_spelling(before, after, nodesets, instances):
+    """A case choice reads one Core Case external ID through either node."""
+    if not ({tree(before), tree(after)} == {tree("external_id"), tree("@external_id")}):
+        return False
+    for nodeset, declared in zip(nodesets, instances, strict=True):
+        match tree(nodeset):
+            case ("path", "SLASH", ("call", "instance", (("str", identity),)), (
+                ("step", "child", "casedb", ()), ("step", "child", "case", _),
+            )) if declared.get(identity) == "jr://instance/casedb":
+                continue
+            case _:
+                return False
+    return True
+
+
 def same(before, after, *, instances=({}, {}), context=None) -> bool:
     """Whether two texts of one expression slot are one expression (the module's docstring): ``instances`` is each
     form's sources by instance id, ``context`` the steps of the node the slot is about."""

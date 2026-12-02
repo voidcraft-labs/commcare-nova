@@ -465,3 +465,49 @@ def test_followup_choices_take_the_requested_position_from_the_workers_selected_
             assert saved == (chosen[position-1] if position <= len(chosen) else "")
             write_evidence(f"selected-worker-case-position-{position}", {"position": position, "chosen": chosen, "offered": offered,
                                                             "choices": field.get("choices"), "submitted": saved})
+
+
+@pytest.mark.parametrize("projection", ["labelRef", "sortRef"])
+def test_external_id_attribute_and_child_give_the_worker_the_same_case_choices(
+    hq, editor_driver, formplayer_runner, projection,
+):
+    from dataclasses import replace
+
+    from proof.matrix.registry import named_change
+
+    document = corpus_document("hq-lookups")
+    database = _database()
+    database = replace(database, cases=tuple(
+        replace(case, external_id={"ready-clinic": "Zulu", "ready-outpost": "alpha"}.get(case.case_id))
+        for case in database.cases
+    ))
+    observed = {}
+    with hq_check(document.exports["minimum"].configuration.hq()) as (unit, _):
+        with unit.operation("case-itemset:source", b"hq-lookups"):
+            app_id, refusal, _ = publish.create_authored(unit, document)
+            assert refusal is None
+        authoring = Authoring(unit, {}, base=document.id, driver=editor_driver, operation=unit.operation)
+        named_change("cross_type_case_choice_columns")(authoring, app_id)
+        for name, ref in (("attribute", "@external_id"), ("child", "external_id")):
+            edited = ops.builder_save(authoring, app_id, 0, 0, edit={
+                "way": "itemset-property", "path": "/data/district", "property": projection, "value": ref,
+            })
+            assert not edited.question_errors(), edited.question_errors()
+            reopened = ops.builder_save(authoring, app_id, 0, 0)
+            assert not reopened.question_errors(), reopened.question_errors()
+            carrier = "label" if projection == "labelRef" else "sort"
+            refs = etree.fromstring(reopened.stored_source.encode()).xpath(
+                "//*[local-name()='select1' and @ref='/data/district']"
+                f"/*[local-name()='itemset']/*[local-name()='{carrier}']/@ref"
+            )
+            assert refs == [ref]
+            observed[name] = _worker(
+                unit, app_id, document, formplayer_runner, f"external-id-{carrier}-{name}",
+                select="Zulu" if carrier == "label" else "pending", database=database,
+            )
+    assert observed["attribute"] == observed["child"]
+    assert observed["child"]["submitted"] == "ready-clinic"
+    # Case-name order places the outpost first. The external-ID sort uses
+    # Core's String.compareTo, so the clinic's Zulu comes before alpha.
+    assert observed["child"]["choices"] == (["alpha", "Zulu"] if projection == "labelRef" else ["pending", "done"])
+    write_evidence(f"case-choice-external-id-{projection}", observed)

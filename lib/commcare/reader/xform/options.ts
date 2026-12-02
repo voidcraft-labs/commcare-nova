@@ -716,7 +716,7 @@ function readItemset(
 			!sameTree(labelRef, w.context([casePropertyStep(labelProperty)])) ||
 			(sortRef !== undefined &&
 				(sortProperty === undefined ||
-					!sameTree(sortRef, w.context([casePropertyStep(sortProperty)]))))
+					!matchesCaseChoiceProperty(sortRef, sortProperty)))
 		)
 			return readQuery();
 		const available = availableCaseFilters(chain.predicates);
@@ -860,6 +860,14 @@ function caseTypeTest(predicate: FormSyntax): string | undefined {
 		: undefined;
 }
 
+/** Core builds both external ID nodes from the same Case property. */
+function matchesCaseChoiceProperty(ref: string, property: string): boolean {
+	return (
+		sameTree(ref, w.context([casePropertyStep(property)])) ||
+		(property === "external_id" && sameTree(ref, w.context([w.attr(property)])))
+	);
+}
+
 /**
  * Settles a case choices proposal once its filter is bound: where the nodeset Nova's own emitter
  * rebuilds from the proposal equals the source's (`same`) and the label ref is the one it prints
@@ -880,9 +888,9 @@ export function settleCaseChoices(
 	// The label ref Nova writes for the property: an attribute for a case's own attributes, a
 	// child step for every other property (`builder.ts::buildFieldParts`). A source label that
 	// reads the other node of the same name is no case choices of Nova's.
-	const labelSame = sameTree(
+	const labelSame = matchesCaseChoiceProperty(
 		plain(label, "ref") ?? "",
-		w.context([casePropertyStep(proposal.labelProperty)]),
+		proposal.labelProperty,
 	);
 	if (!same || !labelSame) {
 		cursor.refuseSubtree(itemset, X.otherItemset, place);

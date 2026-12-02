@@ -146,6 +146,39 @@ describe("case-list Preview cell formatting", () => {
 			expect(html).not.toContain("commcarehq.org<");
 		});
 
+		it("reads link targets from the case data the device holds", () => {
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const actual = {
+				...makeRow({ "case-id": "https://example.test/stored" }),
+				case_id: "https://example.test/actual",
+			};
+			const opaque = linkColumn(COLUMN_UUID, "case-id", "Case", "Open case");
+			const owner = linkColumn(COLUMN_UUID, "userid", "Owner", "Open owner");
+
+			const link = renderToStaticMarkup(
+				renderColumnCell(opaque, actual, context),
+			);
+			expect(link).toContain('href="https://example.test/actual"');
+			expect(
+				renderToStaticMarkup(renderColumnCell(owner, actual, context)),
+			).toBe("owner-test");
+		});
+
+		it("uses the saved choice text for a case-property link", () => {
+			const column = linkColumn(COLUMN_UUID, "asset", "Asset", "View asset");
+			const row = makeRow({ asset: ["https://example.test/asset"] });
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const html = renderToStaticMarkup(renderColumnCell(column, row, context));
+			expect(html).toContain('href="https://example.test/asset"');
+			expect(html).toContain(">View asset</a>");
+			expect(
+				projectColumnDisplay(column, row, {
+					...context,
+					linkColumnInList: "raw-text",
+				}),
+			).toMatchObject({ text: "[View asset](https://example.test/asset)" });
+		});
+
 		it("refuses to make a script URL clickable, and still shows it", () => {
 			// The value is whatever a worker submitted, so a case property
 			// can hold anything. `target="_blank"` and `rel="noopener"`

@@ -2601,6 +2601,17 @@ def choices_for_answer_across_case_types(authoring, app_id):
         assert not saved.question_errors(), saved.question_errors()
 
 
+def cross_type_case_choice_external_id_attributes(authoring, app_id):
+    """Author the external ID attribute as both independent choice projections."""
+    itemset_filters_available_cases_by_survey_readiness(authoring, app_id)
+    for property_name in ("labelRef", "sortRef"):
+        saved = ops.builder_save(authoring, app_id, 0, 0, edit={
+            "way": "itemset-property", "path": "/data/district", "property": property_name,
+            "value": "@external_id",
+        })
+        assert not saved.question_errors(), saved.question_errors()
+
+
 def _filter_available_cases_in_vellum(authoring, app_id, predicate):
     itemset_over_cases(authoring, app_id)
     with authoring.step("variant:enable-advanced-itemsets"):
