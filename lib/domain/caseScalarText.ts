@@ -26,6 +26,13 @@ export function normalizeCaseScalarTextValue(value: string): string {
 	return value.replace(CASE_SCALAR_BOUNDARY_CODE_UNITS, "");
 }
 
+/** The wire's choice tokens, read after Core trims a case leaf and applies
+ * SelectMultiData.cast. Tabs and other whitespace inside a token are text. */
+export function caseChoiceValueTokens(value: string): string[] {
+	const text = normalizeCaseScalarTextValue(value);
+	return text === "" ? [] : text.split(/ +/);
+}
+
 /**
  * Validate a scalar result before any case write. A retained untrimmed
  * submission checks the original text, and device storage still normalizes it.
