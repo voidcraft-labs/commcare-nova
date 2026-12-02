@@ -18,10 +18,12 @@ import {
 	DEFAULT_CASE_SEARCH_TITLE,
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
+	searchGroupLabelShares,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
 	caseListWordingUnitId,
+	searchInputGroupHintUnitId,
 	searchInputGroupLabelUnitId,
 	type TranslationUnit,
 	type TranslationUnitOwner,
@@ -431,15 +433,37 @@ export function generatedWordingUnits(
 				id,
 			);
 		}
+		const groupShares = new Map(
+			(mod.caseListConfig === undefined
+				? []
+				: searchGroupLabelShares(mod.caseListConfig)
+			).map((share) => [share.group, share]),
+		);
+		const sharedFields = new Map(
+			[...groupShares.values()].map((share) => [share.field.uuid, share]),
+		);
+		const searchGroups = new Map(
+			mod.caseListConfig?.searchInputGroups?.map((group) => [
+				group.uuid,
+				group,
+			]),
+		);
 		for (const group of mod.caseListConfig?.searchInputGroups ?? []) {
+			const share = groupShares.get(group.uuid);
+			const base =
+				share !== undefined && !share.headingWins
+					? makeTranslationUnitId("search-input", share.field.uuid, "label")
+					: searchInputGroupLabelUnitId(group.uuid);
 			add(
 				!search,
 				{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
 				group.uuid,
 				"searchGroupHeading",
 				[...path, "Search", group.label],
-				group.label,
-				searchInputGroupLabelUnitId(group.uuid),
+				share !== undefined && !share.headingWins
+					? share.field.label
+					: group.label,
+				base,
 			);
 		}
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
@@ -467,15 +491,27 @@ export function generatedWordingUnits(
 						? makeTranslationUnitId("system", "search-required", "default")
 						: id;
 				const original = all.get(base);
+				const share = sharedFields.get(input.uuid);
+				const heading =
+					slot === "hint" && share?.headingWins
+						? searchGroups.get(share.group)
+						: undefined;
+				const effectiveBase =
+					heading === undefined
+						? base
+						: heading.hint === undefined
+							? undefined
+							: searchInputGroupHintUnitId(heading.uuid);
+				const source = heading === undefined ? original?.source : heading.hint;
 
 				add(
-					hidden || !original,
+					hidden || !original || (slot === "label" && share !== undefined),
 					field,
 					input.uuid,
 					role,
 					fieldPath,
-					typeof original?.source === "string" ? original.source : "",
-					base,
+					typeof source === "string" ? source : "",
+					effectiveBase,
 				);
 			}
 		}
