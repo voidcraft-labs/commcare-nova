@@ -509,12 +509,14 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
             CaseBlock(case_id="house", create=True, case_type="household", case_name="Upper", owner_id="worker",
                       update={"district": "Upper"}),
             CaseBlock(case_id="linked", create=True, case_type="patient", case_name="Linked", owner_id="worker",
-                      index={"parent": ("household", "house")}, update={"status": "waiting"}),
+                      index={"parent": ("household", "house")}, update={"status": "waiting", "meds": "rifampin"}),
             CaseBlock(case_id="cleared", create=True, case_type="patient", case_name="Cleared", owner_id="worker",
-                      index={"parent": ("household", "house")}, update={"status": "booked"}),
+                      index={"parent": ("household", "house")}, update={"status": "booked", "meds": "isoniazid"}),
             CaseBlock(case_id="never", create=True, case_type="patient", case_name="Never", owner_id="other"),
         ])
-        write("clear one real index", [CaseBlock(case_id="cleared", index={"parent": ("household", "")})])
+        write("clear one real index and the last medication", [
+            CaseBlock(case_id="cleared", index={"parent": ("household", "")}, update={"meds": ""}),
+        ])
 
         def matches(*pairs):
             return {hit["_id"] for hit in _built_search(state, pairs).run().raw_hits}
@@ -532,6 +534,8 @@ def test_native_filters_distinguish_missing_cleared_and_current_values(hq):
         assert matches(("status", "")) == {"never"}
         assert matches(("status", "booked"), ("status", "")) == {"cleared", "never"}
         assert matches(("name", "Linked")) == {"linked"}
+        assert matches(("meds", "")) == {"cleared", "never"}
+        assert matches(("_xpath_query", "meds = unwrap-list('[\"\"]')")) == {"cleared"}
 
 
 def test_destination_day_and_native_range_read_the_index_at_a_dst_boundary(hq):

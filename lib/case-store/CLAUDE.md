@@ -674,14 +674,18 @@ execute` command after a production scan.
    - **String↔array flips** (the select single↔multi conversion):
      the TOTAL reshape — string scalar → one-element array, array →
      space-joined string (XForms convention) into an UNCONSTRAINED
-     string target; a blank scalar's key drops instead of minting a
-     one-empty-string selection. No value can fail these.
+     string target. A present empty scalar becomes an empty array,
+     preserving the submitted leaf. An absent value stays absent.
+     No value can fail these.
    - **Retypes** (everything else — a `format` keyword appearing or
      changing, string→integer, array→date, numeric→array): each
      row's value attempts `tryCastValue` into the new type; an
      uncastable value PARKS (`parked_case_values`) with its key
-     dropped, and the row STAYS. Identity widenings
-     (temporal/geopoint→text OR →single_select, int→decimal,
+     dropped, and the row STAYS. Retyping Integer to Decimal preserves
+     the integer's stored spelling for later device reads. A typed
+     decimal admits finite native answer text and legacy JSON numbers.
+     Identity widenings
+     (temporal/geopoint→text OR →single_select,
      text⇄single_select — the select's authored type survives via
      the schema generator's required `x-novaDataType` annotation)
      rewrite no rows — every stored value

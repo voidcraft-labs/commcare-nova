@@ -30,6 +30,7 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import {
 	CASEDB_READING,
@@ -37,6 +38,7 @@ import {
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
+import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
 import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
@@ -254,6 +256,21 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 		})
 		.execute();
 	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await migrateSubmittedPropertyValues(db);
+	expect(await read("casedb", "owner_id", "text", "stored")).toBe("7.0");
+	await db
+		.updateTable("case_type_schemas")
+		.where("app_id", "=", APP)
+		.where("case_type", "=", "visit")
+		.set({
+			schema: JSON.stringify({
+				type: "object",
+				additionalProperties: false,
+				properties: { userid: schemaForDataType("int") },
+			}),
+		})
+		.execute();
+	expect(await read("casedb", "owner_id", "text", "authored")).toBe("7");
 	await db
 		.deleteFrom("case_type_schemas")
 		.where("app_id", "=", APP)
