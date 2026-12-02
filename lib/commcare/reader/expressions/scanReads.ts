@@ -743,7 +743,10 @@ function readsScanner(
 							note(caseType, relativeProperty(inner));
 				}
 		}
-		if (rowType !== undefined && context?.ruleSet === "record")
+		if (
+			rowType !== undefined &&
+			(context?.ruleSet === "record" || ref.slot === "device_lookup_result_key")
+		)
 			for (const node of nodes) {
 				const at = core(node);
 				if (innerStep.has(at)) continue;
