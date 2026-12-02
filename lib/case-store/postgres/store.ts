@@ -1,6 +1,9 @@
 import { recordWebFormActivity } from "@/lib/db/previewWebActivity";
 import { RESERVED_CASE_OPERATION_TYPES } from "@/lib/domain";
-import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
+import {
+	caseChoiceValueTokens,
+	normalizeCaseScalarTextValue,
+} from "@/lib/domain/caseScalarText";
 import { submittedActivityFacts } from "@/lib/domain/connectSubmissionFacts";
 import { CaptureSubmissionRejectedError } from "../errors";
 import {
@@ -127,6 +130,7 @@ import type {
 	ParkedCaseValuesTable,
 } from "../sql/database";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "../sql/dataTypeTokens";
+import { caseTypeAt, matchesCaseTypes } from "../sql/restoredCaseText";
 import type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,
@@ -888,7 +892,7 @@ export class PostgresCaseStore implements CaseStore {
 				from cases as selected_parent_case
 				where selected_parent_case.app_id = ${appId}
 					and selected_parent_case.project_id = ${projectId}
-					and selected_parent_case.case_type = any(${[parentCases.caseType, ...(parentCases.additionalCaseTypes ?? [])]}::text[])
+					and ${caseTypeAt("selected_parent_case", "casedb")} = any(${[parentCases.caseType, ...(parentCases.additionalCaseTypes ?? [])]}::text[])
 					and selected_parent_case.case_id in (${parentIds})
 			) = ${parentCases.caseIds.length}
 			and exists (
@@ -1082,10 +1086,13 @@ export class PostgresCaseStore implements CaseStore {
 			.selectFrom("cases as c")
 			.selectAll("c")
 			.where("c.app_id", "=", args.appId)
-			.where("c.case_type", "in", [
-				args.caseType,
-				...(args.additionalCaseTypes ?? []),
-			])
+			.where(
+				matchesCaseTypes(
+					"c",
+					[args.caseType, ...(args.additionalCaseTypes ?? [])],
+					args.reading.filter,
+				),
+			)
 			.where("c.project_id", "=", this.requireProjectId());
 		if (args.searchPopulation !== undefined) {
 			qb = qb.where("c.status", "is distinct from", "closed");
@@ -2566,7 +2573,7 @@ export class PostgresCaseStore implements CaseStore {
 				ambiguousHostCaseCount.as("ambiguous_host_case_count"),
 			])
 			.where("c.app_id", "=", args.appId)
-			.where("c.case_type", "=", args.caseType)
+			.where(matchesCaseTypes("c", [args.caseType], args.reading.filter))
 			.where("c.project_id", "=", projectId);
 		// Same restore restriction `query` applies, for the same reason the
 		// hold exclusion below is duplicated: a count that saw a different
@@ -3723,10 +3730,13 @@ export class PostgresCaseStore implements CaseStore {
 		// Its case columns have fixed types even before it has a property schema.
 		const updatingLinkedColumns =
 			args.preserveExistingProperties && args.patch.properties === undefined;
+		const schemaType = submitted
+			? normalizeCaseScalarTextValue(discovered.case_type)
+			: discovered.case_type;
 		const validator =
 			updatingLinkedColumns || args.neutralTextProperties !== undefined
 				? undefined
-				: await this.getValidator(args.appId, discovered.case_type, trx);
+				: await this.getValidator(args.appId, schemaType, trx);
 		const existing = await trx
 			.selectFrom("cases as c")
 			.select(["c.case_type", "c.parent_case_id", "c.properties"])
@@ -3757,7 +3767,7 @@ export class PostgresCaseStore implements CaseStore {
 			if (args.neutralTextProperties !== undefined) {
 				await this.validateProperties({
 					appId: args.appId,
-					caseType: existing.case_type,
+					caseType: schemaType,
 					properties: incoming,
 					copiedCaseLeaves,
 					neutralTextProperties: args.neutralTextProperties,
@@ -3775,7 +3785,7 @@ export class PostgresCaseStore implements CaseStore {
 				};
 				this.assertValidProperties(validator, {
 					appId: args.appId,
-					caseType: existing.case_type,
+					caseType: schemaType,
 					properties: mergedProperties,
 					writtenProperties: incoming,
 					copiedCaseLeaves,
@@ -3917,7 +3927,10 @@ export class PostgresCaseStore implements CaseStore {
 				.where("c.project_id", "=", this.requireProjectId())
 				.executeTakeFirst();
 			if (discovered === undefined) return;
-			await this.getValidator(args.appId, discovered.case_type, trx);
+			const schemaType = submitted
+				? normalizeCaseScalarTextValue(discovered.case_type)
+				: discovered.case_type;
+			await this.getValidator(args.appId, schemaType, trx);
 		}
 		let close = trx
 			.updateTable("cases as c")
@@ -3952,10 +3965,17 @@ export class PostgresCaseStore implements CaseStore {
 					eb("c.status", "is distinct from", "closed"),
 				]),
 			);
-		await (lockedFlatCloseCaseType === undefined
-			? close
-			: close.where("c.case_type", "=", lockedFlatCloseCaseType)
-		).execute();
+		if (lockedFlatCloseCaseType !== undefined) {
+			const reading =
+				normalizeCaseScalarTextValue(lockedFlatCloseCaseType) ===
+				lockedFlatCloseCaseType
+					? "casedb"
+					: "search";
+			close = close.where(
+				matchesCaseTypes("c", [lockedFlatCloseCaseType], reading),
+			);
+		}
+		await close.execute();
 	}
 
 	async claimCases(args: {

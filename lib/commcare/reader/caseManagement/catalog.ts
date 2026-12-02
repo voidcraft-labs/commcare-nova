@@ -22,6 +22,7 @@ import {
 	CaseRelationCatalog,
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
+import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import {
@@ -686,15 +687,25 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				}
 			}
 			for (const block of saveToCaseReading(form)?.proposals ?? []) {
-				if (block.typeExpression !== undefined) continue;
 				const caseType = block.action === "own" ? menuType : block.caseType;
-				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
-				const destination = block.retype ?? caseType;
+				const initial =
+					block.typeExpression === undefined && caseType
+						? block.typeChoice === undefined ||
+							block.typeChoice.reapplyPrimaryAtEnd
+							? [caseType]
+							: [caseType, block.typeChoice.otherwise]
+						: [];
 				const destinations =
-					block.typeChoice === undefined || block.typeChoice.reapplyPrimaryAtEnd
-						? [destination]
-						: [destination, block.typeChoice.otherwise];
+					block.retypeExpression !== undefined
+						? block.retypeCondition === undefined
+							? []
+							: initial
+						: block.retype === undefined
+							? initial
+							: block.retypeCondition === undefined
+								? [block.retype]
+								: [...new Set([...initial, block.retype])];
 				for (const type of destinations) noteType(caseTypes, type);
 				for (const write of block.writes) {
 					// A value that is one question's answer is that question's write.
@@ -715,12 +726,13 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				for (const link of block.links) {
 					noteType(caseTypes, link.targetType);
 					if (link.target === null) continue;
-					links.push({
-						child: destination,
-						identifier: link.identifier,
-						parent: link.targetType,
-						relationship: link.relationship,
-					});
+					for (const child of destinations)
+						links.push({
+							child,
+							identifier: link.identifier,
+							parent: link.targetType,
+							relationship: link.relationship,
+						});
 				}
 			}
 			// A preload is a default reading the case's property.
@@ -1202,17 +1214,17 @@ export function catalogAsRead(
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			for (const op of form?.caseOperations ?? []) {
-				if (op.action === "create" && op.typeExpression !== undefined) continue;
 				const caseType = op.action === "own" ? menuType : op.caseType;
-				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
-				const destination = (op.action === "update" && op.retype) || caseType;
-				const destinations =
-					op.action === "create" &&
-					op.typeChoice !== undefined &&
-					!op.typeChoice.reapplyPrimaryAtEnd
-						? [destination, op.typeChoice.otherwise]
-						: [destination];
+				const calculatesType =
+					(op.action === "create" && op.typeExpression !== undefined) ||
+					op.retypeExpression !== undefined;
+				const destinations = [
+					...(possibleCaseOperationWriteTypes(op, caseType) ?? []),
+				].filter(
+					(type) =>
+						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
+				);
 				for (const type of destinations) noteType(caseTypes, type);
 				for (const write of op.writes ?? []) {
 					// A write through an index saves to a case above; its type is the
@@ -1239,12 +1251,13 @@ export function catalogAsRead(
 				for (const link of op.links ?? []) {
 					noteType(caseTypes, link.targetType);
 					if (link.target === null) continue;
-					links.push({
-						child: destination,
-						identifier: link.identifier,
-						parent: link.targetType,
-						relationship: link.relationship,
-					});
+					for (const child of destinations)
+						links.push({
+							child,
+							identifier: link.identifier,
+							parent: link.targetType,
+							relationship: link.relationship,
+						});
 				}
 			}
 			for (const fieldUuid of formStructure(doc, formUuid)?.fields.keys() ??

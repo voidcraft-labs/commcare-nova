@@ -26,6 +26,7 @@ import {
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import {
 	entrySelectionSettings,
@@ -581,6 +582,10 @@ async function readOpening(
 		}
 		const snapshot = restoreOpeningCases(prior.cases, doc.caseTypes);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
+		function restoredTypeOf(id: string): string | undefined {
+			const row = rows.get(id);
+			return row && normalizeCaseScalarTextValue(row.case_type);
+		}
 		const lookupData = restoreOpeningLookup(prior.lookup);
 		const session = previewSessionValues(context.identity, context.device);
 		const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
@@ -600,9 +605,7 @@ async function readOpening(
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some(
-					(id) => !menuOffersRecordType(list, rows.get(id)?.case_type ?? ""),
-				)
+				ids.some((id) => !menuOffersRecordType(list, restoredTypeOf(id) ?? ""))
 			)
 				return false;
 			const carried = boundAfterSubmit
@@ -611,9 +614,14 @@ async function readOpening(
 			if (
 				carried.length &&
 				parentCase &&
-				(parentCase.caseIds.some(
-					(id) => rows.get(id)?.case_type !== parentCase.caseType,
-				) ||
+				(parentCase.caseIds.some((id) => {
+					const type = restoredTypeOf(id);
+					return (
+						type === undefined ||
+						(type !== parentCase.caseType &&
+							!parentCase.additionalCaseTypes?.includes(type))
+					);
+				}) ||
 					carried.some(
 						(id) =>
 							!snapshot.indices.some(

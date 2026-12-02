@@ -102,7 +102,7 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { legacyWallClockText } from "./restoredCaseText";
+import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
 
 // ---------------------------------------------------------------
 // Public types
@@ -402,7 +402,7 @@ export function compileTerm(
 				"A project-space result field requires a search run in its project space.",
 			);
 		case "case-row-type":
-			return (eb as DynamicExprBuilder).ref(`${ctx.anchorAlias}.case_type`);
+			return caseTypeAt(ctx.anchorAlias, ctx.reading);
 		case "choice":
 			throw new Error(
 				compilerBugMessage({
@@ -825,7 +825,7 @@ function restoredCaseValue(
 		.select(value.as("value"))
 		.limit(1);
 	if (caseType !== undefined)
-		query = query.where(`${CHOSEN_CASE_ALIAS}.case_type`, "=", caseType);
+		query = query.where(caseTypeAt(CHOSEN_CASE_ALIAS, "casedb"), "=", caseType);
 	if (ctx.restrictToRestoreScope !== undefined)
 		query = ctx.restrictToRestoreScope(query, CHOSEN_CASE_ALIAS);
 	return query as unknown as AliasableExpression<unknown>;

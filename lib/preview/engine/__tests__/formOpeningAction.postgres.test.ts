@@ -85,7 +85,13 @@ afterEach(() => {
 });
 
 const recordedTypeAnswer = "  east region  ";
-it.each([
+const typeFormulaCases: {
+	fixture: string;
+	answer: string;
+	storedType: string;
+	note?: string;
+	total?: number;
+}[] = [
 	{
 		fixture: "open-case-type-from-answer",
 		answer: recordedTypeAnswer,
@@ -113,12 +119,23 @@ it.each([
 		storedType: "visit",
 		note: "Still saved",
 	},
-])(
+	...[
+		["house", "household"],
+		["field", "outreach"],
+		["other", "facility"],
+	].map(([answer, storedType]) => ({
+		fixture: "open-case-typed-branches",
+		answer,
+		storedType,
+		total: 21,
+	})),
+];
+it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async ({ fixture, answer, storedType, note }) => {
+	async ({ fixture, answer, storedType, note, total }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -197,7 +214,8 @@ it.each([
 		const { projection, evidence } = opened;
 		const readCases = async () => {
 			const { rows } = await pool.query(
-				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category, properties->>'retype_note' AS note
+				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category,
+				       properties->>'retype_note' AS note, properties->'visit_total' AS total
 			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 				[app, project],
 			);
@@ -231,6 +249,10 @@ it.each([
 			expect(await engine.setValueAtAsync("/data/selection", answer)).toBe(
 				true,
 			);
+			if (total !== undefined)
+				expect(await engine.setValueAtAsync("/data/total", String(total))).toBe(
+					true,
+				);
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: [] },
 				request.entry,
@@ -267,6 +289,7 @@ it.each([
 						case_name: "Case from calculation",
 						category: `Category: ${answer}`,
 						note: note ?? null,
+						total: total ?? null,
 					},
 				],
 			);
@@ -281,9 +304,15 @@ it.each([
 	},
 );
 
-it("runs the imported mixed-writer form against the signed record", {
-	timeout: 15_000,
-}, async () => {
+it.each(["household", "\t household  "])(
+	"runs the imported mixed-writer form against the signed record (%j)",
+	{
+		timeout: 15_000,
+	},
+	runMixedWriterForm,
+);
+
+async function runMixedWriterForm(storedType: string) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic mixed writer signed opening");
 	const input = JSON.parse(
 		readFileSync(
@@ -335,14 +364,14 @@ it("runs the imported mixed-writer form against the signed record", {
 	const pool = h.pool();
 	await pool.query(
 		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
-		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+	VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
 	);
 	const caseId = "signed-household";
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,$3,'household','Cedar','open',$4,'{"members":"007","village":"west"}')`,
-		[app, project, caseId, member.id],
+	VALUES ($1,$2,$3,$5,'Cedar','open',$4,'{"members":"007","village":"west"}')`,
+		[app, project, caseId, member.id, storedType],
 	);
 	const device = webAppsDevice();
 	const context = await resolveAuthorizedPreviewContext({
@@ -451,11 +480,16 @@ it("runs the imported mixed-writer form against the signed record", {
 			);
 			expect(saved.kind, JSON.stringify(saved)).toBe("followup");
 			expect(await caseValue()).toBe(update ?? sample);
+			const { rows: actual } = await pool.query(
+				"select case_type from cases where app_id = $1 and project_id = $2 and case_id = $3",
+				[app, project, caseId],
+			);
+			expect(actual).toEqual([{ case_type: storedType }]);
 		} finally {
 			engine.dispose();
 		}
 	}
-});
+}
 
 it("opens assigned lookup choices for the signed Preview worker", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed lookup opening secret");

@@ -1985,12 +1985,16 @@ async function resolveOperationProgram(
 	const instances = Array.from(plannedInstances, (instance) => {
 		// HQ's own follow-up block writes the ID chosen by the datum. It
 		// does not assert or retype the selected record to the menu's primary type.
+		// Resolve writes under the case type Core exposes when it restores the case.
 		const row = instance.sessionCaseId && sessions.get(instance.sessionCaseId);
+		const restoredType = row
+			? normalizeCaseScalarTextValue(row.caseType)
+			: undefined;
 		if (
-			!row ||
+			restoredType === undefined ||
 			!instance.envelope.own ||
 			instance.envelope.operation.action !== "update" ||
-			instance.envelope.operation.caseType === row.caseType
+			instance.envelope.operation.caseType === restoredType
 		)
 			return instance;
 		return {
@@ -1998,7 +2002,7 @@ async function resolveOperationProgram(
 			authoredCaseType: instance.envelope.operation.caseType,
 			envelope: {
 				...instance.envelope,
-				operation: { ...instance.envelope.operation, caseType: row.caseType },
+				operation: { ...instance.envelope.operation, caseType: restoredType },
 			},
 		};
 	});
@@ -3318,7 +3322,8 @@ async function resolveOperationProgram(
 				const expected = instance.envelope.viaCaseTypes?.get(writeIndex);
 				if (
 					!destination ||
-					(expected !== undefined && destination.caseType !== expected)
+					(expected !== undefined &&
+						normalizeCaseScalarTextValue(destination.caseType) !== expected)
 				) {
 					throw new SubmissionRejectedError({
 						kind: "target",
@@ -3807,12 +3812,13 @@ async function loadSelectedCaseAnchors(
 				caseId,
 			});
 		}
+		const restoredType = normalizeCaseScalarTextValue(row.caseType);
 		if (
 			(ordinary.kind === "followup" || ordinary.kind === "close") &&
 			(ordinary.firstMenuRecords
 				? ordinary.firstMenuRecords.get(caseId) !== row.caseType
-				: row.caseType !== ordinary.caseType &&
-					!ordinary.additionalCaseTypes?.includes(row.caseType))
+				: restoredType !== ordinary.caseType &&
+					!ordinary.additionalCaseTypes?.includes(restoredType))
 		) {
 			rejectSelection({
 				kind: "selection",
@@ -4449,7 +4455,11 @@ async function applyRetypeEffect(
 		entry.instance.envelope.operation.retypeExpression !== undefined;
 	const sourceDeclared = computed
 		? undefined
-		: await host.declaredProperties(trx, appId, row.case_type);
+		: await host.declaredProperties(
+				trx,
+				appId,
+				normalizeCaseScalarTextValue(row.case_type),
+			);
 	const part = partitionWrites(entry.writes);
 	const { patch, scalars } = part;
 	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
@@ -4776,7 +4786,8 @@ async function lockParentUserWrite(
 			(row) => row.case_id === id && row.app_id === appId,
 		);
 		if (!row) reject("not-found-or-out-of-scope");
-		else if (row.case_type !== types[index]) reject("case-type-mismatch");
+		else if (normalizeCaseScalarTextValue(row.case_type) !== types[index])
+			reject("case-type-mismatch");
 	});
 	const rows = await loadTargetRows(
 		trx,
@@ -4789,7 +4800,8 @@ async function lockParentUserWrite(
 	ids.forEach((id, index) => {
 		const row = rows.get(id);
 		if (!row) reject("not-found-or-out-of-scope");
-		else if (row.caseType !== types[index]) reject("case-type-mismatch");
+		else if (normalizeCaseScalarTextValue(row.caseType) !== types[index])
+			reject("case-type-mismatch");
 	});
 	return terminal;
 }

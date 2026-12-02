@@ -57,9 +57,10 @@ import {
 } from "kysely";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
+import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
 import type { Database } from "./database";
-import { legacyWallClockText } from "./restoredCaseText";
+import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
 
 /**
  * Canonical depth-0 leaf alias. Deeper nestings get
@@ -114,6 +115,7 @@ export interface RelationPathCompileContext {
 	 * caller-side `onRef`; the subquery itself is uncorrelated.
 	 */
 	anchorAlias: string;
+	reading?: CaseReading;
 	/** Relation-walk nesting depth — see file header for the alias-isolation rationale. */
 	relationPathDepth?: number;
 	/**
@@ -140,6 +142,7 @@ export interface RelationPathContextSource {
 	readonly appId: string;
 	readonly projectId: string;
 	readonly anchorAlias: string;
+	readonly reading?: CaseReading;
 	readonly relationPathDepth?: number;
 	readonly restrictToRestoreScope?: <QB>(qb: QB, casesAlias: string) => QB;
 }
@@ -167,6 +170,7 @@ export function relationPathContextFrom(
 		appId: source.appId,
 		projectId: source.projectId,
 		anchorAlias: overrides?.anchorAlias ?? source.anchorAlias,
+		reading: source.reading,
 		relationPathDepth:
 			overrides?.relationPathDepth ?? source.relationPathDepth ?? 0,
 		...(source.restrictToRestoreScope === undefined
@@ -310,7 +314,7 @@ export function restoredTypeRows(
 		.selectFrom(`cases as ${alias}`)
 		.where(`${alias}.app_id`, "=", ctx.appId)
 		.where(`${alias}.project_id`, "=", ctx.projectId)
-		.where(`${alias}.case_type`, "=", caseType);
+		.where(caseTypeAt(alias, "casedb"), "=", caseType);
 	if (match === undefined) return whereVisible(ctx, rows, alias);
 	// Missing case properties expose the same empty text as an explicitly blank answer.
 	const property = (name: string) => {
@@ -380,7 +384,7 @@ function buildAncestorLeaf(args: {
 	const firstHopWithType =
 		firstStep.throughCaseType !== undefined
 			? firstHopWithProject.where(
-					"cs0.case_type",
+					caseTypeAt("cs0", ctx.reading),
 					"=",
 					firstStep.throughCaseType,
 				)
@@ -437,7 +441,7 @@ function buildAncestorLeaf(args: {
 			cs,
 		);
 		if (step.throughCaseType !== undefined) {
-			qb = qb.where(`${cs}.case_type`, "=", step.throughCaseType);
+			qb = qb.where(caseTypeAt(cs, ctx.reading), "=", step.throughCaseType);
 		}
 		prevCasesAlias = cs;
 		leafCasesAlias = cs;
@@ -495,7 +499,7 @@ function buildSubcaseLeaf(args: {
 
 	const withType =
 		ofCaseType !== undefined
-			? withProject.where("cs0.case_type", "=", ofCaseType)
+			? withProject.where(caseTypeAt("cs0", ctx.reading), "=", ofCaseType)
 			: withProject;
 
 	const projected = withType.select([
@@ -552,7 +556,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const ancestorWithType =
 		ofCaseType !== undefined
-			? ancestorWithProject.where("cs0.case_type", "=", ofCaseType)
+			? ancestorWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: ancestorWithProject;
 	const ancestorBranch = ancestorWithType.select([
 		"ci0.case_id as anchor_case_id",
@@ -588,7 +596,11 @@ function buildAnyRelationLeaf(args: {
 	);
 	const subcaseWithType =
 		ofCaseType !== undefined
-			? subcaseWithProject.where("cs0.case_type", "=", ofCaseType)
+			? subcaseWithProject.where(
+					caseTypeAt("cs0", ctx.reading),
+					"=",
+					ofCaseType,
+				)
 			: subcaseWithProject;
 	const subcaseBranch = subcaseWithType.select([
 		"ci0.ancestor_id as anchor_case_id",
