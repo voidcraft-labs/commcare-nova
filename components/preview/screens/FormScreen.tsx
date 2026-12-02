@@ -2739,7 +2739,7 @@ function ReadyFormScreen({
 					forgetCompletedPages();
 					openModuleLanding(navigate, route.moduleUuid, route.landing);
 					return;
-				case "form":
+				case "form": {
 					forgetCompletedPages(route.formUuid);
 					applyCaseSelections();
 					/* The target's case binding is rewritten BEFORE the push, so
@@ -2792,6 +2792,7 @@ function ReadyFormScreen({
 					settleAttempt({ kind: "idle" });
 					navigate.openForm(route.moduleUuid, route.formUuid);
 					return;
+				}
 				/* Neither is ever pushed: each fails as its frame is routed. */
 				case "unresolvable":
 				case "pending":

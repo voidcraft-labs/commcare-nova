@@ -759,7 +759,9 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		(candidate) => {
 			const [parent, source, destination] = candidate.moduleOrder;
 			candidate.modules[source].parentModuleUuid = parent;
-			candidate.forms[candidate.formOrder[source][0]].formLinks = [
+			const form = candidate.forms[candidate.formOrder[source][0]];
+			delete form.postSubmit;
+			form.formLinks = [
 				{
 					uuid: testUuid("large-selection-link"),
 					target: {

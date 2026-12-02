@@ -207,6 +207,10 @@ export const PLATFORM_CELLS: Readonly<
 		structural("several-cases"),
 	"menus-and-case-lists/detail-max-select-value-for-flat-followup@android":
 		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-101-outside-flat-close@android":
+		structural("several-cases"),
+	"menus-and-case-lists/detail-max-select-value-above-100@android":
+		structural("several-cases"),
 	"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr@android":
 		structural("several-cases"),
 	"menus-and-case-lists/detail-auto-select-multi-select@android":
