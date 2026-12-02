@@ -505,6 +505,13 @@ function registrationName(
 	const ref = registration.ref;
 	if (ref.entity === "module") {
 		const config = doc.modules[ref.uuid]?.caseListConfig;
+		if (ref.slot === "device_lookup_result_key") return "Lookup result key";
+		if (ref.slot === "device_lookup_extra_value") {
+			const extra = config?.deviceLookup?.extras.find(
+				(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+			);
+			return extra?.name || "Lookup value";
+		}
 		if (ref.slot === "case_list_sort_expression") {
 			const sort = config?.calculatedSorts?.find(
 				(rule) => rule.uuid === ref.member.sortUuid,
