@@ -67,7 +67,8 @@ import {
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
-import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
+import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
+import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -282,7 +283,7 @@ interface ValidatorCacheEntry {
 	validate: ValidateFunction<unknown>;
 	/** Property keys the schema declares — the merged-update strip's allowlist. */
 	declared: ReadonlySet<string>;
-	numericProperties: ReadonlySet<string>;
+	lexicallyRetainedProperties: ReadonlySet<string>;
 }
 
 /** HQ resolves `parent/...` through every live `parent` identifier, regardless
@@ -3237,13 +3238,9 @@ export class PostgresCaseStore implements CaseStore {
 					.where("case_type", "=", caseType)
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
-				const retainedNumericText =
-					NUMERIC_DATA_TYPES.has(existing) && typeof prior?.value === "string";
-				if (
-					prior &&
-					!retainedNumericText &&
-					!castConformance(existing)(prior.value)
-				)
+				const retainedText =
+					acceptsRetainedCaseText(existing) && typeof prior?.value === "string";
+				if (prior && !retainedText && !castConformance(existing)(prior.value))
 					throw new CaptureSubmissionRejectedError(
 						"The linked property already holds a value of a different kind.",
 					);
@@ -6011,11 +6008,11 @@ export class PostgresCaseStore implements CaseStore {
 			properties: Record<string, unknown>;
 		},
 	): void {
-		// A type change can put existing text under a numeric declaration.
+		// A type change can put existing text under a numeric or date declaration.
 		// Validate every explicit write, even when it repeats the retained text.
 		let candidate = args.properties;
 		if (args.writtenProperties !== undefined || args.copiedCaseLeaves?.size) {
-			for (const key of validator.numericProperties) {
+			for (const key of validator.lexicallyRetainedProperties) {
 				if (
 					typeof candidate[key] === "string" &&
 					((args.writtenProperties !== undefined &&
@@ -6105,9 +6102,9 @@ export class PostgresCaseStore implements CaseStore {
 			linkedOnly: row.linked_only,
 			validate,
 			declared: new Set(decoded.dataTypes.keys()),
-			numericProperties: new Set(
+			lexicallyRetainedProperties: new Set(
 				[...decoded.dataTypes]
-					.filter(([, type]) => NUMERIC_DATA_TYPES.has(type))
+					.filter(([, type]) => acceptsRetainedCaseText(type))
 					.map(([key]) => key),
 			),
 		};
@@ -6924,16 +6921,15 @@ function strictStoredDataType(
  * key, holds the catalog's property grammar. Case types take a wider grammar
  * (one may start with a digit, `_` or `-`) and are not checked here. */
 function assertSafeIdentifierFragment(fragment: string): void {
-	if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(fragment)) {
+	if (!isReadableCasePropertyName(fragment))
 		throw new Error(
 			compilerBugMessage({
 				where: "case-store.assertSafeIdentifierFragment",
-				invariant: `property name \`${fragment}\` contains characters other than letters, digits, underscores, and hyphens, or does not start with a letter`,
+				invariant: `stored property name \`${fragment}\` must follow the blueprint's property-name grammar`,
 				detail:
-					"The blueprint AST's `CASE_PROPERTY_PATTERN` (at `lib/domain/expression/types.ts`) restricts property names to a leading letter followed by letters / digits / underscores / hyphens; the case-store's property-name contract aligns with that AST pattern. Reaching this throw means a name bypassed the AST gate (e.g., a runtime-constructed blueprint that skipped Zod parsing).\n\nHint: rename the offending property at the blueprint layer; restoring AST-gated construction is the structural fix.",
+					"The case store uses the blueprint name as a parameterized JSON key. A name outside the grammar would make case data and its blueprint disagree.",
 			}),
 		);
-	}
 }
 
 /**

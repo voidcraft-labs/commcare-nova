@@ -1510,6 +1510,14 @@ export function CaseListScreen({
 		[config, selectionMaximum],
 	);
 	const selectionConfigurationRef = useRef(selectionConfiguration);
+	const storedManualSelection = useRef<
+		| {
+				scopeKey: string;
+				configuration: typeof selectionConfiguration;
+				handle: NonNullable<Awaited<ReturnType<typeof openWorkerSelection>>>;
+		  }
+		| undefined
+	>(undefined);
 	const selectionValidationTokenRef = useRef<
 		| {
 				scopeKey: string;
@@ -1542,6 +1550,7 @@ export function CaseListScreen({
 		)
 			return;
 		setOpenCase(null);
+		storedManualSelection.current = undefined;
 		setSelectedChoices([]);
 	}, [taskContinuation, moduleUuid, setSelectedChoices]);
 	useEffect(() => {
@@ -1566,6 +1575,8 @@ export function CaseListScreen({
 	}, [selectionConfiguration]);
 	useEffect(() => {
 		if (previewing) return;
+		storedManualSelection.current = undefined;
+		selectionRevisionRef.current += 1;
 		setMultiSelectionState({ scopeKey: selectionScopeKey, choices: [] });
 		setSelectionAnnouncement(undefined);
 		setReviewSelection(false);
@@ -2304,12 +2315,17 @@ export function CaseListScreen({
 		cases: readonly PreviewCaseChoice[],
 		replaceList = false,
 		recordSelection?: SealedPreviewSelection,
+		recordSelectionCount?: number,
 	) => {
 		if (!moduleUuid) return;
 		if (routeCaseId !== undefined) explicitRouteCloseRef.current = routeCaseId;
 		setOpenCase(null);
 		navigate.holdPreviewMenu(
-			{ moduleUuid, cases, ...(recordSelection && { recordSelection }) },
+			{
+				moduleUuid,
+				cases,
+				...(recordSelection && { recordSelection, recordSelectionCount }),
+			},
 			{
 				replace: replaceList || routeCaseId !== undefined,
 				session: previewSessionId,
@@ -2966,7 +2982,7 @@ export function CaseListScreen({
 			...(caseDatabase !== undefined && {
 				caseDatabase,
 				caseData:
-					cases.length === 1
+					cases.length === 1 && recordSelection === undefined
 						? caseDatabaseToFormPreloads(
 								caseDatabase,
 								cases[0].caseId,
@@ -3165,6 +3181,77 @@ export function CaseListScreen({
 		selectionMaximum,
 		language.language,
 	);
+	const saveManualSelection = async (
+		operation: Extract<
+			Parameters<typeof updatePreviewSelectionAction>[0]["operation"],
+			{ kind: "choose" | "choose-page" }
+		>,
+		choices: readonly PreviewCaseChoice[],
+		afterSave: () => void,
+	) => {
+		if (!usesStoredSelection) {
+			setSelectedChoices(choices);
+			afterSave();
+			return;
+		}
+		if (selectionValidationTokenRef.current !== undefined) return;
+		const step = choiceStep();
+		const token = {
+			scopeKey: selectionScopeKey,
+			revision: selectionRevisionRef.current,
+			configuration: selectionConfiguration,
+		};
+		const draftStillStands = () =>
+			sessionApi.getState().previewSessionId === step.session &&
+			selectionScopeRef.current === token.scopeKey &&
+			selectionConfigurationRef.current === token.configuration &&
+			selectionRevisionRef.current === token.revision;
+		selectionValidationTokenRef.current = token;
+		setValidatingSelection(true);
+		try {
+			let open = storedManualSelection.current;
+			if (
+				open?.scopeKey !== token.scopeKey ||
+				open.configuration !== token.configuration
+			) {
+				if (selectedChoices.length > 0) {
+					announce("selectionUnavailable");
+					return;
+				}
+				const handle = await openWorkerSelection(step);
+				if (!draftStillStands() || !choiceStands(step)) return;
+				if (handle === undefined || handle.selection.selected !== 0) {
+					announce("selectionUnavailable");
+					return;
+				}
+				open = {
+					scopeKey: token.scopeKey,
+					configuration: token.configuration,
+					handle,
+				};
+				storedManualSelection.current = open;
+			}
+			const saved = await open.handle.update(operation);
+			if (!draftStillStands()) return;
+			if (
+				saved.kind !== "selection" ||
+				saved.selection.selected !== choices.length
+			) {
+				announce("selectionUnavailable");
+				return;
+			}
+			setSelectedChoices(choices);
+			if (choiceStands(step)) afterSave();
+		} catch {
+			if (draftStillStands() && choiceStands(step))
+				announce("selectionUnavailable");
+		} finally {
+			if (selectionValidationTokenRef.current === token) {
+				selectionValidationTokenRef.current = undefined;
+				setValidatingSelection(false);
+			}
+		}
+	};
 	const toggleMultipleCase = (row: CaseRowWithCalculated) => {
 		if (validatingSelection) return;
 		const choice = choiceOf(row);
@@ -3179,11 +3266,15 @@ export function CaseListScreen({
 			return;
 		}
 		const next = togglePreviewCaseChoice(selectedChoices, choice);
-		setSelectedChoices(next);
-		announce(alreadySelected ? "caseRemoved" : "caseSelected", {
-			name: row.case_name,
-			count: next.length,
-		});
+		void saveManualSelection(
+			{ kind: "choose", caseId: choice.caseId, checked: !alreadySelected },
+			next,
+			() =>
+				announce(alreadySelected ? "caseRemoved" : "caseSelected", {
+					name: row.case_name,
+					count: next.length,
+				}),
+		);
 	};
 	const chooseVisibleCases = () => {
 		if (validatingSelection) return;
@@ -3197,17 +3288,28 @@ export function CaseListScreen({
 			visibleChoices,
 			selectionMaximum,
 		);
-		setSelectedChoices(result.choices);
-		if (result.skipped > 0)
-			announce("selectionSkipped", {
-				count: result.choices.length,
-				skipped: result.skipped,
-				maximum: selectionMaximum,
-			});
+		const announceVisible = () => {
+			if (result.skipped > 0)
+				announce("selectionSkipped", {
+					count: result.choices.length,
+					skipped: result.skipped,
+					maximum: selectionMaximum,
+				});
+			else
+				announce(
+					result.choices.length === 1
+						? "selectedCountOne"
+						: "selectedCountMany",
+					{ count: result.choices.length },
+				);
+		};
+		const added = result.choices.slice(selectedChoices.length);
+		if (added.length === 0) announceVisible();
 		else
-			announce(
-				result.choices.length === 1 ? "selectedCountOne" : "selectedCountMany",
-				{ count: result.choices.length },
+			void saveManualSelection(
+				{ kind: "choose-page", caseIds: added.map((choice) => choice.caseId) },
+				result.choices,
+				announceVisible,
 			);
 	};
 	const finishSelectedCaseNavigation = async (
@@ -3216,19 +3318,20 @@ export function CaseListScreen({
 		step: PreviewChoiceStep,
 		replaceList = false,
 		recordSelection?: SealedPreviewSelection,
+		selectedCount = choices.length,
 	) => {
 		if (!choiceStands(step)) return;
 		/* Read the live limit at the final effect boundary. The async caller's
 		 * render may predate a collaborator lowering it, and preserving the exact
 		 * selected set is safer than silently trimming cases to make it fit. */
 		const currentSelectionBlocker = previewCaseSelectionMessage(
-			choices.length,
+			selectedCount,
 			selectionConfigurationRef.current.maximum,
 			language.language,
 		);
 		if (currentSelectionBlocker !== undefined) {
 			announceSelectionBlocker(
-				choices.length,
+				selectedCount,
 				selectionConfigurationRef.current.maximum,
 			);
 			return;
@@ -3262,7 +3365,12 @@ export function CaseListScreen({
 		 * menu shows in its place. */
 		const read = readPreviewScreen(() => decideMultiCaseLoadingForms());
 		if (read.kind === "refused" || read.value.length > 0)
-			holdFormMenu(choices, replaceList, recordSelection);
+			holdFormMenu(
+				recordSelection && !formsReadSearch ? choices.slice(0, 1) : choices,
+				replaceList,
+				recordSelection,
+				recordSelection ? selectedCount : undefined,
+			);
 	};
 	const openWorkerSelection = async (step: PreviewChoiceStep) => {
 		if (!moduleUuid || !caseType || !canonicalConfig || !choiceStands(step))
@@ -3340,6 +3448,42 @@ export function CaseListScreen({
 			!choiceStands(position)
 		)
 			return;
+		const collection = {
+			id: opened.selection.id,
+			revision: sealed.selection.revision,
+		};
+		// The local form or its menu can open from the ordered selection.
+		// Keep the first tile for navigation. The complete record set is
+		// needed only by routes that still pass the cases into a claim or
+		// another menu.
+		if (
+			!openedFromCaseListMenuItem &&
+			!selectsForMenu &&
+			!claimsAtResult &&
+			!formsReadSearch
+		) {
+			const page = await opened.update({
+				kind: "page",
+				after: 0,
+				size: 1,
+				chosenOnly: true,
+			});
+			if (page.kind !== "page" || !choiceStands(position)) return;
+			const [first] = page.items;
+			if (!first) return;
+			return {
+				choices: [
+					choiceOf({
+						case_id: first.caseId,
+						case_type: first.caseType,
+						case_name: first.caseName,
+						heldOnDevice: first.heldOnDevice ?? undefined,
+					}),
+				],
+				collection,
+				selectedCount: sealed.selection.selected,
+			};
+		}
 		const choices: PreviewCaseChoice[] = [];
 		for (let after = 0; after < sealed.selection.offered; after += 100) {
 			const page = await opened.update({ kind: "page", after, size: 100 });
@@ -3359,10 +3503,8 @@ export function CaseListScreen({
 		if (choices.length !== sealed.selection.selected) return;
 		return {
 			choices,
-			collection: {
-				id: opened.selection.id,
-				revision: sealed.selection.revision,
-			},
+			collection,
+			selectedCount: sealed.selection.selected,
 		};
 	};
 	advanceAutoBatch.current = (rows) => {
@@ -3371,13 +3513,18 @@ export function CaseListScreen({
 		const continueWhenReady = async () => {
 			const selected = usesStoredSelection
 				? await loadAutomaticChoices(run)
-				: { choices: rows.map(previewCaseChoiceOf), collection: undefined };
+				: {
+						choices: rows.map(previewCaseChoiceOf),
+						collection: undefined,
+						selectedCount: rows.length,
+					};
 			if (!selected) return;
 			await finishSelectedCaseNavigation(
 				selected.choices,
 				run,
 				step === "browse" && !openedFromCaseListMenuItem,
 				selected.collection,
+				selected.selectedCount,
 			);
 		};
 		void continueWhenReady().then(
@@ -3394,6 +3541,7 @@ export function CaseListScreen({
 		if (
 			selectionBlocker !== undefined ||
 			validatingSelection ||
+			selectionValidationTokenRef.current !== undefined ||
 			caseType === undefined
 		) {
 			if (selectionBlocker !== undefined) {
@@ -3414,9 +3562,35 @@ export function CaseListScreen({
 				multipleSelection.maximum > STANDARD_CASE_SELECTION_MAXIMUM)
 		) {
 			const position = choiceStep();
+			const attempt = {
+				scopeKey: selectionScopeKey,
+				revision: selectionRevisionRef.current,
+				configuration: selectionConfiguration,
+			};
+			selectionValidationTokenRef.current = attempt;
+			const stillChoosing = () =>
+				choiceStands(position) &&
+				selectionValidationTokenRef.current === attempt &&
+				selectionScopeRef.current === attempt.scopeKey &&
+				selectionConfigurationRef.current === attempt.configuration &&
+				selectionRevisionRef.current === attempt.revision;
 			setValidatingSelection(true);
 			try {
-				const held = await sealWorkerChoices(selectedChoices, position);
+				const open = storedManualSelection.current;
+				const snapped =
+					usesStoredSelection &&
+					open?.scopeKey === selectionScopeKey &&
+					open.configuration === selectionConfiguration
+						? await open.handle.update({ kind: "snapshot" })
+						: undefined;
+				const held = usesStoredSelection
+					? snapped?.kind === "selection" &&
+						snapped.selection.revision &&
+						snapped.selection.selected === selectedChoices.length
+						? { id: snapped.selection.id, revision: snapped.selection.revision }
+						: undefined
+					: await sealWorkerChoices(selectedChoices, position);
+				if (!stillChoosing()) return;
 				if (held)
 					await finishSelectedCaseNavigation(
 						selectedChoices,
@@ -3424,9 +3598,14 @@ export function CaseListScreen({
 						false,
 						held,
 					);
-				else if (choiceStands(position)) announce("selectionUnavailable");
+				else announce("selectionUnavailable");
+			} catch {
+				if (stillChoosing()) announce("selectionUnavailable");
 			} finally {
-				if (choiceStands(position)) setValidatingSelection(false);
+				if (selectionValidationTokenRef.current === attempt) {
+					selectionValidationTokenRef.current = undefined;
+					setValidatingSelection(false);
+				}
 			}
 			return;
 		}
@@ -3954,6 +4133,8 @@ export function CaseListScreen({
 				projectProse,
 			}),
 		}));
+	const multiFormMenuCount =
+		heldMenu?.recordSelectionCount ?? multiFormMenuChoices?.length ?? 0;
 	const multiFormMenuPane = multiFormMenuChoices !== undefined && (
 		<div className="max-w-lg min-w-0 flex-1">
 			<Button
@@ -3975,10 +4156,8 @@ export function CaseListScreen({
 			</Button>
 			<h1 className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]">
 				{message(
-					multiFormMenuChoices.length === 1
-						? "selectedCountOne"
-						: "selectedCountMany",
-					{ count: multiFormMenuChoices.length },
+					multiFormMenuCount === 1 ? "selectedCountOne" : "selectedCountMany",
+					{ count: multiFormMenuCount },
 				)}
 			</h1>
 			{multiFormMenuRead.kind === "refused" ? (
@@ -4369,10 +4548,14 @@ export function CaseListScreen({
 						const next = selectedChoices.filter(
 							(choice) => choice.caseId !== caseId,
 						);
-						setSelectedChoices(next);
-						announce(
-							next.length === 1 ? "selectedCountOne" : "selectedCountMany",
-							{ count: next.length },
+						void saveManualSelection(
+							{ kind: "choose", caseId, checked: false },
+							next,
+							() =>
+								announce(
+									next.length === 1 ? "selectedCountOne" : "selectedCountMany",
+									{ count: next.length },
+								),
 						);
 					}}
 					onContinue={continueWithSelectedCases}

@@ -187,7 +187,6 @@ export function navigationMediaProblem(
 	carrier: NavigationMedia | undefined,
 	app: EffectiveAppLocalization,
 	doc?: BlueprintDoc,
-	allowOtherLanguageFormMedia = false,
 ): NavigationMediaProblem | undefined {
 	if (!carrier) return;
 	for (const [language, slots] of Object.entries(
@@ -205,11 +204,7 @@ export function navigationMediaProblem(
 			if (
 				override !== undefined &&
 				doc !== undefined &&
-				!ordinaryNavigationAsset(doc, app, role, language, override) &&
-				!(
-					allowOtherLanguageFormMedia &&
-					otherLanguageFormPacksMenuFile(doc, app, role, language, override)
-				)
+				!navigationAssetPackaged(doc, app, role, language, override)
 			)
 				return { kind: "override-needs-package", role };
 		}
@@ -217,9 +212,9 @@ export function navigationMediaProblem(
 	return undefined;
 }
 
-/** A basic menu may use the exact ordinary form file kept by another
- * installed language. Every profile that shows the override needs a carrier. */
-export function otherLanguageFormPacksMenuFile(
+/** Each installation that can read the locale override must carry its
+ * file. An ordinary carrier may be in any of the installed languages. */
+export function navigationAssetPackaged(
 	doc: BlueprintDoc,
 	app: EffectiveAppLocalization,
 	role: "icon" | "audioLabel",
@@ -227,25 +222,9 @@ export function otherLanguageFormPacksMenuFile(
 	asset: IconRef,
 ): boolean {
 	const carried = (languages: readonly string[]) =>
-		doc.moduleOrder.some((moduleUuid) => {
-			const module = doc.modules[moduleUuid];
-			return (
-				module !== undefined &&
-				module.heldKind !== "advanced" &&
-				(doc.formOrder[moduleUuid] ?? []).some((formUuid) => {
-					const form = doc.forms[formUuid];
-					return (
-						form !== undefined &&
-						form.shadowOf === undefined &&
-						languages.some(
-							(language) =>
-								language !== overrideLanguage &&
-								storedNavigationFile(form, role, language) === asset,
-						)
-					);
-				})
-			);
-		});
+		languages.some((language) =>
+			ordinaryNavigationAsset(doc, app, role, language, asset),
+		);
 	return (
 		carried(app.languageOrder) &&
 		Object.values(doc.appSettings.installationProfiles ?? {}).every(
@@ -258,7 +237,7 @@ export function otherLanguageFormPacksMenuFile(
 
 /** HQ installs only files referenced by its ordinary media surfaces. A locale
  * string alone does not cause the file to be added to the media resources. */
-export function ordinaryNavigationAsset(
+function ordinaryNavigationAsset(
 	doc: BlueprintDoc,
 	app: EffectiveAppLocalization,
 	role: "icon" | "audioLabel",
@@ -277,11 +256,12 @@ export function ordinaryNavigationAsset(
 				(module?.caseListRegistrationForm?.kind === "always" &&
 					used(module.caseListRegistrationForm)) ||
 				(role === "icon" &&
-					module?.caseListConfig?.columns.some(
-						(column) =>
-							column.kind === "image-map" &&
-							column.mapping.some((entry) => entry.assetId === asset),
-					)) ||
+					(module?.caseListConfig?.deviceLookup?.icon === asset ||
+						module?.caseListConfig?.columns.some(
+							(column) =>
+								column.kind === "image-map" &&
+								column.mapping.some((entry) => entry.assetId === asset),
+						))) ||
 				doc.formOrder[uuid]?.some((form) => used(doc.forms[form]))
 			);
 		})

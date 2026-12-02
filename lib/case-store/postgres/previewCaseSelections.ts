@@ -110,7 +110,7 @@ export type PreviewSelectionEdit =
 			readonly checked: boolean;
 	  }
 	| { readonly kind: "choose-page"; readonly caseIds: readonly string[] }
-	| { readonly kind: "clear" | "all" | "seal" };
+	| { readonly kind: "clear" | "all" | "seal" | "snapshot" };
 
 /** Writers serialize on the header. The selected order is the worker's
  * choice order, or the offered order for Select all. A sealed revision is
@@ -131,6 +131,37 @@ export async function editPreviewSelection(
 			return edit.kind === "seal" ? status(row) : undefined;
 		let count = row.selected_count;
 		let next = BigInt(row.next_selection_ordinal);
+		if (edit.kind === "snapshot") {
+			if (!count) return;
+			// A worker can change the list after returning from a form. Give
+			// each form an immutable copy of the chosen records and leave the
+			// selection on the list available for further edits.
+			const copy = await sql<SelectionHeader>`
+				WITH snapshot AS (
+					INSERT INTO public.preview_case_selections
+						(app_id, project_id, actor_id, session_id, worker_id, preview_run,
+						 module_uuid, blueprint_digest, maximum, parent_scope, expires_at,
+						 offered_count, selected_count, next_selection_ordinal, sealed_revision)
+					SELECT app_id, project_id, actor_id, session_id, worker_id, preview_run,
+						module_uuid, blueprint_digest, maximum, parent_scope, expires_at,
+						selected_count, selected_count, next_selection_ordinal, pg_catalog.uuidv7()
+					FROM public.preview_case_selections WHERE id = ${id}
+					RETURNING *
+				), copied AS (
+					INSERT INTO public.preview_case_selection_items
+						(selection_id, case_id, case_type, case_name, held_on_device, offered_ordinal, selected_ordinal)
+					SELECT s.id, i.case_id, i.case_type, i.case_name, i.held_on_device,
+						row_number() OVER (ORDER BY i.selected_ordinal)::integer, i.selected_ordinal
+					FROM public.preview_case_selection_items i CROSS JOIN snapshot s
+					WHERE i.selection_id = ${id} AND i.selected_ordinal IS NOT NULL
+					RETURNING 1
+				)
+				SELECT s.* FROM snapshot s WHERE selected_count = (SELECT count(*) FROM copied)
+			`.execute(tx);
+			if (!copy.rows[0])
+				throw new Error("The selected records changed during the snapshot.");
+			return status(copy.rows[0]);
+		}
 		if (edit.kind === "seal") {
 			if (!count) return;
 			const sealed =
@@ -216,6 +247,7 @@ export async function readPreviewSelectionPage(
 	id: Uuid,
 	after: number,
 	size: number,
+	chosenOnly = false,
 ): Promise<
 	| {
 			selection: PreviewSelectionStatus;
@@ -232,13 +264,14 @@ export async function readPreviewSelectionPage(
 			WHERE s.id = ${id} AND ${audienceFilter(audience)}`.execute(tx);
 			const row = found.rows[0];
 			if (!row) return;
+			const ordinal = chosenOnly ? sql`selected_ordinal` : sql`offered_ordinal`;
 			const page =
 				await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
 				case_name AS "caseName", held_on_device AS "heldOnDevice",
-				offered_ordinal AS ordinal, selected_ordinal IS NOT NULL AS checked
+				${ordinal}::double precision AS ordinal, selected_ordinal IS NOT NULL AS checked
 			FROM public.preview_case_selection_items
-			WHERE selection_id = ${id} AND offered_ordinal > ${after}
-			ORDER BY offered_ordinal LIMIT ${size}`.execute(tx);
+			WHERE selection_id = ${id} AND ${ordinal} > ${after}
+			ORDER BY ${ordinal} LIMIT ${size}`.execute(tx);
 			return { selection: status(row), items: page.rows };
 		});
 }

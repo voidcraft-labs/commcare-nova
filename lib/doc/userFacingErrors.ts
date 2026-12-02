@@ -713,6 +713,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} opens another app to answer the question. This needs Android.`,
 		alternative: "let the worker enter the answer directly",
 	},
+	"advanced-case-property-name-requires-android": {
+		lead: (subject) =>
+			`${subject} saves a case property with a name Web Apps can't open.`,
+		alternative: "use a property name with ASCII characters",
+	},
 	"advanced-index-name-requires-android": {
 		lead: (subject) =>
 			`${subject} writes a connection name with non-ASCII characters. Web Apps can't open this form.`,
@@ -1363,6 +1368,10 @@ const USER_MESSAGE_BY_CODE: Record<
 				return "The Android lookup needs an action, a lookup name, and a name for each value sent and each response. You can check these in Edit lookup.";
 			case "confidence-property":
 				return "The Android lookup can match by a text property when the list shows one record type. You can choose an available text property or match by Record ID.";
+			case "extra-formula":
+				return "The Android lookup sends its values before a worker chooses a case. You can edit the calculation to use information available then.";
+			case "confidence-formula":
+				return "The Android lookup needs a calculation that can supply a key for each case. You can open Edit lookup to check which values it uses.";
 			default:
 				return "The Android lookup settings need attention. You can open Edit lookup to review them.";
 		}
@@ -1559,8 +1568,6 @@ const USER_MESSAGE_BY_CODE: Record<
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} compares values that don't go together. Open it and adjust the comparison.`,
 	CASE_LIST_SEARCH_INPUT_OPTIONS_FILTER_NOT_ON_DEVICE: (e) =>
 		`The row rule for search field ${q(det(e, "inputName", "in this module"))} uses a date calculation the device can't run. Use a whole date with seconds, minutes, hours, days, or weeks.`,
-	CASE_SEARCH_GROUP_FIELD_NAME_COLLISION: (e) =>
-		`CommCare reserves the Search field name ${q(det(e, "inputName", ""))} for a heading. You can rename the field under More settings.`,
 	CASE_LIST_DUPLICATE_SEARCH_INPUT_NAME: (e) =>
 		`Two search fields in ${q(modName(e))} use the same name for conditions, ${q(det(e, "inputName", ""))}. Rename one under More settings.`,
 	PROJECT_SEARCH_REQUEST: (e) => {
@@ -2098,7 +2105,9 @@ const USER_MESSAGE_BY_CODE: Record<
 			property,
 			e.details?.problem === "closes_case"
 				? "closes_case"
-				: "stops_form_builder",
+				: e.details?.problem === "invalid_property_name"
+					? "invalid_property_name"
+					: "stops_form_builder",
 		)}`;
 	},
 	FIELD_SUBMISSION_PLACEMENT: (e) =>
@@ -2414,9 +2423,11 @@ const USER_MESSAGE_BY_CODE: Record<
 	XPATH_MANY_VALUES: (e) =>
 		e.details?.reason === "selected-cases"
 			? `${formulaSubject(e)} reads every case chosen in ${q(det(e, "menuName", "its menu"))} where it needs one value. You can count or join them.`
-			: e.details?.prose === "true"
-				? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
-				: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
+			: e.details?.reason === "lookup-counts"
+				? `${formulaSubject(e)} reads every lookup count where it needs one value. You can count the results or choose a position.`
+				: e.details?.prose === "true"
+					? `The text of ${q(fieldName(e))} in ${q(formName(e))} shows an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`}, where it can show only one. You can move the question into the repeat, or show a hidden value that counts or joins the entries.`
+					: `${formulaSubject(e)} reads an answer from every entry of ${e.details?.repeatId === undefined ? "a repeat" : `the repeat ${q(e.details.repeatId)}`} where it needs one value. You can count or join the entries, or read just one of them.`,
 	XPATH_TIME_ORDERING: (e) => {
 		const where =
 			e.location.formName === undefined
