@@ -57,6 +57,7 @@ import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
+import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import { caseWriteCalendarDayRead } from "../caseWriteViews";
 import { formOfField } from "../fieldForm";
@@ -783,17 +784,25 @@ class Inference {
 			for (const operation of orderedCaseOperations(form)) {
 				// The form's own change has no stored case type: it changes the
 				// case of the form's module.
-				const originalType =
-					operation.retype ?? operation.caseType ?? currentCaseType;
-				const operationType = entry.shadowOf
-					? (operation.retype ??
-						entryOperationCaseType(doc, entry.uuid, operation))
+				const originalType = operation.caseType ?? currentCaseType;
+				const startingType = entry.shadowOf
+					? entryOperationCaseType(doc, entry.uuid, operation)
 					: originalType;
-				if (entry.shadowOf && operationType === originalType) {
+				const operationType = operation.retype ?? startingType;
+				if (
+					entry.shadowOf &&
+					operationType === (operation.retype ?? originalType) &&
+					(operation.retypeCondition === undefined ||
+						startingType === originalType)
+				) {
 					if (operation.action === "create") operationIds.add(operation.uuid);
 					continue;
 				}
 				if (operationType === undefined) continue;
+				const calculatedType =
+					(operation.action === "create" &&
+						operation.typeExpression !== undefined) ||
+					operation.retypeExpression !== undefined;
 				const writes: {
 					readonly property: string;
 					readonly value: Expression;
@@ -827,19 +836,23 @@ class Inference {
 					if (write.via !== undefined && write.property === "owner_id")
 						continue;
 					const types =
-						operation.action === "create" &&
-						operation.typeChoice !== undefined &&
-						!operation.typeChoice.reapplyPrimaryAtEnd &&
 						write.via === undefined
-							? [destination.caseType, operation.typeChoice.otherwise]
+							? (directTypes ?? [])
 							: [destination.caseType];
-					for (const caseType of types)
+					for (const caseType of types) {
+						if (
+							caseType === "" ||
+							(calculatedType &&
+								!this.declaredTypes.some(({ name }) => name === caseType))
+						)
+							continue;
 						writes.push({
 							property: write.property,
 							value: write.value,
 							caseType,
 							name: write.via !== undefined && write.property === "case_name",
 						});
+					}
 				}
 				for (const write of writes) {
 					const key = propertyKey(write.caseType, write.property);
