@@ -404,6 +404,22 @@ The preceding capture and pending-upload rules stay in effect. For rollback
 use `--action restore` with the verified post-update metageneration. A change
 by another operator requires a fresh inspection.
 
+### Imported Search headings
+
+Existing documents need no conversion. A new HQ import or change review can
+write language fallback choices on a Search heading. The previous reader
+cannot open a document or replay a mutation that contains these choices.
+Check a restored checkpoint with
+`npx tsx scripts/scan-blueprints.ts --count-values labelFallbacks` to see
+which current documents contain them. The count describes current documents.
+It can miss an earlier import or edit in history.
+
+Keep the release's database checkpoint and matching revision before opening
+writes. After the first import or change review that writes one of these
+choices, recover forward to a reader that supports it. A return to the
+matching checkpoint requires drained writes and restores the app and its
+history together.
+
 ### Submitted case property values
 
 The cutover changes stored case property declarations for active, retired and linked record types. A submitted empty update leaf now remains present. A skipped leaf preserves the previous value. A fresh Time answer stores the same bare clock that HQ indexes. Existing rows retain their original spelling, including explicitly zoned imports and clocks with the old Nova storage tag. Earlier rows with a missing property cannot establish whether a worker once submitted an empty leaf.
