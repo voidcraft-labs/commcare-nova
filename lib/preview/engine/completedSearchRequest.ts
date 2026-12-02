@@ -1,3 +1,4 @@
+import { searchDraftKey } from "./searchDraftKeys";
 import type { SearchConfigurationSelection } from "@/lib/case-store/searchRequest";
 import {
 	type CaseSearchParameter,
@@ -150,8 +151,8 @@ export function completedSearchRequest(
 			continue;
 		}
 		const type = input.kind === "hidden" ? "text" : input.type;
-		const start = answers?.get(`${input.name}:from`);
-		const end = answers?.get(`${input.name}:to`);
+		const start = answers?.get(searchDraftKey(input.name, "from"));
+		const end = answers?.get(searchDraftKey(input.name, "to"));
 		const answer =
 			type === "date-range"
 				? start && end && `__range__${start}__${end}`

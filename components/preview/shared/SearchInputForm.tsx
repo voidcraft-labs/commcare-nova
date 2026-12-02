@@ -36,10 +36,15 @@
 //                daterange as one indivisible answer.
 
 "use client";
+import {
+	searchDraftKey,
+	searchDraftPart,
+} from "@/lib/preview/engine/searchDraftKeys";
 import { Icon } from "@iconify/react/offline";
 import tablerAlertCircle from "@iconify-icons/tabler/alert-circle";
 import tablerSearch from "@iconify-icons/tabler/search";
 import {
+	Fragment,
 	type ReactNode,
 	type Ref,
 	useCallback,
@@ -147,6 +152,7 @@ function AddressSearchRow({
 	) => Promise<boolean>;
 }) {
 	const label = useId();
+	const [blankChecked, setBlankChecked] = useState(false);
 	return (
 		<Field>
 			<FieldLabel id={label}>{input.label}</FieldLabel>
@@ -159,6 +165,13 @@ function AddressSearchRow({
 			/>
 			{input.hint !== undefined && (
 				<FieldDescription>{input.hint}</FieldDescription>
+			)}
+			{input.allowBlank && (
+				<SearchBlankCheckbox
+					input={input}
+					checked={blankChecked}
+					onChange={setBlankChecked}
+				/>
 			)}
 		</Field>
 	);
@@ -645,7 +658,9 @@ export function SearchInputForm({
 			);
 			if (discard !== undefined) {
 				updated.delete(discard);
-				updated.delete(discard.slice(0, discard.lastIndexOf(":")) + ":opening");
+				const part = searchDraftPart(discard);
+				if (part?.part === "starting")
+					updated.delete(searchDraftKey(part.name, "opening"));
 			}
 			if (next === "") {
 				updated.delete(key);
@@ -821,25 +836,28 @@ export function SearchInputForm({
 					<div className="flex flex-col gap-4">
 						{groups.length === 0
 							? visibleInputs.map(renderInput)
-							: groups.map((group) => (
-									<details
-										key={group.uuid}
-										open
-										className="rounded-lg border border-border p-3"
-									>
-										<summary className="cursor-pointer font-semibold">
-											<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
-												{group.label}
-											</PreviewMarkdown>
-										</summary>
-										<div className="mt-3 flex flex-col gap-4">
-											{group.inputs.map(({ uuid }) => {
-												const input = visibleById.get(uuid);
-												return input === undefined ? null : renderInput(input);
-											})}
-										</div>
-									</details>
-								))}
+							: groups.map((group) => {
+									const fields = group.inputs.map(({ uuid }) => {
+										const input = visibleById.get(uuid);
+										return input === undefined ? null : renderInput(input);
+									});
+									if (group.label.trim() === "")
+										return <Fragment key={group.uuid}>{fields}</Fragment>;
+									return (
+										<details
+											key={group.uuid}
+											open
+											className="rounded-lg border border-border p-3"
+										>
+											<summary className="cursor-pointer font-semibold">
+												<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
+													{group.label}
+												</PreviewMarkdown>
+											</summary>
+											<div className="mt-3 flex flex-col gap-4">{fields}</div>
+										</details>
+									);
+								})}
 					</div>
 				</div>
 				{validationFailureMessage !== undefined && (
@@ -919,29 +937,47 @@ interface SearchInputRowProps {
  */
 function SearchInputRow(props: SearchInputRowProps) {
 	const { input, draft, setKey, offerBlank } = props;
-	const { language } = useBuilderLanguage();
-	const blankId = useId();
 	const widget = <SearchInputWidget {...props} />;
 	if (!offerBlank || input.allowBlank !== true) return widget;
 	const blankKey = searchForBlankKey(input.name);
 	return (
 		<div className="flex flex-col gap-2">
 			{widget}
-			<label
-				htmlFor={blankId}
-				className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
-			>
-				<Checkbox
-					id={blankId}
-					data-search-for-blank={input.name}
-					checked={draft.get(blankKey) === "true"}
-					onCheckedChange={(next) => setKey(blankKey, next ? "true" : "")}
-				/>
-				{runtimeMessage(language, "searchForBlank", {
-					label: input.label || input.name,
-				})}
-			</label>
+			<SearchBlankCheckbox
+				input={input}
+				checked={draft.get(blankKey) === "true"}
+				onChange={(checked) => setKey(blankKey, checked ? "true" : "")}
+			/>
 		</div>
+	);
+}
+
+function SearchBlankCheckbox({
+	input,
+	checked,
+	onChange,
+}: {
+	readonly input: Pick<SearchInputDef, "name" | "label">;
+	readonly checked: boolean;
+	readonly onChange: (checked: boolean) => void;
+}) {
+	const { language } = useBuilderLanguage();
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
+		>
+			<Checkbox
+				id={id}
+				data-search-for-blank={input.name}
+				checked={checked}
+				onCheckedChange={onChange}
+			/>
+			{runtimeMessage(language, "searchForBlank", {
+				label: input.label || input.name,
+			})}
+		</label>
 	);
 }
 
@@ -1016,26 +1052,28 @@ function SearchInputWidget({
 			return (
 				<DateRangeRow
 					{...chrome}
-					fromValue={draft.get(`${input.name}:from`) ?? ""}
-					toValue={draft.get(`${input.name}:to`) ?? ""}
+					fromValue={draft.get(searchDraftKey(input.name, "from")) ?? ""}
+					toValue={draft.get(searchDraftKey(input.name, "to")) ?? ""}
 					startingText={
 						startingLabel ??
-						(!draft.has(`${input.name}:from`)
-							? androidStartingRangeLabel(draft.get(`${input.name}:starting`))
+						(!draft.has(searchDraftKey(input.name, "from"))
+							? androidStartingRangeLabel(
+									draft.get(searchDraftKey(input.name, "starting")),
+								)
 							: undefined)
 					}
 					onChangeFrom={(next) =>
 						setKey(
-							`${input.name}:from`,
+							searchDraftKey(input.name, "from"),
 							utcMidnightDays ? androidSelectedRangeDay(next) : next,
-							`${input.name}:starting`,
+							searchDraftKey(input.name, "starting"),
 						)
 					}
 					onChangeTo={(next) =>
 						setKey(
-							`${input.name}:to`,
+							searchDraftKey(input.name, "to"),
 							utcMidnightDays ? androidSelectedRangeDay(next) : next,
-							`${input.name}:starting`,
+							searchDraftKey(input.name, "starting"),
 						)
 					}
 					error={error}

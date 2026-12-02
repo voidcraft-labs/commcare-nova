@@ -1,3 +1,4 @@
+import { searchDraftKey } from "./searchDraftKeys";
 import {
 	DATE_RANGE_CONFIGURATION_MESSAGE,
 	DATE_RANGE_INVALID_MESSAGE,
@@ -73,9 +74,9 @@ export function dateRangeInputErrors(
 			continue;
 		}
 		if (input.kind === "hidden" || input.type !== "date-range") continue;
-		const lower = values.get(`${input.name}:from`)?.trim() ?? "";
-		const upper = values.get(`${input.name}:to`)?.trim() ?? "";
-		const starting = values.get(`${input.name}:starting`);
+		const lower = values.get(searchDraftKey(input.name, "from"))?.trim() ?? "";
+		const upper = values.get(searchDraftKey(input.name, "to"))?.trim() ?? "";
+		const starting = values.get(searchDraftKey(input.name, "starting"));
 		if (
 			starting !== undefined &&
 			(!("default" in input) ||

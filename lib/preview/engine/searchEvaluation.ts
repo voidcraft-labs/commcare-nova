@@ -1,3 +1,10 @@
+import {
+	readSearchAnswerKey,
+	searchDraftKey,
+	searchDraftPart,
+	writeSearchAnswerKey,
+	RANGE_DRAFT_PARTS,
+} from "./searchDraftKeys";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import {
 	type BlueprintDoc,
@@ -40,10 +47,7 @@ import {
 	androidStartingRangeLabel,
 	webSearchRangeDraft,
 } from "./searchRangeAnswer";
-import {
-	isRangeWithDefault,
-	RANGE_ANSWER_SUFFIXES,
-} from "./searchRangeOpening";
+import { isRangeWithDefault } from "./searchRangeOpening";
 import {
 	buildSearchRunState,
 	changeSearchRunDraft,
@@ -112,6 +116,19 @@ async function searchSnapshot(
 	if (!mod) throw new FormEvaluationInputError("Menu not found.");
 	const config = mod.caseListConfig;
 	const inputs = config?.searchInputs ?? [];
+	const fieldNames = new Set(inputs.map(({ name }) => name));
+	const fromCaller = (answers: readonly { name: string; value: string }[]) =>
+		new Map(
+			answers.map(({ name, value }) => [
+				readSearchAnswerKey(name, fieldNames),
+				value,
+			]),
+		);
+	const toCaller = (values: ReadonlyMap<string, string>) =>
+		[...values].map(([key, value]) => ({
+			name: writeSearchAnswerKey(key, fieldNames),
+			value,
+		}));
 	const search = effectiveCaseSearchConfig(mod);
 	const session = previewSessionValues(context.identity, context.device);
 	const rules = previewPlatformRules(context.device.platform);
@@ -171,12 +188,12 @@ async function searchSnapshot(
 	const continuation = input.entry?.draft ?? input.submitted;
 	let heldRanges: Map<Uuid, Record<string, string>> | undefined;
 	if (continuation) {
-		const held = new Map(continuation.map(({ name, value }) => [name, value]));
+		const held = fromCaller(continuation);
 		heldRanges = new Map();
 		for (const field of inputs.filter(isRangeWithDefault)) {
 			const answer: Record<string, string> = {};
-			for (const suffix of RANGE_ANSWER_SUFFIXES) {
-				const key = field.name + suffix;
+			for (const part of RANGE_DRAFT_PARTS) {
+				const key = searchDraftKey(field.name, part);
 				const value = held.get(key);
 				if (value !== undefined) answer[key] = value;
 			}
@@ -222,21 +239,14 @@ async function searchSnapshot(
 			? opened.value
 			: buildSearchRunState(input.moduleUuid, [], session, environment);
 	if (opened.kind === "read" && input.submitted !== undefined)
-		run = restoreSearchRun(
-			run,
-			run,
-			new Map(input.submitted.map(({ name, value }) => [name, value])),
-		);
+		run = restoreSearchRun(run, run, fromCaller(input.submitted));
 	if (opened.kind === "read" && input.entry)
 		run = changeSearchRunDraft(
 			run,
 			run,
 			input.entry.cleared
-				? run.widgetAnswers(
-						new Map(input.entry.draft.map(({ name, value }) => [name, value])),
-						true,
-					)
-				: new Map(input.entry.draft.map(({ name, value }) => [name, value])),
+				? run.widgetAnswers(fromCaller(input.entry.draft), true)
+				: fromCaller(input.entry.draft),
 			false,
 		);
 	const errors = new Map<string, string>(
@@ -260,7 +270,8 @@ async function searchSnapshot(
 		let values = run.widgetAnswers(projected.draft);
 		const answerKeys = searchInputAnswerKeys(inputs, rules);
 		const seen = new Set<string>();
-		for (const { name, value } of answers) {
+		for (const { name: suppliedName, value } of answers) {
+			const name = readSearchAnswerKey(suppliedName, fieldNames);
 			const blankRefusal = searchForBlankAnswerRefusal(
 				inputs,
 				rules,
@@ -273,15 +284,15 @@ async function searchSnapshot(
 			if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
 			if (!answerKeys.has(name) || seen.has(name))
 				throw new FormEvaluationInputError(
-					`Search answer ${name} is unavailable or repeated.`,
+					`Search answer ${suppliedName} is unavailable or repeated.`,
 				);
 			seen.add(name);
 			const changed = new Map(values);
-			const rangeEnd = name.endsWith(":from") || name.endsWith(":to");
+			const draft = searchDraftPart(name);
+			const rangeEnd = draft?.part === "from" || draft?.part === "to";
 			if (rangeEnd) {
-				const field = name.slice(0, name.lastIndexOf(":"));
-				changed.delete(`${field}:starting`);
-				changed.delete(`${field}:opening`);
+				changed.delete(searchDraftKey(draft.name, "starting"));
+				changed.delete(searchDraftKey(draft.name, "opening"));
 			}
 			if (value === "") changed.delete(name);
 			else
@@ -430,10 +441,13 @@ async function searchSnapshot(
 	for (const key of undrawnSearchAnswerKeys(inputs, rules)) visible.delete(key);
 	for (const field of inputs) {
 		if (field.kind === "hidden" || field.type !== "date-range") continue;
-		const starting = visible.get(`${field.name}:starting`);
-		visible.delete(`${field.name}:starting`);
-		visible.delete(`${field.name}:opening`);
-		if (starting !== undefined && !visible.has(`${field.name}:from`))
+		const starting = visible.get(searchDraftKey(field.name, "starting"));
+		visible.delete(searchDraftKey(field.name, "starting"));
+		visible.delete(searchDraftKey(field.name, "opening"));
+		if (
+			starting !== undefined &&
+			!visible.has(searchDraftKey(field.name, "from"))
+		)
 			visible.set(
 				field.name,
 				display?.labels?.get(field.name) ??
@@ -454,12 +468,10 @@ async function searchSnapshot(
 		/** The menu's forms read the search (`moduleFormsReadSearch`). */
 		formsReadSearch,
 		hasSubmitted: run.hasSubmitted,
-		displayedAnswers: [...visible].map(([name, value]) => ({ name, value })),
-		draft: [...run.draft].map(([name, value]) => ({ name, value })),
+		displayedAnswers: toCaller(visible),
+		draft: toCaller(run.draft),
 		submitted: run.hasSubmitted
-			? [...withHiddenValues(run.submitted, run.submittedHidden)].map(
-					([name, value]) => ({ name, value }),
-				)
+			? toCaller(withHiddenValues(run.submitted, run.submittedHidden))
 			: undefined,
 		errors: Object.fromEntries(errors),
 		inputValues: values,

@@ -242,3 +242,61 @@ def test_automatic_search_reads_the_address_start_and_manual_search_uses_its_rec
             assert manual == [{"village": "Upper valley"}], manual
             assert len(searches) == 2 and "case_name = 'Amina'" in searches[0]["_xpath_query"], searches
             assert "match-all()" in searches[1]["_xpath_query"] and all("home" not in q for q in searches), searches
+
+
+@pytest.mark.parametrize(("topic", "value_after"), [
+    ("1st_home", None), ("café", "Upper valley"), ("home-area", "Typed by worker"),
+])
+def test_the_address_receives_only_the_topic_web_apps_subscribes_to(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, topic, value_after,
+):
+    from proof.observe.search_address import save_search_prompts
+
+    def configure(app):
+        _geocoder_fields(app, "text")
+        fields = app["modules"][0]["search_config"]["properties"]
+        address = next(field for field in fields if field["name"] == "home")
+        address["name"] = topic
+        next(field for field in fields if field["name"] == "village")["receiver_expression"] = f"{topic}-region"
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, configure)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+        assert any(field.name == topic and field.appearance == "address" for field in held.search_config.properties)
+        assert next(field for field in held.search_config.properties if field.name == "village").receiver_expression == f"{topic}-region"
+
+        database = casedata.document_case_database(document)
+        opening = [
+            {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            *steps.fill('input.query-field[id="Village"]', "Typed by worker"),
+        ]
+        if value_after is None:
+            # HQ builds the saved prompt, but the unescaped CSS ID is not
+            # a valid selector for the Mapbox widget.
+            state = {"eval": """() => ({
+                target: !!document.getElementById('1st_home_mapbox'),
+                picker: !!document.querySelector('[id$=_mapbox] input.mapboxgl-ctrl-geocoder--input'),
+            })"""}
+            with project.released(formplayer_runner, database=database) as release:
+                run = Session(release, editor_driver).run([*opening, state])
+            observed = run.value(len(opening))
+            evidence("address-topic-key-unavailable", {"topic": topic, "widget": observed})
+            assert observed == {"target": True, "picker": False}
+            return
+        opening.extend([
+            TYPE_ADDRESS,
+            {"until": "webapps/choose_address",
+             "arg": {"name": PLACE["place_name"], "scope": f'[id="{topic}_mapbox"]'}, "within": 8000},
+            steps.SETTLE,
+        ])
+        read = {"eval": """() => document.querySelector('input.query-field[id="Village"]').value"""}
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([*opening, read])
+        observed = run.value(len(opening))
+        evidence("address-topic-key", {"topic": topic, "receiver": observed, "pageErrors": run.page_errors})
+        assert run.page_errors == []
+        assert observed == value_after
