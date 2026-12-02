@@ -603,6 +603,7 @@ export const ownCaseOperationSchema = z.strictObject({
 	rename: z.never().optional(),
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
+	retypeExpression: z.never().optional(),
 });
 
 // An imported create can retain a calculation without making its case type
@@ -669,6 +670,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		rename: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
+		retypeExpression: z.never().optional(),
 	}),
 	z.strictObject({
 		...caseOperationCommonShape,
@@ -683,6 +685,8 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		rename: valueSchema.optional(),
 		renameOnlyIfChanged: z.literal(true).optional(),
 		retype: z.string().optional(),
+		/** The value a case's update submits for its new type. */
+		retypeExpression: valueSchema.optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
 	}),
 	z.strictObject({
@@ -698,6 +702,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		rename: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
+		retypeExpression: z.never().optional(),
 		links: z.never().optional(),
 	}),
 ]);
@@ -734,12 +739,14 @@ export function canSetOwnerAfterCreate(
 export function hasUpdateOnlyCaseFacets(operation: {
 	readonly rename?: unknown;
 	readonly retype?: unknown;
+	readonly retypeExpression?: unknown;
 	readonly owner?: unknown;
 	readonly links?: readonly unknown[];
 }): boolean {
 	return (
 		operation.rename !== undefined ||
 		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined ||
 		operation.owner !== undefined ||
 		(operation.links?.length ?? 0) > 0
 	);
@@ -818,6 +825,7 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	rename?: undefined;
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
+	retypeExpression?: undefined;
 };
 
 /** A create, update or close: it names its case type and its target. */
@@ -839,6 +847,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	rename?: Expression;
 	renameOnlyIfChanged?: true;
 	retype?: string;
+	retypeExpression?: Expression;
 };
 
 /**

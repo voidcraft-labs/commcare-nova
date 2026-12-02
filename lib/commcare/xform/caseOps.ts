@@ -1271,6 +1271,7 @@ export function buildCaseOperations(
 				| "case_operation_owner"
 				| "case_operation_type_condition"
 				| "case_operation_type_expression"
+				| "case_operation_retype_expression"
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
@@ -1371,7 +1372,7 @@ export function buildCaseOperations(
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
 		const updateChildren: Element[] = [];
 		if (rename !== undefined) updateChildren.push(el("case_name", {}));
-		if (operation.retype !== undefined)
+		if (operation.retype !== undefined || operation.retypeExpression !== undefined)
 			updateChildren.push(el("case_type", {}));
 		if (
 			(!create && operation.owner !== undefined) ||
@@ -1405,7 +1406,8 @@ export function buildCaseOperations(
 			writes.length > 0 ||
 			rename !== undefined ||
 			operation.ownerAfterCreate !== undefined ||
-			operation.retype !== undefined;
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined;
 		// HQ's parser treats an empty <update/> as absent when the block also has a
 		// close/index action, so an empty node alone cannot normalize its server
 		// sort key. Give an otherwise-empty non-create update an idempotent
@@ -1627,14 +1629,21 @@ export function buildCaseOperations(
 					),
 				);
 			}
-			if (operation.retype !== undefined || usesTypeOrderingGuard) {
+			if (
+				operation.retype !== undefined ||
+				operation.retypeExpression !== undefined ||
+				usesTypeOrderingGuard
+			) {
+				const typePath = updatePath.child("case_type");
 				blockBinds.push(
 					xel(
 						"bind",
 						{
 							xpath: {
-								nodeset: updatePath.child("case_type").toWire(),
-								calculate: w.str(operation.retype ?? caseType),
+								nodeset: typePath.toWire(),
+								calculate: operation.retypeExpression === undefined
+									? w.str(operation.retype ?? caseType)
+									: emitExpression(operation.retypeExpression, typePath, ownSlot("case_operation_retype_expression")),
 							},
 						},
 						context,

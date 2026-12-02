@@ -801,15 +801,31 @@ function validateOperation(
 	}
 	const workerRecord = addressesWorkerRecord(ctx.form, operation);
 	if (operation.action === "create" && operation.typeExpression !== undefined) {
-		if (operation.caseType !== "" || operation.typeCalculation || operation.typeChoice)
-			errors.push(opError(
-				ctx, operation, "CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
-				"Choose a calculated case type or a named case type for this case change.",
-			));
-		validateExpressionSlot(ctx, operation, operation.typeExpression, {
-			entity: "form", uuid: ctx.formUuid, slot: "case_operation_type_expression",
-			member: { operationUuid: operation.uuid },
-		}, errors);
+		if (
+			operation.caseType !== "" ||
+			operation.typeCalculation ||
+			operation.typeChoice
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a calculated case type or a named case type for this case change.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.typeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_type_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
 	} else if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
 		validateCaseType(ctx, operation, operation.caseType, errors);
 	if (
@@ -870,6 +886,29 @@ function validateOperation(
 
 	// A retype of the worker's record is refused as a facet it can't carry
 	// (`workerRecordFindings`), so no retype plan is asked of it.
+	if (operation.retypeExpression !== undefined && !workerRecord) {
+		if (operation.retype !== undefined)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TYPE_CALCULATION_MISMATCH",
+					"Choose a named type or a calculation for the case’s new type.",
+				),
+			);
+		validateExpressionSlot(
+			ctx,
+			operation,
+			operation.retypeExpression,
+			{
+				entity: "form",
+				uuid: ctx.formUuid,
+				slot: "case_operation_retype_expression",
+				member: { operationUuid: operation.uuid },
+			},
+			errors,
+		);
+	}
 	if (operation.retype !== undefined && !workerRecord) {
 		validateCaseType(ctx, operation, operation.retype, errors);
 		const producer =
@@ -1504,7 +1543,9 @@ function validateWrites(
 	errors: ValidationError[],
 ): void {
 	const seenWrites: CaseOperationWrite[] = [];
-	const computesCaseType = operation.action === "create" && operation.typeExpression !== undefined;
+	const computesCaseType =
+		(operation.action === "create" && operation.typeExpression !== undefined) ||
+		operation.retypeExpression !== undefined;
 	for (const write of operation.writes ?? []) {
 		if (write.fromLinkedRecord && !write.via)
 			errors.push(
@@ -1589,7 +1630,8 @@ function validateWrites(
 				// to, as a field's "Saves to" always has (`effectiveCaseTypes`
 				// derives its entry from the writer); a computed value saves only
 				// to a property the catalog declares.
-				caseWriteValueField(write.value) !== undefined || (computesCaseType && write.via === undefined),
+				caseWriteValueField(write.value) !== undefined ||
+					(computesCaseType && write.via === undefined),
 				errors,
 			);
 		// The name and owner of a case above are writes through `via`
@@ -1641,7 +1683,8 @@ function validateWrites(
 					write.property,
 				),
 			);
-		const fieldOwnsAssignment = !computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
+		const fieldOwnsAssignment =
+			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -2289,6 +2332,7 @@ const WORKER_RECORD_FACETS = [
 	["owner", "change its owner"],
 	["closeAfter", "close it"],
 	["retype", "change its type"],
+	["retypeExpression", "change its type"],
 	["links", "link it to another case"],
 	["condition", "run on a condition"],
 	["forEach", "run for each row of a repeat"],
@@ -2910,7 +2954,10 @@ function validateTextExpression(
 		operation.action === "create" &&
 		operation.placement?.kind === "save-to-case" &&
 		operation.placement.createScalars?.noTextGuard === true;
-	const prepared = prepareCaseScalarTextValue(expression.term.value, allowsEmptyName ? "allow" : "reject");
+	const prepared = prepareCaseScalarTextValue(
+		expression.term.value,
+		allowsEmptyName ? "allow" : "reject",
+	);
 	if (prepared.ok) return;
 	errors.push(
 		opError(

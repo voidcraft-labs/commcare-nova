@@ -3269,6 +3269,66 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([
+		{ nextType: "patient", deviceType: "patient" },
+		{ nextType: "outreach-followup", deviceType: "outreach-followup" },
+		{ nextType: "  east region  ", deviceType: "east region" },
+		{ nextType: "", deviceType: "" },
+		{ nextType: "x".repeat(255), deviceType: "x".repeat(255) },
+		{ nextType: "x".repeat(256), deviceType: undefined },
+		{ nextType: "commcare-user", deviceType: undefined },
+	])(
+		"keeps existing values on a computed retype to $nextType",
+		async ({ nextType, deviceType }) => {
+			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: "op_root",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retypeExpression: term(formField(note)),
+				},
+			]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			await sql`UPDATE cases SET properties = properties || '{"old_code":"007"}'::jsonb
+		WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(dbHandle.db);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/note", nextType);
+			const pending = submit(doc, engine, store);
+			if (deviceType !== undefined) {
+				const receipt = await pending;
+				expect(
+					receipt.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === SESSION_CASE,
+					),
+				).toMatchObject({
+					case_type: deviceType,
+					properties: { old_code: "007" },
+				});
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						slot: "case type",
+					},
+				});
+			}
+			const stored = await sql`SELECT case_type, properties->>'old_code' AS code
+		FROM cases WHERE app_id=${APP_ID} AND case_id=${SESSION_CASE}`.execute(
+				dbHandle.db,
+			);
+			expect(stored.rows).toEqual([
+				{
+					case_type: deviceType === undefined ? "patient" : nextType,
+					code: "007",
+				},
+			]);
+		},
+	);
+
 	it("keeps submitted datetime-shaped text on the device and normalizes it on restore", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{

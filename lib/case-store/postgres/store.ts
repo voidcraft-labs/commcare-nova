@@ -3124,7 +3124,8 @@ export class PostgresCaseStore implements CaseStore {
 		// lifecycle order, but require a schema only if the submission uses it.
 		const computedCandidates = program?.operations.some(
 			({ operation }) =>
-				operation.action === "create" && operation.typeExpression !== undefined,
+				(operation.action === "create" && operation.typeExpression !== undefined) ||
+				operation.retypeExpression !== undefined,
 		)
 			? [...program.caseTypeSchemas.keys()].filter(
 					(type) => !RESERVED_CASE_OPERATION_TYPES.has(type),

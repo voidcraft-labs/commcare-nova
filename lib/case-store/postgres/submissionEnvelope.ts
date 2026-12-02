@@ -2348,6 +2348,8 @@ async function resolveOperationProgram(
 				request(index, "case type", {
 					predicate: operation.typeChoice.condition,
 				});
+		} else if (operation.retypeExpression !== undefined) {
+			request(index, "case type", { expression: operation.retypeExpression });
 		}
 		if (operation.rename !== undefined) {
 			request(index, "rename", { expression: operation.rename });
@@ -2571,10 +2573,11 @@ async function resolveOperationProgram(
 		}
 		let neutralTextProperties: ReadonlySet<string> | undefined;
 		let deviceCaseType: string | undefined;
-		if (
-			operation.action === "create" &&
-			operation.typeExpression !== undefined
-		) {
+		const caseTypeExpression =
+			operation.action === "create"
+				? operation.typeExpression
+				: operation.retypeExpression;
+		if (caseTypeExpression !== undefined) {
 			const rawType = evaluatedText(bag?.caseType);
 			const deviceType = normalizeCaseScalarTextValue(rawType);
 			const caseType = receivedCaseDatetimeText(rawType);
@@ -2590,10 +2593,13 @@ async function resolveOperationProgram(
 					operationUuid: operation.uuid,
 					operationId: operation.id,
 					slot: "case type",
-					fieldUuids: submissionExpressionFields(operation.typeExpression),
+					fieldUuids: submissionExpressionFields(caseTypeExpression),
 				});
 			deviceCaseType = deviceType === caseType ? undefined : deviceType;
-			operation = { ...operation, caseType };
+			operation =
+				operation.action === "create"
+					? { ...operation, caseType }
+					: { ...operation, retype: caseType };
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
 			if (!program.caseTypeSchemas.has(caseType))
 				neutralTextProperties = new Set(
@@ -3010,7 +3016,8 @@ async function resolveOperationProgram(
 					? UNOWNED_OWNER_ID
 					: prepareText(
 							"owner",
-							createScalars?.rawOwner && normalizeCaseScalarTextValue(ownerValue) === ""
+							createScalars?.rawOwner &&
+								normalizeCaseScalarTextValue(ownerValue) === ""
 								? ""
 								: ownerValue,
 							"reject",
@@ -4153,8 +4160,10 @@ async function applyCreateEffect(
 				: { locationId: scalars.location_id }),
 			properties: patch,
 		},
-		...((allowsNativeName || (operation.action === "create" && operation.keepNameText)) &&
-			{ allowEmptyName: true as const }),
+		...((allowsNativeName ||
+			(operation.action === "create" && operation.keepNameText)) && {
+			allowEmptyName: true as const,
+		}),
 		caseId: entry.caseId,
 		...(entry.preparedOwner === undefined
 			? {}
@@ -4262,11 +4271,11 @@ async function applyRetypeEffect(
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
-	const sourceDeclared = await host.declaredProperties(
-		trx,
-		appId,
-		row.case_type,
-	);
+	const computed =
+		entry.instance.envelope.operation.retypeExpression !== undefined;
+	const sourceDeclared = computed
+		? undefined
+		: await host.declaredProperties(trx, appId, row.case_type);
 	const part = partitionWrites(entry.writes);
 	const { patch, scalars } = part;
 	const requiredOverwrite = entry.instance.envelope.requiredDateRetypeProperty;
@@ -4296,14 +4305,19 @@ async function applyRetypeEffect(
 	}
 	const retained: JsonObject = {};
 	for (const [key, value] of Object.entries(row.properties)) {
-		if (key !== overwritten && sourceDeclared.has(key)) retained[key] = value;
+		if (
+			key !== overwritten &&
+			(sourceDeclared === undefined || sourceDeclared.has(key))
+		)
+			retained[key] = value;
 	}
 	try {
-		await host.validateProperties(trx, {
-			appId,
-			caseType: toCaseType,
-			properties: retained,
-		});
+		if (!computed)
+			await host.validateProperties(trx, {
+				appId,
+				caseType: toCaseType,
+				properties: retained,
+			});
 	} catch (err) {
 		if (err instanceof CasePropertiesValidationError) {
 			throw new SubmissionRejectedError({
@@ -4319,7 +4333,7 @@ async function applyRetypeEffect(
 
 	await noteDeviceExternalId(trx, host, appId, entry.caseId, part, device);
 	const finalDocument: JsonObject = { ...retained, ...patch };
-	if (Object.keys(patch).length > 0) {
+	if (Object.keys(patch).length > 0 && !computed) {
 		await host.validateProperties(trx, {
 			appId,
 			caseType: toCaseType,
