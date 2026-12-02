@@ -1863,7 +1863,10 @@ async function walkAncestors(
 			seen.add(parent.case_id);
 			ancestors.push(
 				parent.decimalProperties === undefined
-					? withDeviceDecimals(parent, schemaDecimalFields(schemas?.get(parent.case_type)))
+					? withDeviceDecimals(
+							parent,
+							schemaDecimalFields(schemas?.get(parent.case_type)),
+						)
 					: parent,
 			);
 			current = parent;

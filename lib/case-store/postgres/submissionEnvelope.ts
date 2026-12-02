@@ -878,7 +878,9 @@ async function evaluateBatch(
 				anchorAlias: "c",
 				...(session === undefined ? {} : { currentCaseType: session.caseType }),
 				caseTypeSchemas: program.caseTypeSchemas,
-				...(program.openingReads && {devicePropertyTypes: program.openingReads.cases.propertyTypes ?? {}}),
+				...(program.openingReads && {
+					devicePropertyTypes: program.openingReads.cases.propertyTypes ?? {},
+				}),
 				formFieldTypes: program.formFieldTypes,
 				...(program.formFieldHeld === undefined
 					? {}
@@ -2987,10 +2989,14 @@ async function resolveOperationProgram(
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
 			const evaluated = bag?.writes.get(writeIndex);
+			const source = caseWriteValueField(write.value);
+			const sourceType =
+				source && !source.link
+					? program.formFieldTypes?.get(source.field)
+					: undefined;
+			const isNumericAnswer = sourceType === "int" || sourceType === "decimal";
 			const numericAnswer =
-				linkedType === "text" &&
-				(linkedWrite?.answerType === "int" ||
-					linkedWrite?.answerType === "decimal") &&
+				isNumericAnswer &&
 				typeof evaluated === "string" &&
 				evaluated.trim() !== ""
 					? Number(evaluated)
@@ -3086,15 +3092,14 @@ async function resolveOperationProgram(
 							: restoredCaseValue(stored, write.property, storedValue)),
 				);
 
-				const source = caseWriteValueField(write.value);
-
 				// HQ compares the casedb's untyped text with the question's
 				// typed node before its untyped case leaf renders the answer.
 				const numericComparison =
 					!isScalarColumnWrite(write.property) &&
 					!isFacetWriteThroughIndex(write) &&
 					(source === undefined ||
-						(source.link === false && program.formFieldHeld?.get(source.field) === "number")) &&
+						(!source.link &&
+							program.formFieldHeld?.get(source.field) === "number")) &&
 					typeof numericAnswer === "number";
 				if (numericComparison) {
 					numericComparisonZone ??= resolveViewerTimeZone(

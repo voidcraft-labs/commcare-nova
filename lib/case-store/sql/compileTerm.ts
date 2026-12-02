@@ -1274,8 +1274,10 @@ export function storedJsonbText(
 		.end();
 }
 
-type DeviceTextTypes = Pick<TermCompileContext,
-	"appId" | "caseTypeSchemas" | "devicePropertyTypes">;
+type DeviceTextTypes = Pick<
+	TermCompileContext,
+	"appId" | "caseTypeSchemas" | "devicePropertyTypes"
+>;
 
 /** HQ search keeps the stored spelling. Core reads a trimmed XML leaf,
  * with its own special slots for a case's ID and user. */
@@ -1304,12 +1306,15 @@ function casePropertyText(
 			),
 		)
 		.map((type) => type.name);
-	const json = (eb as DynamicExprBuilder).ref(alias + ".properties", "->").key(key);
+	const json = (eb as DynamicExprBuilder)
+		.ref(alias + ".properties", "->")
+		.key(key);
 	const caseType = scalarColumnRef(alias, "case_type");
-	const isDecimal = types.devicePropertyTypes === undefined
-		? sql`(select (decl.schema->'properties'->${key}::text->>'type') = 'number'
+	const isDecimal =
+		types.devicePropertyTypes === undefined
+			? sql`(select (decl.schema->'properties'->${key}::text->>'type') = 'number'
 			from case_type_schemas decl where decl.app_id = ${types.appId} and decl.case_type = ${caseType})`
-		: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
+			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
 	value = sql`case when jsonb_typeof(${json}) = 'number' and
 		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
 		then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
