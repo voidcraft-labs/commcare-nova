@@ -62,6 +62,116 @@ function eachObject(list: unknown, visit: (item: JsonObject) => void): void {
 	for (const item of list) if (isObject(item)) visit(item);
 }
 
+/** A baseline written before this marker sorted preload keys. Its
+ * original order cannot be recovered from those source bytes alone. */
+export const ORDERED_PRELOAD_BASELINE_KEY = "__nova_ordered_preloads";
+
+function preloadMaps(form: unknown): readonly (JsonObject | undefined)[] {
+	const actions = isObject(form) ? form.actions : undefined;
+	if (!isObject(actions)) return [];
+	const loads = Array.isArray(actions.load_update_cases)
+		? actions.load_update_cases
+		: [];
+	return [actions.case_preload, actions.usercase_preload, ...loads].map(
+		(action) =>
+			isObject(action) && isObject(action.preload) ? action.preload : undefined,
+	);
+}
+
+function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
+	return preloadMaps(form).map((map) => (map ? Object.keys(map) : []));
+}
+
+export function hasUnrecordedHqPreloadOrder(source: unknown): boolean {
+	return (
+		isObject(source) &&
+		source[ORDERED_PRELOAD_BASELINE_KEY] !== true &&
+		Array.isArray(source.modules) &&
+		source.modules.some((menu) =>
+			formsOf(menu).some((form) =>
+				orderedPreloadKeys(form).some((keys) => keys.length > 1),
+			),
+		)
+	);
+}
+
+function sameSavedApplication(left: unknown, right: unknown): boolean {
+	return (
+		isObject(left) &&
+		isObject(right) &&
+		typeof left.last_modified === "string" &&
+		left.last_modified !== "" &&
+		left.last_modified === right.last_modified
+	);
+}
+
+/** Only an unchanged HQ save can provide the key order a previous baseline
+ * lost. Keep the baseline's content and copy the order of matching maps. */
+export function recoverUnchangedHqPreloadOrder(
+	baseline: unknown,
+	current: unknown,
+): unknown {
+	if (
+		!isObject(baseline) ||
+		!isObject(current) ||
+		baseline[ORDERED_PRELOAD_BASELINE_KEY] === true ||
+		current[ORDERED_PRELOAD_BASELINE_KEY] !== true ||
+		!sameSavedApplication(baseline, current) ||
+		!Array.isArray(baseline.modules) ||
+		!Array.isArray(current.modules)
+	)
+		return baseline;
+	const recovered = structuredClone(baseline);
+	const menus = recovered.modules as unknown[];
+	const observed = current.modules;
+	for (const [menuIndex, menu] of menus.entries()) {
+		const source = observed[menuIndex];
+		if (uniqueIdOf(menu) !== uniqueIdOf(source)) return baseline;
+		const forms = formsOf(menu);
+		const currentForms = formsOf(source);
+		if (forms.length !== currentForms.length) return baseline;
+		for (const [formIndex, form] of forms.entries()) {
+			const other = currentForms[formIndex];
+			const maps = preloadMaps(form);
+			const currentMaps = preloadMaps(other);
+			if (
+				!sameJson(uniqueIdOf(form), uniqueIdOf(other)) ||
+				maps.length !== currentMaps.length
+			)
+				return baseline;
+			for (const [index, map] of maps.entries()) {
+				if (!map || Object.keys(map).length < 2) continue;
+				const currentMap = currentMaps[index];
+				if (!currentMap || !sameJson(map, currentMap)) return baseline;
+				for (const key of Object.keys(currentMap)) {
+					const value = map[key];
+					delete map[key];
+					map[key] = value;
+				}
+			}
+		}
+	}
+	recovered[ORDERED_PRELOAD_BASELINE_KEY] = true;
+	return recovered;
+}
+
+/** Canonical source text keeps the ordered map HQ turns into setvalues. */
+export function hqSourceBaselineText(source: unknown): string {
+	return canonicalJsonText(
+		source,
+		(path) =>
+			path[0] === "modules" &&
+			path[2] === "forms" &&
+			path[4] === "actions" &&
+			((path.length === 7 &&
+				(path[5] === "case_preload" || path[5] === "usercase_preload") &&
+				path[6] === "preload") ||
+				(path.length === 8 &&
+					path[5] === "load_update_cases" &&
+					path[7] === "preload")),
+	);
+}
+
 /**
  * The stored form of one app source read.
  *
@@ -87,7 +197,7 @@ export function normalizeHqAppSource(source: unknown):
 	| { readonly malformed: string } {
 	const read = normalizedHqAppSource(source);
 	if ("malformed" in read) return read;
-	const text = canonicalJsonText(read.normalized);
+	const text = hqSourceBaselineText(read.normalized);
 	return {
 		normalized: read.normalized,
 		text,
@@ -151,6 +261,15 @@ export function normalizedHqAppSource(
 	normalized._attachments = attachments;
 	delete normalized.admin_password;
 	delete normalized.admin_password_charset;
+	delete normalized[ORDERED_PRELOAD_BASELINE_KEY];
+	if (
+		normalized.modules.some((menu) =>
+			formsOf(menu).some((form) =>
+				orderedPreloadKeys(form).some((keys) => keys.length > 1),
+			),
+		)
+	)
+		normalized[ORDERED_PRELOAD_BASELINE_KEY] = true;
 	return { normalized };
 }
 
@@ -293,6 +412,8 @@ export type AppChangePart =
 			readonly name: string;
 			/** Its menu's name, from HQ's current read. */
 			readonly menuName: string;
+			/** A pre-cutover baseline discarded the native assignment order. */
+			readonly needsStartingValueOrderReview?: true;
 	  };
 
 /** Null, false, zero, an empty string, list or map. */
@@ -765,6 +886,10 @@ export function diffHqAppSource(input: {
 		codes,
 	);
 	const langs = langsOf(input.current);
+	const knowsPreloadOrder =
+		isObject(input.baseline) &&
+		input.baseline[ORDERED_PRELOAD_BASELINE_KEY] === true;
+	const otherHqSave = !sameSavedApplication(input.baseline, input.current);
 	const parts: AppChangePart[] = [];
 
 	const fileChanges: AppChangePart[] = [];
@@ -813,11 +938,19 @@ export function diffHqAppSource(input: {
 			}
 			if (earlierForms.length !== currentForms.length) continue;
 			for (const [form, currentForm] of currentForms.entries()) {
+				const earlierOrder = orderedPreloadKeys(earlierForms[form]);
+				const needsStartingValueOrderReview =
+					!knowsPreloadOrder &&
+					otherHqSave &&
+					earlierOrder.some((keys) => keys.length > 1);
 				if (
 					!equalUnderSchema(
 						formWithAttachment(earlierForms[form], before.attachments),
 						formWithAttachment(currentForm, after.attachments),
-					)
+					) ||
+					needsStartingValueOrderReview ||
+					(knowsPreloadOrder &&
+						!sameJson(earlierOrder, orderedPreloadKeys(currentForm)))
 				) {
 					parts.push({
 						kind: "form",
@@ -829,6 +962,9 @@ export function diffHqAppSource(input: {
 							form,
 						),
 						menuName,
+						...(needsStartingValueOrderReview && {
+							needsStartingValueOrderReview: true,
+						}),
 					});
 				}
 			}

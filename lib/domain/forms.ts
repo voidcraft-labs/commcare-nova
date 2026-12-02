@@ -946,6 +946,8 @@ export const formSchema = z.strictObject({
 	shadowOf: sharedFormSchema.optional(),
 	computedDatums: z.array(computedEntryValueSchema).optional(),
 	openingAssignments: z.array(formOpeningAssignmentSchema).optional(),
+	/** Adopted assignments keep their saved map order when questions move. */
+	heldOpeningOrder: z.literal(true).optional(),
 	/** The opened record's saved assignment map in an adopted basic form.
 	 * Its case editor preserves that map. New forms get an editor with an
 	 * Add property control for these values. */

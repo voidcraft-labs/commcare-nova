@@ -291,7 +291,9 @@ export function decideRemoteChanges(input: {
 export function describeAppChange(part: AppChangePart): string {
 	switch (part.kind) {
 		case "form":
-			return `The form “${part.name}” in the menu “${part.menuName}”`;
+			return part.needsStartingValueOrderReview
+				? `Starting values for “${part.name}” in “${part.menuName}”. The earlier reading did not keep their order.`
+				: `The form “${part.name}” in the menu “${part.menuName}”`;
 		case "menu":
 			return `The menu “${part.name}”`;
 		case "menu-list":

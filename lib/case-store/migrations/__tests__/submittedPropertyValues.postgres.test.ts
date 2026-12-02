@@ -1,5 +1,7 @@
 import { sql } from "kysely";
 import { schemaForDataType } from "@/lib/domain/expression/jsonSchema";
+import { castAnswerText } from "@/lib/preview/engine/answerCast";
+import { restoredLegacyWallClock } from "../../restoredCaseValue";
 import { expect, makeCaseRow, test } from "../../sql/__tests__/setup";
 import {
 	down,
@@ -7,9 +9,10 @@ import {
 	up,
 } from "../20261210020000_submitted_property_values";
 
-test("converts active and retired declarations and retains every stored spelling through recovery", async ({
-	db,
-}) => {
+// This journey performs several successive Postgres DDL cutovers and scans.
+test("converts active and retired declarations and retains every stored spelling through recovery", {
+	timeout: 25_000,
+}, async ({ db }) => {
 	const app = "app-test",
 		project = "project-test";
 	const previous = {
@@ -40,13 +43,21 @@ test("converts active and retired declarations and retains every stored spelling
 			)
 			.execute();
 	}
+	await sql`alter table public.parked_case_values drop column legacy_time_tag`.execute(
+		db,
+	);
+	await sql`insert into public.parked_case_values
+		(app_id,case_id,case_type,property,original_value,reason,from_type,to_type)
+		values (${app},'active','active','seen','"07:50:00Z"'::jsonb,'Changed type','time','int')`.execute(
+		db,
+	);
 	expect(await submittedPropertyInventory(db)).toMatchObject({
 		old_declarations: 4,
 		new_declarations: 0,
 		tagged_clocks: 2,
+		parked_tagged_clocks: 1,
 		requires_new_reader: 0,
 	});
-	await up(db);
 	await up(db);
 	const declarations = async () =>
 		db
@@ -73,6 +84,7 @@ test("converts active and retired declarations and retains every stored spelling
 		old_declarations: 0,
 		new_declarations: 4,
 		tagged_clocks: 2,
+		parked_tagged_clocks: 1,
 		requires_new_reader: 0,
 	});
 	const rows = async () =>
@@ -85,6 +97,32 @@ test("converts active and retired declarations and retains every stored spelling
 	expect(await rows()).toEqual(
 		types.map(() => ({ properties: { age: 7, seen: "10:00:00.000Z" } })),
 	);
+	expect(
+		await db
+			.selectFrom("parked_case_values")
+			.select(["original_value", "legacy_time_tag"])
+			.where("app_id", "=", app)
+			.executeTakeFirstOrThrow(),
+	).toEqual({ original_value: "07:50:00Z", legacy_time_tag: true });
+	const declareClockAs = async (dataType: "time" | "text") => {
+		await sql`update case_type_schemas set schema = jsonb_set(
+			schema, '{properties,seen}', ${JSON.stringify(schemaForDataType(dataType))}::jsonb
+		) where app_id = ${app} and case_type = 'active'`.execute(db);
+	};
+	await declareClockAs("text");
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(1);
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	await declareClockAs("time");
+	const recordArchiveSource = (from_type: "time" | "text") =>
+		db
+			.updateTable("parked_case_values")
+			.set({ from_type })
+			.where("app_id", "=", app)
+			.execute();
+	await recordArchiveSource("text");
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(1);
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	await recordArchiveSource("time");
 	await down(db);
 	expect(await declarations()).toEqual(
 		types.map((type) => ({
@@ -94,6 +132,74 @@ test("converts active and retired declarations and retains every stored spelling
 		})),
 	);
 	await up(db);
+	const sameClock = "10:00:00.000Z";
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: app,
+				project_id: project,
+				case_type: "active",
+				case_id: "new-clock",
+				properties: JSON.stringify({ seen: sameClock }),
+			}),
+		)
+		.execute();
+	await up(db);
+	const clocks = await db
+		.selectFrom("cases")
+		.select(["case_id", "properties", "legacy_time_tags"])
+		.where("case_id", "in", ["active", "new-clock"])
+		.orderBy("case_id")
+		.execute();
+	expect(clocks.map((clock) => clock.properties.seen)).toEqual([
+		sameClock,
+		sameClock,
+	]);
+	expect(clocks.map((clock) => clock.legacy_time_tags)).toEqual([
+		{ seen: sameClock },
+		{},
+	]);
+	const previousZone = process.env.TZ;
+	try {
+		process.env.TZ = "Asia/Kolkata";
+		expect(
+			clocks.map((clock) => {
+				const value = restoredLegacyWallClock(
+					clock,
+					"seen",
+					clock.properties.seen,
+				);
+				if (typeof value !== "string") throw new Error("Missing clock");
+				return castAnswerText("time", value, "Asia/Kolkata");
+			}),
+		).toEqual([
+			{ ok: true, text: "10:00:00.000" },
+			{ ok: true, text: "15:30:00.000" },
+		]);
+	} finally {
+		if (previousZone === undefined) delete process.env.TZ;
+		else process.env.TZ = previousZone;
+	}
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(1);
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	await db.deleteFrom("cases").where("case_id", "=", "new-clock").execute();
+	const newArchive = ["10:00:00.000", "2.5"];
+	for (const [index, fromType] of ["time", "decimal"].entries()) {
+		await sql`insert into public.parked_case_values
+			(app_id,case_id,case_type,property,original_value,reason,from_type,to_type)
+			values (${app},'active','active',${`written_${fromType}`},
+				${JSON.stringify(newArchive[index])}::jsonb,'Changed after cutover',${fromType},'int')`.execute(
+			db,
+		);
+	}
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(2);
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	await db
+		.deleteFrom("parked_case_values")
+		.where("app_id", "=", app)
+		.where("reason", "=", "Changed after cutover")
+		.execute();
 	for (const properties of [
 		{ age: "" },
 		{ seen: "10:00:00.000" },
@@ -101,13 +207,67 @@ test("converts active and retired declarations and retains every stored spelling
 	]) {
 		await db
 			.updateTable("cases")
-			.set({ properties: JSON.stringify(properties) })
+			.set({ properties: JSON.stringify(properties), legacy_time_tags: "{}" })
 			.where("case_id", "=", "retired")
 			.execute();
+		// down uses this same inventory before touching stored rows.
 		expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(1);
-		await expect(down(db)).rejects.toThrow("forward recovery");
 		expect((await rows())[1]).toEqual({ properties });
 	}
+});
+
+test("can reverse the cutover with preexisting explicitly zoned Time values", {
+	timeout: 20_000,
+}, async ({ db }) => {
+	const time = "09:15:00.000+05:30";
+	const schema = {
+		type: "object",
+		additionalProperties: false,
+		properties: { time: { type: "string", format: "time" } },
+	};
+	await sql`INSERT INTO case_type_schemas (app_id,case_type,schema,synced_seq)
+		VALUES ('app-test','offset',${JSON.stringify(schema)}::jsonb,2)`.execute(
+		db,
+	);
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: "app-test",
+				project_id: "project-test",
+				case_id: "offset-case",
+				case_type: "offset",
+				properties: JSON.stringify({ time }),
+			}),
+		)
+		.execute();
+	await sql`ALTER TABLE public.parked_case_values DROP COLUMN legacy_time_tag`.execute(
+		db,
+	);
+	await sql`INSERT INTO public.parked_case_values
+		(app_id,case_id,case_type,property,original_value,reason,from_type,to_type)
+		VALUES ('app-test','offset-case','offset','kept-time',${JSON.stringify(time)}::jsonb,'Changed type','time','int')`.execute(
+		db,
+	);
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(0);
+	await up(db);
+	expect((await submittedPropertyInventory(db)).requires_new_reader).toBe(0);
+	const row = await db
+		.selectFrom("cases")
+		.select(["properties", "legacy_time_tags"])
+		.where("case_id", "=", "offset-case")
+		.executeTakeFirstOrThrow();
+	expect(row.legacy_time_tags).toEqual({ time });
+	// Historic explicit offsets still reach the normal receiving cast.
+	expect(restoredLegacyWallClock(row, "time", row.properties.time)).toBe(time);
+	await down(db);
+	expect((await submittedPropertyInventory(db)).old_declarations).toBe(1);
+	const after = await db
+		.selectFrom("cases")
+		.select("properties")
+		.where("case_id", "=", "offset-case")
+		.executeTakeFirstOrThrow();
+	expect(after.properties.time).toBe(time);
 });
 
 test("converts existing App Test copies and includes their new values in the recovery check", async ({
@@ -118,9 +278,12 @@ test("converts existing App Test copies and includes their new values in the rec
 	const apps = sql.table(`${namespace}.apps`);
 	const declarations = sql.table(`${namespace}.case_type_schemas`);
 	const cases = sql.table(`${namespace}.cases`);
+	const parked = sql.table(`${namespace}.parked_case_values`);
 	await sql`select public.nova_create_app_test_namespace(${testId}::uuid)`.execute(
 		db,
 	);
+	await sql`alter table ${cases} drop column legacy_time_tags`.execute(db);
+	await sql`alter table ${parked} drop column legacy_time_tag`.execute(db);
 	await sql`insert into ${apps} (id,owner,project_id,app_name,app_name_lower)
 		values ('app-test','project-test','project-test','App Test','app test')`.execute(
 		db,
@@ -161,9 +324,11 @@ test("converts existing App Test copies and includes their new values in the rec
 			},
 		},
 	]);
-	await sql`update ${cases} set properties = '{"weight":"7","seen":"10:00:00.000"}'::jsonb`.execute(
-		db,
-	);
+	expect(
+		(await sql`select legacy_time_tags from ${cases}`.execute(db)).rows,
+	).toEqual([{ legacy_time_tags: { seen: "10:00:00.000Z" } }]);
+	await sql`update ${cases} set properties = '{"weight":"7","seen":"10:00:00.000"}'::jsonb,
+		legacy_time_tags = '{}'::jsonb`.execute(db);
 	expect(await submittedPropertyInventory(db)).toMatchObject({
 		test_namespaces: 1,
 		old_declarations: 0,
@@ -171,4 +336,58 @@ test("converts existing App Test copies and includes their new values in the rec
 		requires_new_reader: 2,
 	});
 	await expect(down(db)).rejects.toThrow("forward recovery");
+});
+
+test("requires the new reader for retained worker clocks after the live case is gone", async ({
+	db,
+}) => {
+	const app = "forms-with-retained-device-clock";
+	const project = "clock-project";
+	const testId = "ce9af6b9-de4d-4a22-9ce4-a0208bb1d257";
+	const previousText = "10:00:00.000Z";
+	const deviceState = {
+		legacyTimeTagsKnown: true,
+		propertyTypes: { person: { answer: "time", note: "text" } },
+		rows: [
+			{
+				case_id: "removed-person",
+				case_type: "person",
+				properties: { answer: previousText, note: previousText },
+				legacy_time_tags: {},
+			},
+		],
+		indices: [],
+	};
+	await sql`insert into public.apps (id, owner, project_id, app_name, app_name_lower)
+		values (${app}, 'worker', ${project}, 'Clock app', 'clock app')`.execute(
+		db,
+	);
+	const receipt = JSON.stringify({ caseDatabasePatch: deviceState });
+	await sql`insert into public.form_submission_intents
+		(app_id, project_id, created_by, entry_key, form_uuid, app_mutation_seq, request_digest, result)
+		values (${app}, ${project}, 'worker', 'entry', '65eb5bd2-5e15-4a02-afc8-aab7384e2ddf', 1, 'digest', ${receipt}::jsonb)`.execute(
+		db,
+	);
+	const testState = JSON.stringify({ screen: { entryCases: deviceState } });
+	await sql`insert into public.app_test_sessions
+		(id, app_id, project_id, created_by, request_id, request_digest, blueprint_seq,
+		 blueprint_digest, runtime_version, snapshot, state)
+		values (${testId}::uuid, ${app}, ${project}, 'worker', 'request', 'digest', 1,
+		 'digest', 21, '{}'::jsonb, ${testState}::jsonb)`.execute(db);
+
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 2,
+		requires_new_reader: 2,
+	});
+	await expect(down(db)).rejects.toThrow("forward recovery");
+
+	await sql`update public.app_test_sessions set expires_at = statement_timestamp() - interval '1 second'
+		where id = ${testId}::uuid`.execute(db);
+	await sql`update public.form_submission_intents set result =
+		jsonb_set(result, '{caseDatabasePatch,rows,0,legacy_time_tags,answer}', to_jsonb(${previousText}::text))
+		where app_id = ${app}`.execute(db);
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		retained_device_states: 0,
+		requires_new_reader: 0,
+	});
 });

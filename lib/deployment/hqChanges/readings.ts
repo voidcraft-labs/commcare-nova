@@ -22,7 +22,6 @@ import "server-only";
  * Pure: it reads its arguments and nothing else.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import type { HqAlignedModule } from "@/lib/commcare/hq/appReading";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
@@ -60,7 +59,12 @@ import { isMediaKind } from "@/lib/domain/multimedia";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
 import type { HqMediaPath } from "../hqMedia";
-import { normalizedHqAppSource } from "../hqSourceBaseline";
+import {
+	hasUnrecordedHqPreloadOrder,
+	hqSourceBaselineText,
+	normalizedHqAppSource,
+	recoverUnchangedHqPreloadOrder,
+} from "../hqSourceBaseline";
 import { readingAppStrings } from "../reading/appStrings";
 import { readerLookupContext } from "../reading/gather";
 import {
@@ -341,7 +345,15 @@ export function* makeHqChangeReadingsSteps(
 			),
 			reserved,
 		);
-	const baseSource = sourceFromBaseline(input.baselineSource);
+	const current =
+		data.suiteDetails || hasUnrecordedHqPreloadOrder(input.baselineSource)
+			? normalizedHqAppSource(input.now.source.raw)
+			: undefined;
+	const baseline =
+		current && "normalized" in current
+			? recoverUnchangedHqPreloadOrder(input.baselineSource, current.normalized)
+			: input.baselineSource;
+	const baseSource = sourceFromBaseline(baseline);
 	yield;
 	const publishedBindings = baselineSearchBindings(
 		reference.doc,
@@ -388,14 +400,13 @@ export function* makeHqChangeReadingsSteps(
 		}),
 	} satisfies Omit<ReaderInput, "source" | "modules" | "media">;
 
-	const current =
-		data.suiteDetails && normalizedHqAppSource(input.now.source.raw);
 	const baseInput: ReaderInput = {
 		...shared,
 		suiteDetails:
 			current &&
 			"normalized" in current &&
-			isDeepStrictEqual(current.normalized, input.baselineSource)
+			hqSourceBaselineText(current.normalized) ===
+				hqSourceBaselineText(baseline)
 				? data.suiteDetails
 				: undefined,
 		source: baseSource,
