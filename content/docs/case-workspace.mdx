@@ -493,6 +493,8 @@ On Android, a single-choice Search field can show only one selected row. If two 
 
 A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
 The project space needs advanced case search and the Geocoder plan feature.
+If an address picker has a blank checkbox, Web Apps shows it but leaves its
+receiving fields and search answers unchanged when a worker ticks it.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
 When you remove an address field, Nova shows the fields that fill from it.
@@ -511,8 +513,13 @@ name. You can move fields to another heading and change the order of the
 headings. Removing a heading keeps its fields. You can translate a heading
 in **Languages**.
 
-In Web Apps, workers can collapse each group and keep the answers they
-entered. Android shows the same fields in order and omits the headings.
+In Web Apps, workers can collapse a named group and keep the answers they
+entered. A group with a blank heading keeps its fields together without a
+collapse control. Android shows the same fields in order.
+
+If an imported group and a Search field share wording in HQ, the one
+that appears later supplies both worker labels. You can see the result
+in Preview and translate the shared wording in **Languages**.
 
 ### Search filters and project space matching
 

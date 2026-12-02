@@ -2651,6 +2651,53 @@
 		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
 	},
 	{
+		"id": "case-search/address-picker-redundant-input",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address appearance beside the same legacy address input",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "redundant-address-input",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: The address appearance defines the same widget. The Case Search editor drops the duplicate input on save.",
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/legacy-address-input-without-address-appearance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A legacy address input without the address appearance",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "legacy-input-only-address-picker",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The Case Search editor saves this legacy address input as a text field, and Web Apps loses the map.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor saves the legacy address input as text, and Web Apps loses the map"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
 		"area": "case-search",
 		"section": "Case search",
@@ -4291,6 +4338,7 @@
 			"schema:CaseSearchProperty.is_group",
 			"schema:CaseSearchProperty.name",
 			"schema:CaseSearchProperty.label",
+			"schema:CaseSearchProperty.hint",
 			"schema:CaseSearchProperty.group_key",
 			"parser:SessionDatumParser/group",
 			"parser:QueryGroupParser/group",
@@ -4301,7 +4349,7 @@
 		],
 		"valueClass": "grouped",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: Localized Search headings and ordered groups. Android shows the fields in the same order.",
+		"dispositionCell": "**HELD**: Ordered Search groups keep named and blank headings. A heading and a field can share a worker label. Android shows the fields in the same order.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4347,32 +4395,11 @@
 		"gates": []
 	},
 	{
-		"id": "case-search/search-group-shares-its-display-key-with-a-field",
-		"area": "case-search",
-		"section": "Case search",
-		"subsection": "Search prompts",
-		"item": "A displayed Search group whose saved key also names a Search field",
-		"surfaceKeys": ["schema:CaseSearchProperty.group_key"],
-		"valueClass": "search-group-display-key-shared",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: CommCare uses one app string for the heading and the field label. The field's value may replace the heading even without a stored translation.",
-		"subject": "search-group-display-key",
-		"reasons": [
-			{
-				"kind": "untypeable",
-				"named": "one generated locale supplies two distinct Search controls"
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
-		"gates": []
-	},
-	{
 		"id": "case-search/search-group-heading-unreadable",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "A Search heading with no localized label Nova can save",
+		"item": "A Search heading whose stored label cannot be read",
 		"surfaceKeys": ["schema:CaseSearchProperty.label"],
 		"valueClass": "search-group-heading-unreadable",
 		"disposition": "REFUSED",

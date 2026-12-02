@@ -578,7 +578,7 @@ it("moves an out-of-range positional Search heading to its own row", async () =>
 	});
 });
 
-it("refuses a Search heading with a hidden-only group when a different prompt shares its displayed key", async () => {
+it("preserves a shared Search label, field hint, and override when the later field supplies its wording", async () => {
 	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
 	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
 	const rows = menus[0].search_config.properties;
@@ -588,20 +588,81 @@ it("refuses a Search heading with a hidden-only group when a different prompt sh
 		...rows[3],
 		name: "g",
 		label: { en: "Account code" },
+		hint: { en: "Use the number on the card" },
+		exclude: true,
+	});
+	body.translations = { en: { "search_property.m0.g": "Worker account code" } };
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const config = doc.modules[module].caseListConfig;
+	const account = config?.searchInputs.find(({ name }) => name === "g");
+	expect(config?.searchInputGroups?.[0].sharedLabelWith).toBe(account?.uuid);
+	expect(localAppStringTable(doc, []).languages.en).toMatchObject({
+		"search_property.m0.g": "Worker account code",
+		"search_property.m0.g.hint": "Use the number on the card",
+	});
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(worker?.searchInputGroups?.[0].label).toBe("Worker account code");
+	expect(worker?.searchInputs.find(({ name }) => name === "g")?.label).toBe(
+		"Worker account code",
+	);
+});
+
+it("uses a later Search heading's own hint for the field sharing its key", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	Object.assign(rows[2], {
+		name: "account",
+		group_key: "account",
+		hint: { en: "Ask for the number on the card" },
+	});
+	rows[3].group_key = "account";
+	rows.splice(2, 0, {
+		...rows[1],
+		name: "account",
+		label: { en: "Field label" },
+		hint: { en: "Original hint" },
 		exclude: true,
 	});
 	const result = readHqApp(
 		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
 		{ claims: "full" },
 	);
-	if (result.kind !== "account")
-		throw Error("The displayed heading and prompt cannot share one locale key");
-	expect(result.findings).toContainEqual(
-		expect.objectContaining({
-			code: "case-search/search-group-shares-its-display-key-with-a-field",
-			detail: { name: "g" },
-		}),
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const canonical = doc.modules[module].caseListConfig;
+	expect(canonical?.searchInputGroups?.[1].hint).toBe("Ask for the number on the card");
+	expect(canonical?.searchInputs.find(({ name }) => name === "account")).toMatchObject({
+		hint: "Original hint",
+	});
+	expect(expandDoc(doc).modules[0].search_config.properties).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				is_group: true,
+				hint: { en: "Ask for the number on the card" },
+			}),
+		]),
 	);
+	expect(localAppStringTable(doc, []).languages.en["search_property.m0.account.hint"]).toBe("Ask for the number on the card");
+	const worker = projectWorkerModule(
+		doc,
+		doc.localization?.sourceLanguage ?? "eng",
+		module,
+	)?.caseListConfig;
+	expect(worker?.searchInputs.find(({ name }) => name === "account")).toMatchObject({
+		hint: "Ask for the number on the card",
+	});
 });
 
 it("keeps a menu badge override separate from its ordinary badge in the editor and the worker", async () => {

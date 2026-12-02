@@ -181,8 +181,19 @@ export const configureCaseListInputSchema = z
 			.array(
 				z.strictObject({
 					groupUuid: uuidInputSchema.optional(),
-					label: caseListWordingSchema,
+					label: z
+						.string()
+						.trim()
+						.describe(
+							"A blank label groups the fields without a worker heading.",
+						),
 					searchInputUuids: z.array(uuidInputSchema),
+					sharedLabelWith: uuidInputSchema
+						.nullable()
+						.optional()
+						.describe(
+							"Search field UUID sharing the worker label. The later row supplies it. Omit to keep the current link, or pass null to separate the labels.",
+						),
 				}),
 			)
 			.optional()
@@ -660,6 +671,12 @@ export const configureCaseListTool = {
 					group.groupUuid === undefined ? newUuid() : asUuid(group.groupUuid),
 				label: group.label,
 				inputs: group.searchInputUuids.map(asUuid),
+				...(group.sharedLabelWith !== undefined && {
+					sharedLabelWith:
+						group.sharedLabelWith === null
+							? null
+							: asUuid(group.sharedLabelWith),
+				}),
 			}));
 			if (groups !== undefined) {
 				const config = workingModule.caseListConfig;
