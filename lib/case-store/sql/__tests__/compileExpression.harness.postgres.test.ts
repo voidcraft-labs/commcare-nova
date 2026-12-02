@@ -1766,7 +1766,7 @@ describe("compileExpression — round-trip — format-date arm", () => {
 	});
 });
 
-test("a casedb date_opened before 1900 is the device's day at the zone's standard offset", async ({
+test("a casedb last_modified before 1900 is the device's day at the zone's standard offset", async ({
 	db,
 	pgClient,
 }) => {
@@ -1782,12 +1782,12 @@ test("a casedb date_opened before 1900 is the device's day at the zone's standar
 				case_type: "patient",
 				app_id: APP_ID,
 				project_id: OWNER_ID,
-				opened_on: new Date("1899-12-31T10:00:00Z"),
+				modified_on: new Date("1899-12-31T10:00:00Z"),
 			}),
 		)
 		.execute();
 	const expr = compileExpression(
-		term(prop("patient", "date_opened")),
+		term(prop("patient", "last_modified")),
 		makeCtx(db, {
 			reading: "casedb",
 			bindings: { viewerTimeZone: "Pacific/Kiritimati" },

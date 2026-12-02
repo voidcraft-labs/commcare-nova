@@ -55,6 +55,7 @@ import type {
 	PopulateSampleCasesResult,
 	SubmissionResult,
 } from "./caseDataBindingTypes";
+import { caseOpenedDateOnDevice } from "./caseOpenedDate";
 
 /**
  * The keys `blueprintDocSchema` declares — the persisted shape Server
@@ -290,7 +291,10 @@ export function caseRowDisplaySourceValue(
 	reading?: "casedb" | "results",
 ): JsonValue | Date | string | null | undefined {
 	const raw = rawCaseRowValue(row, field);
-	if (reading === "casedb") return restoredCaseValue(row, field, raw);
+	if (reading === "casedb") {
+		if (field === "date_opened") return caseOpenedDateOnDevice(row)?.toISOString() ?? "";
+		return restoredCaseValue(row, field, raw);
+	}
 	if (reading === "results" && field === "owner_id")
 		return row.owner_id || row.modified_by || "";
 	return raw;

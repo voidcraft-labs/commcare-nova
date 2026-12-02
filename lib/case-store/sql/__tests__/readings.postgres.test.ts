@@ -343,10 +343,10 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			])
 			.executeTakeFirstOrThrow();
 	};
-	// A device's casedb holds both as the worker's day: 22:00 on 1 January
-	// in New York.
+	// The restored date_opened has the calendar day written by HQ, even
+	// when the original instant was on the previous day in New York.
 	expect(await read("casedb")).toEqual({
-		opened: "2026-01-01",
+		opened: "2026-01-02",
 		openedType: "date",
 		modifiedType: "date",
 	});
@@ -362,8 +362,8 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect((await read("search")).modifiedType).toBe("timestamp with time zone");
 
 	// Against an instant, a casedb day is its midnight in the viewer's zone:
-	// 1 January 00:00 in New York is 05:00 UTC.
-	const viewerMidnight = term(datetimeLiteral("2026-01-01T05:00:00Z"));
+	// 2 January 00:00 in New York is 05:00 UTC.
+	const viewerMidnight = term(datetimeLiteral("2026-01-02T05:00:00Z"));
 	const verdicts = await db
 		.selectFrom("cases as c")
 		.where("c.case_id", "=", caseId)
@@ -385,7 +385,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	expect(verdicts).toEqual({
 		atOrAfter: true,
 		after: false,
-		instantAfter: true,
+		instantAfter: false,
 	});
 
 	const closed = term(prop("visit", "closed_on"));
@@ -427,7 +427,7 @@ test("casedb calculations read calendar metadata through self, parent and nested
 		);
 		const inCalendarDay = eq(
 			formatDate(opened, "%Y-%m-%d %H:%M"),
-			term(literal(`${day} 00:00`)),
+			term(literal("2026-09-30 00:00")),
 		);
 		const columns = {
 			opened: formatDate(opened, "%Y-%m-%d %H:%M"),
@@ -460,13 +460,11 @@ test("casedb calculations read calendar metadata through self, parent and nested
 				),
 			])
 			.executeTakeFirstOrThrow();
-		expect(row.opened).toBe(`${day} 00:00`);
+		expect(row.opened).toBe("2026-09-30 00:00");
 		expect(row.parent).toBe(`${day} 00:00`);
 		expect(row.branch).toBe(day);
 		expect(Number(row.count)).toBe(2);
-		expect(row.tomorrow).toBe(
-			`${zone === "UTC" ? "2026-10-01" : "2026-09-30"} 00:00`,
-		);
+		expect(row.tomorrow).toBe("2026-10-01 00:00");
 		expect(row.custom).toBe(rawClock);
 		expect(row.stored).toBe(rawClock);
 		expect(row.type).toBe("date");
@@ -510,7 +508,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		bindings: { viewerTimeZone: "America/Los_Angeles" },
 		calculated: [day, clock],
 		// A plain `date_opened` key sorts by the columns' reading; under
-		// casedb both cases opened on the worker's 29 September, so they
+		// casedb both cases restored with 30 September, so they
 		// tie and the name decides (by their instants B opened first).
 		sort: [
 			{
@@ -526,8 +524,8 @@ test("one store read gives its filter and its columns their own readings, in ord
 	const browse = await store.query({ ...base, reading: CASEDB_READING });
 	expect(browse.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	expect(browse.map((row) => row.calculated[day.uuid])).toEqual([
-		"2026-09-29",
-		"2026-09-29",
+		"2026-09-30",
+		"2026-09-30",
 	]);
 	expect(browse.map((row) => row.calculated[clock.uuid])).toEqual([
 		"2026-09-29 00:00",
@@ -562,11 +560,11 @@ test("one store read gives its filter and its columns their own readings, in ord
 		grouped.groups
 			.flatMap((group) => group.rows)
 			.map((row) => row.calculated[day.uuid]),
-	).toEqual(["2026-09-29", "2026-09-29"]);
+	).toEqual(["2026-09-30", "2026-09-30"]);
 
 	// The same filter: a casedb day promotes to the viewer's midnight
-	// (29 September 07:00 UTC), which is not after 30 September 06:45 UTC;
-	// HQ's search compares the stored instants.
+	// (30 September 07:00 UTC), which is after 30 September 06:45 UTC
+	// for both cases. HQ's search compares the stored instants.
 	const afterQuarterTo = gt(
 		opened,
 		term(datetimeLiteral("2026-09-30T06:45:00Z")),
@@ -576,7 +574,7 @@ test("one store read gives its filter and its columns their own readings, in ord
 		reading: CASEDB_READING,
 		predicate: afterQuarterTo,
 	});
-	expect(browseFiltered).toEqual([]);
+	expect(browseFiltered.map((row) => row.case_id)).toEqual([CHILD, SECOND]);
 	const searchFiltered = await store.query({
 		...base,
 		reading: SEARCH_READING,
@@ -606,12 +604,12 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 	const custom = term(prop("visit", "attempt_at"));
 	const yes = eq(term(literal(1)), term(literal(1)));
 	for (const [expression, clock, instant] of [
-		[ifExpr(yes, opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
-		[coalesce(opened, custom), "00:00", "2026-09-29T07:00:00.000Z"],
+		[ifExpr(yes, opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
+		[coalesce(opened, custom), "00:00", "2026-09-30T07:00:00.000Z"],
 		[
 			switchExpr(term(literal(1)), [switchCase(literal(1), opened)], custom),
 			"00:00",
-			"2026-09-29T07:00:00.000Z",
+			"2026-09-30T07:00:00.000Z",
 		],
 		[ifExpr(yes, custom, opened), "23:57", "2026-09-30T06:57:00.123Z"],
 	] as const) {
@@ -633,8 +631,9 @@ test("mixed temporal branches promote casedb metadata at viewer midnight rather 
 			])
 			.executeTakeFirstOrThrow();
 		expect(row.value).toEqual(new Date(instant));
-		expect(row.formatted).toBe(`2026-09-29 ${clock}`);
-		expect(row.tomorrow).toBe(`2026-09-30 ${clock}`);
+		const calendar = clock === "00:00";
+		expect(row.formatted).toBe(`${calendar ? "2026-09-30" : "2026-09-29"} ${clock}`);
+		expect(row.tomorrow).toBe(`${calendar ? "2026-10-01" : "2026-09-30"} ${clock}`);
 	}
 });
 
@@ -645,14 +644,14 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 	await db
 		.updateTable("cases")
 		.set({
-			properties: JSON.stringify({ attempt_at: "2026-09-29T00:00:00-07:00" }),
+			properties: JSON.stringify({ attempt_at: "2026-09-30T00:00:00-07:00" }),
 		})
 		.where("case_id", "=", CHILD)
 		.execute();
 	const ctx = context(db, "America/Los_Angeles");
 	const opened = term(prop("visit", "date_opened"));
 	const custom = term(prop("visit", "attempt_at"));
-	const midnight = datetimeLiteral("2026-09-29T07:00:00Z");
+	const midnight = datetimeLiteral("2026-09-30T07:00:00Z");
 	for (const zone of ["UTC", "Asia/Kolkata"]) {
 		await sql`select set_config('TimeZone', ${zone}, true)`.execute(db);
 		const row = await db
