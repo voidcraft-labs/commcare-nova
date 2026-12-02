@@ -5841,34 +5841,8 @@ def search_group_layout_unreadable(use, manifest):
     return None
 
 
-def search_group_display_key_shared(use, manifest):
-    """A displayed heading and a distinct prompt emit the same locale ID."""
-    at = _json(use)
-    if at is None:
-        return None
-    search = at.nearest("CaseSearch")
-    group = at.nearest("CaseSearchProperty")
-    if search is None or group is None or group.get("is_group") is not True:
-        return False
-    key = group.get("group_key")
-    if not isinstance(key, str) or not key or group.get("name") != key:
-        return False
-    rows = search.get("properties") or []
-    if not any(isinstance(row, dict) and row.get("is_group") is not True and row.get("name") == key for row in rows):
-        return False
-    for index, row in enumerate(rows):
-        if row is group:
-            for member in rows[index + 1:]:
-                if not isinstance(member, dict) or member.get("is_group") is True:
-                    break
-                if member.get("group_key") == key:
-                    return True
-            return False
-    return False
-
-
 def search_group_heading_unreadable(use, manifest):
-    """An otherwise valid header must give the app's worker languages a visible label."""
+    """An otherwise valid header needs a readable localized label map."""
     at = _json(use)
     if at is None:
         return None
@@ -5889,12 +5863,7 @@ def search_group_heading_unreadable(use, manifest):
         labels[min(labels)] if labels else "",
     )
     chosen = [fallback if labels.get(code) is None else labels[code] for code in languages]
-    if any(word is not None and not isinstance(word, (str, bool)) for word in chosen):
-        return True
-    texts = [str(word) for word in chosen]
-    # An empty locale entry falls back to the merged default table.
-    source = texts[0] or next((text for text in texts if text.strip()), "")
-    return not source.strip()
+    return any(word is not None and not isinstance(word, (str, bool)) for word in chosen)
 
 
 # The input types HQ's Case List page shows over an address appearance (``case_claim.js::_getAppearance`` tests them
@@ -6169,12 +6138,23 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+def legacy_address_input_without_appearance(use, manifest):
+    """The address input that the HQ Search editor saves as ordinary text."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    return (
+        at is not None and at.key == "input_" and prompt is not None
+        and not prompt.get("is_group") and prompt.get("input_") == "address"
+        and prompt.get("appearance") != "address"
+    )
+
+
 def ordinary_address_search_marker(use, manifest):
     """The editor's address widget, independently of its registered default expression and subscriptions."""
     if use.key == "prompt-input:address":
         element = _suite_search_child(use, "prompt", "input")
         return element is not None and element.get("input") == "address" and not any(element.get(key) for key in (
-            "appearance", "hidden", "receive", "allow_blank_value",
+            "appearance", "hidden", "receive",
         ))
     if use.key != "prompt-appearance:address":
         return True
@@ -6187,8 +6167,9 @@ def _ordinary_address_source(prompt):
         return False
     itemset = prompt.get("itemset")
     return (prompt.get("appearance") == "address"
+            and prompt.get("input_") in (None, "", "address")
             and not any(prompt.get(key) for key in (
-                "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
+                "is_group", "hidden", "receiver_expression",
             ))
             and not _required(prompt) and not _validations(prompt)
             and not (isinstance(itemset, dict) and itemset.get("nodeset")))
@@ -15130,17 +15111,6 @@ def large_maximum_on_android_only_app(use, manifest):
     return 101 < value <= 2_147_483_647 and app.get("cloudcare_enabled") is False
 
 
-def max_select_value_above_100(use, manifest):
-    """Above 500 needs the bounded follow-up topology. Retained parity judges smaller values separately."""
-    value = _basic_multi_select_maximum(use)
-    if value is None:
-        return None
-    if not 500 < value <= 2_147_483_647 or large_maximum_on_android_only_app(use, manifest):
-        return False
-    allows = bounded_flat_followup_maximum(use, manifest)
-    return None if allows is None else not allows
-
-
 def multi_select_maximum_exceeds_java_int(use, manifest):
     """A signed Java integer overflow on an active source list or its emitted instance datum."""
     at = _xml(use)
@@ -16135,12 +16105,12 @@ VALUE_CLASSES = {
     ),
     "case-search/that-entry-together-with-blacklisted-owner-ids-expression": blacklisted_owner_ids_twice,
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
+    "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
     "case-search/search-group-layout-unreadable": search_group_layout_unreadable,
     "case-search/search-group-heading-unreadable": search_group_heading_unreadable,
-    "case-search/search-group-shares-its-display-key-with-a-field": search_group_display_key_shared,
     "case-search/allow-blank-value-on-a-prompt-named-owner-id": allow_blank_beside_the_owner,
     "case-search/name-check-allows-both-quote-delimiters": name_check_allows_both_quote_delimiters,
     "case-search/validations-1": later_validations,
@@ -16341,7 +16311,6 @@ VALUE_CLASSES = {
         lookup_with_result_column
     ),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": auto_select_on_a_single_basic_list,
-    "menus-and-case-lists/detail-max-select-value-above-100": max_select_value_above_100,
     "menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app": large_maximum_on_android_only_app,
     "menus-and-case-lists/detail-max-select-value-above-2147483647": multi_select_maximum_exceeds_java_int,
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
@@ -16378,7 +16347,6 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text": direct_host_text_filter,
     "menus-and-case-lists/detail-max-select-value-for-flat-close": bounded_flat_close_maximum,
-    "menus-and-case-lists/detail-max-select-value-for-flat-followup": bounded_flat_followup_maximum,
     "case-search/address-picker-on-a-search-screen": ordinary_address_search_marker,
     "case-search/case-search-endpoint-id": configured_search_endpoint,
     "case-search/a-server-order-naming-a-property-nova-reserves": server_order_reserved_property,

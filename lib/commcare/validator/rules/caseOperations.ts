@@ -52,7 +52,6 @@ import {
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
-	dateRetypeOverwrite,
 	effectiveCaseTypes,
 	type Form,
 	fixedCaseTypeOf,
@@ -895,11 +894,7 @@ function validateOperation(
 					`Retyping ${operation.caseType} to ${operation.retype} cannot complete because its source or destination schema is missing.`,
 				),
 			);
-		} else if (
-			!plan.wirePortable &&
-			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
-				undefined
-		) {
+		} else if (!plan.wirePortable) {
 			const consequences = [
 				...(plan.parked.length > 0
 					? [
