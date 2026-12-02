@@ -310,3 +310,49 @@ def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_
                 (visit,) = [item for item in walk["steps"][-1]["menu"]["items"] if item["id"] == VISITS]
                 assert visit["image"]["uri"] == icon, visit
                 assert visit["image"]["held"] == carries_file, visit
+
+
+def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_documents, android_walk_evidence):
+    """The released locale can name text that yields no installed audio, regardless of the ordinary recording."""
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from proof.android import observe
+    from proof.android.navigation import nav
+    from proof.checks.compare.app_strings import parse_app_strings
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe.record import Blobs
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-media"]
+    key = "modules.m0.audio"
+    ordinary = "jr://file/commcare/audio/data/animal_name.mp3"
+    evidence = {}
+    for label, value in (
+        ("ordinary", ordinary),
+        ("nonfile", "not-an-installation-file"),
+        ("http-address", "http://media.example.invalid/images/animal_name.mp3"),
+        ("https-address", "https://media.example.invalid/images/animal_name.mp3"),
+    ):
+        with webapps_hq.authored_project(document, "A") as project:
+            author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+            registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
+            ops.set_json(author, project.app_id, "/translations", {"en": {key: value}})
+            with project.released(None, label=label) as release:
+                archive = observe.release_archive(release)
+                with ZipFile(BytesIO(archive)) as files:
+                    assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == value
+                    assert any(name.endswith("/data/animal_name.mp3") for name in files.namelist())
+                blobs = Blobs()
+                observed = nav(release, blobs, label=label, archive=archive, paths=[[]])
+                answer = blobs.get_json(observed["answer"])
+                assert answer["install"] == "Installed", answer
+                assert answer["signIn"].startswith("Success("), answer
+                walk = answer["navs"][FIRST_MENU]
+                assert "raised" not in walk, walk
+                items = walk["steps"][-1]["menu"]["items"]
+                [audio] = [item["audio"] for item in items if (item.get("audio") or {}).get("uri") == value]
+                assert audio["held"] == (label == "ordinary"), audio
+                evidence[label] = audio
+    android_walk_evidence(evidence)
