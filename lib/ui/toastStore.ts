@@ -31,6 +31,7 @@ export interface Toast {
 	severity: ToastSeverity;
 	title: string;
 	message?: string;
+	messageFormat?: "markdown";
 	/**
 	 * Structured detail rows rendered one per line with their own list
 	 * chrome — the shape multi-finding rejections arrive in (commit gate,
@@ -46,6 +47,7 @@ export interface Toast {
 
 /** Presentation extras beyond the title + message. */
 export interface ToastOptions {
+	messageFormat?: "markdown";
 	lines?: string[];
 	action?: ToastAction;
 	persistent?: boolean;
@@ -109,6 +111,7 @@ class ToastStore {
 			severity,
 			title,
 			message,
+			...(options?.messageFormat && { messageFormat: options.messageFormat }),
 			lines: options?.lines,
 			action: options?.action,
 			projectScope: options?.projectScope,

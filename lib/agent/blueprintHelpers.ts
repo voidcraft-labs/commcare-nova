@@ -683,6 +683,7 @@ export function updateFormMutations(
 			postSubmit: PostSubmitDestination | null;
 			purpose: string | null;
 			submitLabel: NonNullable<Form["submitLabel"]>;
+			submissionConfirmation: NonNullable<Form["submissionConfirmation"]>;
 			captureLocation: true | null;
 			plainText: true | null;
 		} & Record<FormBehaviorRole, BehaviorText | null>
@@ -713,6 +714,8 @@ export function updateFormMutations(
 	}
 	if (patch.submitLabel !== undefined)
 		reducerPatch.submitLabel = patch.submitLabel;
+	if (patch.submissionConfirmation !== undefined)
+		reducerPatch.submissionConfirmation = patch.submissionConfirmation;
 	if (patch.captureLocation !== undefined)
 		reducerPatch.captureLocation = patch.captureLocation;
 	for (const role of formBehaviorRoles)
