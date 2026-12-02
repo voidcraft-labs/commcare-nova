@@ -692,9 +692,13 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 	const doc = buildDoc({
 		appId: app,
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-		caseTypes: [{ name: "person", properties: [] }],
+		caseTypes: [{
+			name: "person",
+			properties: [{name: "visit_note", label: "Visit note"}],
+		}],
 		modules: [
 			{
+				uuid: "sealed-selection-menu",
 				name: "Visits",
 				caseType: "person",
 				caseListConfig: {
@@ -710,7 +714,29 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 					},
 				],
 			},
+			...["Review visits", "Independent visits"].map((name) => ({
+				name,
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					selection: {kind: "multiple" as const, maximum: 102},
+				},
+				forms: [{
+					name: "Add visit note",
+					type: "followup" as const,
+					postSubmit: "app_home" as const,
+					fields: [{
+						kind: "text" as const,
+						id: "note",
+						label: "Note",
+						caseWrite: {caseType: "person", property: "visit_note"},
+					}],
+				}],
+			})),
 		],
+	}, (candidate) => {
+		candidate.modules[candidate.moduleOrder[1]].parentModuleUuid =
+			candidate.moduleOrder[0];
 	});
 	await h.seedAppWithBlueprint(doc, {
 		id: app,
@@ -865,6 +891,46 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 		throw new Error("Expected the signed case collection");
 	const expectedIds = Array.from({ length: 101 }, (_, i) => "visit-" + (i + 1));
 	expect(opening.projection.primaryCaseIds).toEqual(expectedIds);
+	const child = doc.moduleOrder[1];
+	const unrelated = doc.moduleOrder[2];
+	const childForm = doc.formOrder[child][0];
+	const childRequest = {
+		...openingRequest,
+		module: child,
+		form: childForm,
+		entry: testUuid("inherited-paged-followup"),
+		recordSelection: {...openingRequest.recordSelection, sourceModule: moduleUuid},
+	};
+	expect(await readFormOpeningAction({
+		...childRequest,
+		module: unrelated,
+		form: doc.formOrder[unrelated][0],
+	}, args.device)).toMatchObject({ kind: "reopen" });
+	const childOpening = await readFormOpeningAction(childRequest, args.device);
+	if (childOpening.kind !== "opening")
+		throw new Error(`Expected the inherited collection, got ${childOpening.kind}`);
+	expect(childOpening.projection.primaryCaseIds).toEqual(expectedIds);
+	expect(await submitFormAction(
+		{
+			kind: "followup",
+			selectionFromOpening: true,
+			formUuid: childForm,
+			entryKey: childRequest.entry,
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{fieldUuid: doc.fieldOrder[childForm][0], value: "Followed up"}],
+				repeats: [],
+			},
+			formOpening: {module: child, run: args.previewRun, evidence: childOpening.evidence},
+		},
+		app, args.blueprintDigest, undefined, undefined, undefined, args.device,
+	)).toMatchObject({kind: "followup", caseIds: expectedIds});
+	expect((await pool.query(
+		`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
+		 AND properties->>'visit_note'='Followed up'`,
+		[app],
+	)).rows).toEqual([{count: 101}]);
+
 	const submit = () =>
 		submitFormAction(
 			{

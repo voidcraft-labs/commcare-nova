@@ -108,6 +108,7 @@ export interface ReceiptRunTransition {
 export const sealedPreviewSelectionSchema = z.strictObject({
 	id: uuidSchema,
 	revision: uuidSchema,
+	sourceModule: uuidSchema.optional(),
 });
 
 export type SealedPreviewSelection = z.infer<

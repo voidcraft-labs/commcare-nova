@@ -81,8 +81,14 @@ export function FormEntryScreen({
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
 	const menus = usePreviewMenuCaseSelections();
+	const carried = previewMenuCaseContext(
+		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		screen.moduleUuid,
+		menus,
+	).selectedCase;
 	const hasCarriedSelection =
-		menus[screen.moduleUuid]?.firstMenuSupplier !== undefined;
+		carried?.firstMenuSupplier !== undefined ||
+		carried?.recordSelection !== undefined;
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -255,7 +261,8 @@ function ConfiguredFormEntry({
 	const bound = held ?? autoBound;
 	const linkedChoices = target?.openedByLink ? target.entryChoices : undefined;
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
-	const recordSelection = target?.recordSelection;
+	const recordSelection =
+		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
 	const selectingMenu = firstMenuSupplier ?? screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};

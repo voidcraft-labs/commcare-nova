@@ -1356,14 +1356,17 @@ function previousOnFirstMenu(otherType = false): BlueprintDoc {
 					uuid: `first-menu-previous-form-${i}`,
 					name: i === 0 ? "Visit patient" : "Review visit",
 					type: "followup",
-					fields: [f({
-						kind: "text",
-						id: "note",
-						label: proseText("Note"),
-						...(otherType && i === 1 && {
-							caseWrite: { caseType: "clinic", property: "note" },
+					fields: [
+						f({
+							kind: "text",
+							id: "note",
+							label: proseText("Note"),
+							...(otherType &&
+								i === 1 && {
+									caseWrite: { caseType: "clinic", property: "note" },
+								}),
 						}),
-					})],
+					],
 				},
 			],
 		})),

@@ -3104,7 +3104,11 @@ async function resolveOperationProgram(
 				// An untyped case bind submits the JavaRosa answer's lexical
 				// value. Retain it on the durable row so the next restore reads
 				// the same value as the device that submitted it.
-				if (dataType === "decimal" && typeof value === "number" && Number.isFinite(value)) {
+				if (
+					dataType === "decimal" &&
+					typeof value === "number" &&
+					Number.isFinite(value)
+				) {
 					value = numericAnswerText(value);
 					preserveCaseLeaf = true;
 				}

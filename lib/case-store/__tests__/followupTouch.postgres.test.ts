@@ -307,7 +307,10 @@ describe("a follow-up that writes nothing", () => {
 		expect(await row()).toEqual({ ...first, modified_by: "later" });
 	});
 
-	it("opens the next form with the unchanged decimal owner and then the explicitly cleared owner and ID child", async () => {
+	it.each([
+		[7, "7"],
+		[10000000.5, "1.00000005E7"],
+	])("restores the submitted spelling of decimal owner %s", async (value, spelling) => {
 		const store = makeStore();
 		await seedPatient(store, ALICE, "Alice");
 		await sql`update cases set properties = properties || '{"userid":7, "weight":10000000}'::jsonb where app_id = ${APP_ID} and case_id = ${ALICE}`.execute(
@@ -358,20 +361,16 @@ describe("a follow-up that writes nothing", () => {
 						property: "userid",
 						value: {
 							kind: "term",
-							term: { kind: "literal", value: 10000000.5 },
+							term: { kind: "literal", value },
 						},
 					},
 				],
 			}),
 		]);
-		expect(fields(written.caseDatabasePatch)).toEqual([
-			"1.00000005E7",
-			["1.00000005E7"],
-			[],
-		]);
+		expect(fields(written.caseDatabasePatch)).toEqual([spelling, [spelling], []]);
 		expect(fields(await store.readDeviceCaseDatabase({
 			appId: APP_ID, restoreScope: { ownerIds: [ACTOR] },
-		}))).toEqual(["1.00000005E7", ["1.00000005E7"], []]);
+		}))).toEqual([spelling, [spelling], []]);
 		const cleared = await submit(store, ordinary, [
 			envOp({
 				uuid: testUuid("clear-device-case-keys"),

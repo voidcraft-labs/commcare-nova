@@ -3213,8 +3213,7 @@ export class PostgresCaseStore implements CaseStore {
 					.where(sql<boolean>`properties ? ${property}`)
 					.executeTakeFirst();
 				const retainedNumericText =
-					NUMERIC_DATA_TYPES.has(existing) &&
-					typeof prior?.value === "string";
+					NUMERIC_DATA_TYPES.has(existing) && typeof prior?.value === "string";
 				if (
 					prior &&
 					!retainedNumericText &&
