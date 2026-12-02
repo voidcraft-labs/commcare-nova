@@ -1572,6 +1572,13 @@ export interface DeviceOwner {
 	readonly storedUser?: JsonValue;
 }
 
+export interface DeviceCaseWrites {
+	readonly columns: Set<"case_name" | "case_type" | "owner_id" | "modified_by" |
+		"external_id" | "location_id" | "status" | "closed_on" | "parent_case_id">;
+	readonly properties: Set<string>;
+	readonly indices: Set<string>;
+}
+
 export async function executeSubmissionEnvelope(
 	trx: Transaction<Database>,
 	host: SubmissionEnvelopeHost,
@@ -1583,7 +1590,7 @@ export async function executeSubmissionEnvelope(
 		readonly deviceOwners: ReadonlyMap<string, DeviceOwner>;
 		readonly deviceCaseIdLeaves: ReadonlySet<string>;
 		readonly deviceModifiedIds: ReadonlySet<string>;
-		readonly devicePayloadIds: ReadonlySet<string>;
+		readonly deviceWrites: ReadonlyMap<string, DeviceCaseWrites>;
 		readonly deviceUnchangedTimes: ReadonlyMap<string, Date | null>;
 	}
 > {
@@ -1591,7 +1598,25 @@ export async function executeSubmissionEnvelope(
 	const deviceOwners = new Map<string, DeviceOwner>();
 	const deviceCaseIdLeaves = new Set<string>();
 	const deviceModifiedIds = new Set<string>();
-	const devicePayloadIds = new Set<string>();
+	const deviceWrites = new Map<string, DeviceCaseWrites>();
+	const writesFor = (caseId: string): DeviceCaseWrites => {
+		const previous = deviceWrites.get(caseId);
+		if (previous !== undefined) return previous;
+		const writes: DeviceCaseWrites = { columns: new Set(), properties: new Set(), indices: new Set() };
+		deviceWrites.set(caseId, writes);
+		return writes;
+	};
+	const noteLeaf = (caseId: string, property: string) => {
+		const writes = writesFor(caseId);
+		if (property === "owner_id") {
+			writes.columns.add("owner_id");
+			writes.columns.add("modified_by");
+		} else if (property === "case_name" || isScalarColumnWrite(property)) {
+			writes.columns.add(property);
+		} else {
+			writes.properties.add(property);
+		}
+	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
 	const opening = args.operations?.openingReads;
@@ -1631,21 +1656,29 @@ export async function executeSubmissionEnvelope(
 			if (entry.deviceCaseAction) {
 				deviceModifiedIds.add(entry.caseId);
 				const operation = entry.instance.envelope.operation;
-				if (
-					operation.action === "create" ||
-					operation.retype !== undefined ||
-					entry.closes ||
-					entry.links.length > 0 ||
-					entry.writes.length > 0 ||
-					entry.preparedRename !== undefined ||
-					entry.preparedOwner !== undefined ||
-					entry.preparedLaterOwner !== undefined
-				)
-					devicePayloadIds.add(entry.caseId);
+				if (operation.action === "create" || operation.retype !== undefined)
+					writesFor(entry.caseId).columns.add("case_type");
+				if (entry.preparedName !== undefined || entry.preparedRename !== undefined)
+					noteLeaf(entry.caseId, "case_name");
+				if (entry.preparedOwner !== undefined || entry.preparedLaterOwner !== undefined)
+					noteLeaf(entry.caseId, "owner_id");
+				if (entry.closes) {
+					const { columns } = writesFor(entry.caseId);
+					columns.add("status");
+					columns.add("closed_on");
+				}
+				for (const write of entry.writes) noteLeaf(entry.caseId, write.property);
+				for (const link of entry.links) {
+					const writes = writesFor(entry.caseId);
+					// Core moves an updated index to the back of the case's list.
+					writes.indices.delete(link.identifier);
+					writes.indices.add(link.identifier);
+					if (link.identifier === "parent") writes.columns.add("parent_case_id");
+				}
 			}
 			for (const write of entry.viaWrites) {
 				reachedWriteCaseIds.add(write.caseId);
-				devicePayloadIds.add(write.caseId);
+				noteLeaf(write.caseId, write.property);
 			}
 			for (const id of entry.emptyLinkedCaseIds ?? [])
 				reachedWriteCaseIds.add(id);
@@ -1757,7 +1790,7 @@ export async function executeSubmissionEnvelope(
 		deviceOwners,
 		deviceCaseIdLeaves,
 		deviceModifiedIds,
-		devicePayloadIds,
+		deviceWrites,
 		deviceUnchangedTimes,
 	};
 }

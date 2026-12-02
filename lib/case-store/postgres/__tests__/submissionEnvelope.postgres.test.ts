@@ -4959,11 +4959,16 @@ describe("the form's own case", () => {
 		expect((await patientRow(store, SESSION_CASE_ID))?.status).toBe("closed");
 	});
 
-	it.each(["followup", "close"] as const)(
-		"keeps the %s form's device clock separate from HQ's later modified time",
-		async (kind) => {
+	it.each([["followup", true], ["close", true], ["close", false]] as const)(
+		"keeps the %s form's device clock separate from HQ's later modified time (writes note %s)",
+		async (kind, writesNote) => {
 			const store = makeStore();
-			await seedSessionPatient(store);
+			await seedSessionPatient(store, { notes: "original", copy: "on the device" });
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE_ID,
+				patch: { external_id: "original-id" },
+			});
 			const future = new Date("2099-09-30T10:00:00Z");
 			await sql`UPDATE cases SET modified_on=${future} WHERE case_id=${SESSION_CASE_ID}`.execute(
 				dbHandle.db,
@@ -4983,14 +4988,20 @@ describe("the form's own case", () => {
 					appId: APP_ID,
 					restoreScope: { ownerIds: [ACTOR] },
 				});
+			const opening = await restore();
+			await sql`
+				update cases set external_id = 'server-id',
+					properties = properties || '{"copy":"edited on the server"}'::jsonb
+				where app_id = ${APP_ID} and case_id = ${SESSION_CASE_ID}
+			`.execute(dbHandle.db);
 			const request = {
 				appId: APP_ID,
 				ordinary: followupOrdinary(kind),
 				operations: {
 					...ownProgram(kind, [
-						ownOp({ writes: literalWrites({ notes: "Worker edit" }) }),
+						ownOp(writesNote ? { writes: literalWrites({ notes: "Worker edit" }) } : {}),
 					]),
-					openingReads: { cases: await restore(), currentOwnerIds: [ACTOR] },
+					openingReads: { cases: opening, currentOwnerIds: [ACTOR] },
 				},
 			};
 			const submissionReceipt = receiptFor(request);
@@ -5002,11 +5013,16 @@ describe("the form's own case", () => {
 			const stored = (await restore()).rows.find(
 				({ case_id }) => case_id === SESSION_CASE_ID,
 			);
+			const notes = writesNote ? "Worker edit" : "original";
 			expect(stored).toMatchObject({
 				modified_on: future,
-				properties: { notes: "Worker edit" },
+				external_id: "server-id",
+				properties: { notes, copy: "edited on the server" },
 			});
-			expect(onDevice?.properties).toMatchObject({ notes: "Worker edit" });
+			expect(onDevice).toMatchObject({
+				external_id: "original-id",
+				properties: { notes, copy: "on the device" },
+			});
 			expect(onDevice?.modified_on?.getTime()).toBeGreaterThanOrEqual(before);
 			expect(onDevice?.modified_on?.getTime()).toBeLessThan(future.getTime());
 			if (kind === "close") {
@@ -5085,7 +5101,7 @@ describe("the form's own case", () => {
 		).toEqual(result);
 	});
 
-	it("retains the signed childless primary while an empty ancestor update advances the device clock", async () => {
+	it.each([false, true])("retains the signed childless primary and ancestor edges (ancestor write %s)", async (writesAncestor) => {
 		const store = makeStore();
 		const parentId = "device-clock-parent";
 		const grandparentId = "device-clock-grandparent";
@@ -5130,9 +5146,9 @@ describe("the form's own case", () => {
 						writes: [
 							{
 								property: "notes",
-								value: term(literal("irrelevant")),
+								value: term(literal("Worker edit")),
 								via: [{ identifier: "parent" }],
-								condition: eq(literal("same"), literal("different")),
+								condition: eq(literal("yes"), literal(writesAncestor ? "yes" : "no")),
 							},
 						],
 					}),
@@ -5149,7 +5165,7 @@ describe("the form's own case", () => {
 		const linked = patch?.rows.find((row) => row.case_id === parentId);
 		expect(linked?.modified_on?.getTime()).toBeGreaterThan(before.getTime());
 		expect(linked?.external_id).toBe("device-original");
-		expect(linked?.properties).toEqual({ notes: "original" });
+		expect(linked?.properties).toEqual({ notes: writesAncestor ? "Worker edit" : "original" });
 		expect(
 			(await patientRow(store, SESSION_CASE_ID))?.modified_on?.getTime(),
 		).toBeGreaterThan(before.getTime());

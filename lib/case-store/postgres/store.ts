@@ -165,6 +165,7 @@ import {
 } from "./searchPopulation";
 import {
 	applyLinkEffect,
+	type DeviceCaseWrites,
 	type DeviceOwner,
 	executeSubmissionEnvelope,
 	type LinkedPropertyWrite,
@@ -2932,7 +2933,7 @@ export class PostgresCaseStore implements CaseStore {
 				deviceOwners,
 				deviceCaseIdLeaves,
 				deviceModifiedIds,
-				devicePayloadIds,
+				deviceWrites,
 				deviceUnchangedTimes,
 				...effects
 			} = await executeSubmissionEnvelope(
@@ -2959,13 +2960,15 @@ export class PostgresCaseStore implements CaseStore {
 						).submitted_on;
 			// A childless block leaves Core alone. An empty update advances the
 			// clock of that same device row, preserving the rest of the opening.
-			const fromOpening = (opening?.rows ?? []).flatMap((row) => {
+			const fromOpening: CaseRow[] = [];
+			const openedWrittenRows = new Map<string, CaseRow>();
+			for (const row of opening?.rows ?? []) {
 				const id = row.case_id;
-				if (unchanged.has(id)) return [row];
-				if (deviceModifiedIds.has(id) && !devicePayloadIds.has(id))
-					return [{ ...row, modified_on: submittedOn ?? row.modified_on }];
-				return [];
-			});
+				if (unchanged.has(id)) fromOpening.push(row);
+				else if (deviceWrites.has(id)) openedWrittenRows.set(id, row);
+				else if (deviceModifiedIds.has(id))
+					fromOpening.push({ ...row, modified_on: submittedOn ?? row.modified_on });
+			}
 			const keptIds = new Set(fromOpening.map((row) => row.case_id));
 			const unchangedIds = fromOpening.flatMap(({ case_id }) =>
 				unchanged.has(case_id) ? [case_id] : [],
@@ -2976,7 +2979,7 @@ export class PostgresCaseStore implements CaseStore {
 				...deviceModifiedIds,
 				...deviceUnchangedTimes.keys(),
 			].filter((id) => !keptIds.has(id));
-			const caseDatabasePatch = devicePatch(
+			const storedPatch = devicePatch(
 				await this.readCaseDatabasePatchInTransaction(trx, {
 					appId: args.appId,
 					projectId: this.requireProjectId(),
@@ -2990,8 +2993,11 @@ export class PostgresCaseStore implements CaseStore {
 				submittedOn,
 				deviceUnchangedTimes,
 			);
+			const caseDatabasePatch = mergeSignedDeviceWrites(
+				storedPatch, openedWrittenRows, opening?.indices ?? [], deviceWrites,
+			);
 			const combined =
-				fromOpening.length === 0
+				fromOpening.length === 0 && openedWrittenRows.size === 0
 					? caseDatabasePatch
 					: {
 							...caseDatabasePatch,
@@ -3004,7 +3010,7 @@ export class PostgresCaseStore implements CaseStore {
 							],
 							propertyTypes: {
 								...Object.fromEntries(
-									fromOpening.flatMap(({ case_type: type }) => {
+									[...fromOpening, ...openedWrittenRows.values()].flatMap(({ case_type: type }) => {
 										const properties = opening?.propertyTypes?.[type];
 										return properties === undefined ? [] : [[type, properties]];
 									}),
@@ -6121,6 +6127,61 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 function assertFlatCloseCaseBytes(patch: DeviceCaseDatabase): void {
 	if (Buffer.byteLength(JSON.stringify(patch), "utf8") > FLAT_CLOSE_CASE_BYTES)
 		throw new FlatClosePayloadTooLargeError();
+}
+
+/** Apply only submitted leaves to each signed device record. The server
+ * might know newer values and edges the worker will learn on the next sync. */
+function mergeSignedDeviceWrites(
+	patch: DeviceCaseDatabase,
+	opening: ReadonlyMap<string, CaseRow>,
+	indices: DeviceCaseDatabase["indices"],
+	changes: ReadonlyMap<string, DeviceCaseWrites>,
+): DeviceCaseDatabase {
+	if (!opening.size) return patch;
+	const preservesEdge = ({ case_id, identifier }: DeviceCaseDatabase["indices"][number]) =>
+		opening.has(case_id) && changes.get(case_id)?.indices.has(identifier) === false;
+	const changedEdges = new Map<string, Map<string, DeviceCaseDatabase["indices"][number]>>();
+	for (const edge of patch.indices) {
+		if (changes.get(edge.case_id)?.indices.has(edge.identifier) !== true ||
+			!opening.has(edge.case_id))
+			continue;
+		let byIdentifier = changedEdges.get(edge.case_id);
+		if (byIdentifier === undefined) {
+			byIdentifier = new Map();
+			changedEdges.set(edge.case_id, byIdentifier);
+		}
+		byIdentifier.set(edge.identifier, edge);
+	}
+	return {
+		...patch,
+		rows: patch.rows.map((after) => {
+			const before = opening.get(after.case_id);
+			const writes = changes.get(after.case_id);
+			if (before === undefined || writes === undefined) return after;
+			const properties = { ...before.properties };
+			for (const key of writes.properties) {
+				if (Object.hasOwn(after.properties, key)) properties[key] = after.properties[key];
+				else delete properties[key];
+			}
+			return {
+				...before,
+				...Object.fromEntries([...writes.columns].map((key) => [key, after[key]])),
+				modified_on: after.modified_on,
+				properties,
+			};
+		}),
+		indices: [
+			...patch.indices.filter((edge) => !opening.has(edge.case_id)),
+			...indices.filter(preservesEdge),
+			...[...changedEdges].flatMap(([caseId, edges]) => {
+				const ordered = changes.get(caseId)?.indices ?? [];
+				return [...ordered].flatMap((identifier) => {
+					const edge = edges.get(identifier);
+					return edge === undefined ? [] : [edge];
+				});
+			}),
+		],
+	};
 }
 
 function devicePatch(
