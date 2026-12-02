@@ -2766,9 +2766,12 @@ describe("assignmentVerdict — directional storage compatibility", () => {
 		expect(
 			assignmentVerdict(term(prop("patient", "status")), ctx, ["text"]).ok,
 		).toBe(true);
+		// A native case write stores a multiple-choice value in a text leaf
+		// as its space-separated codes. The "vip" control above checks that
+		// arbitrary text still cannot supply a multiple-choice destination.
 		expect(
 			assignmentVerdict(term(prop("patient", "tags")), ctx, ["text"]).ok,
-		).toBe(false);
+		).toBe(true);
 	});
 
 	// Core reads a date property's text back through `DateData.cast` →
@@ -3356,6 +3359,67 @@ describe("several values where one is needed", () => {
 			"many-values:repeat",
 		]);
 	});
+});
+
+it("checks writes against each known type a case-change formula can reach", () => {
+	const property = "visit_total";
+	const numeric = term(formField(RULES.n));
+	const text = term(literal("blue"));
+	const types = [
+		caseTypeSchema.parse({
+			name: "visit",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "int" },
+			],
+		}),
+		caseTypeSchema.parse({
+			name: "household",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "text" },
+			],
+		}),
+	];
+	const base = rulesDoc();
+	const makeDoc = (condition?: Expression): BlueprintDoc => ({
+		...base,
+		caseTypes: [...(base.caseTypes ?? []), ...types],
+		forms: {
+			...base.forms,
+			[RULES.form]: {
+				...base.forms[RULES.form],
+				caseOperations: [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "create",
+						caseType: "household",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						retypeExpression: term(literal("visit")),
+						...(condition !== undefined && { retypeCondition: condition }),
+						writes: [{ property, value: numeric }],
+					},
+				],
+			},
+		},
+	});
+	const slot: ExpressionSlotRef = {
+		entity: "form",
+		uuid: RULES.form,
+		slot: "case_operation_write_value",
+		member: { operationUuid: RULES.operation, property },
+	};
+	const conditional = makeDoc(gt(formField(RULES.n), literal(4)));
+	const context = slotContext(conditional, slot, new Map());
+	expect(context?.profile.expectation).toEqual({
+		kind: "assignment",
+		destinations: ["text", "int"],
+	});
+	expect(slotOutcome(conditional, slot, numeric).errors).toEqual([]);
+	expect(codes(slotOutcome(conditional, slot, text).errors)).toContain(
+		"expected-value",
+	);
+	expect(slotOutcome(makeDoc(matchNone()), slot, text).errors).toEqual([]);
 });
 
 describe("a Hidden Value read", () => {

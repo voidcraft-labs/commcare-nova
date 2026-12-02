@@ -874,8 +874,11 @@ case's `<update>`.
 An explicit create can hold a text expression as its case type. The expression
 and its inputs belong to the committed document. Preview evaluates them for
 each submission scope in the same transaction as the case writes. A result
-that names a declared type uses that type's schema. Otherwise the form's
-operation supplies the writable text properties for that case, without
+that names a declared type uses that type's schema. When the formula has a
+finite set of results, the same write is checked against every declared
+destination it can reach. A conditional type update includes the original
+type among those destinations when the condition can be false. For an
+undeclared result, the operation supplies the writable text properties without
 adding a catalog entry or a schema row. HQ keeps the formula in the
 Save to Case block’s type calculation and leaves its editor type label empty.
 HQ receives the submitted type text. Core trims boundary code units when it
