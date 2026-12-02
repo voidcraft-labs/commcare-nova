@@ -465,6 +465,7 @@ test(
 			.getByRole("menuitem", { name: "Learning module", exact: true })
 			.click();
 		expect((await save).ok()).toBe(true);
+		await expect(page.getByText("Saved just now", { exact: true })).toBeVisible();
 		await reloadBuilder(page);
 		await expect(
 			page.locator('[data-tree-field="new_learning_module"]'),

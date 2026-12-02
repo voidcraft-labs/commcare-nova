@@ -210,5 +210,7 @@ def test_external_id_attribute_and_child_give_the_worker_the_same_case_choices(
             )
     assert observed["attribute"] == observed["child"]
     assert observed["child"]["submitted"] == "ready-clinic"
-    assert sorted(observed["child"]["choices"]) == (["Zulu", "alpha"] if projection == "labelRef" else ["done", "pending"])
+    # Case-name order places the outpost first. The external-ID sort uses
+    # Core's String.compareTo, so the clinic's Zulu comes before alpha.
+    assert observed["child"]["choices"] == (["alpha", "Zulu"] if projection == "labelRef" else ["pending", "done"])
     write_evidence(f"case-choice-external-id-{projection}", observed)

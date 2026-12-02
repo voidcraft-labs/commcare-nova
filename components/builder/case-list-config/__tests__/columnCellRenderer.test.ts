@@ -164,6 +164,18 @@ describe("case-list Preview cell formatting", () => {
 			).toBe("owner-test");
 		});
 
+		it("uses the saved choice text for a case-property link", () => {
+			const column = linkColumn(COLUMN_UUID, "asset", "Asset", "View asset");
+			const row = makeRow({ asset: ["https://example.test/asset"] });
+			const context = { ...EMPTY_CONTEXT, reading: "casedb" } as const;
+			const html = renderToStaticMarkup(renderColumnCell(column, row, context));
+			expect(html).toContain('href="https://example.test/asset"');
+			expect(html).toContain(">View asset</a>");
+			expect(projectColumnDisplay(column, row, {
+				...context, linkColumnInList: "raw-text",
+			})).toMatchObject({text: "[View asset](https://example.test/asset)"});
+		});
+
 		it("refuses to make a script URL clickable, and still shows it", () => {
 			// The value is whatever a worker submitted, so a case property
 			// can hold anything. `target="_blank"` and `rel="noopener"`
