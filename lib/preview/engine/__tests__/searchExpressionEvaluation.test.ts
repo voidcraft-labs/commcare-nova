@@ -459,8 +459,8 @@ describe("preview case-search expression evaluation", () => {
 
 		expect(Object.fromEntries(defaults)).toEqual({
 			worker: "worker-42",
-			"visit_date:from": "2024-03-10",
-			"visit_date:to": "2024-03-11",
+			"=from:visit_date": "2024-03-10",
+			"=to:visit_date": "2024-03-11",
 		});
 	});
 
