@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
 
@@ -80,6 +81,16 @@ test("submits a bounded 101-record selection from manual pages and automatic sel
 			const preview = page.locator("main[data-preview-scroll-container]");
 			await preview.getByRole("button", { name: /^Member records/ }).click();
 			const form = preview.getByRole("button", { name: formName, exact: true });
+			const savedSelections = async () =>
+				(
+					await db.query<{ selected_count: number; sealed: boolean }>(
+						`SELECT selected_count, sealed_revision IS NOT NULL AS sealed
+					FROM preview_case_selections WHERE app_id = $1
+					ORDER BY id`,
+						[appId],
+					)
+				).rows;
+
 			if (!autoSelect) {
 				const chooseShown = preview.getByRole("button", {
 					name: "Choose all cases shown",
@@ -87,15 +98,71 @@ test("submits a bounded 101-record selection from manual pages and automatic sel
 				const pages = preview.getByRole("navigation", {
 					name: "Results pages",
 				});
-				await chooseShown.click();
-				await pages.getByRole("button", { name: "Next", exact: true }).click();
-				await chooseShown.click();
-				await pages.getByRole("button", { name: "Next", exact: true }).click();
-				await chooseShown.click();
+				const selectedNames: string[] = [];
+				for (const count of [50, 100, 101]) {
+					await expect(pages.getByRole("paragraph")).toHaveText(
+						`Showing ${selectedNames.length + 1}–${count} of 101 cases`,
+					);
+					const rowChoices = preview.getByRole("checkbox", {
+						name: /^Choose Member \d+$/,
+					});
+					await expect(rowChoices).toHaveCount(count - selectedNames.length);
+					selectedNames.push(
+						...(await rowChoices.evaluateAll((choices) =>
+							choices.map((choice) =>
+								(choice.getAttribute("aria-label") ?? "").replace(
+									/^Choose /,
+									"",
+								),
+							),
+						)),
+					);
+					await chooseShown.click();
+					await expect(
+						preview
+							.getByRole("paragraph")
+							.filter({ hasText: new RegExp(`^${count} cases selected$`) }),
+					).toBeVisible();
+					expect(await savedSelections()).toEqual([
+						{ selected_count: count, sealed: false },
+					]);
+					if (count !== 101)
+						await pages
+							.getByRole("button", { name: "Next", exact: true })
+							.click();
+				}
+				await preview
+					.getByRole("button", { name: "Review selected cases" })
+					.click();
+				const review = page.getByRole("dialog", { name: "Selected cases" });
+				for (const start of [0, 50, 100]) {
+					if (start > 0)
+						await review
+							.getByRole("button", { name: "Next", exact: true })
+							.click();
+					await expect(
+						review.getByRole("listitem").getByText(/^Member \d+$/),
+					).toHaveText(selectedNames.slice(start, start + 50));
+				}
+				expect(new Set(selectedNames).size).toBe(101);
+				await review.getByRole("button", { name: "Back to results" }).click();
 				await preview
 					.getByRole("button", { name: "Continue", exact: true })
 					.click();
 			}
+			await expect(
+				preview.getByRole("heading", { name: "101 cases selected" }),
+			).toBeVisible();
+			expect(await savedSelections()).toEqual(
+				autoSelect
+					? [{ selected_count: 101, sealed: true }]
+					: [
+							{ selected_count: 101, sealed: false },
+							{ selected_count: 101, sealed: true },
+						],
+			);
+			await form.click();
+			await pressTrailCrumb(page, "101 cases");
 			await expect(
 				preview.getByRole("heading", { name: "101 cases selected" }),
 			).toBeVisible();

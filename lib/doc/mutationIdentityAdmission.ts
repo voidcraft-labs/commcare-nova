@@ -57,6 +57,17 @@ function nestedModuleIdentities(
 					]
 				: [],
 		),
+		...(module.caseListConfig?.deviceLookup?.extras ?? []).flatMap((extra) =>
+			"uuid" in extra
+				? [
+						{
+							uuid: extra.uuid,
+							kind: "deviceLookupExtra" as const,
+							ownerUuid: module.uuid,
+						},
+					]
+				: [],
+		),
 		...(module.caseListConfig?.calculatedSorts ?? []).map((sort) => ({
 			uuid: sort.uuid,
 			kind: "caseListSort" as const,
@@ -470,6 +481,20 @@ function identitiesClaimedBy(mutation: Mutation): MutationIdentityClaim[] {
 		case "setCaseListMeta": {
 			const edit = mutation.patch.searchFilterEdit;
 			return [
+				...(mutation.patch.deviceLookup?.extras ?? []).flatMap((extra) =>
+					"uuid" in extra
+						? [
+								{
+									identity: {
+										uuid: extra.uuid,
+										kind: "deviceLookupExtra" as const,
+										ownerUuid: mutation.uuid,
+									},
+									preserveIfOwnedBy: mutation.uuid,
+								},
+							]
+						: [],
+				),
 				...(mutation.patch.searchInputGroups ?? []).map((group) => ({
 					identity: {
 						uuid: group.uuid,

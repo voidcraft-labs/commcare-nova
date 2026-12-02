@@ -1761,11 +1761,12 @@ export type SearchInputMode = z.infer<typeof searchInputModeSchema>;
 export type ScalarSearchInputMode = z.infer<typeof scalarSearchInputModeSchema>;
 
 /** A Search field's name: the key CommCare sends its answer under. */
-export const SEARCH_INPUT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+export const SEARCH_INPUT_NAME_PATTERN =
+	/^[^=\s\p{Cc}\p{Cs}\uFFFE\uFFFF](?:[^=\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^=\s\p{Cc}\p{Cs}\uFFFE\uFFFF])?(?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
 export const SEARCH_INPUT_NAME_REJECTION =
-	"A Search field's name starts with a letter or an underscore, then holds only letters, digits, underscores and hyphens. CommCare sends the field's answer under this name, and a rule reads it back by it.";
+	"Use a Search field name with text and no spaces at either end. CommCare uses the name for the answer and its translations, so it cannot contain a line break, control character or equals sign.";
 
 /** The sentence `name` is refused with as a Search field's name, or `undefined` where it is one. */
 export function searchInputNameRefusal(name: string): string | undefined {
@@ -1792,10 +1793,20 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
+/** Web Apps puts the whole name in an unescaped CSS ID selector. */
+export function isSearchAddressFieldName(name: string): boolean {
+	return (
+		SEARCH_INPUT_NAME_PATTERN.test(name) &&
+		/^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+			name,
+		)
+	);
+}
+
 /** A saved Web Apps subscription to one event name with no component separator.
  * An address picker on the same screen must not publish to this name. */
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
+	/^[A-Za-z0-9_\u0080-\u{10FFFF}]+(?:\|\|[A-Za-z0-9_\u0080-\u{10FFFF}]+)*$/u;
 
 // Web Apps splits at hyphens and at pairs of vertical bars. Inside the
 // quoted attribute selector it treats spaces, accents and punctuation as text.
@@ -1833,7 +1844,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
-		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		topic: z.string().regex(/^[A-Za-z0-9_\u0080-\u{10FFFF}]+$/u),
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 		fields: z.string().regex(ADDRESS_FIELDS),
 	}),
@@ -1848,10 +1859,10 @@ export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
 //
 // `name` is written as an attribute value (`<prompt key="X">`), a string
 // literal (`instance('search-input:results')/input/field[@name='X']`),
-// the last segment of a locale id (`search_property.m<N>.X`) and a
-// hashtag segment (`#search/X`), each of which takes a hyphen, so a name
-// can equal any case property's name. CommCare HQ checks no grammar on a
-// search property's name (`views/modules.py::_update_search_properties`).
+// and a locale key (`search_property.m<N>.X`). A key can hold interior
+// spaces, punctuation or non-ASCII text. Its case-matching path is separate.
+// HQ's Search editor preserves the literal key
+// (`views/modules.py::_update_search_properties`).
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
@@ -1867,10 +1878,18 @@ const searchInputBase = z.strictObject({
  */
 export const searchInputGroupSchema = z.strictObject({
 	uuid: uuidSchema,
-	label: z.string().trim().min(1),
+	/** An unnamed group keeps its fields together without a worker heading. */
+	label: z.string().trim(),
+	/** The field sharing this heading's saved worker label. The later row supplies both labels. */
+	sharedLabelWith: uuidSchema.optional(),
 	/** Imported headings can leave a language absent or explicitly blank.
 	 * Both resolve through the installation's language order. */
 	labelFallbacks: z
+		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
+		.optional(),
+	/** A heading contributes its saved hint when it shares a key with a field. */
+	hint: z.string().optional(),
+	hintFallbacks: z
 		.partialRecord(languageTagSchema, z.enum(["inherit", "blank"]))
 		.optional(),
 });
@@ -2235,9 +2254,9 @@ export type SavedSearchAddressDefault = z.infer<
 export const addressSearchInputSchema = searchInputBase.extend({
 	name: z
 		.string()
-		.regex(
-			/^[A-Za-z_][A-Za-z0-9_]*$/,
-			"Use letters, numbers or underscores in an address field name.",
+		.refine(
+			isSearchAddressFieldName,
+			"Use a name that Web Apps can read as the address field's ID. A name like home_address works.",
 		),
 	kind: z.literal("address"),
 	type: z.literal("address"),
@@ -2251,7 +2270,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
@@ -3839,9 +3860,9 @@ export function menuOffersRecordType(
 
 /** A case list can open a companion on Android and use its returned text to search. */
 const deviceLookupName = z.string().trim().min(1);
-const deviceLookupExtraName = deviceLookupName.refine(
-	(name) => name !== "force_xpath_parsing",
-);
+const deviceLookupExtraName = z
+	.string()
+	.refine((name) => name !== "force_xpath_parsing");
 export const CASE_LIST_LOOKUP_WORKER_FIELDS = ["username", "userid"] as const;
 export type CaseListLookupWorkerField =
 	(typeof CASE_LIST_LOOKUP_WORKER_FIELDS)[number];
@@ -3853,9 +3874,21 @@ const deviceLookupSumOperand = z.strictObject({
 	}),
 });
 const deviceLookupExtraSchema = z.union([
-	z.strictObject({ name: deviceLookupExtraName, value: z.string() }),
+	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
 	z.strictObject({
 		name: deviceLookupExtraName,
+		value: z.string(),
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		uuid: uuidSchema,
+		formula: valueSchema,
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		savedSpelling: z.string().optional(),
 		expression: z.strictObject({
 			kind: z.literal("term"),
 			term: z.strictObject({
@@ -3867,6 +3900,7 @@ const deviceLookupExtraSchema = z.union([
 	z.strictObject({
 		name: deviceLookupExtraName,
 		compactSum: z.literal(true).optional(),
+		savedSpelling: z.string().optional(),
 		expression: z
 			.strictObject({
 				kind: z.literal("arith"),
@@ -3919,15 +3953,33 @@ export const caseListDeviceLookupSchema = z
 		icon: mediaAssetIdSchema.optional(),
 		resultHeading: caseListWordingSchema.optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
-		extras: z.array(deviceLookupExtraSchema).min(1),
-		responses: z.array(deviceLookupName).min(1),
+		evaluationControls: z
+			.array(
+				z.strictObject({
+					before: z.number().int().nonnegative(),
+					value: z.string(),
+				}),
+			)
+			.min(1)
+			.optional(),
+		extras: z.array(deviceLookupExtraSchema),
+		responses: z.array(z.string().min(1)).min(1),
 	})
 	.superRefine(
 		(
-			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			{
+				extras,
+				resultHeading,
+				resultProperty,
+				resultKeyAffixes,
+				resultFormula,
+				evaluateExtras,
+				evaluationControls,
+			},
 			ctx,
 		) => {
 			if (resultKeyAffixes !== undefined && resultHeading === undefined)
@@ -3944,18 +3996,49 @@ export const caseListDeviceLookupSchema = z
 					message:
 						"Show match confidence to choose a property for the returned key.",
 				});
-			const names = extras.map(({ name }) => name);
-			if (new Set(names).size !== names.length)
+			if (
+				resultFormula !== undefined &&
+				(resultHeading === undefined ||
+					resultProperty !== undefined ||
+					resultKeyAffixes !== undefined)
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultFormula"],
+					message:
+						"Show match confidence and choose one way to find the returned record.",
+				});
+			const last = new Map(extras.map(({ name }, index) => [name, index]));
+			extras.forEach((extra, index) => {
+				if ("shadowedText" in extra && last.get(extra.name) === index)
+					ctx.addIssue({
+						code: "custom",
+						path: ["extras", index, "shadowedText"],
+						message:
+							"This value becomes active when the later row is removed. You can choose a source for it or remove this row too.",
+					});
+			});
+			if (!extras.length && !evaluateExtras && !evaluationControls?.length)
 				ctx.addIssue({
 					code: "custom",
 					path: ["extras"],
-					message: "Give each value sent to the app a different name.",
+					message: "Add a value to send to the companion.",
 				});
-			if (new Set(responses).size !== responses.length)
+			if (
+				evaluationControls &&
+				(evaluateExtras ||
+					evaluationControls.some(
+						(control, index) =>
+							control.before > extras.length ||
+							(index > 0 &&
+								control.before < evaluationControls[index - 1].before),
+					))
+			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["responses"],
-					message: "Use each response name once.",
+					path: ["evaluationControls"],
+					message:
+						"Keep the saved Android evaluation settings in their lookup order.",
 				});
 		},
 	);
@@ -4092,6 +4175,8 @@ export const caseListConfigSchema = z
 				message: "Add a Search field before adding headings.",
 			});
 		const groupOrder = new Map<Uuid, number>();
+		const searchFieldIds = new Set(config.searchInputs.map(({ uuid }) => uuid));
+		const sharedFields = new Set<Uuid>();
 		for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
 			if (groupOrder.has(group.uuid)) {
 				ctx.addIssue({
@@ -4101,6 +4186,16 @@ export const caseListConfigSchema = z
 				});
 			}
 			groupOrder.set(group.uuid, index);
+			const shared = group.sharedLabelWith;
+			if (shared === undefined) continue;
+			if (!searchFieldIds.has(shared) || sharedFields.has(shared))
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "sharedLabelWith"],
+					message:
+						"Share the heading's worker label with one field in this Search.",
+				});
+			sharedFields.add(shared);
 		}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
@@ -4120,15 +4215,6 @@ export const caseListConfigSchema = z
 				lastGroup = position;
 			}
 		}
-		if (
-			config.deviceLookup?.resultHeading !== undefined &&
-			config.tile !== undefined
-		)
-			ctx.addIssue({
-				code: "custom",
-				path: ["deviceLookup", "resultHeading"],
-				message: "Show lookup confidence in a case list with rows.",
-			});
 		if (config.deviceLookup && config.tile?.namedSlots)
 			ctx.addIssue({
 				code: "custom",
@@ -4313,6 +4399,34 @@ export function searchInputGroupsWithMembers(config: {
 	for (const input of config.searchInputs)
 		if (input.group !== undefined) byUuid.get(input.group)?.inputs.push(input);
 	return groups;
+}
+
+/** HQ generates one label per key in physical row order. */
+export function searchGroupLabelShares(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const groups = searchInputGroupsWithMembers(config);
+	const fields = new Map(
+		groups.flatMap((group, position) =>
+			group.inputs.map((field) => [field.uuid, { field, position }] as const),
+		),
+	);
+	return groups.flatMap((group, position) => {
+		const match =
+			group.sharedLabelWith === undefined
+				? undefined
+				: fields.get(group.sharedLabelWith);
+		return match === undefined
+			? []
+			: [
+					{
+						group: group.uuid,
+						field: match.field,
+						headingWins: position > match.position,
+					},
+				];
+	});
 }
 
 /** Whether HQ keeps a load behavior on this column: one it reads through an

@@ -2322,9 +2322,8 @@ async function resolveOperationProgram(
 	}
 
 	// Resolve every executing instance's target + links.
-	const openingCaseTypes =
-		opening &&
-		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
+	const openingRows =
+		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
@@ -2416,7 +2415,8 @@ async function resolveOperationProgram(
 					if (
 						allocation.identity === "exact" &&
 						existing &&
-						openingCaseTypes?.get(allocation.caseId) !== operation.caseType
+						openingRows?.get(allocation.caseId)?.case_type !==
+							operation.caseType
 					)
 						throw new SubmissionRejectedError({
 							kind: "target",
@@ -2593,11 +2593,11 @@ async function resolveOperationProgram(
 			continue;
 		}
 		if (
-			openingCaseTypes &&
+			openingRows &&
 			operation.action !== "create" &&
 			operation.target.kind === "expression" &&
 			(operation.closeCondition || operation.closeAfter) &&
-			!openingCaseTypes.has(target.caseId)
+			!openingRows.has(target.caseId)
 		) {
 			throw new SubmissionRejectedError({
 				kind: "target",
@@ -2850,11 +2850,11 @@ async function resolveOperationProgram(
 			caseId: string,
 		): Promise<StoredCaseValues | undefined> => {
 			if (!snapshots.has(caseId)) {
-				const captured = program.openingReads?.cases;
-				const row = captured
-					? captured.rows.find((row) => row.case_id === caseId)
+				const row = openingRows
+					? openingRows.get(caseId)
 					: await readStoredCaseValues(trx, host, appId, caseId);
-				const storedTypes = row && captured?.propertyTypes?.[row.case_type];
+				const storedTypes =
+					row && opening?.cases.propertyTypes?.[row.case_type];
 				const decimals = storedTypes
 					? Object.keys(storedTypes).filter(
 							(key) => storedTypes[key] === "decimal",

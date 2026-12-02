@@ -25,6 +25,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-with-text-extras",
 		"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum",
 		"menus-and-case-lists/lookup-extras-explicit-evaluation",
+		"menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"menus-and-case-lists/lookup-case-row-result-expression",
 		"menus-and-case-lists/lookup-name",
 		"menus-and-case-lists/lookup-image-jr",
 		"menus-and-case-lists/lookup-autolaunch",
@@ -59,6 +62,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/list-first-with-a-search-that-skips-to-results",
 	],
 	"form-submit-wording": ["forms-and-case-writes/submit-label-non-default"],
+	"form-submission-confirmation": [
+		"forms-and-case-writes/submit-notification-label",
+	],
 	"auto-select-confirm": [
 		"menus-and-case-lists/auto-select-case-on-an-advanced-module",
 	],
@@ -68,6 +74,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/detail-max-select-value-on-a-multi-select-basic-list",
 		"menus-and-case-lists/detail-max-select-value-for-flat-close",
 		"menus-and-case-lists/detail-max-select-value-for-flat-followup",
+		"menus-and-case-lists/detail-max-select-value-101-outside-flat-close",
+		"menus-and-case-lists/detail-max-select-value-above-100",
 		"expressions-and-data/selected-cases-search-selected-cases-parent-selected-cases-jr",
 	],
 	"search-field-single-date": [
@@ -84,7 +92,10 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"connect-app": [
 		"application-and-settings/connect-app-opened-in-the-connect-app",
 	],
-	"case-list-lookup-count": ["expressions-and-data/companion-lookup-count"],
+	"case-list-lookup-count": [
+		"expressions-and-data/companion-lookup-count",
+		"expressions-and-data/companion-lookup-counts",
+	],
 	"case-list-search-text": ["expressions-and-data/session-data-stringquery"],
 	"window-width": [
 		"expressions-and-data/session-context-window-width",
@@ -170,6 +181,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"question-alignment": ["questions/text-align-center-text-align-right"],
 	"combined-question-display": [
 		"questions/multi-token-strings-e-g-minimal-hint-as-placeholder-signature-2",
+	],
+	"advanced-case-property-name-requires-android": [
+		"forms-and-case-writes/advanced-case-property-unicode-name",
 	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",
