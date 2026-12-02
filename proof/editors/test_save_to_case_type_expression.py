@@ -85,7 +85,7 @@ def _built_archive(state, app_id, record, directory):
 
 def _observe(
     state, core_runner, app, form, answer, *,
-    guard=False, retype=False, inline_retype=False, writes_total=False,
+    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False,
 ):
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
@@ -124,6 +124,9 @@ def _observe(
     result = operations.process_case_blocks(state, submission)
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    if closes:
+        assert case.find(f"{{{CASE}}}close") is not None
+        assert device.get("status") == "closed"
     return (
         written_type,
         device.get("case_type"),
@@ -458,7 +461,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches"])
+@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed"])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -477,8 +480,11 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Outreach visits")
         _pages.new_survey_module(author, app_id, name="Visits")
-        typed_branches = mode == "typed-branches"
-        named_types = {"house": "household", "field": "outreach", "other": "facility"}
+        typed_branches = mode in {"typed-branches", "typed-closed"}
+        closes = mode == "typed-closed"
+        named_types = {"house": "household", "field": "outreach"}
+        if not closes:
+            named_types["other"] = "facility"
         if typed_branches:
             from corehq.apps.app_manager.xform_builder import XFormBuilder
 
@@ -510,7 +516,10 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         conditional = mode == "conditional"
         initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
         if typed_branches:
-            initial_type = "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
+            initial_type = (
+                "if(/data/selection = 'house', 'household', 'outreach')" if closes else
+                "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
+            )
         source = etree.fromstring(_source(
             xmlns, initial_type, guard=retype,
         ).encode())
@@ -544,6 +553,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             etree.SubElement(total_question, f"{{{XFORMS}}}label").text = "Visit total"
             etree.SubElement(update, f"{{{CASE}}}visit_total")
             etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/visit_total", calculate="/data/total")
+        if closes:
+            etree.SubElement(case, f"{{{CASE}}}close")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
 
         def reopen():
@@ -568,7 +579,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 for answer in named_types if typed_branches else answers:
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
-                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches,
+                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes,
                     )
                     if typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
@@ -579,7 +590,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                         assert (emitted, device, stored) == (answer, answer.strip(), answer)
                     if conditional:
                         assert properties["retype_note"] == "Still saved"
-                    assert name == "Case from calculation" and owner_id and not closed
+                    assert name == "Case from calculation" and owner_id and closed == closes
                     assert properties["source_category"] == f"Category: {answer}"
                     rows.append({"answer": answer, "deviceType": device, "storedType": stored,
                                  "savedCategory": properties["source_category"]})
