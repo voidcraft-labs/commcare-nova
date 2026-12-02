@@ -1298,7 +1298,7 @@ function casePropertyText(
 	}
 	const owner = property === "owner_id" || property === "userid";
 	const key = owner ? "userid" : property;
-	if (owner) value = storedJsonbText(alias + ".properties", key, true);
+	if (owner) value = storedJsonbText(`${alias}.properties`, key, true);
 	const decimalTypes = [...types.caseTypeSchemas.values()]
 		.filter((type) =>
 			type.properties.some(
@@ -1307,7 +1307,7 @@ function casePropertyText(
 		)
 		.map((type) => type.name);
 	const json = (eb as DynamicExprBuilder)
-		.ref(alias + ".properties", "->")
+		.ref(`${alias}.properties`, "->")
 		.key(key);
 	const caseType = scalarColumnRef(alias, "case_type");
 	const isDecimal =
