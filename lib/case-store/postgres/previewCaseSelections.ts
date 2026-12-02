@@ -252,6 +252,11 @@ export async function readSealedPreviewSelection(
 	id: Uuid,
 	revision: Uuid,
 	maximum: number,
+	linked?: {
+		readonly entry: string;
+		readonly form: Uuid;
+		readonly openingCarryScope: string;
+	},
 ): Promise<
 	| {
 			readonly records: readonly { caseId: string; caseType: string }[];
@@ -263,6 +268,14 @@ export async function readSealedPreviewSelection(
 		await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
 		WHERE s.id = ${id} AND s.sealed_revision = ${revision} AND ${audienceFilter(audience)}
 		AND s.selected_count BETWEEN 1 AND ${maximum}
+		${linked === undefined ? sql`` : sql`AND EXISTS (
+			SELECT 1 FROM public.form_submission_intents f
+			WHERE f.app_id = s.app_id AND f.project_id = s.project_id AND f.created_by = s.actor_id
+				AND f.entry_key = ${linked.entry} AND f.form_uuid = ${linked.form}
+				AND f.result->>'openingCarryScope' = ${linked.openingCarryScope}
+				AND f.result->>'blueprintDigest' = s.blueprint_digest
+				AND f.result->'recordSelection' = jsonb_build_object('id', s.id, 'revision', s.sealed_revision)
+		)`}
 		FOR SHARE OF s`.execute(tx);
 	const row = found.rows[0];
 	if (!row) return;

@@ -1218,7 +1218,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if followup is True and FLAT_FOLLOWUP_MAXIMUM in entries:
                     decided.append(Decided(use, manifest_usage.HELD, (by_id[FLAT_FOLLOWUP_MAXIMUM],)))
                 if close is False and followup is False and other in entries:
-                    decided.append(Decided(use, manifest_usage.HELD_NEW, (by_id[other],)))
+                    decided.append(Decided(use, manifest_usage.HELD, (by_id[other],)))
 
         for entry_id in PARENT_PROMPT_SHAPES.keys() & set(entries):
             entry = _entries_by_id(held)[entry_id]

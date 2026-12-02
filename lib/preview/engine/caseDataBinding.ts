@@ -2933,7 +2933,10 @@ export async function submitFormAction(
 						audience: {
 							...receiptAudience,
 							run: uuidSchema.parse(binding.run),
-							module: recordSelection.sourceModule ?? opening?.firstMenuSupplier ?? binding.module,
+							module:
+								recordSelection.sourceModule ??
+								opening?.firstMenuSupplier ??
+								binding.module,
 							blueprintDigest: expectedBlueprintDigest,
 						},
 					},

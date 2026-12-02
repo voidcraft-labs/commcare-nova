@@ -194,7 +194,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-max-select-value-for-flat-followup`,
 		"schema:Detail.max_select_value",
 	),
-	maxSelect101Elsewhere: refuse(
+	maxSelect101Elsewhere: take(
 		`${A}detail-max-select-value-101-outside-flat-close`,
 		"schema:Detail.max_select_value",
 	),
@@ -202,7 +202,7 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}detail-max-select-value-above-101-on-android-only-app`,
 		"schema:Detail.max_select_value",
 	),
-	maxSelectAbove: refuse(
+	maxSelectAbove: take(
 		`${A}detail-max-select-value-above-100`,
 		"schema:Detail.max_select_value",
 	),
@@ -1899,17 +1899,17 @@ function readDetailKeys(
 
 // The form's own close action, expressions and outgoing route all settle
 // after this list has to declare its datum for binding.
-const deferredFlatCloseLimits = new WeakMap<
+const deferredLargeSelectionLimits = new WeakMap<
 	ReadContext,
 	{ module: DraftModule; short: JsonCursor }[]
 >();
 
-export function settleFlatCloseSelectionLimits(
+export function settleLargeSelectionLimits(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	webAppsOnly: boolean,
 ): void {
-	const awaiting = deferredFlatCloseLimits.get(ctx);
+	const awaiting = deferredLargeSelectionLimits.get(ctx);
 	if (!awaiting) return;
 	for (const { module, short } of awaiting) {
 		const candidate = {
@@ -1917,26 +1917,20 @@ export function settleFlatCloseSelectionLimits(
 			appSettings: { ...doc.appSettings, runsOnlyOn: "web-apps" as const },
 		};
 		const formUuid = doc.formOrder[module.uuid]?.[0];
-		if (
-			formUuid &&
+		const bounded =
 			webAppsOnly &&
-			authoredBoundedFlatSelection(candidate, module.uuid, formUuid)
-		) {
-			const claim =
-				doc.forms[formUuid].type === "close"
-					? D.maxSelectFlatClose
-					: D.maxSelectFlatFollowup;
-			short.take("max_select_value", claim, Number).value;
-		} else {
-			short.refuse(
-				"max_select_value",
-				short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
-					? D.maxSelect101Elsewhere
-					: D.maxSelectAbove,
-			);
-		}
+			formUuid !== undefined &&
+			authoredBoundedFlatSelection(candidate, module.uuid, formUuid);
+		const claim = bounded && formUuid
+			? doc.forms[formUuid].type === "close"
+				? D.maxSelectFlatClose
+				: D.maxSelectFlatFollowup
+			: short.peek("max_select_value") === BOUNDED_FLAT_CLOSE_MAXIMUM
+				? D.maxSelect101Elsewhere
+				: D.maxSelectAbove;
+		short.take("max_select_value", claim, Number).value;
 	}
-	deferredFlatCloseLimits.delete(ctx);
+	deferredLargeSelectionLimits.delete(ctx);
 }
 
 /** The menu's selection: one case, or several up to a maximum. */
@@ -1995,9 +1989,9 @@ function readSelection(
 	// A multiple-case datum selects a different Core session state on Android.
 	// A higher integer changes the Web Apps screen limit, never that state.
 	if (
-		max > BOUNDED_FLAT_CLOSE_MAXIMUM &&
+		max > STANDARD_CASE_SELECTION_MAXIMUM &&
 		module.docType === "Module" &&
-		ctx.input.source.raw.cloudcare_enabled === false
+		!ctx.facts.webAppsOnInHq
 	) {
 		short.refuse("max_select_value", D.maxSelectAboveAndroidOnly);
 		return { ok: false };
@@ -2007,21 +2001,13 @@ function readSelection(
 		module.docType === "Module" &&
 		ctx.facts.webAppsOnInHq
 	) {
-		const awaiting = deferredFlatCloseLimits.get(ctx) ?? [];
+		const awaiting = deferredLargeSelectionLimits.get(ctx) ?? [];
 		awaiting.push({ module, short });
-		deferredFlatCloseLimits.set(ctx, awaiting);
+		deferredLargeSelectionLimits.set(ctx, awaiting);
 		return {
 			ok: true,
 			selection: { kind: "multiple", maximum: max, ...automatic },
 		};
-	}
-	if (max === BOUNDED_FLAT_CLOSE_MAXIMUM) {
-		short.refuse("max_select_value", D.maxSelect101Elsewhere);
-		return { ok: false };
-	}
-	if (max > 100) {
-		short.refuse("max_select_value", D.maxSelectAbove);
-		return { ok: false };
 	}
 	const maximum = short.take("max_select_value", D.maxSelect, Number).value;
 	if (maximum === -1)

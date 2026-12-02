@@ -436,6 +436,8 @@ export interface SubmissionEnvelopeResult {
 	/** Immutable receipt metadata. The Preview action exposes only whether
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
+	/** The immutable selection this accepted form ran over, for a linked opening. */
+	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {

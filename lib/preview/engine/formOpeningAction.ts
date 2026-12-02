@@ -12,9 +12,12 @@ import {
 } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
+	formLinkEntries,
 	menuOffersRecordType,
+	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -227,6 +230,18 @@ async function readOpening(
 			args.firstMenuSupplier ??
 			args.module;
 		if (args.recordSelection) {
+			const linked = args.recordSelection.linkedFrom;
+			const linkedForm = linked && doc.forms[linked.form];
+			const linkedModule = linked && moduleUuidOfForm(doc, linked.form);
+			const followsLink = linked && linkedForm && linkedModule &&
+				CASE_LOADING_FORM_TYPES.has(linkedForm.type) &&
+				CASE_LOADING_FORM_TYPES.has(doc.forms[args.form].type) &&
+				caseSelectionCanFlowBetweenModules(doc.modules[linkedModule], destination) &&
+				formLinkEntries(linkedForm).some(({ link }) => {
+					if (link.datums !== undefined) return false;
+					const target = resolveFormLinkTarget(doc, linked.form, link.target, linkedModule);
+					return target?.type === "form" && target.moduleUuid === args.module && target.formUuid === args.form;
+				});
 			const source = doc.modules[selectionSource];
 			const selection = source?.caseListConfig?.selection;
 			const shared =
@@ -246,7 +261,7 @@ async function readOpening(
 				caseSelectionCanFlowBetweenModules(source, destination);
 			if (
 				!selection ||
-				(selectionSource !== args.module && !shared && !inherits) ||
+				(linked ? !followsLink : selectionSource !== args.module && !shared && !inherits) ||
 				(args.firstMenuSupplier !== undefined && !shared) ||
 				!platformRules.severalCaseSelection ||
 				args.previous ||
@@ -276,6 +291,7 @@ async function readOpening(
 					id,
 					revision,
 					Math.min(selection.maximum, caseSelectionMaximum(destination)),
+					linked && { ...linked, openingCarryScope: openingCarryScope(audience) },
 				),
 			);
 			sealedRecords = sealed?.records;

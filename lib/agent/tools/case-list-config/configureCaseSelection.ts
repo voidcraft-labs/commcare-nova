@@ -29,7 +29,7 @@ export const configureCaseSelectionInputSchema = moduleAddressSchema
 		selection: caseSelectionSchema
 			.nullable()
 			.describe(
-				'How workers choose cases from Results. Pass `{ kind: "multiple", maximum: N }` to let them choose a bounded set before continuing, where N is an integer from 1 through 100. A single Web Apps list can use 101 when its only form closes the cases and up to 2,147,483,647 when its only form collects text answers without changing any records. Preview opens at most 500 records at once. Add `autoSelect: true` to continue automatically with every eligible case when the whole set fits the maximum. Pass null to return to opening one case at a time.',
+				'How workers choose cases from Results. Pass `{ kind: "multiple", maximum: N }` to let them choose a bounded set before continuing, where N is an integer from 1 through 2,147,483,647. Several-case selection requires Web Apps and a follow-up or close workflow that uses the whole selection. Add `autoSelect: true` to continue automatically with every eligible case when the whole set fits the maximum. Pass null to return to opening one case at a time.',
 			),
 		confirmedModuleUuids: z
 			.array(uuidSchema)

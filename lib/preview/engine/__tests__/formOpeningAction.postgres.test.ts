@@ -757,8 +757,16 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 			],
 		},
 		(candidate) => {
-			candidate.modules[candidate.moduleOrder[1]].parentModuleUuid =
-				candidate.moduleOrder[0];
+			const [parent, source, destination] = candidate.moduleOrder;
+			candidate.modules[source].parentModuleUuid = parent;
+			candidate.forms[candidate.formOrder[source][0]].formLinks = [{
+				uuid: testUuid("large-selection-link"),
+				target: {
+					type: "form",
+					moduleUuid: destination,
+					formUuid: candidate.formOrder[destination][0],
+				},
+			}];
 		},
 	);
 	await h.seedAppWithBlueprint(doc, {
@@ -949,6 +957,20 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 			args.device,
 		),
 	).toMatchObject({ kind: "reopen" });
+	const linkedRequest = {
+		...childRequest,
+		module: unrelated,
+		form: doc.formOrder[unrelated][0],
+		entry: testUuid("linked-large-selection"),
+		recordSelection: {
+			...childRequest.recordSelection,
+			linkedFrom: {entry: childRequest.entry, form: childForm},
+		},
+	};
+	expect(await readFormOpeningAction(linkedRequest, args.device)).toMatchObject({
+		kind: "record-unavailable",
+	});
+
 	const childOpening = await readFormOpeningAction(childRequest, args.device);
 	if (childOpening.kind !== "opening")
 		throw new Error(
@@ -992,6 +1014,31 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 			)
 		).rows,
 	).toEqual([{ count: 101 }]);
+
+	const linkedOpening = await readFormOpeningAction(linkedRequest, args.device);
+	if (linkedOpening.kind !== "opening")
+		throw new Error(`Expected the linked case collection, got ${linkedOpening.kind}`);
+	expect(linkedOpening.projection.primaryCaseIds).toEqual(expectedIds);
+	expect(await submitFormAction(
+		{
+			kind: "followup",
+			selectionFromOpening: true,
+			formUuid: linkedRequest.form,
+			entryKey: linkedRequest.entry,
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{fieldUuid: doc.fieldOrder[linkedRequest.form][0], value: "Received from link"}],
+				repeats: [],
+			},
+			formOpening: {module: unrelated, run: args.previewRun, evidence: linkedOpening.evidence},
+		},
+		app, args.blueprintDigest, undefined, undefined, undefined, args.device,
+	)).toMatchObject({kind: "followup", caseIds: expectedIds});
+	expect((await pool.query(
+		`SELECT count(*)::integer AS count FROM cases WHERE app_id=$1
+		 AND properties->>'visit_note'='Received from link'`,
+		[app],
+	)).rows).toEqual([{count: 101}]);
 
 	const submit = () =>
 		submitFormAction(

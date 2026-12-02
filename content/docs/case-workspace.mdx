@@ -397,13 +397,9 @@ A basic follow-up brought in from CommCare HQ can keep an authored update and a 
 
 Open **Case selection** in Results and choose **Several cases** when one form
 should apply the same work to more than one case. Set **Most cases a worker can
-choose** to the largest safe batch for that workflow, from 1 to 100. A single
-Web Apps list can use up to 101 if its only form closes the selected cases.
-A form that leaves the selected cases unchanged can keep a larger limit in a published Web App. Preview opens up to 500 records at once.
-Both forms return to the app home and can have
-Hidden Values with constant calculations. A follow-up that leaves the cases
-unchanged can also collect Text answers. You can require them every time or when another Text answer matches fixed text. A question can appear when an always-visible Text answer matches the text you specify. You can combine these visibility checks with **and** or **or**. Preview can submit the form when
-its selected records fit within the device payload limit. Keeping
+choose** to the largest batch that suits that workflow. Web Apps accepts a
+whole number from 1 through 2,147,483,647. The default is 100. The worker can
+choose cases across pages and continue with the complete selection. Keeping
 **One case** gives the usual Results → Details → form journey. Several cases
 runs only in Web Apps, so Nova offers it in an app that runs only in Web Apps
 ([Where workers use your app](./where-workers-use-your-app.mdx)).

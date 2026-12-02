@@ -3612,8 +3612,8 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "101-outside-web-apps-flat-close",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` of 101 outside the bounded Web Apps close",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection stores all 101 checked or automatically selected cases. The selected order reaches the form and its case changes.",
 		"subject": "case-list-setup",
 		"owner": "case-list-and-detail",
 		"platforms": {
@@ -3643,8 +3643,8 @@
 			"schema:Detail.max_select_value"
 		],
 		"valueClass": "above-100",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: `selection.maximum` from 102 through 2,147,483,647 outside the bounded no-write follow-up",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps selection holds the configured maximum through 2,147,483,647, independent of page size. The form applies to the complete selected set.",
 		"subject": "case-list-setup",
 		"owner": "case-list-and-detail",
 		"platforms": {

@@ -3088,6 +3088,12 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 				...(activities ? { activities: activities.facts } : {}),
 				blueprintDigest: args.submissionReceipt.blueprintDigest,
+				...(args.recordSelection && {
+					recordSelection: {
+						id: args.recordSelection.id,
+						revision: args.recordSelection.revision,
+					},
+				}),
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),

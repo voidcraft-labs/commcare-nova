@@ -12646,17 +12646,18 @@
 		"id": "hq-bounded-flat-close/max-101-with-a-case-list-filter",
 		"base": "hq-bounded-flat-close",
 		"entry": "menus-and-case-lists/detail-max-select-value-101-outside-flat-close",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Records"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
 			"value": "case_name != 'Excluded'"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/selection/maximum",
+				"value": 101
+			}
+		]
 	},
 	{
 		"id": "hq-bounded-flat-close/large-selection-with-compound-visibility",
@@ -12735,17 +12736,18 @@
 		"id": "hq-bounded-flat-close/close-selection-above-101",
 		"base": "hq-bounded-flat-close",
 		"entry": "menus-and-case-lists/detail-max-select-value-above-100",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Records"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/max_select_value",
 			"value": 102
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/selection/maximum",
+				"value": 102
+			}
+		]
 	},
 	{
 		"id": "hq-bounded-flat-close/large-selection-outside-the-no-write-limit",

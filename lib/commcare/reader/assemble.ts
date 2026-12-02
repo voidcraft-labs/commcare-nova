@@ -101,7 +101,7 @@ import {
 	columnsJoinedAsRead,
 	columnsOfAMenuThatListsNoCases,
 	columnsOffAScreenLast,
-	settleFlatCloseSelectionLimits,
+	settleLargeSelectionLimits,
 	sortNamedHiddenColumnHeader,
 } from "./caseList/details";
 import { columnFieldWordsRead } from "./caseList/fieldWords";
@@ -2492,7 +2492,7 @@ export function* assembleDocumentSteps(
 			declaration.kind === "choices" &&
 				declaration.choices.every((choice) => choice.runsOnlyOn === "web-apps"),
 		);
-	settleFlatCloseSelectionLimits(
+	settleLargeSelectionLimits(
 		ctx,
 		working,
 		declaration.kind === "choices" &&

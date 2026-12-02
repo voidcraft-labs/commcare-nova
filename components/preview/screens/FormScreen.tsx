@@ -502,6 +502,7 @@ interface SubmissionContextSnapshot {
 interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 	readonly run: string;
 	readonly receiptRun: string;
+	readonly recordSelection: FormOpeningProjection["recordSelection"];
 	/** One immutable authoring revision. Links, printing, datum projection, and
 	 * target routing must never mix it with a collaborator's later edit. */
 	readonly doc: BlueprintDoc;
@@ -2745,9 +2746,20 @@ function ReadyFormScreen({
 					 * the form mounts already bound (or already bound to nothing)
 					 * rather than auto-selecting a case for one render. */
 					setPreviewSelectedCase(undefined);
+					const saved = submitted.recordSelection;
+					const recordSelection =
+						linkedCaseCollection && saved && submitted.entryKey && submitted.moduleUuid
+							? {
+									id: saved.id,
+									revision: saved.revision,
+									sourceModule: saved.sourceModule ?? submitted.moduleUuid,
+									linkedFrom: { entry: submitted.entryKey, form: sourceFormUuid },
+								}
+							: undefined;
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
 						...carriedFormChoices(route.caseSelections),
+						...(recordSelection && { recordSelection }),
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
 							? { cases: linkedCaseCollection.cases }
@@ -3043,6 +3055,7 @@ function ReadyFormScreen({
 				...submittedBase,
 				run: submittedRun,
 				receiptRun,
+				recordSelection: opening?.projection.recordSelection,
 				formType: submittedForm?.type,
 				destination:
 					submittedBase.formUuid === undefined
