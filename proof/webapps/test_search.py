@@ -1622,6 +1622,54 @@ def test_standalone_search_detail_displays_the_submitted_date(
     assert {"header": "Submitted village", "value": expected} in run.screens[-1]["detail"]["rows"], observed
 
 
+def test_standalone_search_detail_displays_the_submitted_multiple_choices(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """The result detail receives the original checked keys as one value."""
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    data = casedata.document_case_database(document)
+    sample = next(case for case in data.cases if case.case_type == "client")
+    client = dataclasses.replace(sample, name="Choice detail witness", properties=(
+        ("village", "north"), ("last_visit", "2025-01-01"), ("district", "d1"),
+    ))
+    data = dataclasses.replace(data, cases=(client,))
+    observations = {}
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        authoring = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        registry.named_change("standalone_search_detail_with_multiple_choices")(authoring, project.app_id)
+        with project.released(
+            formplayer_runner, database=data, driver=editor_driver,
+            saves=((pages.CASE_SEARCH, project.module_id(0)), (pages.CASE_LIST, project.module_id(0))),
+            label="standalone-choice-detail",
+        ) as release:
+            for value in ("", "d1", "d1#,#d2"):
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.type_prompt(0, "Choice detail witness"),
+                    *(steps.type_prompt(5, value) if value else []), *steps.run_search(),
+                    *steps.click(f"#menu-region [id='row-{client.case_id}']"),
+                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
+                    steps.SCREEN,
+                ])
+                requests = _menu_requests(run)
+                submitted = [entry["inputs"].get("district") for request in requests if request["searched"]
+                             for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+                observed = {
+                    "screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs,
+                }
+                observations[value] = observed
+                assert not run.page_errors and not run.dialogs, observed
+                assert submitted == [value or None], observed
+                assert {"header": "Submitted village", "value": f"Entered [{value}]"} in (
+                    run.screens[-1]["detail"]["rows"]
+                ), observed
+    evidence("standalone-choice-result", observations)
+
+
 @pytest.mark.parametrize("default, expected", [("#,#north", "north"), ("#,#", None), ("north#,#south", None)])
 def test_hidden_search_for_blank_preserves_the_workers_actual_request(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, default, expected,
@@ -1775,3 +1823,73 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
                 assert run.value(len(walk) - 1) == [], run.value(len(walk) - 1)
             else:
                 assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
+
+
+def test_the_search_editor_and_web_apps_keep_opaque_excluded_request_keys(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """With exclusion set, a key names a form answer, independent of the HQ case property grammar."""
+    from proof.editors.test_service_visit_journey import _reads
+    from proof.hq import operations
+    from proof.observe.search_address import address_default_database, save_search_prompts
+
+    document = webapps_documents["hq-search"]
+    keys = ("1st_zone", "region.name", "region:name", "region name", "region/name", "région", "last_visit:from",
+            "visit_" + "code_" * 44 + "answer")
+    answers = {key: f"Answer {index}" for index, key in enumerate(keys, 1)}
+    names = [f"Field {index}" for index in range(1, len(keys) + 1)]
+    rows = "instance('search-input:results')/input/field"
+    slash_answer = f"{rows}[@name = 'region/name']"
+    test = f"regex(if(count({rows}) > 0, {slash_answer}, ''), '^Answer 5$')"
+    native_error = "Use the fifth answer."
+
+    def configure(app):
+        app["cloudcare_enabled"] = True
+        config = app["modules"][0]["search_config"]
+        config["properties"] = [
+            {"doc_type": "CaseSearchProperty", "name": key, "label": {"en": f"Field {i}"}, "exclude": True}
+            for i, key in enumerate(keys, 1)
+        ]
+        config["properties"][-1]["validations"] = [
+            {"doc_type": "Assertion", "test": test, "text": {"en": native_error}},
+        ]
+        config["properties"].append({
+            "doc_type": "CaseSearchProperty", "name": "last_visit",
+            "label": {"en": "Visit period"}, "input_": "daterange", "exclude": True,
+        })
+
+    with webapps_hq.authored_project(document, "A") as project:
+        menu_id = save_search_prompts(project, configure)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+        assert [(field.name, field.exclude) for field in held.search_config.properties] == [(key, True) for key in (*keys, "last_visit")]
+        evidence("opaque-excluded-search-source", _reads(project.unit, project.app_id))
+        opened = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+        entered = [step for i, answer in enumerate(answers.values()) for step in steps.type_prompt(i, answer)]
+        with project.released(formplayer_runner, database=address_default_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *opened, steps.SCREEN, *entered,
+                *steps.type_prompt(4, "Wrong fifth answer"), steps.SCREEN,
+                *steps.type_prompt(4, answers["region/name"]), steps.SCREEN,
+                {"eval": """() => {
+                    const range = document.querySelector('#query-list-contents input.daterange');
+                    range.value = '3/1/2025 to 3/31/2025';
+                    range.dispatchEvent(new Event('change', {bubbles: true}));
+                }"""},
+                *steps.run_search(), steps.SCREEN,
+            ])
+            requests = [
+                query["inputs"] for entry in _menu_requests(run) if entry["searched"]
+                for query in entry["queryData"].values() if isinstance(query, dict) and query.get("execute")
+            ]
+            forwarded = [{key: list(search.values(key)) for key in keys} for search in release.hq.searches]
+        evidence("opaque-excluded-search-keys", {"fields": list(keys), "inputs": requests, "forwarded": forwarded,
+                                               "pageErrors": run.page_errors, "dialogs": run.dialogs})
+        assert run.page_errors == [] and run.dialogs == []
+        initial, invalid, corrected, _ = run.screens
+        assert [prompt["label"] for prompt in initial["query"]["prompts"]] == names + ["Visit period"]
+        assert invalid["query"]["prompts"][len(keys) - 1]["error"] == native_error
+        assert not corrected["query"]["prompts"][len(keys) - 1]["error"]
+        assert requests == [{**answers, "last_visit": "__range__2025-03-01__2025-03-31"}]
+        assert forwarded and all(values == {key: [] for key in keys} for values in forwarded)

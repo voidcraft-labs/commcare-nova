@@ -227,6 +227,28 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/companion-lookup-counts",
+		"area": "expressions-and-data",
+		"section": "Secondary instances",
+		"item": "The ordered Android lookup counts from an entry’s selection steps",
+		"surfaceKeys": ["session-path:session/data/fingerprintquery"],
+		"valueClass": "ordered-lookup-counts",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: present counts in the order the Android entry frame holds them. A step without a result contributes no node. A lookup with zero keys contributes a zero.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The session path, optionally with the saved one-based position.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "expressions-and-data/bare-fingerprint-query-without-a-supplier",
 		"area": "expressions-and-data",
 		"section": "Secondary instances",

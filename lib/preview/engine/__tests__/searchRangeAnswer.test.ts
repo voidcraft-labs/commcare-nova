@@ -86,12 +86,12 @@ describe("the query manager's starting dates", () => {
 			const project = (text: string) =>
 				webSearchRangeDraft(
 					[range],
-					new Map([["period:starting", text]]),
+					new Map([["=starting:period", text]]),
 					zone,
 				);
 			expect(Object.fromEntries(project(value).draft)).toEqual({
-				"period:from": from,
-				"period:to": to,
+				"=from:period": from,
+				"=to:period": to,
 			});
 			expect(
 				project(value.replace("24:00:00", "24:00:01")).unavailable?.inputUuid,
@@ -99,17 +99,17 @@ describe("the query manager's starting dates", () => {
 		},
 	);
 	it("displays the Web Apps date spellings and identifies a field that cannot open", () => {
-		const values = (text: string) => new Map([["period:starting", text]]);
+		const values = (text: string) => new Map([["=starting:period", text]]);
 		expect(
 			Object.fromEntries(
 				webSearchRangeDraft([range], values("1/2/2024 to 3/9/2024")).draft,
 			),
-		).toEqual({ "period:from": "2024-01-02", "period:to": "2024-03-09" });
+		).toEqual({ "=from:period": "2024-01-02", "=to:period": "2024-03-09" });
 		expect(
 			Object.fromEntries(
 				webSearchRangeDraft([range], values("2024-04-01")).draft,
 			),
-		).toEqual({ "period:starting": "__range__2024-04-01" });
+		).toEqual({ "=starting:period": "__range__2024-04-01" });
 		const stamp = values("2024-01-01T00:00:00+00:00");
 		expect(
 			webSearchRangeDraft([range], stamp, "America/Los_Angeles").labels?.get(
@@ -125,11 +125,11 @@ describe("the query manager's starting dates", () => {
 		expect(visible.labels?.get("period")).toBe(
 			"1/2/2024 to 2/12/2024 to 5/21/2024",
 		);
-		expect(visible.draft.get("period:starting")).toBe(`__range__${raw}`);
+		expect(visible.draft.get("=starting:period")).toBe(`__range__${raw}`);
 		expect(webSearchRangeDraft([range], visible.draft)).toEqual(visible);
 		expect(rawRangeCriterion(raw).kind).toBe("text");
 		expect(
-			rawRangeCriterion(visible.draft.get("period:starting") ?? "").kind,
+			rawRangeCriterion(visible.draft.get("=starting:period") ?? "").kind,
 		).toBe("bad-range");
 		expect(
 			webSearchRangeDraft(
