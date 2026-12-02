@@ -74,6 +74,7 @@ import {
 	joinMultiSelectSearchAnswer,
 	type SearchInputDef,
 	type SearchInputGroup,
+	searchInputGroupKeyIdentity,
 	searchInputGroupsWithMembers,
 	splitMultiSelectSearchAnswer,
 	type VisibleSearchInputDef,
@@ -724,11 +725,22 @@ export function SearchInputForm({
 	const visibleById = new Map(
 		visibleInputs.map((input) => [input.uuid, input]),
 	);
-	const groups = platformRules.searchFieldGroups
-		? searchInputGroupsWithMembers({ searchInputs, searchInputGroups }).filter(
-				(group) => group.inputs.length > 0,
+	const groups: ReturnType<typeof searchInputGroupsWithMembers> = [];
+	if (platformRules.searchFieldGroups)
+		for (const group of searchInputGroupsWithMembers({
+			searchInputs,
+			searchInputGroups,
+		})) {
+			if (group.inputs.length === 0) continue;
+			const previous = groups.at(-1);
+			if (
+				previous !== undefined &&
+				searchInputGroupKeyIdentity(previous) ===
+					searchInputGroupKeyIdentity(group)
 			)
-		: [];
+				previous.inputs.push(...group.inputs);
+			else groups.push(group);
+		}
 	if (visibleInputs.length === 0 && groups.length === 0) return null;
 
 	const refusalReason = displayed.unavailable
