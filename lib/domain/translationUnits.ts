@@ -61,6 +61,7 @@ export const translationUnitRoles = [
 	"form-name",
 	"menu-badge",
 	"form-submit-label",
+	"form-submission-confirmation",
 	"case-list-menu-item-label",
 	"case-list-registration-label",
 	"field-label",
@@ -786,6 +787,26 @@ export function collectTranslationUnits(
 						source: form.submitLabel.text ?? DEFAULT_FORM_SUBMIT_LABEL,
 						owner: { kind: "form", moduleUuid, formUuid },
 						breadcrumb: [...moduleBreadcrumb, form.name, "Submit button"],
+						context: { moduleName: module.name, formName: form.name },
+					}),
+				);
+			if (form.submissionConfirmation !== undefined)
+				out.push(
+					unit({
+						id: makeTranslationUnitId(
+							"form",
+							formUuid,
+							"submission-confirmation",
+						),
+						valueKind: "text",
+						role: "form-submission-confirmation",
+						source: form.submissionConfirmation.text ?? "",
+						owner: { kind: "form", moduleUuid, formUuid },
+						breadcrumb: [
+							...moduleBreadcrumb,
+							form.name,
+							"Submission confirmation",
+						],
 						context: { moduleName: module.name, formName: form.name },
 					}),
 				);
@@ -1587,6 +1608,17 @@ export function defaultWording(
 		language !== effectiveAppLocalization(doc.localization).sourceLanguage
 	)
 		return DEFAULT_FORM_SUBMIT_LABEL;
+	if (
+		unit.role === "form-submission-confirmation" &&
+		unit.owner.kind === "form" &&
+		language !== effectiveAppLocalization(doc.localization).sourceLanguage
+	)
+		return (
+			doc.forms[unit.owner.formUuid]?.submissionConfirmation
+				?.otherAccountLanguages?.[
+				effectiveAppLocalization(doc.localization).wireCodes[language]
+			] ?? ""
+		);
 	const base =
 		unit.generated?.base &&
 		snapshotTranslationUnits(doc).get(unit.generated.base);
