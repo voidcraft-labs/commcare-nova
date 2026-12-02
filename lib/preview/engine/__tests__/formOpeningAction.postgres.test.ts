@@ -746,6 +746,17 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 	expect(stored.rows).toEqual([{case_id:"visit-130"},{case_id:"visit-1"}]);
 	expect(await updatePreviewSelectionAction({...run,previewRun:testUuid("another-run"),
 		operation:{kind:"page",after:0,size:100}})).toMatchObject({kind:"error"});
+	const otherApp = "another-project-selection";
+	const otherProject = "other-selection-project";
+	const otherDoc = {...doc, appId: otherApp};
+	await h.seedAppWithBlueprint(otherDoc, {id: otherApp, owner: member.id, projectId: otherProject});
+	await h.seedProjectMember(member.id, otherProject, "editor");
+	expect(await updatePreviewSelectionAction({
+		...run,
+		appId: otherApp,
+		blueprintDigest: await blueprintRevisionDigest(otherDoc),
+		operation: {kind:"page",after:0,size:100},
+	})).toMatchObject({kind:"error"});
 	await pool.query("UPDATE preview_case_selections SET expires_at=now() WHERE id=$1", [run.selection]);
 	expect(await update({kind:"page",after:0,size:100})).toMatchObject({kind:"error"});
 	await pool.query(`UPDATE cases SET owner_id='another-worker' WHERE app_id=$1
@@ -784,6 +795,31 @@ it("materializes a worker’s ordered case list and seals choices across pages",
 	expect((await pool.query("SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",[app])).rows)
 		.toEqual([{count:0}]);
 	await pool.query("UPDATE cases SET owner_id=$2 WHERE app_id=$1 AND case_id='visit-101'", [app,member.id]);
+	// Simulate the last case write failing after the earlier writes ran.
+	// Inside the single transaction the trigger can see the earlier closes.
+	await pool.query(`CREATE SEQUENCE sealed_close_attempt;
+		CREATE FUNCTION fail_last_sealed_close() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.case_id = 'visit-101' AND NEW.status = 'closed' THEN
+				PERFORM setval('sealed_close_attempt',
+					(SELECT count(*) + 1 FROM cases WHERE app_id = NEW.app_id AND status = 'closed'));
+				RAISE EXCEPTION 'synthetic final case write failure';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_last_sealed_close BEFORE UPDATE OF status ON cases
+		FOR EACH ROW EXECUTE FUNCTION fail_last_sealed_close()`);
+	try {
+		expect(await submit()).toMatchObject({kind:"error"});
+		expect((await pool.query("SELECT last_value::integer AS earlier_writes_plus_one FROM sealed_close_attempt")).rows)
+			.toEqual([{earlier_writes_plus_one:101}]);
+		expect((await pool.query("SELECT count(*)::integer AS count FROM cases WHERE app_id=$1 AND status='closed'",[app])).rows)
+			.toEqual([{count:0}]);
+	} finally {
+		await pool.query("DROP TRIGGER fail_last_sealed_close ON cases");
+		await pool.query("DROP FUNCTION fail_last_sealed_close()");
+		await pool.query("DROP SEQUENCE sealed_close_attempt");
+	}
 	const submitted = await submit();
 	expect(submitted).toMatchObject({kind:"close",caseIds:expectedIds});
 	await pool.query("UPDATE preview_case_selections SET expires_at=now() WHERE id=$1", [next.selection.id]);

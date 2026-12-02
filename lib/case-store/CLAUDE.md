@@ -416,6 +416,30 @@ numeric JSON according to the actual case type’s decimal declaration. Text
 copied from a case keeps its spelling. Both migrations leave existing case
 values in place. An application rollback can retain the column and function.
 
+### Ordered Preview selections
+
+A running case list can materialize its complete ordered population as
+`preview_case_selections` and `preview_case_selection_items`. The insert uses
+the same case-store predicate and worker scope as the list. The worker can
+select individual records or send one page of choices at a time. A page size
+sets the transport window. The document supplies the maximum for the whole
+selection.
+
+A sealed selection has an immutable revision. The opening signature binds
+that revision and the selected rows' order to the app, Project, actor,
+authentication session, worker, Preview run, menu, and blueprint revision.
+The browser can submit the signed opening without including its record IDs.
+Under the case-write transaction, the store verifies the seal, current
+selected parent relationship, and selected row types and restore membership
+before applying effects. A receipt replay can return after the selection
+expires. Expiration removes the header and its rows. The maintenance job can
+reclaim expired selections without reading active ones.
+
+The migration adds the two tables without converting persisted apps or case
+rows. The case-store migration and privilege convergence install the tables
+and grants before the serving revision uses them. An application rollback can
+leave the tables in place so expiry and investigation can finish.
+
 ### Restore scope — ownership seeds a fixpoint, it does not filter
 
 `QueryArgs.restoreScope` narrows a read to what one worker's device would
