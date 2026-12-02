@@ -338,7 +338,7 @@ def test_a_filtered_large_batch_closes_every_case_hq_put_in_the_datum(
 
 
 
-@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only"])
+@pytest.mark.parametrize("kind", ["close", "followup", "answer", "answers", "required", "required-match", "visibility", "large-read-only", "large-basic-update", "large-positioned-update"])
 def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     hq, formplayer_runner, formplayer_documents, evidence, request, kind,
 ):
@@ -353,11 +353,13 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
     from proof.matrix.authoring import Authoring
     from proof.observe import casedata, publish
 
-    followup = kind != "close"
+    positioned_update = kind == "large-positioned-update"
+    followup = kind != "close" and not positioned_update
+    has_basic_update = kind == "large-basic-update"
     conditional = kind == "required-match"
     visibility = kind == "visibility"
     witness = json.loads((Path(__file__).parent / "fixtures" / "bounded-flat-close-case-list.json").read_text())
-    if kind == "large-read-only":
+    if kind in ("large-read-only", "large-basic-update", "large-positioned-update"):
         witness.update(selectedCount=501, overflowCount=502)
     doc = formplayer_documents["hq-bounded-flat-close"]
     database = casedata.document_case_database(doc)
@@ -379,9 +381,42 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                     "required-match": "limit_101_with_conditionally_required_text",
                     "visibility": "limit_101_with_compound_visibility",
                     "large-read-only": "multi_select_web_apps_above_read_only_limit",
+                    "large-basic-update": "multi_select_web_apps_above_read_only_limit",
                 }[kind]
                 registry.named_change(change)(author, app_id)
-        if kind == "large-read-only":
+                if has_basic_update:
+                    from proof.matrix import ops
+
+                    ops.set_json(author, app_id, "/modules/0/forms/0/actions/update_case/update/visit_outcome", {
+                        "question_path": "/data/outcome", "update_mode": "always", "doc_type": "ConditionalCaseUpdate",
+                    })
+        if positioned_update:
+            from proof.hq import operations
+            from proof.matrix import ops
+
+            author = Authoring(unit, {}, doc.id, operation=unit.operation)
+            action_path = "/data/nova_selected_cases/item/nova_operations/nova_close_selected_cases"
+
+            def position_write(root, _form):
+                (block,) = list(root.iter(CASE))
+                close = block.find(CLOSE)
+                assert close is not None
+                block.remove(close)
+                update = etree.SubElement(block, f"{{{etree.QName(block).namespace}}}update")
+                etree.SubElement(update, f"{{{etree.QName(block).namespace}}}visit_outcome")
+                (old_bind,) = root.xpath("//*[local-name()='bind'][@nodeset=$path]", path=f"{action_path}/case/close")
+                old_bind.set("nodeset", f"{action_path}/case/update/visit_outcome")
+                old_bind.set("calculate", "/data/outcome")
+                old_bind.set("{http://commcarehq.org/xforms/vellum}calculate", "#form/outcome")
+
+            ops.set_json(author, app_id, "/modules/0/case_details/short/max_select_value", witness["selectedCount"])
+            ops.set_form_source(author, app_id, 0, 0, position_write, what="write the shared answer in the selected case's Save to Case block")
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert saved.saved and not saved.question_errors(), (saved.save_refusal, saved.question_errors())
+            form = operations.held_app(unit, app_id).modules[0].forms[0]
+            reference = form.case_references_data.save[action_path]
+            assert not reference.close and reference.properties == ["visit_outcome"]
+        if kind in ("large-read-only", "large-basic-update", "large-positioned-update"):
             from proof.editors import pages
             from proof.hq import operations
 
@@ -392,6 +427,14 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
             assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
             module = operations.held_app(unit, app_id).modules[0]
             assert module.case_details.short.max_select_value == witness["selectedCount"]
+            if has_basic_update:
+                saved = pages.fresh_section_save(
+                    request.getfixturevalue("editor_driver"), unit, pages.CASE_MANAGEMENT,
+                    app_id, module.forms[0].unique_id,
+                )
+                assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+                held_action = operations.held_app(unit, app_id).modules[0].forms[0].actions.update_case
+                assert held_action.update["visit_outcome"].question_path == "/data/outcome"
         batches = [("at-maximum", witness["selectedCount"]), ("overflow", witness["overflowCount"])]
         if conditional:
             batches.insert(1, ("guard-false", witness["selectedCount"]))
@@ -444,7 +487,7 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                                     answers[questions[1]["ix"]] = recommendation_answer
                                 else:
                                     recommendation_answer = ""
-                            if kind in ("answer", "answers", "required", "large-read-only") or conditional:
+                            if kind in ("answer", "answers", "required", "large-read-only", "large-basic-update") or conditional:
                                 questions = [node for node in page["tree"] if node.get("type") == "question"]
                                 expected = [outcome] if kind == "answer" else [outcome, recommendation_answer]
                                 answers = {question["ix"]: value for question, value in zip(questions, expected, strict=True)}
@@ -456,11 +499,35 @@ def test_the_authored_bounded_case_list_selects_101_and_refuses_the_102nd(
                             result = web.submit(page["session_id"], answers)
                             assert result["status"] == "success", result
                             (submission,) = served.hq.submissions
-                            if followup:
+                            if positioned_update:
+                                from corehq.form_processor.models import CommCareCase
+
+                                payload = etree.fromstring(submission.instance, PARSER)
+                                blocks = {node.get("case_id"): node.findtext("{*}update/{*}visit_outcome")
+                                          for node in payload.iter(CASE)}
+                                assert blocks == {case_id: "done" for case_id in ids}
+                                stored = list(CommCareCase.objects.get_cases(ids))
+                                assert len(stored) == count
+                                assert all(not row.closed and row.case_json.get("visit_outcome") == "done"
+                                           for row in stored)
+                                observations[batch] = {"caseTransactions": len(blocks), "offered": count}
+                            elif has_basic_update:
+                                # HQ retains the basic editor mapping, but _create_casexml
+                                # disables its generated case update for a several-case menu.
+                                payload = etree.fromstring(submission.instance, PARSER)
+                                assert not list(payload.iter(CASE))
+                                from corehq.form_processor.models import CommCareCase
+
+                                stored = list(CommCareCase.objects.get_cases(ids))
+                                assert len(stored) == count
+                                assert all(not record.closed and "visit_outcome" not in record.case_json
+                                           for record in stored)
+                                observations[batch] = {"caseTransactions": 0, "offered": count}
+                            elif followup:
                                 payload = etree.fromstring(submission.instance, PARSER)
                                 assert not list(payload.iter(CASE))
                                 assert payload.findtext("{*}outcome") == (outcome if answers else "done")
-                                if kind in ("answers", "required", "large-read-only") or conditional or visibility:
+                                if kind in ("answers", "required", "large-read-only", "large-basic-update") or conditional or visibility:
                                     assert (payload.findtext("{*}recommendation") or "") == recommendation_answer
                                 assert _held(served.domain, sorted(ids)) == before
                                 observations[batch] = {"caseTransactions": 0, "offered": count}

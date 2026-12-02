@@ -329,9 +329,10 @@ condition chooses between the saved property and a new numeric answer, the
 destination keeps whichever value the worker’s form used. The same applies when
 the form first saves that calculation in an untyped Hidden Value.
 
-A case created and changed to another type in the same form can replace a Text
-property with a Date. An unanswered or hidden optional Date clears the earlier
-value.
+A Text value can also carry over to a Date property when a case changes type.
+It stays as saved until a Date write runs. When the write condition is false,
+the earlier value stays on the record. When the write runs, a new Date answer
+replaces it, and a submitted blank leaves the property empty.
 
 A basic case update brought in from CommCare HQ can keep a write through a
 case connection named **user** when the connection leads to one declared
