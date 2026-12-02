@@ -1274,8 +1274,10 @@ function jsonbColumnRead(args: {
 	const raw = (eb as DynamicExprBuilder)
 		.ref(propertiesRef, readOperator)
 		.key(property);
+	// Typed numeric reads use the stored JSON value. The restored decimal
+	// spelling is for text slots, where Java's 7.0 is worker-visible.
 	const jsonRead =
-		readOperator === "->>"
+		readOperator === "->>" && dataType !== "int" && dataType !== "decimal"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
 	if (dataType === "int" || dataType === "decimal") {

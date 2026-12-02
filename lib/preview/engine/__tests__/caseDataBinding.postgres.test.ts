@@ -60,6 +60,7 @@ import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
+	caseRowToFormPreload,
 	mapPopulateSampleCasesError,
 	mapSubmitFormError,
 	pickBlueprintDoc,
@@ -2457,6 +2458,63 @@ describe("readCaseData", () => {
 		expect(none.kind).toBe("row");
 		if (none.kind !== "row") return;
 		expect(none.ancestors).toEqual([]);
+	});
+
+	it("preloads a parent's number using its stored declaration while the blueprint changes", async () => {
+		const store = makeStore(PROJECT_A, OWNER_A);
+		const parent: CaseType = {
+			name: "household",
+			properties: [
+				{ name: "score", label: proseText("Score"), data_type: "int" },
+			],
+		};
+		const child: CaseType = {
+			name: "patient",
+			parent_type: "household",
+			properties: [],
+		};
+		const blueprint = buildBlueprint([parent, child]);
+		await seedSchema(store, blueprint, "household");
+		await seedSchema(store, blueprint, "patient");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: HOUSEHOLD_CASE_ID,
+				case_type: "household",
+				case_name: "Household",
+				status: "open",
+				properties: { score: 7 },
+			},
+		});
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: ALICE_CASE_ID,
+				case_type: "patient",
+				case_name: "Alice",
+				status: "open",
+				parent_case_id: HOUSEHOLD_CASE_ID,
+				properties: {},
+			},
+		});
+		const authored: CaseType = {
+			...parent,
+			properties: [{ ...parent.properties[0], data_type: "decimal" }],
+		};
+		const loaded = await readCaseData(store, {
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseId: ALICE_CASE_ID,
+			ancestorDepth: 1,
+			caseTypeSchemas: new Map([
+				["household", authored],
+				["patient", child],
+			]),
+		});
+		if (loaded.kind !== "row")
+			throw new Error("Expected the child and its parent.");
+		expect(caseRowToFormPreload(loaded.ancestors[0]).get("score")).toBe("7");
 	});
 
 	it("degrades to the partial chain when a hop throws mid-walk", async () => {
