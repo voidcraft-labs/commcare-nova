@@ -35,6 +35,12 @@ import {
 	type RestoreScope,
 	SEARCH_READING,
 } from "@/lib/case-store";
+import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import {
+	editPreviewSelection,
+	type PreviewSelectionAudience,
+	readPreviewSelectionPage,
+} from "@/lib/case-store/postgres/previewCaseSelections";
 import { prepareCaptureSubmissionBytes } from "@/lib/case-store/postgres/submissionAttachments";
 import {
 	type CaseSearchRequest,
@@ -121,6 +127,7 @@ import {
 	readCaseDatabaseSnapshot,
 	readCases,
 	readFilterPreview,
+	runningCaseSelectionQuery,
 	resetSampleCases,
 	sampleParentLink,
 	seedSampleCases,
@@ -871,6 +878,130 @@ async function prepareRunningCaseRead(
 			),
 		},
 	};
+}
+
+const selectionRequest = z.object({
+	appId: z.string().min(1),
+	moduleUuid: uuidSchema,
+	previewRun: uuidSchema,
+	blueprintDigest: z.string().regex(/^[a-f0-9]{64}$/),
+	personaUuid: uuidSchema.optional(),
+});
+
+type SelectionRequest = z.input<typeof selectionRequest>;
+
+function selectionAudience(
+	args: z.output<typeof selectionRequest>,
+	context: Extract<Awaited<ReturnType<typeof resolveAuthorizedPreviewContext>>, {kind:"ready"}>,
+): PreviewSelectionAudience | undefined {
+	const doc = context.blueprint && hydratePersistedBlueprint(context.blueprint);
+	if (
+		!context.sessionId ||
+		!doc?.modules[args.moduleUuid]?.caseListConfig?.selection ||
+		!previewPlatformRules(context.device.platform).severalCaseSelection ||
+		canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
+	)
+		return;
+	return {
+		app: args.appId,
+		project: context.scope.projectId,
+		actor: context.identity.actorUserId,
+		session: context.sessionId,
+		worker: context.identity.ownerId,
+		run: args.previewRun,
+		module: args.moduleUuid,
+		blueprintDigest: args.blueprintDigest,
+	};
+}
+
+const expiredSelection = {
+	kind: "error",
+	message: "The case selection changed. Open the case list again to choose cases.",
+} as const;
+
+export async function openPreviewSelectionAction(
+	args: RunningCaseReadArgs & SelectionRequest,
+) {
+	try {
+		const request = selectionRequest.safeParse(args);
+		if (!request.success || args.caseIds !== undefined) return expiredSelection;
+		const prepared = await prepareRunningCaseRead({...args, page: undefined});
+		if (prepared.kind !== "read") return prepared;
+		const audience = selectionAudience(request.data, prepared.context);
+		const committed = prepared.context.blueprint && hydratePersistedBlueprint(prepared.context.blueprint);
+		const saved = committed?.modules[request.data.moduleUuid]?.caseListConfig;
+		if (
+			!audience ||
+			!saved?.selection ||
+			!prepared.store.createPreviewSelection ||
+			canonicalJsonDigest(saved) !== canonicalJsonDigest(prepared.read.caseListConfig)
+		)
+			return expiredSelection;
+		const query = runningCaseSelectionQuery(prepared.read);
+		const built = await prepared.store.createPreviewSelection(
+			{...query, ...(saved.selection.autoSelect && !query.searchPopulation && {sort: undefined, datumOrder: true as const})},
+			audience,
+			saved.selection.maximum,
+			saved.selection.autoSelect === true,
+		);
+		return built ? {kind:"selection" as const, selection: built} : expiredSelection;
+	} catch (error) {
+		if (error instanceof AppAccessError) return expiredSelection;
+		if (error instanceof CaptureSubmissionRejectedError) return {kind:"error" as const, message:error.message};
+		reportUnexpectedActionError("loadCases", error, {appId: args.appId, caseType: args.caseType});
+		return expiredSelection;
+	}
+}
+
+const selectionPage = z.object({
+	kind: z.literal("page"),
+	after: z.number().int().nonnegative(),
+	size: z.number().int().min(1).max(100),
+});
+
+const selectionEdit = z.discriminatedUnion("kind", [
+	z.object({kind: z.literal("choose"), caseId: z.string().min(1).max(255), checked: z.boolean()}),
+	z.object({kind: z.literal("all")}),
+	z.object({kind: z.literal("clear")}),
+	z.object({kind: z.literal("seal")}),
+]);
+
+export async function updatePreviewSelectionAction(
+	args: SelectionRequest & {
+		selection: string;
+		device?: PreviewDevice;
+		operation: z.input<typeof selectionPage> | z.input<typeof selectionEdit>;
+	},
+) {
+	try {
+		const request = selectionRequest.extend({
+			selection: uuidSchema,
+			operation: z.union([selectionPage, selectionEdit]),
+		}).safeParse(args);
+		if (!request.success) return expiredSelection;
+		const context = await resolveAuthorizedPreviewContext({
+			appId: request.data.appId,
+			personaUuid: request.data.personaUuid,
+			required: "view",
+			loadBlueprint: true,
+			device: args.device,
+		});
+		if (context.kind !== "ready") return context;
+		const audience = selectionAudience(request.data, context);
+		if (!audience) return expiredSelection;
+		const db = await getCaseStoreDatabase();
+		const {operation, selection} = request.data;
+		if (operation.kind === "page") {
+			const page = await readPreviewSelectionPage(db, audience, selection, operation.after, operation.size);
+			return page ? {kind:"page" as const, ...page} : expiredSelection;
+		}
+		const updated = await editPreviewSelection(db, audience, selection, operation);
+		return updated ? {kind:"selection" as const, selection: updated} : expiredSelection;
+	} catch (error) {
+		if (!(error instanceof AppAccessError))
+			reportUnexpectedActionError("loadCases", error, {appId: args.appId});
+		return expiredSelection;
+	}
 }
 
 export async function loadCasesAction(

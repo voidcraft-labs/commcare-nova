@@ -1,0 +1,208 @@
+import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+import type { Uuid } from "@/lib/domain";
+import type { Database } from "../sql/database";
+
+/** Every caller derives this audience from the committed app and authenticated
+ * worker. A handle is an address in this audience, never authorization. */
+export interface PreviewSelectionAudience {
+	readonly app: string;
+	readonly project: string;
+	readonly actor: string;
+	readonly session: string;
+	readonly worker: string;
+	readonly run: Uuid;
+	readonly module: Uuid;
+	readonly blueprintDigest: string;
+}
+
+interface SelectionHeader {
+	readonly id: Uuid;
+	readonly offered_count: number;
+	readonly selected_count: number;
+	readonly maximum: number;
+	readonly next_selection_ordinal: string;
+	readonly sealed_revision: Uuid | null;
+}
+
+export interface PreviewSelectionStatus {
+	readonly id: Uuid;
+	readonly offered: number;
+	readonly selected: number;
+	readonly maximum: number;
+	readonly revision: Uuid | null;
+}
+
+function status(row: SelectionHeader): PreviewSelectionStatus {
+	return {
+		id: row.id,
+		offered: row.offered_count,
+		selected: row.selected_count,
+		maximum: row.maximum,
+		revision: row.sealed_revision,
+	};
+}
+
+function audienceFilter(audience: PreviewSelectionAudience): RawBuilder<boolean> {
+	return sql<boolean>`s.app_id = ${audience.app}
+		AND s.project_id = ${audience.project}
+		AND s.actor_id = ${audience.actor}
+		AND s.session_id = ${audience.session}
+		AND s.worker_id = ${audience.worker}
+		AND s.preview_run = ${audience.run}
+		AND s.module_uuid = ${audience.module}
+		AND s.blueprint_digest = ${audience.blueprintDigest}
+		AND s.expires_at > statement_timestamp()
+		AND EXISTS (SELECT 1 FROM public.apps a
+			WHERE a.id = s.app_id AND a.project_id = s.project_id AND a.deleted_at IS NULL)
+		AND EXISTS (SELECT 1 FROM public.auth_session i
+			WHERE i.id = s.session_id AND i."userId" = s.actor_id AND i."expiresAt" > statement_timestamp())`;
+}
+
+/** Store the list query's identities directly in SQL, in the same snapshot
+ * as the worker's authorization. The list supplies a stable total order. */
+export async function materializePreviewSelection(
+	tx: Transaction<Database>,
+	audience: PreviewSelectionAudience,
+	population: RawBuilder<unknown>,
+	maximum: number,
+	selectAll: boolean,
+): Promise<PreviewSelectionStatus | undefined> {
+	const created = await sql<{ id: Uuid }>`
+		INSERT INTO public.preview_case_selections
+			(app_id, project_id, actor_id, session_id, worker_id, preview_run, module_uuid, blueprint_digest, maximum)
+		SELECT a.id, a.project_id, i."userId", i.id, ${audience.worker}, ${audience.run},
+			${audience.module}, ${audience.blueprintDigest}, ${maximum}
+		FROM public.apps a JOIN public.auth_session i ON i.id = ${audience.session}
+		WHERE a.id = ${audience.app} AND a.project_id = ${audience.project} AND a.deleted_at IS NULL
+			AND i."userId" = ${audience.actor} AND i."expiresAt" > statement_timestamp()
+		RETURNING id`.execute(tx);
+	const id = created.rows[0]?.id;
+	if (!id) return;
+	const result = await sql<SelectionHeader>`
+		WITH eligible AS MATERIALIZED (${population}),
+		counts AS (SELECT count(*)::integer AS offered FROM eligible),
+		choice AS (
+			SELECT offered, CASE WHEN ${selectAll} AND offered <= ${maximum} THEN offered ELSE 0 END AS selected
+			FROM counts
+		), inserted AS (
+			INSERT INTO public.preview_case_selection_items
+				(selection_id, case_id, case_type, offered_ordinal, selected_ordinal)
+			SELECT ${id}, case_id, case_type, ordinal, CASE WHEN selected > 0 THEN ordinal END
+			FROM eligible CROSS JOIN choice
+			RETURNING 1
+		)
+		UPDATE public.preview_case_selections s
+		SET offered_count = c.offered, selected_count = c.selected, next_selection_ordinal = c.selected::bigint + 1
+		FROM choice c WHERE s.id = ${id}
+		RETURNING s.*`.execute(tx);
+	return status(result.rows[0]);
+}
+
+export type PreviewSelectionEdit =
+	| { readonly kind: "choose"; readonly caseId: string; readonly checked: boolean }
+	| { readonly kind: "clear" | "all" | "seal" };
+
+/** Writers serialize on the header. The selected order is the worker's
+ * choice order, or the offered order for Select all. A sealed revision is
+ * immutable and can be referenced by a signed form opening. */
+export async function editPreviewSelection(
+	db: Kysely<Database>,
+	audience: PreviewSelectionAudience,
+	id: Uuid,
+	edit: PreviewSelectionEdit,
+): Promise<PreviewSelectionStatus | undefined> {
+	return db.transaction().execute(async (tx) => {
+		const held = await sql<SelectionHeader>`SELECT s.*
+			FROM public.preview_case_selections s WHERE s.id = ${id} AND ${audienceFilter(audience)}
+			FOR UPDATE OF s`.execute(tx);
+		const row = held.rows[0];
+		if (!row) return;
+		if (row.sealed_revision) return edit.kind === "seal" ? status(row) : undefined;
+		let count = row.selected_count;
+		let next = BigInt(row.next_selection_ordinal);
+		if (edit.kind === "seal") {
+			if (!count) return;
+			const sealed = await sql<SelectionHeader>`UPDATE public.preview_case_selections
+				SET sealed_revision = pg_catalog.uuidv7() WHERE id = ${id} RETURNING *`.execute(tx);
+			return status(sealed.rows[0]);
+		}
+		if (edit.kind === "clear" || edit.kind === "all") {
+			if (edit.kind === "all" && row.offered_count > row.maximum) return;
+			const checked = edit.kind === "all";
+			await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = NULL
+				WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL`.execute(tx);
+			if (checked)
+				await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = offered_ordinal
+					WHERE selection_id = ${id}`.execute(tx);
+			count = checked ? row.offered_count : 0;
+			next = BigInt(count) + 1n;
+		} else if (edit.kind === "choose") {
+			const choice = await sql<{ checked: boolean }>`SELECT selected_ordinal IS NOT NULL AS checked
+				FROM public.preview_case_selection_items WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
+			const before = choice.rows[0];
+			if (!before) return;
+			if (before.checked === edit.checked) return status(row);
+			if (edit.checked && count === row.maximum) return;
+			await sql`UPDATE public.preview_case_selection_items SET selected_ordinal = ${edit.checked ? next.toString() : null}
+				WHERE selection_id = ${id} AND case_id = ${edit.caseId}`.execute(tx);
+			count += edit.checked ? 1 : -1;
+			if (edit.checked) next += 1n;
+		}
+		const updated = await sql<SelectionHeader>`UPDATE public.preview_case_selections
+			SET selected_count = ${count}, next_selection_ordinal = ${next.toString()}
+			WHERE id = ${id} RETURNING *`.execute(tx);
+		return status(updated.rows[0]);
+	});
+}
+
+export interface PreviewSelectionItem {
+	readonly caseId: string;
+	readonly caseType: string;
+	readonly ordinal: number;
+	readonly checked: boolean;
+}
+
+export async function readPreviewSelectionPage(
+	db: Kysely<Database>,
+	audience: PreviewSelectionAudience,
+	id: Uuid,
+	after: number,
+	size: number,
+): Promise<{ selection: PreviewSelectionStatus; items: readonly PreviewSelectionItem[] } | undefined> {
+	return db.transaction().setIsolationLevel("repeatable read").execute(async (tx) => {
+		const found = await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
+			WHERE s.id = ${id} AND ${audienceFilter(audience)}`.execute(tx);
+		const row = found.rows[0];
+		if (!row) return;
+		const page = await sql<PreviewSelectionItem>`SELECT case_id AS "caseId", case_type AS "caseType",
+				offered_ordinal AS ordinal, selected_ordinal IS NOT NULL AS checked
+			FROM public.preview_case_selection_items
+			WHERE selection_id = ${id} AND offered_ordinal > ${after}
+			ORDER BY offered_ordinal LIMIT ${size}`.execute(tx);
+		return {selection: status(row), items: page.rows};
+	});
+}
+
+/** Called while the submission's app and case authorization is locked. The
+ * caller checks the current population and executes the operation program in
+ * the same transaction. A once-valid snapshot grants no current case access. */
+export async function readSealedPreviewSelection(
+	tx: Transaction<Database>,
+	audience: PreviewSelectionAudience,
+	id: Uuid,
+	revision: Uuid,
+	maximum: number,
+): Promise<readonly { caseId: string; caseType: string }[] | undefined> {
+	const found = await sql<SelectionHeader>`SELECT s.* FROM public.preview_case_selections s
+		WHERE s.id = ${id} AND s.sealed_revision = ${revision} AND ${audienceFilter(audience)}
+		AND s.selected_count BETWEEN 1 AND ${maximum} AND s.maximum = ${maximum}
+		FOR SHARE OF s`.execute(tx);
+	const row = found.rows[0];
+	if (!row) return;
+	const selected = await sql<{ caseId: string; caseType: string }>`
+		SELECT case_id AS "caseId", case_type AS "caseType"
+		FROM public.preview_case_selection_items
+		WHERE selection_id = ${id} AND selected_ordinal IS NOT NULL
+		ORDER BY selected_ordinal`.execute(tx);
+	return selected.rows.length === row.selected_count ? selected.rows : undefined;
+}

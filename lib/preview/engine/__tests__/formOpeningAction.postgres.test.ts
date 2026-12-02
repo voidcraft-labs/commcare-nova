@@ -31,7 +31,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import { previewMenuCaseContext } from "../../menuProjection";
 import { previewPlatformRules } from "../../platform";
-import { submitFormAction } from "../caseDataBinding";
+import { openPreviewSelectionAction, submitFormAction, updatePreviewSelectionAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { EngineController } from "../engineController";
 import {
@@ -675,6 +675,77 @@ it("submits the case retained before the first command after Back on Android", a
 			},
 		]),
 	);
+});
+
+it("materializes a worker’s ordered case list and seals choices across pages", async () => {
+	const app = "signed-selection-pages";
+	const doc = buildDoc({
+		appId: app,
+		appSettings: {...NEW_APP_SETTINGS, runsOnlyOn: "web-apps"},
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [{
+			name: "Visits",
+			caseType: "person",
+			caseListConfig: {
+				...caseListConfig([{field: "case_name", header: "Name"}]),
+				selection: {kind: "multiple", maximum: 101},
+			},
+			forms: [{
+				name: "Close visits",
+				type: "close",
+				postSubmit: "app_home",
+				fields: [{kind: "hidden", id: "done", calculate: "'yes'"}],
+			}],
+		}],
+	});
+	await h.seedAppWithBlueprint(doc, {id: app, owner: member.id, projectId: project});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`, [member.session, member.id]);
+	await pool.query(`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,opened_on,properties)
+		SELECT $1,$2,'visit-' || i,'person','Visit ' || i,'open',
+			CASE WHEN i=131 THEN 'another-worker' ELSE $3 END,
+			now() + i * interval '1 second','{}' FROM generate_series(1,131) i`, [app,project,member.id]);
+	const moduleUuid = doc.moduleOrder[0];
+	const args = {
+		appId: app,
+		moduleUuid,
+		previewRun: testUuid("preview-selection-pages"),
+		device: webAppsDevice(),
+		blueprintDigest: await blueprintRevisionDigest(doc),
+	};
+	const opened = await openPreviewSelectionAction({
+		...args,
+		caseType: "person",
+		blueprint: doc,
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+	});
+	expect(opened).toMatchObject({kind:"selection",selection:{offered:130,selected:0,maximum:101}});
+	if (opened.kind !== "selection") throw new Error("Expected a worker selection");
+	const run = {...args, selection: opened.selection.id};
+	const update = (operation: Parameters<typeof updatePreviewSelectionAction>[0]["operation"]) =>
+		updatePreviewSelectionAction({...run, operation});
+	expect(await update({kind:"page",after:128,size:10})).toMatchObject({kind:"page",items:[
+		{caseId:"visit-129",ordinal:129,checked:false},
+		{caseId:"visit-130",ordinal:130,checked:false},
+	]});
+	expect(await update({kind:"all"})).toMatchObject({kind:"error"});
+	expect(await update({kind:"choose",caseId:"visit-131",checked:true})).toMatchObject({kind:"error"});
+	for (const id of ["visit-130","visit-1"])
+		expect(await update({kind:"choose",caseId:id,checked:true})).toMatchObject({kind:"selection"});
+	const sealed = await update({kind:"seal"});
+	expect(sealed).toMatchObject({kind:"selection",selection:{selected:2,revision:expect.any(String)}});
+	expect(await update({kind:"seal"})).toEqual(sealed);
+	expect(await update({kind:"choose",caseId:"visit-2",checked:true})).toMatchObject({kind:"error"});
+
+	const stored = await pool.query(`SELECT case_id FROM preview_case_selection_items
+		WHERE selection_id=$1 AND selected_ordinal IS NOT NULL ORDER BY selected_ordinal`, [run.selection]);
+	expect(stored.rows).toEqual([{case_id:"visit-130"},{case_id:"visit-1"}]);
+	expect(await updatePreviewSelectionAction({...run,previewRun:testUuid("another-run"),
+		operation:{kind:"page",after:0,size:100}})).toMatchObject({kind:"error"});
+	await pool.query("UPDATE preview_case_selections SET expires_at=now() WHERE id=$1", [run.selection]);
+	expect(await update({kind:"page",after:0,size:100})).toMatchObject({kind:"error"});
 });
 
 it.each([false, true])(

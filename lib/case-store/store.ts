@@ -1250,6 +1250,13 @@ export interface CaseStore extends SchemaCaseStore {
 
 	/** An automatic device selection returns its complete set in datum order,
 	 * or only its exact population count when that set exceeds the maximum. */
+	createPreviewSelection?(
+		query: QueryArgs,
+		audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience,
+		maximum: number,
+		selectAll: boolean,
+	): Promise<import("./postgres/previewCaseSelections").PreviewSelectionStatus | undefined>;
+
 	queryAutomaticSelection(
 		args: QueryArgs,
 		maximum: number,

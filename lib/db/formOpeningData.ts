@@ -23,6 +23,12 @@ export async function reclaimExpiredFormOpeningData(): Promise<number> {
 	return result.rows[0]?.retired ?? 0;
 }
 
+export async function reclaimExpiredPreviewSelections(): Promise<number> {
+	const db = await getAppDb();
+	const result = await sql<{ retired: number }>`SELECT public.nova_reclaim_expired_case_selections() AS retired`.execute(db);
+	return result.rows[0]?.retired ?? 0;
+}
+
 export async function putFormOpeningData(
 	key: OpeningDataKey,
 	bytes: Buffer,
