@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { UIMessage } from "ai";
 import { betterAuth } from "better-auth";
+import { sql } from "kysely";
 import { v7 as uuidV7 } from "uuid";
 import {
 	caseChoiceDoc,
@@ -631,6 +632,16 @@ export async function createSmokeBuilders(
 			});
 			caseWorkspaceCaseIds.push(inserted.caseId);
 		}
+		// These rows represent storage already present before the Time cutover.
+		// The migration test proves how the old schema populates this metadata.
+		await (await getCaseStoreDatabase())
+			.updateTable("cases")
+			.set({
+				legacy_time_tags: sql<string>`jsonb_build_object('next_dose', properties->'next_dose')`,
+			})
+			.where("app_id", "=", caseWorkspaceAppId)
+			.where("case_id", "in", caseWorkspaceCaseIds)
+			.execute();
 		const firstCaseId = caseWorkspaceCaseIds[0];
 		if (!firstCaseId) {
 			throw new Error("e2e/seed.ts: patient workspace seeded no case rows");

@@ -135,6 +135,15 @@ The JSONB receipt owns the patch, and replay rehydrates its
 timestamps to the live `CaseRow` types. The patch also carries the stored
 property-type map for every returned row case type, so a Preview casedb can
 preserve typed lexical semantics after a type leaves the active blueprint.
+Time answers are stored in the bare-clock spelling the question submits.
+A restored case-to-case Time copy retains the source text, including an
+explicit offset. Device SQL and the form runtime compare the untyped leaves
+as text. The migration records older ambiguous `Z` spellings separately on
+live and archived values. Restored device reads interpret those tags as
+wall clocks while a fresh restore preserves explicit offsets on new values.
+A fresh write clears its old marker even when it has the same text. Signed
+openings and receipts created before the cutover recover the old reading
+from their retained property declarations.
 The result stores the exact committed-blueprint digest used to derive its
 program and routing topology; callers may replay effects across later app
 edits, but must not choose a next screen from a different digest. Callers must not reconstruct accepted

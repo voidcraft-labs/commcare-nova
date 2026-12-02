@@ -391,8 +391,6 @@ function retainBasicDaysBesideNumbers(
 	return converted;
 }
 
-const RETAINED_BASIC_DAYS = new WeakMap<ReadContext, ReadonlySet<string>>();
-
 /** Each property a date-and-time question's day is saved straight to beside
  *  a writer that gives it no day: a pair of writers no one type holds
  *  (`any-other-mixed-writer-pair`), once per property. */
@@ -806,7 +804,6 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 		DATETIME_DECLARATIONS.set(ctx, declareHiddenDateTimes(draft, writes));
 	});
 	const retainedBasicDays = retainBasicDaysBesideNumbers(ctx, writes);
-	RETAINED_BASIC_DAYS.set(ctx, retainedBasicDays);
 	for (const mixed of mixedDays(writes)) {
 		const key = JSON.stringify([mixed.caseType, mixed.property]);
 		if (retainedBasicDays.has(key)) continue;
@@ -918,11 +915,7 @@ export function settleWriterTypes(
 		for (const [property, types] of byProperty) {
 			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
 			const agreement = inference.propertyTypes.get(caseType)?.get(property);
-			if (
-				agreement?.origin?.kind === "joined" &&
-				RETAINED_BASIC_DAYS.get(ctx)?.has(JSON.stringify([caseType, property]))
-			)
-				continue;
+			if (agreement?.origin?.kind === "joined") continue;
 			const cast = agreement?.castBy;
 			let integerOpeningReadsFreeText = false;
 			if (

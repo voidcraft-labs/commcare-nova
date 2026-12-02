@@ -400,6 +400,7 @@ function buildAncestorLeaf(args: {
 			"cs0.location_id as location_id",
 			"cs0.parent_case_id as parent_case_id",
 			"cs0.properties as properties",
+			"cs0.legacy_time_tags as legacy_time_tags",
 		]);
 		return projected.as(leafAlias) as unknown as AliasedExpression<
 			RelationPathLeafRow,
@@ -455,6 +456,7 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.location_id as location_id`,
 		`${leafCasesAlias}.parent_case_id as parent_case_id`,
 		`${leafCasesAlias}.properties as properties`,
+		`${leafCasesAlias}.legacy_time_tags as legacy_time_tags`,
 	]);
 	return projected.as(leafAlias) as unknown as AliasedExpression<
 		RelationPathLeafRow,
@@ -509,6 +511,7 @@ function buildSubcaseLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
 	]);
 
 	return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -564,6 +567,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
 	]);
 
 	// Both branches must project the same column names in the same
@@ -599,6 +603,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.location_id as location_id",
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
+		"cs0.legacy_time_tags as legacy_time_tags",
 	]);
 
 	return ancestorBranch
