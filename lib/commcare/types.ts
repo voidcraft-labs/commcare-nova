@@ -639,6 +639,7 @@ export type HqFormLink<XPath = string> =
 /** The keys a basic and an advanced form share (HQ's `FormBase` and its mixins). */
 interface HqFormBase<XPath, LinkXPath> {
 	submit_label?: LocalizedString;
+	submit_notification_label?: LocalizedString;
 	session_endpoint_id?: string;
 	auto_gps_capture?: boolean;
 	respect_relevancy?: boolean;

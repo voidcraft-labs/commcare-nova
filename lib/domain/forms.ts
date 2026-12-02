@@ -22,6 +22,7 @@ import {
 	sharedFormSchema,
 } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
+import { languageWireCodeSchema } from "./localization";
 import { menuBadgeSchema } from "./menuBadge";
 import { mediaAssetIdSchema } from "./multimedia";
 import {
@@ -34,6 +35,7 @@ import {
 	casePlacementSchema,
 	ownClosePlacementSchema,
 } from "./placements";
+import { ownRecordSchema } from "./records";
 import { type Uuid, uuidSchema } from "./uuid";
 
 /** One physical form text, even when several question or choice slots use it:
@@ -960,6 +962,17 @@ export const formSchema = z.strictObject({
 	 * default; an explicitly empty source is a button with no text. Other
 	 * languages use the form's submit-label translation unit. */
 	submitLabel: z.strictObject({ text: z.string().optional() }).optional(),
+	/** The Web Apps receipt, keyed by the account language on the server.
+	 * HQ keeps saved text for a language after it is removed from the app. */
+	submissionConfirmation: z
+		.strictObject({
+			text: z.string().optional(),
+			otherAccountLanguages: ownRecordSchema(
+				languageWireCodeSchema,
+				z.string(),
+			).optional(),
+		})
+		.optional(),
 	dataRootName: formRootNameSchema.optional(),
 	entryPoint: formEntryPointSchema.optional(),
 	/** Case creations whose IDs a caller supplies when opening this form through a deep link.

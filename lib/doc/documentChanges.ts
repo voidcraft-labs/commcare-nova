@@ -215,6 +215,7 @@ export const FORM_KEY_PARTS = {
 	heldOpeningOrder: "case-changes",
 	computedDatums: "settings",
 	submitLabel: "settings",
+	submissionConfirmation: "settings",
 	entryPoint: "settings",
 	entryCaseCreations: "settings",
 	uuid: null,

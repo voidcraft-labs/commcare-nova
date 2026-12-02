@@ -182,6 +182,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}prompt-key-outside-nova-s-name-grammar`,
 		"schema:CaseSearchProperty.name",
 	),
+	relatedDateRange: refuse(
+		`${S}date-range-matching-a-related-case-property`,
+		"schema:CaseSearchProperty.name",
+	),
 	nameReserved: refuse(
 		`${S}a-prompt-that-reaches-hq-as-its-own-key-named-as-a-config-keys`,
 		"schema:CaseSearchProperty.name",
@@ -1103,6 +1107,16 @@ const PARENT_PROMPT_CLAIMS = [
 	P.thirdParentName,
 ] as const;
 
+function relatedPromptKey(key: string) {
+	const parts = key.split("/");
+	const property = parts.pop();
+	const [first, ...rest] = parts;
+	return first && property && parts.every(isAdvancedCaseIndexIdentifier) &&
+		isParentPathSearchProperty(property)
+		? { property, first, rest, hops: parts.length }
+		: undefined;
+}
+
 /** A labeled text or date prompt carried by native parent links. */
 function parentPathPromptBinding(prompt: JsonCursor):
 	| {
@@ -1120,37 +1134,29 @@ function parentPathPromptBinding(prompt: JsonCursor):
 	| undefined {
 	const key = prompt.peek("name");
 	if (typeof key !== "string") return undefined;
-	const parts = key.split("/");
-	const property = parts.pop();
+	const related = relatedPromptKey(key);
+	if (related === undefined || prompt.peek("exclude") === true) return undefined;
+	const { property, first, rest, hops } = related;
 	const widget = prompt.peek("input_");
 	const nameClaim =
 		widget === "date"
-			? parts.length < 5
+			? hops < 5
 				? [
 						P.parentDateName,
 						P.nestedParentDateName,
 						P.thirdParentDateName,
 						P.fourthParentDateName,
-					][parts.length - 1]
+					][hops - 1]
 				: P.fifthParentDateName
 			: !widget ||
 					widget === "select1" ||
 					widget === "select" ||
 					widget === "checkbox"
 				? PARENT_PROMPT_CLAIMS[
-						Math.min(parts.length, PARENT_PROMPT_CLAIMS.length) - 1
+						Math.min(hops, PARENT_PROMPT_CLAIMS.length) - 1
 					]
 				: undefined;
-	const [first, ...rest] = parts;
-	if (
-		!property ||
-		!nameClaim ||
-		!first ||
-		!parts.every(isAdvancedCaseIndexIdentifier) ||
-		!isParentPathSearchProperty(property) ||
-		prompt.peek("exclude") === true
-	)
-		return undefined;
+	if (!nameClaim) return undefined;
 	return {
 		key,
 		property,
@@ -1319,6 +1325,8 @@ function readPrompt(
 				(!exclude && !settingsPrompt && isReservedSearchInputName(name))
 	)
 		refuseWith("name", P.nameReserved);
+	else if (!projectService && !exclude && prompt.peek("input_") === "daterange" && relatedPromptKey(name))
+		refuseWith("name", P.relatedDateRange);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
 		refuseWith("name", P.nameOutside);
 	else if (defaultFilterNames.has(name)) {

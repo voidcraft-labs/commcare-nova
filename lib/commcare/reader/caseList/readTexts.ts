@@ -102,12 +102,15 @@ function writeReadTexts(
 				: current.source;
 			// A generated unit's own wording, read from the override HQ holds for its key, is an
 			// entry even where it equals the text its base gives: the app holds the two apart.
+			const sparseFormWording =
+				current.role === "form-submit-label" ||
+				current.role === "form-submission-confirmation";
 			const read =
 				((current.generated || current.role === "search-input-group-label") &&
 					own.has(language)) ||
-				current.role === "form-submit-label"
+				sparseFormWording
 					? ownWordingEntryFor(current.valueKind, fallback, value, source, {
-							keepBlank: current.role === "form-submit-label",
+							keepBlank: sparseFormWording,
 						})
 					: translationEntryFor(current.valueKind, fallback, value, source);
 			const entry = read && {

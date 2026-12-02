@@ -2399,6 +2399,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	heldBasicOpening: "config",
 	heldOpeningOrder: "config",
 	"submitLabel.text": "display-text",
+	"submissionConfirmation.text": "display-text",
+	"submissionConfirmation.otherAccountLanguages": "display-text",
 	// An owned entry point declares identity and an external name; it has no expression or foreign reference.
 	"entryPoint.uuid": "identity",
 	"entryPoint.id": "declaration",
@@ -2688,6 +2690,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputs[].addressReceiver.suffix": "wire-token",
 	"caseListConfig.searchInputGroups[].uuid": "identity",
 	"caseListConfig.searchInputGroups[].label": "display-text",
+	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
 	"caseListConfig.searchFilters[].uuid": "identity",
 	"caseSearchConfig.relatedRecords": "config",
 	"caseListConfig.searchFilters[].target.kind": "discriminator",
