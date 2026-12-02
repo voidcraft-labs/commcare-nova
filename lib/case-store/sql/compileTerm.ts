@@ -1322,6 +1322,7 @@ function casePropertyText(
 		.ref(`${alias}.properties`, "->")
 		.key(key);
 	const caseType = scalarColumnRef(alias, "case_type");
+	const legacyTimeTag = sql`${scalarColumnRef(alias, "legacy_time_tags")}->${key}::text`;
 	const isDecimal =
 		types.devicePropertyTypes === undefined
 			? sql`(select (decl.schema->'properties'->${key}::text) in
@@ -1330,7 +1331,9 @@ function casePropertyText(
 			: sql`(${JSON.stringify(types.devicePropertyTypes)}::jsonb->${caseType}->>${key}::text) = 'decimal'`;
 	value = sql`case when jsonb_typeof(${json}) = 'number' and
 		coalesce(${isDecimal}, ${caseType} = any(${decimalTypes}::text[]))
-		then public.nova_device_decimal_text((${json})::float8) else ${value} end`;
+		then public.nova_device_decimal_text((${json})::float8)
+		when ${json} = ${legacyTimeTag} then left(${value}, -1)
+		else ${value} end`;
 	if (owner) {
 		value = sql`case when jsonb_exists(${properties}, 'userid') then ${value}
 			else coalesce(nullif(${scalarColumnRef(alias, "owner_id")}, ''), ${scalarColumnRef(alias, "modified_by")}) end`;

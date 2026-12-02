@@ -859,7 +859,7 @@ async function readOpeningValues(
 				case_id text, app_id text, case_type text, owner_id text, modified_by text, status text,
 				opened_on timestamptz, modified_on timestamptz, closed_on timestamptz,
 				case_name text, external_id text, location_id text, parent_case_id text,
-				properties jsonb)
+				properties jsonb, legacy_time_tags jsonb)
 		), case_indices AS (
 			SELECT * FROM jsonb_to_recordset(${JSON.stringify(opening.cases.indices)}::jsonb)
 			AS opening_index(case_id text, ancestor_id text, target_case_type text, identifier text, relationship text, depth int)
@@ -4145,6 +4145,7 @@ async function applyRetypeEffect(
 		.set({
 			case_type: toCaseType,
 			properties: JSON.stringify(finalDocument),
+			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined
 				? {}
 				: { case_name: entry.preparedRename }),
@@ -4286,6 +4287,7 @@ function storedText(value: JsonValue | undefined): string {
 interface StoredCaseValues {
 	readonly case_type: string;
 	readonly decimalProperties?: readonly string[];
+	readonly legacy_time_tags?: Readonly<Record<string, string>>;
 	readonly case_id: string;
 	readonly owner_id: string | null;
 	readonly modified_by?: string | null;
@@ -4313,6 +4315,7 @@ async function readStoredCaseValues(
 			"c.external_id",
 			"c.location_id",
 			"c.properties",
+			"c.legacy_time_tags",
 		])
 		.where("c.app_id", "=", appId)
 		.where("c.project_id", "=", host.projectId)
