@@ -128,7 +128,11 @@ export function rebaseNavigationMedia(
 			)
 				continue;
 			next[tag] = {
-				...(iconOverride && { iconOverride }),
+				...(iconOverride && {
+					iconOverride,
+					...(ownRecordValue(carrier.mediaByLanguage, from(tag))
+						?.iconPackagedByLogo && { iconPackagedByLogo: true as const }),
+				}),
 				...(audioLabelOverride && { audioLabelOverride }),
 				...(icon !== shared.icon && { icon: icon ?? null }),
 				...(audioLabel !== shared.audioLabel && {

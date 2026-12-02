@@ -28,13 +28,20 @@ export function submittedSearchResultDetailAnswers(
 		referencedPrompts.length > 0 && !defaultSearch
 			? withSearchInputExpressionValues(referencedPrompts, values)
 			: values;
+	const logicalNames = new Map(
+		referencedPrompts.map((prompt) => [prompt.uuid, prompt.name]),
+	);
 	return new Map(
 		columns.flatMap((column) =>
 			"inputUuid" in column
 				? [
 						[
 							column.inputUuid,
-							defaultSearch ? null : submitted.get(column.inputName) || null,
+							defaultSearch
+								? null
+								: submitted.get(
+										logicalNames.get(column.inputUuid) ?? column.inputName,
+									) || null,
 						],
 					]
 				: [],

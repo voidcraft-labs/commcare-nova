@@ -33,11 +33,16 @@ import {
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import type { Uuid } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain";
-import { claimSearchedCasesAction } from "@/lib/preview/engine/caseDataBinding";
+import {
+	claimSearchedCasesAction,
+	type PreviewPriorClaimHandle,
+	type PreviewSearchClaimHandle,
+} from "@/lib/preview/engine/caseDataBinding";
 import type { ClaimSearchedCasesResult } from "@/lib/preview/engine/caseDataBindingTypes";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
 import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
+import { previewMenuCaseContext } from "@/lib/preview/menuProjection";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import {
 	useMarkPreviewDeviceSynced,
@@ -63,6 +68,7 @@ const NO_CASE_IDS: readonly string[] = [];
 interface ClaimInFlight {
 	readonly token: number;
 	readonly caseIds: readonly string[];
+	readonly sealedSelection?: true;
 	/** Undefined while the claim posts; once it settled, the device snapshot
 	 *  that was showing then. The claim stops waiting when a newer snapshot
 	 *  lands. */
@@ -75,8 +81,10 @@ export function useClaimSearchedCases(): {
 	claim(
 		caseIds: readonly string[],
 		choices: readonly PreviewCaseChoice[],
+		selection?: PreviewSearchClaimHandle,
 	): Promise<ClaimOutcome>;
 	inFlightCaseIds: readonly string[];
+	selectionWaitingForRestore: boolean;
 } {
 	const session = useBuilderSessionApi();
 	const doc = useBlueprintDocApi();
@@ -95,8 +103,9 @@ export function useClaimSearchedCases(): {
 		async (
 			caseIds: readonly string[],
 			choices: readonly PreviewCaseChoice[],
+			selection?: PreviewSearchClaimHandle,
 		): Promise<ClaimOutcome> => {
-			if (caseIds.length === 0)
+			if (caseIds.length === 0 && selection === undefined)
 				return { kind: "claimed", created: [], alreadyClaimed: [] };
 			const before = session.getState();
 			const appId = before.appId;
@@ -113,7 +122,11 @@ export function useClaimSearchedCases(): {
 					(entry) =>
 						entry.settledOver === undefined || entry.settledOver === showing,
 				),
-				{ token, caseIds: ids },
+				{
+					token,
+					caseIds: ids,
+					...(selection && { sealedSelection: true as const }),
+				},
 			]);
 			let result: ClaimOutcome;
 			try {
@@ -139,29 +152,89 @@ export function useClaimSearchedCases(): {
 						group.caseIds.push(choice.caseId);
 					bySource.set(source.moduleUuid, group);
 				}
-				const sources = [...bySource.values()];
+				const sealed = new Map<Uuid, PreviewSearchClaimHandle>();
+				if (selection) sealed.set(selection.source.moduleUuid, selection);
+				const priorSelections: PreviewPriorClaimHandle[] = [];
+				const required = new Set<Uuid>();
+				const state = doc.getState();
+				const blueprint = { ...state, caseTypes: effectiveCaseTypes(state) };
+				for (const module of [...bySource.keys(), ...sealed.keys()]) {
+					let parent = previewMenuCaseContext(
+						blueprint,
+						module,
+						before.previewMenuCaseSelections,
+					).parentModuleUuid;
+					while (parent !== undefined && !required.has(parent)) {
+						required.add(parent);
+						parent = previewMenuCaseContext(
+							blueprint,
+							parent,
+							before.previewMenuCaseSelections,
+						).parentModuleUuid;
+					}
+				}
 				const prior = Object.entries(before.previewMenuCaseSelections).flatMap(
-					([id, selection]) => {
-						const module = doc.getState().modules[id];
-						if (!module || !selection.cases.length) return [];
-						const source = selection.cases[0].searchSource;
+					([id, chosen]) => {
+						const module = blueprint.modules[id];
+						if (!module || !chosen.cases.length) return [];
+						const source = chosen.cases[0].searchSource;
+						const keepSearch = source && {
+							answers: [...source.answers],
+							...(source.defaultSearch && { defaultSearch: true as const }),
+						};
+						const records = chosen.recordSelection;
+						if (records && records.linkedFrom === undefined) {
+							const sourceModule = records.sourceModule ?? module.uuid;
+							const handle = {
+								id: records.id,
+								revision: records.revision,
+								previewRun: before.previewSessionId,
+							};
+							if (required.has(module.uuid))
+								priorSelections.push({
+									moduleUuid: module.uuid,
+									sourceModule,
+									...handle,
+									...keepSearch,
+								});
+							if (
+								source &&
+								source.moduleUuid === sourceModule &&
+								bySource.has(sourceModule) &&
+								!sealed.has(sourceModule)
+							)
+								sealed.set(sourceModule, {
+									...handle,
+									source: { ...source, answers: [...source.answers] },
+								});
+							return [];
+						}
+						if (!required.has(module.uuid)) return [];
 						return [
 							{
 								moduleUuid: module.uuid,
-								caseIds: selection.cases.map((row) => row.caseId),
-								...(source && {
-									answers: [...source.answers],
-									...(source.defaultSearch && { defaultSearch: true as const }),
-								}),
+								caseIds: chosen.cases.map((row) => row.caseId),
+								...keepSearch,
 							},
 						];
 					},
 				);
+				const sources = [...bySource.values()].filter(
+					(source) => !sealed.has(source.moduleUuid),
+				);
+				const sealedIds = new Set(
+					[...bySource.values()]
+						.filter((source) => sealed.has(source.moduleUuid))
+						.flatMap((source) => source.caseIds),
+				);
+				const rawIds = new Set(sources.flatMap((source) => source.caseIds));
 				result = await claimSearchedCasesAction({
 					appId,
-					caseIds: ids,
+					caseIds: ids.filter((id) => rawIds.has(id) || !sealedIds.has(id)),
 					sources,
 					prior,
+					...(sealed.size > 0 && { selections: [...sealed.values()] }),
+					...(priorSelections.length > 0 && { priorSelections }),
 					...(before.previewPersonaUuid === undefined
 						? {}
 						: { personaUuid: before.previewPersonaUuid }),
@@ -172,8 +245,10 @@ export function useClaimSearchedCases(): {
 			}
 			const rules = previewPlatformRules(device.platform);
 			const rereads =
-				result.kind === "claimed" &&
-				(result.created.length > 0 || rules.claimThenSync);
+				(result.kind === "claimed" &&
+					(result.created.length > 0 || rules.claimThenSync)) ||
+				(result.kind === "claimed-selection" &&
+					(result.created > 0 || rules.claimThenSync));
 			if (rereads) {
 				for (const caseType of effectiveCaseTypes(doc.getState()))
 					invalidateCaseData(appId, caseType.name);
@@ -203,15 +278,24 @@ export function useClaimSearchedCases(): {
 		[controller, device, doc, markSynced, session],
 	);
 
-	const inFlightCaseIds = useMemo(() => {
-		const waiting = claims.filter(
-			(entry) =>
-				entry.settledOver === undefined || entry.settledOver === snapshot,
-		);
-		return waiting.length === 0
-			? NO_CASE_IDS
-			: [...new Set(waiting.flatMap((entry) => entry.caseIds))];
-	}, [claims, snapshot]);
-
-	return { claim, inFlightCaseIds };
+	const waiting = useMemo(
+		() =>
+			claims.filter(
+				(entry) =>
+					entry.settledOver === undefined || entry.settledOver === snapshot,
+			),
+		[claims, snapshot],
+	);
+	const inFlightCaseIds = useMemo(
+		() =>
+			waiting.length === 0
+				? NO_CASE_IDS
+				: [...new Set(waiting.flatMap((entry) => entry.caseIds))],
+		[waiting],
+	);
+	return {
+		claim,
+		inFlightCaseIds,
+		selectionWaitingForRestore: waiting.some((entry) => entry.sealedSelection),
+	};
 }

@@ -242,6 +242,11 @@ export const PLATFORM_CELLS: Readonly<
 		structural("connect-app"),
 	"forms-and-case-writes/advanced-open-connection-unicode-name@web-apps":
 		structural("advanced-index-name-requires-android"),
+	"forms-and-case-writes/advanced-case-property-unicode-name@web-apps":
+		structural("advanced-case-property-name-requires-android"),
+	"forms-and-case-writes/submit-notification-label@android": stated(
+		"form-submission-confirmation",
+	),
 	"questions/submitted-answer-name-only-android-stores@web-apps": structural(
 		"answer-name-requires-android",
 	),
@@ -269,6 +274,15 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-image-jr@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"menus-and-case-lists/lookup-extras-ordered-protocol-rows@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-extras-global-calculations@web-apps": stated(
+		"case-list-android-lookup",
+	),
+	"menus-and-case-lists/lookup-case-row-result-expression@web-apps": stated(
+		"case-list-android-lookup",
+	),
 	"menus-and-case-lists/lookup-extras-worker-context@web-apps": stated(
 		"case-list-android-lookup",
 	),
@@ -292,6 +306,12 @@ export const PLATFORM_CELLS: Readonly<
 		expression("case-list-here"),
 	"expressions-and-data/companion-lookup-count@web-apps": expression(
 		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-counts@web-apps": expression(
+		"case-list-lookup-count",
+	),
+	"expressions-and-data/companion-lookup-values@web-apps": stated(
+		"case-list-lookup-values",
 	),
 	"expressions-and-data/session-data-stringquery@web-apps": expression(
 		"case-list-search-text",

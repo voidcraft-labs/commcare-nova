@@ -1411,13 +1411,11 @@ function settleSearchResultDetailColumns(
 			branch = { text: source.text };
 		} else {
 			const prompts = config.searchInputs.filter(
-				(prompt) =>
-					prompt.name === source.inputName ||
-					searchInputRequestKey(prompt) === source.inputName,
+				(prompt) => searchInputRequestKey(prompt) === source.inputName,
 			);
 			if (prompts.length === 0 && source.onList !== true) {
 				branch = { text: source.prefix + source.suffix };
-			} else if (prompts.length === 1 && prompts[0].name === source.inputName) {
+			} else if (prompts.length === 1) {
 				branch = {
 					inputUuid: prompts[0].uuid,
 					prefix: source.prefix,
