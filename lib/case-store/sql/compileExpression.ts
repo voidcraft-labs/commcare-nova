@@ -445,8 +445,9 @@ export function compileSubmittedTextValue(
 	)
 		return compileSubmittedBranch(expr, ctx);
 	const type = submittedOutputType(expr, ctx);
+	if (type === "int" || type === "decimal")
+		return eb.cast(compileBranchValue(expr, ctx, false), "float8");
 	const compiled = compileExpression(expr, ctx);
-	if (type === "int" || type === "decimal") return eb.cast(compiled, "float8");
 	if (
 		type === "datetime" &&
 		!(expr.kind === "term" && expr.term.kind === "field") &&

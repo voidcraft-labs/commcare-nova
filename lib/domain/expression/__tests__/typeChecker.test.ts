@@ -3358,6 +3358,67 @@ describe("several values where one is needed", () => {
 	});
 });
 
+it("checks writes against each known type a case-change formula can reach", () => {
+	const property = "visit_total";
+	const numeric = term(formField(RULES.n));
+	const text = term(literal("blue"));
+	const types = [
+		caseTypeSchema.parse({
+			name: "visit",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "int" },
+			],
+		}),
+		caseTypeSchema.parse({
+			name: "household",
+			properties: [
+				{ name: property, label: proseText("Total"), data_type: "text" },
+			],
+		}),
+	];
+	const base = rulesDoc();
+	const makeDoc = (condition?: Expression): BlueprintDoc => ({
+		...base,
+		caseTypes: [...(base.caseTypes ?? []), ...types],
+		forms: {
+			...base.forms,
+			[RULES.form]: {
+				...base.forms[RULES.form],
+				caseOperations: [
+					{
+						uuid: RULES.operation,
+						id: "visit",
+						action: "create",
+						caseType: "household",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						retypeExpression: term(literal("visit")),
+						...(condition !== undefined && { retypeCondition: condition }),
+						writes: [{ property, value: numeric }],
+					},
+				],
+			},
+		},
+	});
+	const slot: ExpressionSlotRef = {
+		entity: "form",
+		uuid: RULES.form,
+		slot: "case_operation_write_value",
+		member: { operationUuid: RULES.operation, property },
+	};
+	const conditional = makeDoc(gt(formField(RULES.n), literal(4)));
+	const context = slotContext(conditional, slot, new Map());
+	expect(context?.profile.expectation).toEqual({
+		kind: "assignment",
+		destinations: ["text", "int"],
+	});
+	expect(slotOutcome(conditional, slot, numeric).errors).toEqual([]);
+	expect(codes(slotOutcome(conditional, slot, text).errors)).toContain(
+		"expected-value",
+	);
+	expect(slotOutcome(makeDoc(matchNone()), slot, text).errors).toEqual([]);
+});
+
 describe("a Hidden Value read", () => {
 	it("keeps an untyped Hidden Value's held class with no type opinion", () => {
 		const doc = rulesDoc();
