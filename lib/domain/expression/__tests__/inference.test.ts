@@ -261,7 +261,7 @@ describe("Hidden Value data types", () => {
 });
 
 describe("Hidden Value writer opinions", () => {
-	it("saves a Hidden-only disagreement as text, and keeps it apart where a question opens on the property's value", () => {
+	it("stores mixed Hidden answers as text and retains the receiving question’s cast", () => {
 		const joined = doc({
 			register: [hidden("number", { calculate: "1" }, "score")],
 			followUp: [hidden("words", { calculate: "'high'" }, "score")],
@@ -288,21 +288,12 @@ describe("Hidden Value writer opinions", () => {
 				}),
 			],
 		});
-		expect(propertyType(built, "score")).toBeUndefined();
+		expect(propertyType(built, "score")).toBe("text");
 		expect(
 			inferExpressionTypes(built).propertyTypes.get("patient")?.get("score")
 				?.castBy,
 		).toEqual({ field: uuid("score-seen"), type: "int" });
-		const verdicts = hiddenWriterVerdicts(built);
-		expect(
-			verdicts.map((verdict) => [
-				verdict.writer.field,
-				verdict.findings.map((finding) => finding.reason),
-			]),
-		).toEqual([
-			[uuid("number"), ["hidden-disagreement"]],
-			[uuid("words"), ["hidden-disagreement"]],
-		]);
+		expect(hiddenWriterVerdicts(built)).toEqual([]);
 	});
 
 	it("agrees on decimal for a Hidden-only integer and decimal pair", () => {
@@ -320,7 +311,7 @@ describe("Hidden Value writer opinions", () => {
 		expect(hiddenWriterVerdicts(built)).toEqual([]);
 	});
 
-	it("holds a Hidden writer to the type its question sets", () => {
+	it("holds a Hidden writer to an explicitly declared date property", () => {
 		const date = f({
 			uuid: uuid("visit"),
 			kind: "date",
@@ -329,6 +320,9 @@ describe("Hidden Value writer opinions", () => {
 			caseWrite: { caseType: "patient", property: "visit_date" },
 		});
 		const refused = doc({
+			properties: [
+				{ name: "visit_date", label: "Visit date", data_type: "date" },
+			],
 			register: [
 				hidden("text", { calculate: "concat('not', '-a-date')" }, "visit_date"),
 			],
@@ -337,12 +331,9 @@ describe("Hidden Value writer opinions", () => {
 		const verdicts = hiddenWriterVerdicts(refused);
 		expect(verdicts).toHaveLength(1);
 		expect(verdicts[0].writer.field).toBe(uuid("text"));
-		// The date question opens on the property's value, so the two are not
-		// saved as text.
 		expect(verdicts[0].property).toEqual({
 			type: "date",
-			origin: { kind: "field", field: uuid("visit") },
-			castBy: { field: uuid("visit"), type: "date" },
+			origin: { kind: "declared" },
 		});
 		expect(verdicts[0].findings).toEqual([
 			{ reason: "type", path: [], type: "text" },
@@ -388,21 +379,19 @@ describe("Hidden Value writer opinions", () => {
 			new Set(["date"]),
 		);
 		expect(hiddenWriterVerdicts(preloaded)).toEqual([]);
-		// Any other starting value is the writer's own, and holds an opinion:
-		// text beside the date question, which opens on the value in the
-		// follow-up and would stop on the text.
+		// An independent text writer contributes its own spelling. The date
+		// question still casts that spelling when the case supplies it.
 		for (const value of [
 			{ default_value: "'not-a-date'" },
 			{ calculate: "'not-a-date'" },
-		])
-			expect(
-				hiddenWriterVerdicts(
-					doc({
-						register: [hidden("start", value, "visit_date")],
-						followUp: [date],
-					}),
-				)[0]?.findings,
-			).toEqual([{ reason: "type", path: [], type: "text" }]);
+		]) {
+			const mixed = doc({
+				register: [hidden("start", value, "visit_date")],
+				followUp: [date],
+			});
+			expect(propertyType(mixed, "visit_date")).toBe("text");
+			expect(hiddenWriterVerdicts(mixed)).toEqual([]);
+		}
 	});
 });
 
@@ -554,15 +543,16 @@ describe("writer opinions beside a case operation's write", () => {
 		expect(validate(undeclared)).toEqual([]);
 	});
 
-	it("keeps a Hidden Value's own type where no fact types the property", () => {
+	it("finds a shared text property for a Hidden Value that captures a day or a moment", () => {
 		const raw = doc({
 			register: [hidden("first", { calculate: "'abc'" }, "untyped")],
 			followUp: [hidden("second", { calculate: "now()" }, "untyped")],
 		});
 		expect(
 			inferExpressionTypes(raw).writerOpinions.get("patient")?.get("untyped"),
-		).toEqual(new Set(["text", "datetime"]));
-		// A date beside text is saved as text, which takes both.
+		).toEqual(new Set(["text"]));
+		expect(propertyType(raw, "untyped")).toBe("text");
+		// A date beside text uses the same shared property.
 		const joined = doc({
 			register: [hidden("first", { calculate: "'abc'" }, "untyped")],
 			followUp: [hidden("second", { calculate: "today()" }, "untyped")],

@@ -876,24 +876,26 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 		apply: exactSearchModeIsAbsent,
 	},
 	{
-		/** One record's starting values in any order, and in the order CommCare HQ's form builder
-		 *  lists the questions they fill: the export writes that order
-		 *  (`formOpeningAssignments.ts::openingAssignmentsInRunOrder`), so the reader returns it. */
+		/** A form first published by Nova writes new assignments in question
+		 * order. The reader preserves that map in its saved order, including
+		 * when a later edit moves questions. */
 		id: "starting-values-in-question-order",
 		kind: "one-wire",
 		apply: (doc) => {
 			const moved: [Uuid, FormOpeningAssignment[]][] = [];
 			for (const formUuid of Object.keys(doc.forms) as Uuid[]) {
 				const held = doc.forms[formUuid]?.openingAssignments;
-				if (held === undefined || held.length < 2) continue;
+				if (!held?.length || doc.forms[formUuid].heldOpeningOrder) continue;
 				const ordered = openingAssignmentsInRunOrder(doc, formUuid, held);
-				if (ordered.some((one, index) => one !== held[index]))
-					moved.push([formUuid, ordered]);
+				moved.push([formUuid, ordered]);
 			}
 			if (moved.length === 0) return doc;
 			return withCandidate(doc, (draft) => {
-				for (const [formUuid, ordered] of moved)
-					draft.forms[formUuid].openingAssignments = structuredClone(ordered);
+				for (const [formUuid, ordered] of moved) {
+					const form = draft.forms[formUuid];
+					form.openingAssignments = structuredClone(ordered);
+					form.heldOpeningOrder = true;
+				}
 			});
 		},
 	},

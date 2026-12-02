@@ -9,7 +9,10 @@ import {
 	formStructure,
 } from "@/lib/domain/expression/formStructure";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
-import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
+import {
+	openingAssignmentSource,
+	openingAssignmentsInRunOrder,
+} from "@/lib/domain/formOpeningAssignments";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type { HqAppSource } from "../../hq/appSource";
 import { withCandidate } from "../candidate";
@@ -56,10 +59,8 @@ const signature = (source: Source, path: string, property: string) =>
 	JSON.stringify([carrier(source), path, property]);
 
 /** Two loads can reach the same question. An old fold remains equivalent
- * only while the whole opening sequence still has the same inputs. A stored
- * baseline holds every source map in canonical key order
- * (`baselineSource.ts::inStoredKeyOrder`), so the stages compare in that
- * order: a change of order alone within one preload map is not observable. */
+ * only while the whole opening sequence holds the same inputs and order.
+ * HQ builds setvalues by iterating each saved preload map in key order. */
 function nativeOpeningStages(actions: unknown): string {
 	if (!isJsonObject(actions)) return "[]";
 	const loads = Array.isArray(actions.load_update_cases)
@@ -72,8 +73,19 @@ function nativeOpeningStages(actions: unknown): string {
 	].flatMap(([kind, action]) => {
 		if (!isJsonObject(action)) return [];
 		// An earlier automatic or indexed load can supply a later load.
-		const { update: _update, close_condition: _close, ...settings } = action;
-		return [[kind, settings]];
+		const {
+			update: _update,
+			close_condition: _close,
+			preload,
+			...settings
+		} = action;
+		return [
+			[
+				kind,
+				settings,
+				isJsonObject(preload) ? Object.entries(preload) : preload,
+			],
+		];
 	});
 	return canonicalJsonText(stages);
 }
@@ -284,10 +296,13 @@ export function settleOpeningAssignments(
 			...(first && { via: [first, ...rest] }),
 		});
 	}
-	if (rows.length)
+	if (rows.length) {
+		const ordered = openingAssignmentsInRunOrder(doc, form.uuid, rows, true);
 		ctx.doc = withCandidate(doc, (draft) => {
 			const target = draft.forms[form.uuid];
-			target.openingAssignments = rows;
+			target.openingAssignments = ordered;
+			target.heldOpeningOrder = true;
 			if (form.docType === "Form") target.heldBasicOpening = true;
 		});
+	}
 }
