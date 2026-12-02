@@ -66,7 +66,7 @@ function eachObject(list: unknown, visit: (item: JsonObject) => void): void {
  * original order cannot be recovered from those source bytes alone. */
 export const ORDERED_PRELOAD_BASELINE_KEY = "__nova_ordered_preloads";
 
-function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
+function preloadMaps(form: unknown): readonly (JsonObject | undefined)[] {
 	const actions = isObject(form) ? form.actions : undefined;
 	if (!isObject(actions)) return [];
 	const loads = Array.isArray(actions.load_update_cases)
@@ -74,10 +74,34 @@ function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
 		: [];
 	return [actions.case_preload, actions.usercase_preload, ...loads].map(
 		(action) =>
-			isObject(action) && isObject(action.preload)
-				? Object.keys(action.preload)
-				: [],
+			isObject(action) && isObject(action.preload) ? action.preload : undefined,
 	);
+}
+
+function orderedPreloadKeys(form: unknown): readonly (readonly string[])[] {
+	return preloadMaps(form).map((map) => (map ? Object.keys(map) : []));
+}
+
+/** Namespaces for which a historical baseline no longer attests execution order. */
+export function unrecordedPreloadNamespaces(
+	source: unknown,
+): ReadonlySet<string> {
+	const namespaces = new Set<string>();
+	if (
+		!isObject(source) ||
+		source[ORDERED_PRELOAD_BASELINE_KEY] === true ||
+		!Array.isArray(source.modules)
+	)
+		return namespaces;
+	for (const menu of source.modules)
+		for (const form of formsOf(menu))
+			if (
+				isObject(form) &&
+				typeof form.xmlns === "string" &&
+				orderedPreloadKeys(form).some((keys) => keys.length > 1)
+			)
+				namespaces.add(form.xmlns);
+	return namespaces;
 }
 
 /** Canonical source text keeps the ordered map HQ turns into setvalues. */
@@ -337,6 +361,8 @@ export type AppChangePart =
 			readonly name: string;
 			/** Its menu's name, from HQ's current read. */
 			readonly menuName: string;
+			/** A pre-cutover baseline discarded the native assignment order. */
+			readonly needsStartingValueOrderReview?: true;
 	  };
 
 /** Null, false, zero, an empty string, list or map. */
@@ -860,16 +886,17 @@ export function diffHqAppSource(input: {
 			}
 			if (earlierForms.length !== currentForms.length) continue;
 			for (const [form, currentForm] of currentForms.entries()) {
+				const earlierOrder = orderedPreloadKeys(earlierForms[form]);
+				const needsStartingValueOrderReview =
+					!knowsPreloadOrder && earlierOrder.some((keys) => keys.length > 1);
 				if (
 					!equalUnderSchema(
 						formWithAttachment(earlierForms[form], before.attachments),
 						formWithAttachment(currentForm, after.attachments),
 					) ||
+					needsStartingValueOrderReview ||
 					(knowsPreloadOrder &&
-						!sameJson(
-							orderedPreloadKeys(earlierForms[form]),
-							orderedPreloadKeys(currentForm),
-						))
+						!sameJson(earlierOrder, orderedPreloadKeys(currentForm)))
 				) {
 					parts.push({
 						kind: "form",
@@ -881,6 +908,9 @@ export function diffHqAppSource(input: {
 							form,
 						),
 						menuName,
+						...(needsStartingValueOrderReview && {
+							needsStartingValueOrderReview: true,
+						}),
 					});
 				}
 			}
