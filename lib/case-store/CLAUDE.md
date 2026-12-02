@@ -121,8 +121,11 @@ operations records each child as `{ authoredChildIndex, parentCaseId, caseId }`
 both remain replayable for provenance. No live consumer reconstructs an
 identity from a flat array position. The result carries the post-effect device
 patch and its direct index edges. Signed submissions apply only their submitted
-leaves, edges, and timestamp to the opening row. An empty update changes just
-the device timestamp. A childless block leaves that row and its edges as they
+leaves, edges, and timestamp to the opening row. Core keeps both readings
+of the owner in one slot and preserves a present empty leaf on the device.
+A keyed create that reaches a case absent from the signed opening starts
+from a fresh device record. HQ can retain the values and links it already
+holds for that same ID. An empty update changes just the device timestamp. A childless block leaves that row and its edges as they
 were when the form opened. HQ can still record history for either
 block and retains a later modification time it already holds. An omitted load
 creates no case history. A receipt marks rows with no device case action so
