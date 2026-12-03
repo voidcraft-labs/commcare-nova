@@ -211,6 +211,7 @@ export interface SubmissionEnvelopeHost {
 			caseId?: string;
 			ownerId?: string;
 			allowEmptyName?: true;
+			keepNameText?: true;
 			neutralTextProperties?: ReadonlySet<string>;
 			/** Inserts `caseId` only if no row holds it, deciding in the insert
 			 * itself; a taken id writes nothing and calls this, which throws. */
@@ -2312,6 +2313,7 @@ async function resolveOperationProgram(
 		write?: number;
 		laterOwner?: true;
 		retype?: true;
+		rename?: true;
 	}> = [];
 	const skippedWrites = new Map<number, Set<number>>();
 	const skipWrite = (instance: number, write: number) => {
@@ -2335,7 +2337,7 @@ async function resolveOperationProgram(
 				slot: "owner condition",
 			});
 		}
-		if (operation.ownerAfterCreate !== undefined) {
+		if (operation.ownerAfterCreate?.condition !== undefined) {
 			leafGuardSlots.push({ instance: index, laterOwner: true });
 			leafGuardRequests.push({
 				instance: index,
@@ -2353,6 +2355,16 @@ async function resolveOperationProgram(
 				operationUuid: operation.uuid,
 				operationId: operation.id,
 				slot: "case type change condition",
+			});
+		}
+		if (operation.renameCondition !== undefined) {
+			leafGuardSlots.push({ instance: index, rename: true });
+			leafGuardRequests.push({
+				instance: index,
+				predicate: operation.renameCondition,
+				operationUuid: operation.uuid,
+				operationId: operation.id,
+				slot: "rename condition",
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
@@ -2393,10 +2405,15 @@ async function resolveOperationProgram(
 	const skippedOwners = new Set<number>();
 	const skippedLaterOwners = new Set<number>();
 	const skippedRetypes = new Set<number>();
+	const skippedRenames = new Set<number>();
 	for (const [slotIndex, slot] of leafGuardSlots.entries()) {
 		if (leafGuardResults[slotIndex] === true) continue;
 		if (slot.retype) {
 			skippedRetypes.add(slot.instance);
+			continue;
+		}
+		if (slot.rename) {
+			skippedRenames.add(slot.instance);
 			continue;
 		}
 		if (slot.laterOwner) {
@@ -2473,7 +2490,7 @@ async function resolveOperationProgram(
 				expression: operation.retypeExpression,
 			});
 		}
-		if (operation.rename !== undefined) {
+		if (operation.rename !== undefined && !skippedRenames.has(index)) {
 			request(index, "rename", { expression: operation.rename });
 		}
 		if (operation.owner !== undefined && !skippedOwners.has(index)) {
@@ -3267,7 +3284,8 @@ async function resolveOperationProgram(
 				: prepareText(
 						"owner",
 						evaluatedText(bag?.laterOwner),
-						operation.ownerAfterCreate.nativeUpdate === undefined
+						operation.ownerAfterCreate.nativeUpdate === undefined ||
+							operation.ownerAfterCreate.nativeUpdate.guarded
 							? "reject"
 							: "allow",
 						operation.ownerAfterCreate.nativeUpdate?.raw
@@ -3280,6 +3298,7 @@ async function resolveOperationProgram(
 				: undefined;
 		let preparedRename =
 			operation.rename === undefined ||
+			skippedRenames.has(index) ||
 			(instance.envelope.blankSavesNothing &&
 				!sharedAnswerPresent(
 					instance.envelope,
@@ -4093,11 +4112,20 @@ async function applyOperationEffects(
 		// The device applies create's owner, then update's facets and custom
 		// leaves in wire order. A late owner binding runs after those leaves.
 		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
+		const savedPlacement =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement
+				: undefined;
 		const priorTypeRow =
 			nativeOwner !== undefined &&
-			operation.retype !== undefined &&
-			operation.placement?.kind === "save-to-case" &&
-			(operation.placement.retypeIndex ?? 0) < nativeOwner.position;
+			(operation.retype !== undefined ||
+				operation.retypeExpression !== undefined) &&
+			(savedPlacement?.retypeIndex ??
+				(operation.rename === undefined ? 0 : 1)) < nativeOwner.position;
+		const priorRenameRow =
+			nativeOwner !== undefined &&
+			operation.rename !== undefined &&
+			(savedPlacement?.renameIndex ?? 0) < nativeOwner.position;
 		const userIdPosition =
 			operation.writes?.findIndex(
 				(write) => write.property === "userid" && write.via === undefined,
@@ -4106,7 +4134,8 @@ async function applyOperationEffects(
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites ||
 			(nativeOwner !== undefined &&
 				userIdPosition >= 0 &&
-				userIdPosition < nativeOwner.position - Number(priorTypeRow));
+				userIdPosition <
+					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
 		const earlyOwner =
 			(!ownerAfterWrites ? entry.preparedLaterOwner : undefined) ??
 			entry.preparedOwner;
@@ -4410,9 +4439,18 @@ async function applyCreateEffect(
 		entry.neutralTextProperties === undefined
 			? {}
 			: { neutralTextProperties: entry.neutralTextProperties };
+	const finalName = entry.preparedRename ?? entry.preparedName;
+	const keepNameText =
+		operation.placement?.kind === "save-to-case" &&
+		(entry.preparedRename === undefined
+			? operation.placement.createScalars?.rawName === true ||
+				operation.keepNameText === true
+			: operation.placement.rawRename === true);
 	const allowsNativeName =
 		operation.placement?.kind === "save-to-case" &&
-		(operation.placement.createScalars?.rawName === true ||
+		((entry.preparedRename !== undefined &&
+			operation.placement.noRenameGuard) ||
+			operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
 		// Core and HQ set the type on a create even when its ID already exists.
@@ -4426,12 +4464,12 @@ async function applyCreateEffect(
 				trx,
 				host,
 				appId,
-				{ ...entry, preparedRename: entry.preparedName },
+				{ ...entry, preparedRename: finalName },
 				operation.retype ?? operation.caseType,
 				device,
 			);
 		} else if (
-			entry.preparedName !== undefined ||
+			finalName !== undefined ||
 			Object.keys(scalars).length > 0 ||
 			Object.keys(patch).length > 0
 		) {
@@ -4441,10 +4479,11 @@ async function applyCreateEffect(
 				caseId: entry.caseId,
 				...neutral,
 				...(allowsNativeName && { allowBlankName: true as const }),
+				...(keepNameText && { keepNameText: true as const }),
 				patch: {
-					...(entry.preparedName === undefined
+					...(finalName === undefined
 						? {}
-						: { case_name: receivedCaseDatetimeText(entry.preparedName) }),
+						: { case_name: receivedCaseDatetimeText(finalName) }),
 					...scalars,
 					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
 				},
@@ -4455,7 +4494,7 @@ async function applyCreateEffect(
 		}
 		return;
 	}
-	if (entry.preparedName === undefined) {
+	if (finalName === undefined) {
 		throw new Error(
 			compilerBugMessage({
 				where: "case-store.submissionEnvelope.applyCreateEffect",
@@ -4478,7 +4517,7 @@ async function applyCreateEffect(
 		...neutral,
 		seed: {
 			caseType: operation.retype ?? operation.caseType,
-			caseName: receivedCaseDatetimeText(entry.preparedName),
+			caseName: receivedCaseDatetimeText(finalName),
 			...(scalars.external_id === undefined
 				? {}
 				: { externalId: scalars.external_id }),
@@ -4491,6 +4530,7 @@ async function applyCreateEffect(
 			(operation.action === "create" && operation.keepNameText)) && {
 			allowEmptyName: true as const,
 		}),
+		...(keepNameText && { keepNameText: true as const }),
 		caseId: entry.caseId,
 		...(entry.preparedOwner === undefined
 			? {}

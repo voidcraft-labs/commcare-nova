@@ -2,7 +2,7 @@ import type { Transaction } from "kysely";
 import type { AppDatabase } from "@/lib/db/pg";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 
-/** Only the live adopted HQ app supplies the original case namespaces. */
+/** The live target baseline fences the keyed prefixes used by the cutover. */
 export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 	const rows = await tx
 		.selectFrom("app_deployment_keyed_case_ids as k")
@@ -19,8 +19,13 @@ export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 				.onRef("r.server", "=", "d.server")
 				.onRef("r.domain", "=", "d.domain"),
 		)
+		.leftJoin("app_deployment_baselines as b", (join) =>
+			join
+				.onRef("b.deployment_id", "=", "d.id")
+				.onRef("b.remote_app_id", "=", "r.remote_id"),
+		)
 		.where("r.kind", "=", "app")
-		.where("r.ownership", "=", "adopted")
+		.where("r.ownership", "in", ["adopted", "nova-created"])
 		.where("r.superseded_at", "is", null)
 		.where("r.released_at", "is", null)
 		.where("r.remote_missing_at", "is", null)
@@ -32,6 +37,9 @@ export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 			"d.id as deploymentId",
 			"r.id as mappingId",
 			"r.push_token as mappingToken",
+			"r.ownership",
+			"b.source_digest as baselineDigest",
+			"b.nova_revision as baselineRevision",
 			"k.nova_operation_uuid as operationUuid",
 			"k.case_type as caseType",
 			"k.case_id_prefix as prefix",
@@ -39,5 +47,10 @@ export async function keyedCaseOriginFacts(tx: Transaction<AppDatabase>) {
 		.orderBy("d.id")
 		.orderBy("k.nova_operation_uuid")
 		.execute();
-	return { rows, digest: canonicalJsonDigest(rows) };
+	const evidence = rows.map(({ baselineRevision, ...row }) => ({
+		...row,
+		baselineRevision:
+			baselineRevision === null ? null : String(baselineRevision),
+	}));
+	return { rows: evidence, digest: canonicalJsonDigest(evidence) };
 }

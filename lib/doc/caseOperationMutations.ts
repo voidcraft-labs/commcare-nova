@@ -67,6 +67,7 @@ const OPERATION_PATCH_KEYS = [
 	"ownerAfterCreate",
 	"ownerOnlyIfChanged",
 	"rename",
+	"renameCondition",
 	"renameOnlyIfChanged",
 	"retype",
 	"retypeExpression",
@@ -191,7 +192,12 @@ function scalarOperationUpdate(
 				...(!deepEqual(before.closeAfter, after.closeAfter)
 					? { closeAfter: after.closeAfter ?? null }
 					: {}),
-				...(before.rename !== undefined ? { rename: null } : {}),
+				...(!deepEqual(before.rename, after.rename)
+					? { rename: clearable(after.rename) }
+					: {}),
+				...(!deepEqual(before.renameCondition, after.renameCondition)
+					? { renameCondition: clearable(after.renameCondition) }
+					: {}),
 				...(before.renameOnlyIfChanged !== undefined
 					? { renameOnlyIfChanged: null }
 					: {}),
@@ -246,6 +252,9 @@ function scalarOperationUpdate(
 					: {}),
 				...(!deepEqual(before.rename, after.rename)
 					? { rename: clearable(after.rename) }
+					: {}),
+				...(!deepEqual(before.renameCondition, after.renameCondition)
+					? { renameCondition: clearable(after.renameCondition) }
 					: {}),
 				...flagPatch("renameOnlyIfChanged", before, after),
 				...(!deepEqual(before.retype, after.retype)
