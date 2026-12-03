@@ -585,3 +585,147 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
             assert seen[last_shared]["label"] == "Edited again in HQ"
             assert [group["uuid"] for group in seen] == [group["uuid"] for group in groups]
         evidence(f"repeated-search-headings-{layout}-published", {"before": before, "after": after, "forms": forms})
+
+
+@pytest.mark.parametrize("layout", [
+    "field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only",
+    "different-name-with-wording", "different-name-with-custom-wording", "only-fields-with-group-keys",
+])
+def test_hq_build_uses_the_saved_search_group_keys(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
+):
+    from proof.editors import pages
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["search-grouped-prompts"]
+    with webapps_hq.project(document) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        app = operations.held_app(unit, app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        if layout == "field-under-a-different-heading":
+            rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout == "group-key-with-no-heading":
+            rows[1]["group_key"] = "older_unlabeled_group"
+        elif layout in ("heading-name-differs", "different-name-with-wording", "different-name-with-custom-wording"):
+            rows[0]["name"] = "label_key_only"
+            if layout == "different-name-with-wording":
+                rows.append({"doc_type": "CaseSearchProperty", "name": rows[0]["group_key"],
+                             "label": {"en": "Heading from another field"}, "group_key": rows[2]["group_key"],
+                             "exclude": True})
+        elif layout == "headings-only":
+            rows = [row for row in rows if row.get("is_group")]
+        else:
+            rows = [row for row in rows if not row.get("is_group")]
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+        if layout == "different-name-with-custom-wording":
+            translations = {code: dict(entries) for code, entries in app.translations.items()}
+            translations.setdefault("en", {})[f"search_property.m0.{rows[0]['group_key']}"] = "Heading from app translations"
+            ops.set_json(author, app_id, "/translations", translations)
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        properties = operations.held_app(unit, app_id).get_module(0).search_config.properties
+        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row["group_key"]) for row in rows]
+        with project.released(formplayer_runner) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                {"eval": """() => {
+                    const words = (selector) => [...document.querySelectorAll(selector)]
+                        .filter(el => el.getClientRects().length).map(el => el.textContent.trim());
+                    return {headings: words('.search-query-group-header-label'),
+                            prompts: words('#query-list-contents .query-caption label')};
+                }"""},
+            ])
+        assert not run.page_errors and not run.dialogs
+        visible = run.value(-1)
+        evidence(f"search-uses-saved-group-keys-{layout}", {
+            "saved": [row.to_json() for row in properties], "visible": visible,
+            "screens": run.screens, "consoleErrors": run.console_errors,
+            "formplayer": [exchange.json() for exchange in run.answered("navigate_menu")],
+        })
+        replies = [exchange.json() for exchange in run.answered("navigate_menu")]
+        if layout == "heading-name-differs":
+            [refusal] = [reply for reply in replies if reply.get("type") == "text"]
+            missing = f"search_property.m0.{rows[0]['group_key']}"
+            assert f"The Localizer could not find a definition for ID: {missing}" in refusal["exception"]
+            assert not run.screens[-1].get("query") and visible == {"headings": [], "prompts": []}
+            return
+        if layout == "group-key-with-no-heading":
+            [query] = [reply for reply in replies if reply.get("type") == "query"]
+            assert query["displays"][0]["groupKey"] == rows[1]["group_key"]
+            assert rows[1]["group_key"] not in query["groupHeaders"]
+            assert not run.screens[-1].get("query") and visible == {"headings": [], "prompts": []}
+            return
+        expected = {
+            "headings-only": {"headings": [], "prompts": []},
+            "field-under-a-different-heading": {"headings": ["Case details"], "prompts": ["Name", "Record name"]},
+            "different-name-with-wording": {"headings": ["Heading from another field", "Case details"],
+                                            "prompts": ["Name", "Record name", "Heading from another field"]},
+            "different-name-with-custom-wording": {"headings": ["Heading from app translations", "Case details"],
+                                                   "prompts": ["Name", "Record name"]},
+            "only-fields-with-group-keys": {"headings": [], "prompts": ["Name", "Record name"]},
+        }
+        assert visible == expected[layout]
+        if layout in ("field-under-a-different-heading", "different-name-with-wording"):
+            from corehq import privileges
+
+            from proof.hq import redis as hq_redis
+            from proof.hq.conftest import nova_shaped_upload
+            from proof.hq.seams import also_granted, api_rate_limits
+            from proof.matrix import retain
+            from proof.matrix.author import READER
+
+            ids = [(form.unique_id, form.xmlns) for form in app.get_module(0).forms]
+            expected_rows = [(row.name, row.group_key) for row in properties]
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                with author.step("search-heading-placement:api"):
+                    credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+                def read(stage, **options):
+                    answers = retain.app_reads(author, app_id, credential)
+                    project_data, media = retain.project_data_reads(author, app_id, credential)
+                    inputs = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                    if stage == "source":
+                        evidence("search-heading-placement-source", inputs)
+                    (result,) = retain.run_bundle([{
+                        "id": f"search-heading-placement-{stage}", "mode": "first-read", "input": inputs,
+                        "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                    }])
+                    assert result["kind"] == "read", result.get("findings")
+                    raw = result["held"][0]["found"]
+                    return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
+
+                original, _ = read("source")
+                module = original["moduleOrder"][0]
+                config = original["modules"][module]["caseListConfig"]
+                first, second = config["searchInputGroups"]
+                if layout == "field-under-a-different-heading":
+                    assert first["afterInput"] is None and second["afterInput"] == config["searchInputs"][0]["uuid"]
+                    assert [field["group"] for field in config["searchInputs"]] == [second["uuid"]] * 2
+                else:
+                    assert first["savedLabelKey"] == rows[0]["name"] and first["savedGroupKey"] == rows[0]["group_key"]
+                _, edited = read("edit", emitApplication={
+                    "appId": app_id, "domain": unit.domain,
+                    "mutations": [{"kind": "setCaseListMeta", "uuid": module, "patch": {
+                        "searchInputGroups": [first, {**second, "label": "Edited in Nova"}],
+                    }}],
+                })
+                payload = edited["application"]
+                with author.step("search-heading-placement:publish"):
+                    uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id=app_id))
+                assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+                reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
+                assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+                published = operations.held_app(unit, app_id).get_module(0)
+                assert [(form.unique_id, form.xmlns) for form in published.forms] == ids
+                assert [(row.name, row.group_key) for row in published.search_config.properties] == expected_rows
+                assert published.search_config.properties[2].label["en"] == "Edited in Nova"
+                with project.released(formplayer_runner) as release:
+                    run = Session(release, editor_driver).run([
+                        *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,
+                        {"eval": """() => [...document.querySelectorAll('.search-query-group-header-label')]
+                            .filter(el => el.getClientRects().length).map(el => el.textContent.trim())"""},
+                    ])
+                assert not run.page_errors and not run.dialogs
+                assert run.value(-1) == [*expected[layout]["headings"][:-1], "Edited in Nova"]

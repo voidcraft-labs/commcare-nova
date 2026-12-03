@@ -431,9 +431,13 @@ export function buildSearchPrompts(
 			const { element, localeId } = searchGroupElement(moduleId, group.key);
 			headings.push(element);
 			referenced.add(localeId);
-			writeText(localeId, group.label, group.labelUnit);
 			writeText(
-				composeHintLocaleId(moduleId, group.key),
+				composeSearchPropertyLocaleId(moduleId, group.labelKey),
+				group.label,
+				group.labelUnit,
+			);
+			writeText(
+				composeHintLocaleId(moduleId, group.labelKey),
 				group.hint ?? "",
 				group.hintUnit,
 			);

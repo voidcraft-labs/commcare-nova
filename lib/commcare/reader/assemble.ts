@@ -1607,12 +1607,12 @@ function sourceSearchGroupKeys(
 	);
 	if (saved.length !== emitted.length) return [];
 	return saved.flatMap(({ row, index }, ordinal) => {
-		if (typeof row.name !== "string" || row.name !== row.group_key) return [];
+		if (typeof row.name !== "string") return [];
 		const group = emitted[ordinal];
 		return [
 			{
 				key: searchGroupLocaleId(`m${module.index}`, row.name),
-				destination: searchGroupLocaleId(`m${position}`, group.key),
+				destination: searchGroupLocaleId(`m${position}`, group.labelKey),
 				owner: `${module.json.pointer}/search_config/properties/${index}/group_key`,
 				unit: generatedWordingId(group.uuid, "searchGroupHeading"),
 			},
