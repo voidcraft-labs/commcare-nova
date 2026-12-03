@@ -15,6 +15,7 @@ import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
 // ordering (the own case first, as the array holds it; iteration-major
 // repeat expansion).
 
+import { readFileSync } from "node:fs";
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -86,6 +87,7 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { sharedVisitEntries } from "../../../../proof/targeted/documents/sharedVisitEntries";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
@@ -265,72 +267,54 @@ describe("engine → builder → executor acceptance", () => {
 	it.each([undefined, "no", "yes"])(
 		"submits a signed case close that reads a bounded repeat (%s)",
 		async (answer) => {
-			const question = testUuid("bounded-departed");
-			const repeat = testUuid("bounded-visits");
-			const close = testUuid("bounded-close");
-			const doc = buildDoc(
-				{
-					caseTypes: [{ name: "patient", properties: [] }],
-					modules: [
-						{
-							name: "Patients",
-							caseType: "patient",
-							caseListConfig: caseListConfig([
-								{ field: "case_name", header: "Name" },
-							]),
-							forms: [
-								{
-									name: "Discharge",
-									type: "followup",
-									fields: [
-										f({
-											kind: "repeat",
-											uuid: repeat,
-											id: "visits",
-											label: "Visits",
-											repeat_mode: "count_bound",
-											repeat_count: term(literal(answer === undefined ? 0 : 1)),
-											children: [
-												f({
-													kind: "text",
-													uuid: question,
-													id: "departed",
-													label: "Departed",
-												}),
-											],
-										}),
-									],
-								},
-							],
-						},
-					],
-				},
-				(draft) => {
-					draft.appId = APP_ID;
-					const module = draft.moduleOrder[0];
-					const form = draft.forms[draft.formOrder[module][0]];
-					form.caseOperations = [
-						{
-							uuid: close,
-							id: "discharge",
-							action: "close",
-							caseType: "patient",
-							target: { kind: "session" },
-							closeCondition: eq(formField(question), literal("yes")),
-						},
-					];
-				},
+			const count = answer === undefined ? 0 : 1;
+			const source = JSON.parse(
+				readFileSync(
+					`proof/hq-reads/worker-choice-journeys/bounded-repeat-reader-source-${count}.json`,
+					"utf8",
+				),
+			) as LaneReadInput;
+			const reading = await readForLane({ ...source, claims: "counts" });
+			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+			const original = { ...reading.doc, appId: APP_ID };
+			const departure = Object.values(original.fields).find(
+				(field) => field.id === "departed" && field.kind === "text",
 			);
+			if (!departure)
+				throw new Error("The retained form needs a departure question.");
 			const admitted = mutationCommitVerdict(
-				doc,
-				[],
+				original,
+				[
+					{
+						kind: "updateField",
+						uuid: departure.uuid,
+						targetKind: "text",
+						patch: { label: proseText("Did the member leave?") },
+					},
+				],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
 			if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+			const doc = admitted.nextDoc;
 			const module = doc.moduleOrder[0];
-			const form = doc.formOrder[module][0];
+			const form = doc.formOrder[module][1];
+			const caseType = doc.modules[module].caseType;
+			if (!caseType) throw new Error("The retained list needs a case type.");
 			const store = makeStore(true);
-			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			for (const [case_id, case_name] of [
+				[SESSION_CASE, "Ada"],
+				[SECOND_SESSION_CASE, "Grace"],
+			]) {
+				await store.insert({
+					appId: APP_ID,
+					row: { case_id, case_type: caseType, case_name, properties: {} },
+				});
+			}
 			const snapshot = await store.readDeviceCaseDatabase({
 				appId: APP_ID,
 				restoreScope: { ownerIds: [ACTOR] },
@@ -366,7 +350,7 @@ describe("engine → builder → executor acceptance", () => {
 			if (!input) throw new Error("Expected a case close form.");
 			const engine = new FormEngine(
 				input,
-				"patient",
+				caseType,
 				undefined,
 				IDENTITY,
 				null,
@@ -374,7 +358,7 @@ describe("engine → builder → executor acceptance", () => {
 				{ device },
 			);
 			if (answer !== undefined)
-				engine.setValue("/data/visits[0]/departed", answer);
+				engine.setValue("/data/rounds[0]/departed", answer);
 			const mutation = engine.computeSubmissionMutation({
 				caseIds: [SESSION_CASE],
 				entryKey: ENTRY_KEY,
@@ -383,7 +367,7 @@ describe("engine → builder → executor acceptance", () => {
 				answer === undefined ? 0 : 1,
 			);
 			const projection = validateCaptureSubmissionProjection(mutation);
-			const result = await store.applySubmission(
+			await store.applySubmission(
 				submissionEnvelopeArgs(mutation, APP_ID, {
 					...buildCaseOperationProgramFromDoc({
 						device,
@@ -405,12 +389,20 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				}),
 			);
-			expect(
-				result.operations.find((row) => row.operationUuid === close)?.caseId,
-			).toBe(SESSION_CASE);
-			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+			const cases = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType,
+			});
+			expect(cases.find((row) => row.case_id === SESSION_CASE)).toMatchObject({
 				status: answer === "yes" ? "closed" : "open",
 				case_name: "Ada",
+			});
+			expect(
+				cases.find((row) => row.case_id === SECOND_SESSION_CASE),
+			).toMatchObject({
+				status: "open",
+				case_name: "Grace",
 			});
 		},
 	);
