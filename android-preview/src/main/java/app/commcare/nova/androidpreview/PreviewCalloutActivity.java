@@ -130,7 +130,9 @@ public final class PreviewCalloutActivity extends Activity {
                 JSONObject result;
                 try {
                     result = reason == null
-                            ? CalloutCodec.result(this, launched, data)
+                            ? CalloutCodec.result(launched, data, (targets, source) ->
+                                    CalloutCapture.upload(this, targets, source,
+                                            (body, expected) -> post(completion, body, expected)))
                             : CalloutCodec.unavailable(reason);
                 } catch (RuntimeException | org.json.JSONException badResponse) {
                     result = CalloutCodec.unavailable("unreadable");
