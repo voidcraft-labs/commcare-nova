@@ -23,19 +23,22 @@ export function navigationMediaSchema<T extends IconRef>(
 	return ownRecordSchema(key, navigationLanguageEntrySchema(icon));
 }
 
-/** Android's navigation audio controls require a local file. Plain legacy
- * text has no reference factory, and an HTTP reference returns the URL as
- * its local path. Keep the saved value that selects no audio. */
-export function isSilentNavigationAudio(address: string): boolean {
+/** The saved address of a navigation recording that has no Nova asset.
+ * Local references have their own media adoption and packaging rules. */
+export function isRetainedNavigationAudioAddress(address: string): boolean {
 	return (
+		address.length > 0 &&
 		!address.includes("\u0000") &&
-		!address.includes("\r") &&
-		!address.includes("\n") &&
-		address.trim().length > 0 &&
 		!address.startsWith("./") &&
-		(address.startsWith("https://") ||
-			address.startsWith("http://") ||
-			!address.includes("://"))
+		!/^jr:\/\//i.test(address)
+	);
+}
+
+export function isUnmappedNavigationRecording(address: string): boolean {
+	return (
+		address.startsWith("jr://file/") &&
+		address.length > "jr://file/".length &&
+		!/[\0\r\n]/.test(address)
 	);
 }
 
@@ -46,7 +49,14 @@ export function navigationLanguageEntrySchema<T extends IconRef>(
 		iconOverride: icon.optional(),
 		iconPackagedByLogo: z.literal(true).optional(),
 		audioLabelOverride: mediaAssetIdSchema.optional(),
-		silentAudioOverride: z.string().refine(isSilentNavigationAudio).optional(),
+		ordinaryAudioAddress: z
+			.string()
+			.refine(isUnmappedNavigationRecording)
+			.optional(),
+		audioAddressOverride: z
+			.string()
+			.refine(isRetainedNavigationAudioAddress)
+			.optional(),
 		icon: z
 			.union([icon, z.literal("blank")])
 			.nullable()
@@ -65,7 +75,7 @@ export function formerNavigationMediaSchema<T extends IconRef>(
 ) {
 	return ownRecordSchema(
 		languageWireCodeSchema,
-		navigationLanguageEntrySchema(icon).omit({ silentAudioOverride: true }),
+		navigationLanguageEntrySchema(icon).omit({ audioAddressOverride: true }),
 	);
 }
 
@@ -80,12 +90,17 @@ export interface NavigationMedia<T extends IconRef = IconRef> {
 			iconOverride?: T;
 			iconPackagedByLogo?: true;
 			audioLabelOverride?: MediaAssetId;
-			silentAudioOverride?: string;
+			audioAddressOverride?: string;
+			ordinaryAudioAddress?: string;
 		}
 	>;
 	mediaByFormerCode?: Record<
 		string,
-		{ icon?: T | "blank" | null; audioLabel?: MediaAssetId | "blank" | null }
+		{
+			icon?: T | "blank" | null;
+			audioLabel?: MediaAssetId | "blank" | null;
+			ordinaryAudioAddress?: string;
+		}
 	>;
 }
 
@@ -112,11 +127,21 @@ export function navigationMediaOverride<
 	] as NavigationMedia<T>[K];
 }
 
-export function navigationSilentAudio(
+export function navigationAudioAddress(
 	carrier: NavigationMedia,
 	language: string,
 ): string | undefined {
-	return ownRecordValue(carrier.mediaByLanguage, language)?.silentAudioOverride;
+	return ownRecordValue(carrier.mediaByLanguage, language)
+		?.audioAddressOverride;
+}
+
+/** An ordinary HQ recording whose file was unavailable during adoption. */
+export function ordinaryNavigationAudioAddress(
+	carrier: NavigationMedia,
+	language: string,
+): string | undefined {
+	return ownRecordValue(carrier.mediaByLanguage, language)
+		?.ordinaryAudioAddress;
 }
 
 /** Choose the files a worker sees for one installation. An explicitly empty
@@ -127,50 +152,75 @@ export function navigationFilesInLanguage<T extends IconRef>(
 	language: string,
 	app: EffectiveAppLocalization,
 	profileLanguages?: readonly string[],
-): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & { silentAudio?: string } {
+): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & { audioAddress?: string } {
 	if (!carrier.mediaByLanguage && !carrier.mediaByFormerCode)
 		return { icon: carrier.icon, audioLabel: carrier.audioLabel };
 	const installed = profileLanguages ?? app.languageOrder;
-	let silentAudio: string | undefined;
+	let audioAddress: string | undefined;
 	function shown<K extends "icon" | "audioLabel">(
 		key: K,
 	): NavigationMedia<T>[K] {
 		const read = (tag: string) => storedNavigationFile(carrier, key, tag);
 		const file = (raw: ReturnType<typeof read>) =>
 			raw == null || raw === "blank" ? undefined : raw;
-		if (!installed.some((tag) => file(read(tag)))) return undefined;
+		const ordinaryAddress = (tag: string) =>
+			key === "audioLabel"
+				? ordinaryNavigationAudioAddress(carrier, tag)
+				: undefined;
+		const address = (tag: string) =>
+			key === "audioLabel"
+				? (navigationAudioAddress(carrier, tag) ?? ordinaryAddress(tag))
+				: undefined;
+		if (!installed.some((tag) => file(read(tag)) || ordinaryAddress(tag)))
+			return undefined;
 		if (key === "audioLabel") {
-			silentAudio = navigationSilentAudio(carrier, language);
-			if (silentAudio !== undefined) return undefined;
+			audioAddress = address(language);
+			if (audioAddress !== undefined) return undefined;
 		}
 		const direct =
 			navigationMediaOverride(carrier, key, language) ?? file(read(language));
 		if (direct) return direct as NavigationMedia<T>[K];
-		const choices = new Map<string, ReturnType<typeof read>>();
+		const choices = new Map<
+			string,
+			{
+				file: ReturnType<typeof read>;
+				address?: string;
+			}
+		>();
 		if (!profileLanguages)
 			for (const [code, slots] of Object.entries(
 				carrier.mediaByFormerCode ?? {},
 			)) {
 				const raw = slots[key];
-				if (raw != null) choices.set(code, raw);
+				const address =
+					key === "audioLabel" ? slots.ordinaryAudioAddress : undefined;
+				if (raw != null || address !== undefined)
+					choices.set(code, { file: raw, address });
 			}
 		for (const tag of installed) {
 			const raw = read(tag),
 				code = app.wireCodes[tag] ?? tag;
-			if (raw != null) choices.set(code, raw);
+			const address = ordinaryAddress(tag);
+			if (raw != null || address !== undefined)
+				choices.set(code, { file: raw, address });
 			else choices.delete(code);
 		}
 		const firstCode = [...choices.keys()].sort()[0];
-		const loose =
-			firstCode === undefined ? undefined : file(choices.get(firstCode));
+		const loose = firstCode === undefined ? undefined : choices.get(firstCode);
 		for (const tag of installed) {
 			if (key === "audioLabel") {
-				silentAudio = navigationSilentAudio(carrier, tag);
-				if (silentAudio !== undefined) return undefined;
+				audioAddress = address(tag);
+				if (audioAddress !== undefined) return undefined;
 			}
 			const value =
-				navigationMediaOverride(carrier, key, tag) ?? file(read(tag)) ?? loose;
+				navigationMediaOverride(carrier, key, tag) ?? file(read(tag));
 			if (value) return value as NavigationMedia<T>[K];
+			if (loose?.address !== undefined) {
+				audioAddress = loose.address;
+				return undefined;
+			}
+			const fileFromDefault = file(loose?.file);
+			if (fileFromDefault) return fileFromDefault as NavigationMedia<T>[K];
 		}
 		return undefined;
 	}
@@ -179,7 +229,7 @@ export function navigationFilesInLanguage<T extends IconRef>(
 	return {
 		icon,
 		audioLabel,
-		...(silentAudio !== undefined && { silentAudio }),
+		...(audioAddress !== undefined && { audioAddress }),
 	};
 }
 
@@ -187,7 +237,7 @@ export function navigationFilesInLanguage<T extends IconRef>(
  * languages survive. A clear in a translation restores the shared file. */
 export function editNavigationInLanguage<T extends IconRef>(
 	carrier: NavigationMedia<T>,
-	files: { icon: T | null; audioLabel: MediaAssetId | null },
+	files: { icon?: T | null; audioLabel?: MediaAssetId | null },
 	language: string,
 	app: EffectiveAppLocalization,
 ): void {
@@ -196,16 +246,22 @@ export function editNavigationInLanguage<T extends IconRef>(
 	const translated = { ...ownRecordValue(carrier.mediaByLanguage, language) };
 	for (const role of ["icon", "audioLabel"] as const) {
 		const file = files[role];
-		if (
-			(file !== null && file === previous[role]) ||
-			(role === "audioLabel" &&
-				file === null &&
-				previous.silentAudio !== undefined)
-		)
+		if (file === undefined || (file !== null && file === previous[role]))
 			continue;
+		if (
+			role === "audioLabel" &&
+			file === null &&
+			translated.audioAddressOverride !== undefined
+		) {
+			delete translated.audioAddressOverride;
+			continue;
+		}
 		delete translated[`${role}Override`];
 		if (role === "icon") delete translated.iconPackagedByLogo;
-		else delete translated.silentAudioOverride;
+		else {
+			delete translated.audioAddressOverride;
+			delete translated.ordinaryAudioAddress;
+		}
 		if (language === sourceLanguage) {
 			if (file === null) delete carrier[role];
 			else if (role === "icon") carrier.icon = files.icon ?? undefined;
@@ -242,15 +298,20 @@ export function navigationMediaProblem(
 	doc?: BlueprintDoc,
 ): NavigationMediaProblem | undefined {
 	if (!carrier) return;
+	const ordinaryAudioHeld =
+		carrier.audioLabel !== undefined ||
+		Object.values(carrier.mediaByLanguage ?? {}).some(
+			(slots) => slots.ordinaryAudioAddress !== undefined,
+		);
 	for (const [language, slots] of Object.entries(
 		carrier.mediaByLanguage ?? {},
 	)) {
 		if (!app.languageOrder.includes(language))
 			return { kind: "language-outside-app" };
-		if (slots.silentAudioOverride !== undefined) {
+		if (slots.audioAddressOverride !== undefined) {
 			if (slots.audioLabelOverride !== undefined)
 				return { kind: "override-needs-package", role: "audioLabel" };
-			if (!carrier.audioLabel)
+			if (!ordinaryAudioHeld)
 				return { kind: "needs-shared", role: "audioLabel" };
 		}
 		if (slots.iconPackagedByLogo && !slots.iconOverride)

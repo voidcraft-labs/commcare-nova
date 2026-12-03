@@ -6,6 +6,7 @@ import type { IconRef } from "@/lib/domain/builtinIcons";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import {
 	type NavigationMedia,
+	navigationAudioAddress,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
 } from "@/lib/domain/navigationMedia";
@@ -39,10 +40,15 @@ export function useNavigationFileLens<T extends IconRef>(
 					: role === "icon"
 						? "Use shared icon"
 						: "Use shared spoken label",
+		clearAudioAddressLabel:
+			carrier !== undefined &&
+			navigationAudioAddress(carrier, language) !== undefined
+				? "Use shared spoken label"
+				: undefined,
 		emptyAudioReading:
-			projected.silentAudio === undefined
+			projected.audioAddress === undefined
 				? undefined
-				: "The saved audio can’t play on Android. You can attach a recording.",
+				: "This language uses a recording address from CommCare HQ.",
 		...projected,
 	};
 }
