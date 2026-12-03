@@ -918,4 +918,86 @@ def test_hq_build_uses_the_saved_search_group_keys(
                     after = after_hq_edit["modules"][module]["caseListConfig"]
                     assert [group["uuid"] for group in after["searchInputGroups"]] == [group["uuid"] for group in before]
                     assert after["searchInputs"][-1]["name"] == "added_in_hq"
-                    assert reviewed.get("review")
+                    assert reviewed["review"]["kind"] == "changes", reviewed["review"]
+
+
+def test_a_search_heading_reads_the_generated_validation_message(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+
+    from proof.editors import pages
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.author import READER
+    from proof.webapps import steps
+    from proof.webapps.session import Session
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "B") as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        app = operations.held_app(unit, app_id)
+        rows = [row.to_json() for row in app.get_module(0).search_config.properties]
+        [check] = rows[0]["validations"]
+        caption = check["text"]["en"]
+        key = f"{rows[0]['name']}.validation.0.text"
+        for row in rows:
+            row["group_key"] = key
+        rows.insert(0, {
+            "doc_type": "CaseSearchProperty", "name": "caption", "group_key": key,
+            "is_group": True, "label": {"en": "The saved editor label"},
+        })
+        ops.set_json(author, app_id, "/cloudcare_enabled", True)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+
+        def reopen():
+            save = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
+            assert save.save and save.save.status == 200 and not save.refused, save.alerts
+
+        def worker(stage):
+            with project.released(formplayer_runner) as release:
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"),
+                    *steps.choose("Followup Form"), *steps.arrive(any_screen=True), steps.SCREEN,
+                    {"eval": """() => document.querySelector('.search-query-group-header-label').textContent.trim()"""},
+                    *steps.type_prompt(0, "a'\"b"), steps.SCREEN,
+                ])
+            assert not run.page_errors and not run.dialogs
+            assert caption in [item.get("value") for item in run.outcomes]
+            assert run.screens[-1]["query"]["prompts"][0]["error"] == caption
+            evidence(f"validation-heading-{stage}", {"caption": caption, "screens": run.screens})
+
+        reopen()
+        worker("hq-source")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+            [original] = retain.run_bundle([{
+                "id": "generated-validation-caption", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }])
+            assert original["kind"] == "read", original.get("findings")
+            doc = original["held"][0]["found"]
+            module = doc["moduleOrder"][0]
+            [heading] = doc["modules"][module]["caseListConfig"]["searchInputGroups"]
+            assert heading["validationCaptionInput"]
+            [edited] = retain.run_bundle([{
+                "id": "generated-validation-caption-edit", "mode": "first-read", "input": source,
+                "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": module, "patch": {"searchInputGroups": [
+                        {**heading, "label": "Edited in Nova"},
+                    ]},
+                }]},
+            }])
+        payload = edited["application"]
+        uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["app_id"] == app_id
+        reopen()
+        stored = operations.held_app(unit, app_id).get_module(0).search_config.properties
+        assert stored[0].label["en"] == "Edited in Nova" and stored[0].group_key == key
+        worker("nova-reopened")
