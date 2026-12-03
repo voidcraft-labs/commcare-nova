@@ -42,7 +42,7 @@ export function operationCanReadFormField(
  * Whether an answer sits in exactly the scope a create's identity key must.
  *
  * An ordinary repeated key must be on its own row. A separate explicit
- * target flag permits deliberate reuse of a case keyed from a root answer.
+ * target flag permits deliberate reuse of a case keyed from an outer answer.
  */
 export function formFieldCorrelatesWithCreate(
 	fieldRepeat: Uuid | undefined,
@@ -54,7 +54,7 @@ export function formFieldCorrelatesWithCreate(
 /**
  * Whether an answer can serve as an authored create's identity key.
  *
- * The key becomes part of a case id, so it must be one string: a
+ * The key becomes part of a case id, so it must have one stable spelling: a
  * multi-select answer is an array in Nova and a container holds no
  * answer at all. A hidden field declares no data type but always holds a
  * scalar value, which is exactly what a computed key usually is.
@@ -64,14 +64,21 @@ export function formFieldCanKeyCreate(field: {
 	readonly dataType: CasePropertyDataType | undefined;
 }): boolean {
 	if (field.kind === "label") return false;
-	if (field.kind === "hidden" || field.kind === "date") return true;
+	if (field.kind === "hidden" || field.kind === "date" || field.kind === "int")
+		return true;
 	return field.dataType === "text" || field.dataType === "single_select";
 }
 
-/** An answer outside the repeat is the same in every row. It can be
- * any ordinary scalar key source or a whole number with native integer spelling. */
-export function formFieldCanShareCreateKey(
-	field: Parameters<typeof formFieldCanKeyCreate>[0],
+/** An outer answer supplies the same key to each row of this repeat within
+ * its own enclosing row. A sibling repeat has no such binding. */
+export function formFieldSharesCreateKey(
+	fieldRepeat: Uuid | undefined,
+	operationRepeat: Uuid | undefined,
+	ancestors?: readonly Uuid[],
 ): boolean {
-	return field.kind === "int" || formFieldCanKeyCreate(field);
+	return (
+		operationRepeat !== undefined &&
+		fieldRepeat !== operationRepeat &&
+		operationCanReadFormField(fieldRepeat, operationRepeat, ancestors)
+	);
 }

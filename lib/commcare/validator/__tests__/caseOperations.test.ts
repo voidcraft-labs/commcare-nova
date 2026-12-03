@@ -1769,9 +1769,9 @@ describe("case-operation target and dependency safety", () => {
 				}),
 			]),
 		).toEqual([]);
-		expectCode("CASE_OPERATION_TARGET_INVALID", [
-			create({ target: { kind: "new", idFrom: NUMBER } }),
-		]);
+		expect(
+			codesFor([create({ target: { kind: "new", idFrom: NUMBER } })]),
+		).toEqual([]);
 		expectCode("CASE_OPERATION_TARGET_INVALID", [
 			create({ target: { kind: "new", idFrom: MULTI } }),
 		]);

@@ -30,7 +30,6 @@ import {
 	caseSelectionCardinality,
 	type Expression,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	isAuthoredCaseIdPrefix,
 	isCaseOperationIdentifier,
 	isCaseOperationLinkIdentifier,
@@ -1959,24 +1958,24 @@ function readBlock(
 			const field = path === undefined ? undefined : fieldAt(xform, path);
 			const keyRepeat =
 				field === undefined ? undefined : enclosingRepeat(xform, field);
-			// A root key explicitly preserved on a repeated create refers
-			// to the same namespaced case in every row of this submission.
+			// A key outside this repeat is shared by its rows: either a single
+			// form answer or the answer on this particular outer row.
+			const repeat = block.repeat;
 			const shareKeyAcrossRows =
-				keyRepeat === null &&
-				block.repeat !== null &&
-				field !== undefined &&
-				formFieldCanShareCreateKey({
-					kind: field.kind,
-					dataType: caseDataTypeForFieldKind(field.kind),
-				});
+				repeat !== null &&
+				(keyRepeat === null ||
+					(keyRepeat !== undefined &&
+						keyRepeat !== repeat &&
+						keyRepeat.node.path.every(
+							(step, index) => repeat.node.path[index] === step,
+						)));
 			if (
 				field === undefined ||
 				keyedId === undefined ||
-				(!shareKeyAcrossRows &&
-					!formFieldCanKeyCreate({
-						kind: field.kind,
-						dataType: caseDataTypeForFieldKind(field.kind),
-					})) ||
+				!formFieldCanKeyCreate({
+					kind: field.kind,
+					dataType: caseDataTypeForFieldKind(field.kind),
+				}) ||
 				(keyRepeat !== block.repeat && !shareKeyAcrossRows)
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.authoredCreateId);

@@ -575,46 +575,55 @@ describe("authored create identity", () => {
 		},
 	);
 
-	it("derives the pinned nova-case-v1 vector id and stores the row under it", async () => {
-		const store = makeStore();
+	it.each([
+		["text", "external-123", "external-123"],
+		["int", "-021", "-21"],
+	] as const)(
+		"derives the pinned nova-case-v1 %s id from %s",
+		async (type, input, expected) => {
+			const store = makeStore();
 
-		await submit(store, {
-			appId: APP_ID,
-			ordinary: { kind: "none" },
-			operations: rootProgram(
-				[
-					envOp(
-						operation({
-							uuid: VECTOR_OP_UUID,
-							id: "make_visit",
-							action: "create",
-							caseType: "visit",
-							target: { kind: "new", idFrom: KEY_FIELD },
-							name: term(literal("Visit A")),
-						}),
+			await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: {
+					...rootProgram(
+						[
+							envOp(
+								operation({
+									uuid: VECTOR_OP_UUID,
+									id: "make_visit",
+									action: "create",
+									caseType: "visit",
+									target: { kind: "new", idFrom: KEY_FIELD },
+									name: term(literal("Visit A")),
+								}),
+							),
+						],
+						{
+							formFields: [[KEY_FIELD, input]],
+							sessionCaseId: null,
+						},
 					),
-				],
-				{
-					formFields: [[KEY_FIELD, "external-123"]],
-					sessionCaseId: null,
+					formFieldTypes: new Map([[KEY_FIELD, type]]),
 				},
-			),
-		});
+			});
 
-		// The exact literal the domain identity suite and the XForm
-		// calculate pin — the executor implements the same versioned
-		// derivation, not a lookalike.
-		const visits = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: "visit",
-		});
-		expect(visits).toHaveLength(1);
-		expect(visits[0]?.case_id).toBe(`${PINNED_VECTOR_PREFIX}external-123`);
-		expect(visits[0]?.case_name).toBe("Visit A");
-		expect(visits[0]?.owner_id).toBe(ACTOR);
-		expect(visits[0]?.status).toBe("open");
-	});
+			// The exact literal the domain identity suite and the XForm
+			// calculate pin — the executor implements the same versioned
+			// derivation, not a lookalike.
+			const visits = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+			});
+			expect(visits).toHaveLength(1);
+			expect(visits[0]?.case_id).toBe(`${PINNED_VECTOR_PREFIX}${expected}`);
+			expect(visits[0]?.case_name).toBe("Visit A");
+			expect(visits[0]?.owner_id).toBe(ACTOR);
+			expect(visits[0]?.status).toBe("open");
+		},
+	);
 
 	it("merges repeated creates using the Core spelling of one outer whole number", async () => {
 		const store = makeStore();
