@@ -38,7 +38,8 @@
  * - `claims`: the reading's claim log in full.
  *
  * A first read may request `emitApplication` for a native witness. This returns the production
- * update JSON under the adopted HQ identities for a source with no media to upload.
+ * update JSON under the adopted HQ identities, and bulk ZIPs for files that need a new
+ * wire path on that target.
  * Optional mutations pass through the same admission and commit gate as the builder.
  *
  * Each difference carries the value `expected` holds at its path and the
@@ -53,13 +54,23 @@
  * file is written.
  */
 
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	type AssetManifest,
+	jrFileRef,
+	wirePathFor,
+} from "@/lib/commcare/multimedia/assetWirePath";
+import { bulkUploadAssets } from "@/lib/commcare/multimedia/hqJsonExportArchive";
+import { mediaMembers } from "@/lib/commcare/multimedia/streamMedia";
+import { mediaUploadBatches } from "@/lib/commcare/multimedia/uploadBatches";
 import { canonDocument } from "@/lib/commcare/reader/canon";
 import { externalKeyText } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
+import { streamZip } from "@/lib/commcare/streamZip";
 import { targetWireIdentity } from "@/lib/commcare/wireIdentity";
 import { keyedCaseIdPrefixesFor } from "@/lib/deployment/adoption";
 import { planFromDocuments } from "@/lib/deployment/hqChanges/plan";
@@ -81,7 +92,7 @@ import {
 	makeTranslationUnitId,
 } from "@/lib/domain";
 import { remapAssetRefs } from "@/lib/domain/mediaRefs";
-import type { MediaAssetId } from "@/lib/domain/multimedia";
+import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
 import {
 	type LaneDeclaration,
 	type LaneReadInput,
@@ -127,6 +138,7 @@ interface Answer {
 	readonly offered?: readonly LaneDeclaration[];
 	readonly review?: ReturnType<typeof reviewChanges>;
 	readonly application?: ReturnType<typeof expandDoc>;
+	readonly mediaUploadZips?: readonly string[];
 	/** Where the owner-rule answers a first reading states are not one for each question it asks:
 	 *  those answers, and the level of each question. */
 	readonly ownerRuleChoices?: Readonly<Record<string, string>>;
@@ -310,15 +322,53 @@ function reviewChanges(
 	};
 }
 
-function firstPublishApplication(
+async function firstPublishApplication(
 	reading: Extract<LaneReading, { kind: "read" }>,
 	input: LaneReadInput,
 	target: NonNullable<Request["emitApplication"]>,
 ) {
-	if (reading.media?.files.length)
+	const sourceApplication = JSON.parse(input.application.body ?? "null");
+	const sourceAppId =
+		sourceApplication?.built_from_app_id ?? sourceApplication?.id;
+	const files = reading.media?.files ?? [];
+	if (files.length && sourceAppId !== target.appId)
 		throw new Error(
-			"An application-only witness needs a source with no media to upload.",
+			"A native media witness must update the app that served its source.",
 		);
+	const assetPaths = new Map(
+		reading.media?.paths.map(({ assetId, wirePath }) => [assetId, wirePath]),
+	);
+	const hqFiles = new Map(
+		input.projectData?.media.map((file) => [file.path, file]),
+	);
+	const assets: AssetManifest = new Map(
+		files.map((file) => {
+			const wirePath =
+				assetPaths.get(file.assetId) ??
+				wirePathFor(file.contentHash, file.extension);
+			const assetId = asMediaAssetId(file.assetId);
+			const retained = file.paths
+				.map((path) => hqFiles.get(path))
+				.find((entry) => entry?.status === 200 && entry.base64 !== undefined);
+			if (retained?.base64 === undefined)
+				throw new Error(`No retained HQ bytes for ${file.paths.join(", ")}.`);
+			const bytes = Buffer.from(retained.base64, "base64");
+			if (createHash("sha256").update(bytes).digest("hex") !== file.contentHash)
+				throw new Error(`Retained HQ bytes changed at ${retained.path}.`);
+			return [
+				assetId,
+				{
+					assetId,
+					wirePath,
+					kind: file.kind,
+					mimeType: file.mimeType,
+					extension: file.extension,
+					contentHash: file.contentHash,
+					bytes,
+				},
+			];
+		}),
+	);
 	const lookupContext = reading.lookup
 		? {
 				kind: "available" as const,
@@ -342,10 +392,10 @@ function firstPublishApplication(
 		throw new Error(
 			"A first publish needs the source of the HQ application it updates.",
 		);
-	return hqImportApplication({
+	const application = hqImportApplication({
 		prepared: {
 			doc,
-			assets: new Map(),
+			assets,
 			attachmentTarget: null,
 			lookupNaming:
 				reading.lookup && lookupWireNaming(reading.lookup.definitions),
@@ -363,6 +413,27 @@ function firstPublishApplication(
 		seeds: "target",
 		keyedCaseIdPrefixes: keyedCaseIdPrefixesFor(doc, reading.keyedCaseIds),
 	}).application;
+	const heldPaths = new Map(
+		files.flatMap((file) =>
+			file.paths.map((path) => [path, file.contentHash] as const),
+		),
+	);
+	const needsUpload: AssetManifest = new Map(
+		[...bulkUploadAssets(doc, assets)].filter(
+			([, asset]) =>
+				heldPaths.get(jrFileRef(asset.wirePath)) !== asset.contentHash,
+		),
+	);
+	const mediaUploadZips: string[] = [];
+	for (const batch of mediaUploadBatches(needsUpload)) {
+		const parts: Uint8Array[] = [];
+		for await (const part of streamZip(mediaMembers(batch))) parts.push(part);
+		mediaUploadZips.push(Buffer.concat(parts).toString("base64"));
+	}
+	return {
+		application,
+		...(mediaUploadZips.length > 0 && { mediaUploadZips }),
+	};
 }
 
 async function answer(request: Request): Promise<Answer> {
@@ -438,11 +509,11 @@ async function answer(request: Request): Promise<Answer> {
 		...(differences !== undefined && { differences }),
 		...(request.mode === "first-read" &&
 			request.emitApplication && {
-				application: firstPublishApplication(
+				...(await firstPublishApplication(
 					reading,
 					input,
 					request.emitApplication,
-				),
+				)),
 				firstPublishPlaces: reading.firstPublishPlaces,
 			}),
 		...(request.reviewChanges && {
