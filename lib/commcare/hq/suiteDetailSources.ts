@@ -22,6 +22,15 @@ export function suiteMenuScope(module: number): string {
 	return `menu:m${module}`;
 }
 
+/** A companion is reachable through direct entries and menus that first ask for this detail. */
+export function suiteLookupScope(detail: string): string {
+	return `lookup:${detail}`;
+}
+
+export function isSuiteLookupScope(scope: string): boolean {
+	return scope.startsWith("lookup:");
+}
+
 /** The ID of the entry evaluating a physical form command. */
 export function suiteFormScope(module: number, form: number): string {
 	return `entry:m${module}-f${form}`;
@@ -66,6 +75,31 @@ export function intersectObservedSuiteSources(
 	return shared;
 }
 
+/** Preserve a binding where at least one real companion route supplies it.
+ * Each running route still needs to use its own declarations. */
+export function reachableLookupSuiteSources(
+	scopes: SuiteDetailSources | undefined,
+	keys: readonly string[],
+): ReadonlyMap<string, string | null> | undefined {
+	let reachable: Map<string, string | null> | undefined;
+	const knownUnavailable = new Set<string>();
+	for (const key of keys) {
+		const scope = scopes?.get(key);
+		if (!scope) continue;
+		reachable ??= new Map();
+		chargeWork("compare", scope.size);
+		for (const [id, source] of scope) {
+			if (source === null) knownUnavailable.add(id);
+			else if (reachable.has(id) && reachable.get(id) !== source)
+				reachable.set(id, null);
+			else reachable.set(id, source);
+		}
+	}
+	for (const id of knownUnavailable)
+		if (!reachable?.has(id)) reachable?.set(id, null);
+	return reachable;
+}
+
 /** InstancesHelper collects detail-select, -confirm, -inline and -persistent
  * from session datums. Only the direct declarations of the owning entry or
  * remote request can supply a source in that entry. */
@@ -106,7 +140,11 @@ function sourcesIn(
 	const top = children(roots[0]);
 	const details = new Set<string>();
 	for (const n of top)
-		if (n.element.name === "detail" && reads.has(n.element.attribs.id)) {
+		if (
+			n.element.name === "detail" &&
+			(reads.has(n.element.attribs.id) ||
+				reads.has(suiteLookupScope(n.element.attribs.id)))
+		) {
 			if (details.has(n.element.attribs.id)) return;
 			details.add(n.element.attribs.id);
 		}
@@ -159,6 +197,48 @@ function sourcesIn(
 			}
 		}
 	}
+	const declaredBy = (owned: readonly Node[]) => {
+		const declarations = new Map<string, string | null>();
+		for (const n of owned)
+			if (n.element.name === "instance") {
+				const { id, src } = n.element.attribs;
+				if (id)
+					declarations.set(id, declarations.has(id) ? null : (src ?? null));
+			}
+		return declarations;
+	};
+	const sessionDatums = (owned: readonly Node[]) =>
+		owned.flatMap((session) =>
+			session.element.name === "session"
+				? children(session).filter(({ element }) =>
+						["datum", "instance-datum", "query"].includes(element.name),
+					)
+				: [],
+		);
+	const optionsByCommand = new Map<
+		string,
+		{
+			readonly datums: readonly Node[];
+			readonly sources: ReadonlyMap<string, string | null>;
+		}
+	>();
+	const lookupSources = new Map<string, Map<string, string | null>>();
+	const lookupAt = (
+		detailId: string,
+		available: ReadonlyMap<string, string | null>,
+	) => {
+		const key = suiteLookupScope(detailId);
+		const needed = reads.get(key);
+		if (!needed || !details.has(detailId)) return;
+		const known = lookupSources.get(key) ?? new Map<string, string | null>();
+		chargeWork("compare", needed.size);
+		for (const id of needed) {
+			const source = available.get(id);
+			if (!source) continue;
+			known.set(id, known.has(id) && known.get(id) !== source ? null : source);
+		}
+		lookupSources.set(key, known);
+	};
 	const output = new Map<string, ReadonlyMap<string, string | null> | null>();
 	const result = new Map<string, Map<string, string> | null>(
 		Array.from(reads.keys(), (id) => [id, null]),
@@ -185,35 +265,30 @@ function sourcesIn(
 			}
 		}
 
-		for (const session of owned)
-			if (session.element.name === "session") {
-				for (const datum of children(session)) {
-					if (
-						datum.element.name !== "datum" &&
-						datum.element.name !== "instance-datum"
-					)
-						continue;
-					for (const attr of [
-						"detail-select",
-						"detail-confirm",
-						"detail-inline",
-						"detail-persistent",
-					]) {
-						const id = datum.element.attribs[attr];
-						if (!reads.has(id)) continue;
-						if (!details.has(id)) return;
-						used.add(id);
-					}
-				}
+		const datums = sessionDatums(owned);
+		const sources = declaredBy(owned);
+		if (kind === "entry" || kind === "remote-request") {
+			const [command] = commandIds(owned);
+			if (command && !optionsByCommand.has(command))
+				optionsByCommand.set(command, { datums, sources });
+		}
+		for (const datum of datums) {
+			const attributes = datum.element.attribs;
+			if (attributes["detail-select"])
+				lookupAt(attributes["detail-select"], sources);
+			for (const attr of [
+				"detail-select",
+				"detail-confirm",
+				"detail-inline",
+				"detail-persistent",
+			]) {
+				const id = attributes[attr];
+				if (!reads.has(id)) continue;
+				if (!details.has(id)) return;
+				used.add(id);
 			}
+		}
 		if (!used.size) continue;
-		const sources = new Map<string, string | null>();
-		for (const n of owned)
-			if (n.element.name === "instance") {
-				const { id, src } = n.element.attribs;
-				if (!id) continue;
-				sources.set(id, sources.has(id) ? null : (src ?? null));
-			}
 		for (const detail of used) {
 			const shared = result.get(detail);
 			if (shared) {
@@ -233,6 +308,47 @@ function sourcesIn(
 			}
 		}
 	}
+	if (menuInstances && [...reads.keys()].some(isSuiteLookupScope)) {
+		const menus = new Map<
+			string,
+			{ commands: string[]; sources: Map<string, string | null> }
+		>();
+		for (const menu of top) {
+			const {
+				name,
+				attribs: { id },
+			} = menu.element;
+			if (name !== "menu" || !id) continue;
+			const owned = children(menu);
+			const context = menus.get(id) ?? { commands: [], sources: new Map() };
+			for (const command of commandIds(owned)) context.commands.push(command);
+			for (const [name, source] of declaredBy(owned))
+				context.sources.set(name, source);
+			menus.set(id, context);
+		}
+		for (const [id, { commands, sources }] of menus) {
+			const entries = [...commands, id].flatMap((command) => {
+				const entry = optionsByCommand.get(command);
+				return entry ? [entry] : [];
+			});
+			const [first] = entries;
+			if (!first) continue;
+			const available = new Map([...first.sources, ...sources]);
+			// Core takes the first entry and the current menu instances. It
+			// asks for the shared datum prefix before offering a form command.
+			for (const [index, node] of first.datums.entries()) {
+				chargeWork("compare", entries.length);
+				const id = node.element.attribs.id;
+				if (
+					!id ||
+					entries.some(({ datums }) => datums[index]?.element.attribs.id !== id)
+				)
+					break;
+				const detail = node.element.attribs["detail-select"];
+				if (detail) lookupAt(detail, available);
+			}
+		}
+	}
 	for (const [detail, scope] of result)
 		if (scope) {
 			const answered = new Map<string, string | null>(scope);
@@ -240,5 +356,10 @@ function sourcesIn(
 				if (!scope.has(id)) answered.set(id, null);
 			output.set(detail, answered);
 		} else output.set(detail, null);
+	for (const [scope, sources] of lookupSources) {
+		for (const id of reads.get(scope) ?? [])
+			if (!sources.has(id)) sources.set(id, null);
+		output.set(scope, sources);
+	}
 	return output;
 }
