@@ -49,11 +49,12 @@ export function sharedCaseIdOriginPrefix(
 				readonly caseType: string;
 				readonly prefix: string;
 				readonly legacyScopes?: readonly unknown[];
+				readonly newNamespace?: true;
 		  }
 		| undefined,
 	caseType: string,
 ): string | undefined {
-	return origin?.legacyScopes
+	return origin?.legacyScopes || origin?.newNamespace
 		? caseIdOriginPrefix(origin, caseType)
 		: undefined;
 }
@@ -65,6 +66,26 @@ export type AuthoredCaseIdResult =
 			readonly reason: "blank" | "too-long";
 			readonly maxKeyLength: number;
 	  };
+
+/** A group that grows from one previously deployed block keeps that
+ * block's derived namespace, including on Nova-created HQ targets. */
+export function caseIdScopeWithOrigin(
+	scope: AuthoredCaseIdScope,
+	origin:
+		| (NonNullable<Parameters<typeof sharedCaseIdOriginPrefix>[0]> & {
+				readonly legacyAnchor?: Omit<
+					AuthoredCaseIdScope,
+					"appId" | "retainedPrefix"
+				>;
+		  })
+		| undefined,
+): AuthoredCaseIdScope {
+	const retainedPrefix = sharedCaseIdOriginPrefix(origin, scope.caseType);
+	if (retainedPrefix === undefined) return scope;
+	if (origin?.legacyAnchor !== undefined)
+		return { appId: scope.appId, ...origin.legacyAnchor };
+	return { ...scope, retainedPrefix };
+}
 
 /**
  * The exact UUIDv5 name. JSON array serialization is deliberate: it is

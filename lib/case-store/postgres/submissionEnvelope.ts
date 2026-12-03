@@ -60,6 +60,7 @@ import {
 	type CaseType,
 	type CaseWriteVia,
 	caseChoiceValueTokens,
+	caseIdScopeWithOrigin,
 	caseOperationProtectsAuthoredKey,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
@@ -583,6 +584,7 @@ function allocateCreateIdentities(
 	instances: readonly PhysicalInstance[],
 ): Map<number, CreateAllocation> {
 	const allocations = new Map<number, CreateAllocation>();
+	const legacyPrefixes = new Map<string, readonly string[]>();
 	const rootFields = program.scopes.find(({ repeat }) => repeat === undefined)
 		?.iterations[0]?.formFields;
 	for (const [index, instance] of instances.entries()) {
@@ -641,14 +643,30 @@ function allocateCreateIdentities(
 				? operation.placement.keyedCaseOrigin
 				: undefined;
 		const retainedPrefix = sharedCaseIdOriginPrefix(origin, operation.caseType);
+		let earlierPrefixes =
+			retainedPrefix === undefined
+				? undefined
+				: legacyPrefixes.get(retainedPrefix);
+		if (
+			earlierPrefixes === undefined &&
+			retainedPrefix !== undefined &&
+			origin?.legacyScopes !== undefined
+		) {
+			earlierPrefixes = origin.legacyScopes.map((scope) =>
+				authoredCaseIdPrefix({ appId, ...scope }),
+			);
+			legacyPrefixes.set(retainedPrefix, earlierPrefixes);
+		}
 		const derived = deriveAuthoredCaseId(
-			{
-				appId,
-				formUuid: program.formUuid,
-				operationUuid: operation.uuid,
-				caseType: operation.caseType,
-				retainedPrefix,
-			},
+			caseIdScopeWithOrigin(
+				{
+					appId,
+					formUuid: program.formUuid,
+					operationUuid: operation.uuid,
+					caseType: operation.caseType,
+				},
+				origin,
+			),
 			key,
 		);
 		allocations.set(
@@ -657,10 +675,8 @@ function allocateCreateIdentities(
 				? {
 						caseId: derived.caseId,
 						identity: "derived",
-						...(retainedPrefix !== undefined && {
-							earlierCaseIds: origin?.legacyScopes?.map(
-								(scope) => authoredCaseIdPrefix({ appId, ...scope }) + key,
-							),
+						...(earlierPrefixes !== undefined && {
+							earlierCaseIds: earlierPrefixes.map((prefix) => prefix + key),
 						}),
 					}
 				: {
