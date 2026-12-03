@@ -1016,12 +1016,17 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	it.each(["child", "extension"] as const)(
-		"submits the signed HQ repeated form with a %s connection on every new case",
-		async (relationship) => {
+	it.each([
+		["repeated-open", "child"],
+		["repeated-open", "extension"],
+		["explicit-owner", "extension"],
+		["case-sharing", "child"],
+	] as const)(
+		"submits the signed HQ relationship journey (%s, %s) with matching ownership",
+		async (scenario, relationship) => {
 			const input = JSON.parse(
 				readFileSync(
-					"proof/hq-reads/worker-choice-journeys/dynamic-relationship-repeated-open.json",
+					`proof/hq-reads/worker-choice-journeys/dynamic-relationship-${scenario}.json`,
 					"utf8",
 				),
 			) as LaneReadInput;
@@ -1151,10 +1156,14 @@ describe("engine → builder → executor acceptance", () => {
 			engine.setValue("/data/visited_on", "2026-01-30");
 			engine.setValue("/data/notes", "New note");
 			engine.setValue("/data/connection", relationship);
-			engine.addRepeat("/data/rounds");
-			engine.addRepeat("/data/rounds");
-			engine.setValue("/data/rounds[0]/detail", "Repeat member 1");
-			engine.setValue("/data/rounds[1]/detail", "Repeat member 2");
+			if (scenario === "explicit-owner")
+				engine.setValue("/data/assigned_owner", "assigned-worker");
+			if (scenario === "repeated-open") {
+				engine.addRepeat("/data/rounds");
+				engine.addRepeat("/data/rounds");
+				engine.setValue("/data/rounds[0]/detail", "Repeat member 1");
+				engine.setValue("/data/rounds[1]/detail", "Repeat member 2");
+			}
 			expect(engine.validateAll()).toBe(true);
 			const mutation = engine.computeSubmissionMutation({
 				caseIds: [SESSION_CASE],
@@ -1169,6 +1178,8 @@ describe("engine → builder → executor acceptance", () => {
 				identity: IDENTITY,
 				opening: await verifyFormOpening(secret, audience, signed),
 			});
+			if (scenario === "case-sharing")
+				expect(built.program?.groupDefaults).toBeUndefined();
 			await store.applySubmission(
 				submissionEnvelopeArgs(mutation, APP_ID, {
 					...built,
@@ -1195,12 +1206,19 @@ describe("engine → builder → executor acceptance", () => {
 			const opened = rows
 				.filter((row) => row.case_id !== SESSION_CASE)
 				.sort((left, right) => left.case_name.localeCompare(right.case_name));
+			const names =
+				scenario === "repeated-open"
+					? ["Repeat member 1", "Repeat member 2"]
+					: ["New note"];
+			const owner =
+				scenario === "explicit-owner"
+					? "assigned-worker"
+					: relationship === "extension"
+						? "-"
+						: ACTOR;
 			expect(
 				opened.map(({ case_name, owner_id }) => [case_name, owner_id]),
-			).toEqual([
-				["Repeat member 1", relationship === "extension" ? "-" : ACTOR],
-				["Repeat member 2", relationship === "extension" ? "-" : ACTOR],
-			]);
+			).toEqual(names.map((name) => [name, owner]));
 			for (const row of opened) {
 				const db = dbHandle.db as unknown as Kysely<Database>;
 				const links = await db
@@ -1215,11 +1233,15 @@ describe("engine → builder → executor acceptance", () => {
 						relationship,
 						ancestor_id: household,
 					},
-					{
-						identifier: "attached_member",
-						relationship: "child",
-						ancestor_id: SESSION_CASE,
-					},
+					...(scenario === "case-sharing"
+						? []
+						: [
+								{
+									identifier: "attached_member",
+									relationship: "child",
+									ancestor_id: SESSION_CASE,
+								},
+							]),
 				]);
 			}
 		},
