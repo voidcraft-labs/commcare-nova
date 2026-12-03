@@ -1,10 +1,6 @@
-import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
-import { entrySelections } from "./entryDatumSupplies";
-import { formLinkEntries } from "./forms";
+import { type DatumEntry, entrySelections } from "./entryDatumSupplies";
 import { formRouteUuids } from "./listedForms";
-import { firstMenuOpensOneCase } from "./menuScreens";
-import { caseSelectionCardinality, effectiveCaseSearchConfig } from "./modules";
 import { moduleUuidOfForm } from "./postSubmit";
 import { isSettled } from "./settled";
 import type { Uuid } from "./uuid";
@@ -29,67 +25,49 @@ export function caseListLookupCountSource(
 	return byForm.get(formUuid);
 }
 
+/** Physical selections in frame order. Two visits to the same lookup
+ * detail still occupy separate steps and can each return a count. */
+export function companionLookupSelections(
+	doc: BlueprintDoc,
+	entry: DatumEntry,
+): readonly Uuid[] {
+	return entrySelections(doc, entry).flatMap(({ module }) =>
+		doc.modules[module]?.caseListConfig?.deviceLookup === undefined
+			? []
+			: [module],
+	);
+}
+
+/** An XForm can serve several entries, including shadow forms. Each entry
+ * must offer one count from the same lookup detail. A link or an automatic
+ * choice can fill an entry's datum without launching the selector. That
+ * contributes no node. Core builds those filled steps anew, so they cannot
+ * contribute a result retained on the source form's frame. */
 function soleLookupSelection(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Uuid | undefined {
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (moduleUuid === undefined) return undefined;
-	const module = doc.modules[moduleUuid];
 	const form = doc.forms[formUuid];
-	if (
-		module === undefined ||
-		module.parentModuleUuid !== undefined ||
-		module.formsFromMenu !== undefined ||
-		module.formsInMenuAbove ||
-		module.hiddenFromMenu ||
-		module.autoSelectSingle ||
-		module.entryPoint !== undefined ||
-		module.caseListEntryPoint !== undefined ||
-		caseSelectionCardinality(module) !== "single" ||
-		effectiveCaseSearchConfig(module) !== undefined ||
-		form === undefined ||
-		form.type !== "followup" ||
-		form.shadowOf !== undefined ||
-		form.entryPoint !== undefined ||
-		form.caseSelections !== undefined ||
-		firstMenuOpensOneCase(doc) ||
-		menuEmittedAdvanced(doc, moduleUuid) ||
-		formRouteUuids(doc, moduleUuid, formUuid).length !== 1
-	)
-		return undefined;
-	// A child can enter the list again with the frame it brought out of its own form.
-	// The direct-entry witness does not prove which session steps that return preserves.
-	if (
-		Object.values(doc.modules).some(
-			(other) =>
-				other.parentModuleUuid === moduleUuid ||
-				other.parentCaseModuleUuid === moduleUuid,
-		)
-	)
-		return undefined;
-	const selections = entrySelections(doc, {
-		kind: "form",
-		module: moduleUuid,
-		form: formUuid,
-	});
-	const suppliers = selections.filter(
-		(selection) =>
-			selection.scalar &&
-			doc.modules[selection.module]?.caseListConfig?.deviceLookup !== undefined,
-	);
-	if (suppliers.length !== 1) return undefined;
-	for (const source of Object.values(doc.forms)) {
-		if (source.shadowOf?.form === formUuid) return undefined;
-		for (const { link } of formLinkEntries(source)) {
-			const target = link.target;
+	if (form === undefined) return undefined;
+	const content = form.shadowOf?.form ?? formUuid;
+	let supplier: Uuid | undefined;
+	for (const candidate of Object.values(doc.forms)) {
+		if ((candidate.shadowOf?.form ?? candidate.uuid) !== content) continue;
+		const owner = moduleUuidOfForm(doc, candidate.uuid);
+		if (owner === undefined) return undefined;
+		for (const route of formRouteUuids(doc, owner, candidate.uuid)) {
+			const found = companionLookupSelections(doc, {
+				kind: "form",
+				module: route,
+				form: candidate.uuid,
+			});
 			if (
-				(target.type === "this-form" && source.uuid === formUuid) ||
-				(target.type === "form" && target.formUuid === formUuid) ||
-				(target.type === "module" && target.moduleUuid === moduleUuid)
+				found.length !== 1 ||
+				(supplier !== undefined && supplier !== found[0])
 			)
 				return undefined;
+			supplier = found[0];
 		}
 	}
-	return suppliers[0].module;
+	return supplier;
 }

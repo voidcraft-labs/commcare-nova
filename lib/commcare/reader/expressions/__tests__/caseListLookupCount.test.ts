@@ -198,6 +198,53 @@ it("refuses a mirror route and keeps the reference bound when the source is rena
 	}
 });
 
+it("attributes the same lookup to a parent shared across direct and mirror routes", () => {
+	const doc = document();
+	const parent = testUuid("lookup-count-parent");
+	const config = doc.modules[MENU].caseListConfig;
+	if (!config?.deviceLookup) throw new Error("The fixture needs a lookup.");
+	const lookup = config.deviceLookup;
+	delete config.deviceLookup;
+	doc.modules[parent] = {
+		uuid: parent,
+		id: "households",
+		name: "Households",
+		caseType: "household",
+		caseListConfig: {
+			...caseListConfig([{ field: "case_name", header: "Household" }]),
+			deviceLookup: lookup,
+		},
+	};
+	doc.modules[MENU].parentCaseModuleUuid = parent;
+	doc.modules[MIRROR] = {
+		uuid: MIRROR,
+		id: "other_route",
+		name: "Other route",
+		formsFromMenu: { menuUuid: MENU },
+	};
+	doc.moduleOrder.unshift(parent);
+	doc.moduleOrder.push(MIRROR);
+	const expected = { kind: "case-list-lookup-count", module: parent };
+	expect(
+		parseFormExpressionForSlot(
+			doc,
+			slot,
+			"case-list-lookup-count()",
+			new Map(),
+		),
+	).toMatchObject({ ok: true, expression: expected });
+	expect(
+		readExpression(doc, registration(doc, slot, guard), readEnv()),
+	).toMatchObject({ kind: "bound", candidate: expected, equal: true });
+
+	// Either list can return the only node on this route. Its value is
+	// meaningful but there is no way to recover its supplier from the node.
+	config.deviceLookup = lookup;
+	expect(
+		readExpression(doc, registration(doc, slot, guard), readEnv()),
+	).toMatchObject({ kind: "bound", candidate: { kind: "if" }, equal: true });
+});
+
 it("leaves the count empty in Android Preview without a companion response", () => {
 	const doc = document();
 	const input = buildEngineInput(doc, FORM, null);

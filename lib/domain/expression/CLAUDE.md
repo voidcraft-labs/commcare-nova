@@ -336,13 +336,13 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   lists (`CheckError.caseLists`). Form text spells it
   `instance('commcaresession')/session/data/stringquery`; the record dialect
   has no spelling, and no Postgres-target slot admits it.
-- `case-list-lookup-count {module}` identifies the only selection that can
-  supply an Android companion result on a directly reached Basic follow-up.
-  `caseListLookupCountSource` checks the basic parent-selection chain and
-  refuses to name a supplier when another entry or return may change the
-  frame. The count includes distinct keys outside the list, preserves a
-  returned zero and is blank when absent. The form text uses
-  `case-list-lookup-count()`, and browser Preview leaves it absent.
+- `case-list-lookup-count {module}` identifies the one physical selection
+  supplying an Android companion result across a form's entries. Every
+  entry must offer one selection from the same lookup detail. This includes
+  parent and Advanced lists, mirror menus and shadow forms. A filled
+  selection where no lookup ran contributes no count. The count includes
+  distinct keys outside the list, preserves a returned zero and is blank
+  when absent. Unconnected browser Preview leaves the result absent.
 - `case-list-lookup-counts()` reads the ordered result nodes. A step that
   returned an empty identification contributes zero. A step that supplied no
   identification contributes nothing. Core gives the nodes one shared name,
