@@ -7654,11 +7654,16 @@ def standalone_result_detail_text(use, manifest):
     if len(prompts) != 1:
         return False
     prompt = prompts[0]
+    return _result_prompt_exports_answer(prompt)
+
+
+def _result_prompt_exports_answer(prompt):
+    """The widget's request value can populate the Results input instance."""
     widget, appearance = prompt.get("input_"), prompt.get("appearance")
-    if prompt.get("hidden"):
-        return not prompt.get("exclude") and not appearance and widget in (None, "")
+    if prompt.get("hidden") and prompt.get("exclude") and not appearance and widget in (None, ""):
+        return False
     return (
-        not appearance and widget in (None, "", "text", "date", "daterange", "select1")
+        not appearance and widget in (None, "", "text", "date", "daterange", "select1", "select", "checkbox")
         or appearance == "barcode_scan" and widget in (None, "", "text")
     )
 
@@ -7715,9 +7720,8 @@ def _standalone_result_list_text(use, *, web_apps):
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
         if (
-            isinstance(name, str) and SEARCH_INPUT_NAME.fullmatch(name)
-            and not prompt.get("hidden") and not prompt.get("appearance")
-            and prompt.get("input_") in (None, "", "text")
+            isinstance(name, str) and _search_input_name(name) and "'" not in name
+            and _result_prompt_exports_answer(prompt)
         ):
             path = expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
             wrapped = ["call", "string", [path]]

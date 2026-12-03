@@ -9641,7 +9641,7 @@ def _standalone_result_detail_app(prompt, guarded=True):
     module = _search_module(auto_launch=True, properties=[
         _prompt("village"), _prompt("district", input_="date"), _prompt("window", input_="daterange"),
         _prompt("checked", input_="checkbox"), _prompt("code", appearance="barcode_scan"),
-        _prompt("region", input_="select1"),
+        _prompt("region", input_="select1"), _prompt("places", input_="select"),
     ])
     module["case_details"] = {
         "doc_type": "DetailPair",
@@ -9698,6 +9698,13 @@ def test_menu_audio_refusal_needs_a_mapped_override_before_inspecting_forms(
     assert classes.generated_menu_audio_only_in_media_map(field, manifest) is expected
 
 
+def _standalone_detail_hiding_choice():
+    app = _standalone_result_detail_app("region")
+    field = next(field for field in app["modules"][0]["search_config"]["properties"] if field["name"] == "region")
+    field["hidden"] = True
+    return app
+
+
 def _standalone_result_detail_shapes():
     key = "schema:DetailColumn.field"
     field = "/case_details/long/columns/0/field"
@@ -9720,7 +9727,9 @@ def _standalone_result_detail_shapes():
             accepted("app", list_app(False, "string(village)"), key, short),
         ),
         "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": (
-            refused("app", _standalone_result_detail_app("checked"), key, field),
+            accepted("app", _standalone_result_detail_app("checked"), key, field),
+            accepted("app", _standalone_result_detail_app("places"), key, field),
+            accepted("app", _standalone_detail_hiding_choice(), key, field),
             accepted("app", _standalone_result_detail_app("not_offered"), key, field),
             accepted("app", _standalone_result_detail_app("village"), key, field),
             accepted("app", _standalone_result_detail_app("village", guarded=False), key, field),
@@ -9732,11 +9741,13 @@ def _standalone_result_detail_shapes():
     ("village", True, {}, True),
     ("village", True, {"hidden": True}, True),
     ("village", True, {"hidden": True, "exclude": True}, False),
-    ("village", True, {"hidden": True, "input_": "text"}, False),
-    ("district", True, {"hidden": True}, False),
+    ("village", True, {"hidden": True, "input_": "text"}, True),
+    ("district", True, {"hidden": True}, True),
     ("district", True, {}, True),
     ("window", True, {}, True),
-    ("checked", True, {}, False),
+    ("checked", True, {}, True),
+    ("places", True, {}, True),
+    ("places", True, {"hidden": True}, True),
     ("code", True, {}, True),
     ("region", True, {}, True),
     ("not_offered", True, {}, False),

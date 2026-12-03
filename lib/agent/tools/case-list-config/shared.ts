@@ -399,7 +399,7 @@ const calculatedColumnInputArm = calculatedColumnArm
 		),
 
 		searchResultDetail: calculatedColumnArm.shape.searchResultDetail.describe(
-			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a visible Text, Date, Date range, Barcode or single-choice input, or a hidden simple Text input. Its request key must match its saved name. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal and a visible Text input. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
+			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a Text, Date, Date range, Barcode, or choice field by UUID. A hidden field that Search offers can supply its starting value. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
 		),
 		expression: valueExpressionInputSchema,
 	});
