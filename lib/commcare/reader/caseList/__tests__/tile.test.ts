@@ -277,46 +277,51 @@ describe("tiles", () => {
 		},
 	);
 
-	it("keeps successive tests on one connection with its chosen group key", async () => {
-		const source =
-			"my.parent[not(. = 'one')][@case_type = 'visit']/@relationship";
-		const grouping = {
-			identifier: "my.parent",
-			headerRows: 1,
-			key: "relationship",
-			test: {
-				kind: "all",
-				tests: [
-					{
-						kind: "not",
-						test: { kind: "is", field: "connected-case", value: "one" },
-					},
-					{ kind: "is", field: "case-type", value: "visit" },
+	it.each(["my.parent", "_Δ-2.7"])(
+		"keeps successive tests on %s with its chosen group key",
+		async (identifier) => {
+			const source = `${identifier}[not(. = 'one')][@case_type = 'visit']/@relationship`;
+			const grouping = {
+				identifier,
+				headerRows: 1,
+				key: "relationship",
+				test: {
+					kind: "all",
+					tests: [
+						{
+							kind: "not",
+							test: { kind: "is", field: "connected-case", value: "one" },
+						},
+						{ kind: "is", field: "case-type", value: "visit" },
+					],
+				},
+			} satisfies NonNullable<
+				NonNullable<ReturnType<typeof listOf>["tile"]>["grouping"]
+			>;
+			const doc = patients(
+				[
+					plainColumn(uuid(1), "case_name", "Name", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					plainColumn(uuid(2), "notes", "Notes", {
+						tile: tileCell(0, 1, 12, 1),
+					}),
 				],
-			},
-		} satisfies NonNullable<
-			NonNullable<ReturnType<typeof listOf>["tile"]>["grouping"]
-		>;
-		const doc = patients(
-			[
-				plainColumn(uuid(1), "case_name", "Name", {
-					tile: tileCell(0, 0, 12, 1),
-				}),
-				plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
-			],
-			{ list: { tile: { grouping } } },
-		);
-		const reading = await readLists(doc, {
-			firstPassOnly: false,
-			edit: (app) => {
-				const group = app.modules[0].case_details.short.case_tile_group;
-				if (!group) throw new Error("The source tile must group its records.");
-				Object.assign(group, { index_identifier: source });
-			},
-		});
-		expect(closedCodes(reading)).toEqual([]);
-		expect(listOf(reading).tile?.grouping).toEqual(grouping);
-	});
+				{ list: { tile: { grouping } } },
+			);
+			const reading = await readLists(doc, {
+				firstPassOnly: false,
+				edit: (app) => {
+					const group = app.modules[0].case_details.short.case_tile_group;
+					if (!group)
+						throw new Error("The source tile must group its records.");
+					Object.assign(group, { index_identifier: source });
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(listOf(reading).tile?.grouping).toEqual(grouping);
+		},
+	);
 
 	it("keeps filters on either side of a wildcard connection position", async () => {
 		const grouping = {

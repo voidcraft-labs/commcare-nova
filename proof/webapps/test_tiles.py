@@ -489,7 +489,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
-        for identifier in ("my-parent", "my.parent", "-my-parent", "my parent"):
+        for identifier in ("my-parent", "my.parent", "café", "_Δ-2.7", "-my-parent", "my parent", "亲属", "café"):
             posted = _edit_tile_group_identifier(project, editor_driver, identifier)
             assert json.loads(posted["case_tile_group"])["index_identifier"] == identifier
             reopened = pages.fresh_section_save(
@@ -508,7 +508,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
             assert companions and all(f"]/index/{identifier}))" in fn for fn in companions)
             parsed = core_runner.request("xpathParse", deadline=30, expressions=[function, *companions])["results"]
             admission = admit(core_runner, arrange(built.files, tmp_path / identifier))
-            if identifier in {"my-parent", "my.parent"}:
+            if identifier in {"my-parent", "my.parent", "café", "_Δ-2.7"}:
                 assert all("error" not in result for result in parsed), parsed
                 assert admission["admitted"], admission["problems"]
             else:
@@ -524,8 +524,9 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 
 @pytest.mark.parametrize("identifier", [
     "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
-    "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
-], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position"])
+    "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship", "café/@relationship",
+], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
+        "unicode-index"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -654,6 +655,7 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "my.parent/@relationship": "connection-kind",
         "my.parent[@relationship = 'child']": "filtered-connection",
         "*[@relationship = 'child'][1]/@relationship": "wildcard-position",
+        "café/@relationship": "unicode-index",
     }.get(identifier, identifier)
     evidence(f"tile-grouping-{label}", {
         "screens": run.screens,

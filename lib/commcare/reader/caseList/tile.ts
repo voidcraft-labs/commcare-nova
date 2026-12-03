@@ -743,7 +743,13 @@ function customGroupIndexRefusal(identifier: string) {
 		caseTileGroupingIdentifierSchema.safeParse(identifier.slice(1)).success
 	)
 		return T.groupIdentifierStartsWithHyphen;
-	if (/^[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*$/.test(identifier))
+	const words = identifier.split(" ");
+	if (
+		words.length === 2 &&
+		words.every(
+			(word) => caseTileGroupingIdentifierSchema.safeParse(word).success,
+		)
+	)
 		return T.groupIdentifierHasInteriorSpace;
 	const [index, child, ...rest] = identifier.split("/");
 	if (
