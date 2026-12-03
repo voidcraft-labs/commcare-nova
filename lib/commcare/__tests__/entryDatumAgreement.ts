@@ -11,6 +11,7 @@ import {
 import { advancedFormLoads } from "../advancedSelections";
 import {
 	entryDatumIds,
+	entryDatumRefs,
 	formLinkProjectionContext,
 } from "../formLinkProjection";
 
@@ -25,7 +26,9 @@ export function expectEntryDatumAgreement(doc: BlueprintDoc): number {
 		for (const form of context.formOrder[module] ?? []) {
 			const point = { kind: "form" as const, module, form };
 			const actual = entryDatumIds(doc, context, module, form).flatMap((row) =>
-				row.refs.map((ref) => [datumRefKey(ref), row.scalar] as const),
+				entryDatumRefs(row).map(
+					(ref) => [datumRefKey(ref), row.scalar] as const,
+				),
 			);
 			const expected = entryDatumSupplies(doc, point).refs.map(
 				({ ref, scalar }) => [datumRefKey(ref), scalar] as const,

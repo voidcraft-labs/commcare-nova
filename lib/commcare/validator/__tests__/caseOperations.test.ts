@@ -712,7 +712,7 @@ describe("case-operation activation and identity", () => {
 		const error = errorsFor([updateWithLink("parent.link")]).find(
 			(candidate) => candidate.code === "CASE_OPERATION_LINK_INVALID",
 		);
-		expect(error?.message).toContain("requires an Advanced open action");
+		expect(error?.message).toContain("needs a Case Management action");
 	});
 
 	it("keeps repeated operations on an explicit in-form repeat", () => {
