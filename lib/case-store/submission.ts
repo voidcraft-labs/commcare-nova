@@ -155,6 +155,8 @@ export interface EnvelopeCaseOperation {
 	};
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
+	/** Allowed destination types for open writes through a declared link. */
+	readonly linkedRecordTypes?: ReadonlyMap<string, ReadonlySet<string>>;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that

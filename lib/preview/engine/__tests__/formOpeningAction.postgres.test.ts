@@ -1980,14 +1980,6 @@ it("rejects an over-limit bound selection before reading the signed worker resto
 	}
 });
 
-it.each([
-	{ automatic: false, lexical: false },
-	{ automatic: true, lexical: false },
-	{ automatic: false, lexical: true },
-	{ automatic: true, lexical: true },
-])(
-	"signs and atomically closes an ordered flat selection (automatic: $automatic, lexical ID: $lexical)",
-	async ({ automatic, lexical }) => {
 it("submits the case retained before the first command after Back on Android", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic first menu case secret");
 	const app = "signed-first-menu-case";
@@ -2758,9 +2750,14 @@ it.each([101, 501])(
 	},
 );
 
-it.each([false, true])(
-	"signs and atomically closes an ordered flat selection without restoring unrelated records (automatic %s)",
-	async (automatic) => {
+it.each([
+	{ automatic: false, lexical: false },
+	{ automatic: true, lexical: false },
+	{ automatic: false, lexical: true },
+	{ automatic: true, lexical: true },
+])(
+	"signs and atomically closes an ordered flat selection (automatic: $automatic, lexical ID: $lexical)",
+	async ({ automatic, lexical }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic flat close secret");
 		const app = "bounded-flat-close-app";
 		const doc = buildDoc({
