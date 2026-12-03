@@ -61,7 +61,10 @@ import { proseText } from "@/lib/domain/prose";
 import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
-import { sharedSources } from "../../hq/suiteDetailSources";
+import {
+	intersectObservedSuiteSources,
+	sharedSources,
+} from "../../hq/suiteDetailSources";
 import { emptyShortListColumns } from "../../hqJson/caseList";
 import { hqXPath, hqXPathText } from "../../hqJson/xpath";
 import {
@@ -1863,6 +1866,18 @@ function readDetailKeys(
 			const { lookup, heading, resultFormulaText, extraFormulas } =
 				parsedLookup;
 			wording.lookup = heading;
+			const scopeIds = [
+				`m${module.index}_case_short`,
+				`m${module.index}_search_short`,
+			];
+			const lookupScope = {
+				suiteNavigation: scopeIds,
+				navigationSources: intersectObservedSuiteSources(
+					ctx.input.suiteDetails,
+					scopeIds,
+				),
+				lookupUsesDeclaredInstances: true as const,
+			};
 			for (const { uuid, text } of extraFormulas)
 				ctx.pending.register(
 					{
@@ -1872,6 +1887,7 @@ function readDetailKeys(
 							slot: "device_lookup_extra_value",
 							member: { extraUuid: uuid },
 						},
+						...lookupScope,
 						text,
 						mode: { target: "hq-json", interpolation: "none" },
 						place: detail.place,
@@ -1888,6 +1904,7 @@ function readDetailKeys(
 							uuid: module.uuid,
 							slot: "device_lookup_result_key",
 						},
+						...lookupScope,
 						text: resultFormulaText,
 						mode: { target: "hq-json", interpolation: "none" },
 						place: detail.place,

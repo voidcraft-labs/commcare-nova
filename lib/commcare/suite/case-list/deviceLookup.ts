@@ -125,8 +125,7 @@ export function deviceLookupArgumentRows(
 	return rows;
 }
 
-/** A legacy device can use the original text as protocol data. Keep the
- * checked calculation's instance reads when either spelling evaluates. */
+/** A legacy device can use the original text as protocol data. */
 export function lookupArgumentElement(
 	row: ReturnType<typeof deviceLookupArgumentRows>[number],
 	wire: WireElementContext,

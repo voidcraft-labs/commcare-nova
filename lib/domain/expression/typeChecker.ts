@@ -1027,6 +1027,27 @@ export function checkExpression(
 		});
 	}
 
+	if (
+		slot.slot === "case_list_column_expression" ||
+		slot.slot === "case_list_sort_expression"
+	)
+		walkExpression(expression, {
+			visitExpression(node, path) {
+				if (
+					node.kind === "table-rows" &&
+					(path.at(-2) !== "count" || path.at(-1) !== "via")
+				)
+					errors.push({
+						...refusal(
+							"arm-unavailable",
+							"Use count to read how many rows the worker has from this data table.",
+							"table-rows-count-only",
+						),
+						path,
+					});
+			},
+		});
+
 	const isDeclaredRestoredText = (
 		caseType: string | undefined,
 		property: string,
@@ -1545,6 +1566,15 @@ function admission(
 				(expression.kind === "count" &&
 					expression.via.kind === "cases" &&
 					expression.via.source === "casedb"))
+		)
+			return undefined;
+		const listTableCount =
+			ctx.slot.slot === "case_list_column_expression" ||
+			ctx.slot.slot === "case_list_sort_expression";
+		if (
+			listTableCount &&
+			((whole && expression.kind === "table-rows") ||
+				(expression.kind === "count" && expression.via.kind === "table-rows"))
 		)
 			return undefined;
 		const restoredQuery =
