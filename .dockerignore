@@ -69,6 +69,7 @@ scripts/lib/*
 !scripts/lib/deploymentFoldReader.ts
 !scripts/lib/deploymentFoldSchema.ts
 !scripts/lib/hqRoundTripCompletion.ts
+!scripts/lib/keyedCaseOriginScan.ts
 !scripts/lib/locationCaptureAdoption.ts
 !scripts/lib/menuLayoutAdoption.ts
 !scripts/lib/menuLayoutAdoptionScan.ts
@@ -78,6 +79,7 @@ scripts/lib/*
 !scripts/migrations/
 scripts/migrations/*
 !scripts/migrations/step7-completion.ts
+!scripts/migrations/step7-keyed-cases.ts
 !scripts/migrations/step7-location-capture.mjs
 !scripts/migrations/step7-menu-layouts.ts
 !scripts/migrations/step7-search-results.mjs
