@@ -535,16 +535,26 @@ function keyedCreateOrderMatters(
 		create.writes?.some((write) => (write.via?.length ?? 0) > 0)
 	)
 		return true;
-	const createdProperties = new Set(
-		create.writes?.map((write) => write.property),
+	const createdProperties = new Map(
+		create.writes?.map((write) => [write.property, write.value]),
 	);
-	return writes.some(
-		({ property }) =>
-			createdProperties.has(property) ||
+	return writes.some(({ property, value }) => {
+		if (
 			CASE_SCALAR_PROPERTY_NAMES.has(property) ||
 			property === "name" ||
-			property === "hq_user_id",
-	);
+			property === "hq_user_id"
+		)
+			return true;
+		const createdValue = createdProperties.get(property);
+		if (createdValue === undefined) return false;
+		// Two repeat instances need not evaluate the same expression to
+		// the same value. A literal is invariant across the iterations.
+		return !(
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			deepEqual(createdValue, value)
+		);
+	});
 }
 
 /** Repeat scopes whose runtime iterations enclose each operation scope,

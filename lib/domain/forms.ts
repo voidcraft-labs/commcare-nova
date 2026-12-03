@@ -569,7 +569,8 @@ export function preservesAuthoredCreateType(
 		producer.target.kind !== "new" ||
 		producer.target.idFrom === undefined ||
 		producer.typeExpression !== undefined ||
-		producer.typeCalculation !== undefined ||
+		(producer.typeCalculation !== undefined &&
+			fixedCaseTypeOf(producer.typeCalculation) !== producer.caseType) ||
 		producer.typeChoice !== undefined ||
 		operation.target.kind !== "op" ||
 		operation.target.opUuid !== producer.uuid
