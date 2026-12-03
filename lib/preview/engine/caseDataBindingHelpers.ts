@@ -2605,6 +2605,7 @@ function operationFormFieldRefs(
 				: undefined,
 			operation.ownerCondition,
 			operation.ownerAfterCreate?.condition,
+			operation.renameCondition,
 			...(operation.writes ?? []).flatMap((write) =>
 				write.condition === undefined ? [] : [write.condition],
 			),

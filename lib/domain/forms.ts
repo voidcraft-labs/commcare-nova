@@ -707,6 +707,7 @@ export const ownCaseOperationSchema = z.strictObject({
 	closeAfter: z.never().optional(),
 	forEach: z.never().optional(),
 	rename: z.never().optional(),
+	renameCondition: z.never().optional(),
 	renameOnlyIfChanged: z.never().optional(),
 	retype: z.never().optional(),
 	retypeExpression: z.never().optional(),
@@ -730,12 +731,13 @@ export type CaseTypeCalculation = z.infer<typeof caseTypeCalculationSchema>;
 
 const ownerAfterCreateSchema = z.strictObject({
 	value: valueSchema,
-	condition: conditionSchema,
+	condition: conditionSchema.optional(),
 	keepOwnerTextAfterWrites: z.literal(true).optional(),
 	nativeUpdate: z
 		.strictObject({
 			position: z.number().int().nonnegative(),
 			raw: z.literal(true).optional(),
+			guarded: z.literal(true).optional(),
 		})
 		.optional(),
 });
@@ -780,7 +782,8 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		links: z.array(caseOperationLinkSchema).optional(),
-		rename: z.never().optional(),
+		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.string().optional(),
 		retypeExpression: valueSchema.optional(),
@@ -797,6 +800,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: z.literal(true).optional(),
 		rename: valueSchema.optional(),
+		renameCondition: conditionSchema.optional(),
 		renameOnlyIfChanged: z.literal(true).optional(),
 		retype: z.string().optional(),
 		/** The value a case's update submits for its new type. */
@@ -815,6 +819,7 @@ export const caseOperationSchema = z.discriminatedUnion("action", [
 		owner: z.never().optional(),
 		ownerOnlyIfChanged: z.never().optional(),
 		rename: z.never().optional(),
+		renameCondition: z.never().optional(),
 		renameOnlyIfChanged: z.never().optional(),
 		retype: z.never().optional(),
 		retypeExpression: z.never().optional(),
@@ -945,6 +950,7 @@ export type OwnCaseOperation = CaseOperationFacets & {
 	closeAfter?: undefined;
 	forEach?: undefined;
 	rename?: undefined;
+	renameCondition?: undefined;
 	renameOnlyIfChanged?: undefined;
 	retype?: undefined;
 	retypeExpression?: undefined;
@@ -968,6 +974,7 @@ export type TargetedCaseOperation = CaseOperationFacets & {
 	closeAfter?: true;
 	forEach?: { repeat: Uuid };
 	rename?: Expression;
+	renameCondition?: Expression;
 	renameOnlyIfChanged?: true;
 	retype?: string;
 	retypeExpression?: Expression;
