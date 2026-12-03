@@ -632,6 +632,61 @@ def test_tile_index_selector_cardinality(hq, formplayer_runner, editor_driver, w
         ]
 
 
+@pytest.mark.parametrize("selector, reverse, position, filter_first, filter_last", [
+    ("*[1]/@relationship", False, 1, False, False),
+    ("*[1]/@relationship", True, 1, False, False),
+    ("*[2]/@relationship", True, 2, False, False),
+    ("*[1.9]/@relationship", True, 1, False, False),
+    ("*[0]/@relationship", True, 0, False, False),
+    ("*[@relationship = 'child'][1]/@relationship", True, 1, True, False),
+    ("*[1][@relationship = 'child']/@relationship", True, 1, False, True),
+], ids=["first-child", "first-extension", "second", "fractional", "zero", "filter-then-position", "position-then-filter"])
+def test_tile_index_position_uses_device_connection_order(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, selector, reverse, position,
+    filter_first, filter_last,
+):
+    document = webapps_documents[GROUP_FILTER]
+    original = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    child = ("parent", "household", "targeted-kijiji-household", "child")
+    extension = ("my.parent", "household", "targeted-riverside-household", "extension")
+    ada = (extension, child) if reverse else (child, extension)
+    # Ben and Cal distinguish a child key, an extension key, and the empty key.
+    benches = {"Ada": ada, "Ben": (child,), "Cal": (extension,)}
+    database = replace(original, cases=tuple(
+        replace(case, indices=benches.get(case.name, ()))
+        if case.case_type == "visit" else case for case in original.cases
+    ))
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, selector)
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+            ])
+            [restore] = release.hq.restores
+            restored = casedata.database_of_restore(restore)
+    [screen] = run.screens
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    connections = {case.name: case.indices for case in restored.cases if case.case_type == "visit"}
+    evidence("tile-index-position", {"selector": selector, "screen": screen, "answers": answers,
+                                    "seeded": benches, "restored": connections})
+    assert not run.page_errors and not run.dialogs
+    assert screen["list"]["tiles"] is True, answers
+    cards = [_card(row) for row in screen["list"]["rows"]]
+    def key(connections):
+        kinds = [connection[3] for connection in connections]
+        if filter_first:
+            kinds = [kind for kind in kinds if kind == "child"]
+        result = kinds[position - 1] if 0 < position <= len(kinds) else ""
+        return "" if filter_last and result != "child" else result
+
+    groups = {}
+    for name in ("Ada", "Ben", "Cal", "Dot", "Eve"):
+        groups.setdefault(key(connections[name]), []).append(name)
+    assert [row for row, _ in cards] == [f"row-targeted-{names[0].lower()}-visit" for names in groups.values()]
+    for (_, cells), names in zip(cards, groups.values(), strict=True):
+        assert [cell for cell in cells if cell in connections] == names, cards
+
+
 def _to_visits(scenario):
     return steps.path(steps.open_app(f"Tile {scenario}"), steps.choose("Visits"), steps.choose("Record visit"))
 
