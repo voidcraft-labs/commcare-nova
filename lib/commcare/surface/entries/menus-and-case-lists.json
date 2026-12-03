@@ -4291,20 +4291,37 @@
 		"item": "A custom grouped tile whose header covers every placed cell",
 		"surfaceKeys": ["schema:Detail.case_tile_group"],
 		"valueClass": "tile-group-header-covers-all-cells",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the heading shows the first case's tile once per group. Choosing it opens that case.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "`case_tile_group.header_rows`", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
+		"id": "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile's heading count outside the signed integer Core reads",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.header_rows"],
+		"valueClass": "tile-group-heading-outside-core-integer",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: no body fields remain for individual group members in Web Apps",
+		"dispositionCell": "**REFUSED**: the installed suite cannot parse the group heading count.",
 		"subject": "case-tiles",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps draws the first member's header and has no fields left to show for other members"
+				"named": "DetailGroupParser passes header-rows to Java Integer.parseInt. Values outside the signed 32-bit range cannot install."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
-		"emission": {
-			"cell": "The gate requires a row below the heading (CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE)",
-			"markers": []
-		},
+		"emission": { "cell": "—", "markers": [] },
 		"gates": []
 	},
 	{
@@ -9699,6 +9716,52 @@
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
+		"id": "menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup keeps repeated keys and evaluation controls in editor order",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-ordered-protocol-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android uses the last row for each key. An empty argument key can carry a value. Android treats the reserved evaluation control as a mode setting and never sends it to the companion.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The physical argument rows and controls in order",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extras-global-calculations",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup sends calculations evaluated before choosing a case",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-typed-global-extra",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates a calculation in its list session. The legacy worker mode sends the saved text when XPath evaluation is off.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The calculated argument in the ordered lookup extra rows",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
 		"id": "menus-and-case-lists/lookup-extra-relative-without-case-context",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -10054,6 +10117,33 @@
 		},
 		"emission": {
 			"cell": "`deviceLookup.resultKeyAffixes` writes fixed text around the record ID or the list’s result property.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/lookup-case-row-result-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup confidence using a formula for each record",
+		"surfaceKeys": [
+			"schema:Detail.lookup_display_results",
+			"schema:Detail.lookup_field_header",
+			"schema:Detail.lookup_field_template"
+		],
+		"valueClass": "lookup-calculated-result-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / RUNS",
+			"webApps": { "reading": "ignored" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`deviceLookup.resultFormula` writes the checked calculation in the results column.",
 			"markers": []
 		},
 		"gates": []

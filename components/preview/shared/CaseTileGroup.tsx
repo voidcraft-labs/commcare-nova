@@ -97,22 +97,24 @@ export function CaseTileGroup({
 			 *  alongside the header it also drew
 			 *  (`views.js::CaseTileGroupedView.getIndexedRowDataList` walks the
 			 *  whole `groupModelsList`). */}
-			<div
-				data-case-tile-group-rows=""
-				className={`flex flex-col gap-1 ${projection.header.cells.length > 0 ? "mt-1" : ""}`}
-			>
-				{rows.map((row) => (
-					<CaseTile
-						key={row.case_id}
-						projection={projection.body}
-						columns={columns}
-						row={row}
-						caseProperties={caseProperties}
-						displayContext={{ ...displayContext, listIconAction: undefined }}
-						surface="results"
-					/>
-				))}
-			</div>
+			{projection.body.cells.length > 0 && (
+				<div
+					data-case-tile-group-rows=""
+					className={`flex flex-col gap-1 ${projection.header.cells.length > 0 ? "mt-1" : ""}`}
+				>
+					{rows.map((row) => (
+						<CaseTile
+							key={row.case_id}
+							projection={projection.body}
+							columns={columns}
+							row={row}
+							caseProperties={caseProperties}
+							displayContext={{ ...displayContext, listIconAction: undefined }}
+							surface="results"
+						/>
+					))}
+				</div>
+			)}
 		</div>
 	);
 }
