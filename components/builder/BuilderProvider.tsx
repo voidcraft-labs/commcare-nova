@@ -101,6 +101,7 @@ export function BuilderProvider({
 	initialNotices,
 	userId,
 	androidPreviewMember,
+	androidPreviewPersona,
 }: {
 	buildId: string;
 	children: ReactNode;
@@ -128,6 +129,7 @@ export function BuilderProvider({
 	/** The session user id: the reconciler's echo classification keys on it. */
 	userId?: string;
 	androidPreviewMember?: PreviewSessionUser;
+	androidPreviewPersona?: string;
 }) {
 	return (
 		<BuilderProviderInner
@@ -141,6 +143,7 @@ export function BuilderProvider({
 			initialNotices={initialNotices}
 			userId={userId}
 			androidPreviewMember={androidPreviewMember}
+			androidPreviewPersona={androidPreviewPersona}
 		>
 			{children}
 		</BuilderProviderInner>
@@ -165,6 +168,7 @@ function BuilderProviderInner({
 	initialNotices,
 	userId,
 	androidPreviewMember,
+	androidPreviewPersona,
 }: {
 	buildId: string;
 	children: ReactNode;
@@ -178,6 +182,7 @@ function BuilderProviderInner({
 	initialNotices?: BuilderNotices;
 	userId?: string;
 	androidPreviewMember?: PreviewSessionUser;
+	androidPreviewPersona?: string;
 }) {
 	/* Pre-compute session store init so `derivePhase` returns the correct
 	 * phase on the very first render: `Loading` for existing apps, `Idle`
@@ -195,6 +200,7 @@ function BuilderProviderInner({
 		canEdit: initialAccess?.canEdit ?? false,
 		buildUnfinished: initialBuildUnfinished ?? false,
 		androidPreviewHost: androidPreviewMember !== undefined,
+		previewPersonaUuid: androidPreviewPersona,
 	}))[0];
 
 	/* The builder provider stack below the two stores, wrapped in

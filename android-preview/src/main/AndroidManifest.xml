@@ -11,6 +11,15 @@
         android:allowBackup="false"
         android:label="Nova Android Preview"
         android:usesCleartextTraffic="${novaPreviewCleartext}">
+        <provider
+            android:name=".PreviewCaptureFiles"
+            android:authorities="${applicationId}.previewcapture"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/preview_capture_paths" />
+        </provider>
         <activity
             android:name=".PreviewHostActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

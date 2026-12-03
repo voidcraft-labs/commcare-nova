@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
-import { requirePreviewApiSession } from "@/lib/auth/androidPreviewSession";
+import {
+	assertAndroidPreviewProject,
+	requirePreviewApiSession,
+} from "@/lib/auth/androidPreviewSession";
 import {
 	createAndroidPreviewCallout,
 	readAndroidPreviewCallout,
@@ -142,14 +145,17 @@ export async function POST(request: Request): Promise<Response> {
 			throw new ApiError("This Preview request could not be read.", 400);
 		const input = parsed.data;
 		const session = await requirePreviewApiSession(request, input.appId);
-		const audience = (projectId: string) => ({
-			appId: input.appId,
-			projectId,
-			actorId: session.user.id,
-			sessionId: session.session.id,
-			previewRun: input.previewRun,
-			frame: input.frame,
-		});
+		const audience = (projectId: string) => {
+			assertAndroidPreviewProject(session, projectId);
+			return {
+				appId: input.appId,
+				projectId,
+				actorId: session.user.id,
+				sessionId: session.session.id,
+				previewRun: input.previewRun,
+				frame: input.frame,
+			};
+		};
 		if (input.operation === "open") {
 			const auth = await resolveAuthorizedAppSnapshot(
 				input.appId,

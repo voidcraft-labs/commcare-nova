@@ -65,6 +65,7 @@ export async function GET(
 				"view",
 			);
 			if (
+				device.androidProjectId !== held.projectId ||
 				asset.project_id !== held.projectId ||
 				!collectRealAssetRefs(
 					hydratePersistedBlueprint(held.app.blueprint),

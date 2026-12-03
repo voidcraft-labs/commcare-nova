@@ -3,15 +3,19 @@ package app.commcare.nova.androidpreview;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,6 +25,10 @@ import java.util.Set;
 final class PreviewHostChrome extends WebChromeClient {
     private static final int CHOOSE_FILE = 20;
     private static final int REQUEST_PERMISSION = 21;
+    private static final int CAMERA_FILE = 22;
+    private static final int CAPTURE_PERMISSION = 23;
+    private static final int CAPTURE_ACCESS =
+            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     interface OriginCheck {
         boolean allows(Uri uri);
     }
@@ -28,6 +36,10 @@ final class PreviewHostChrome extends WebChromeClient {
     private final Activity host;
     private final OriginCheck trustedOrigin;
     private ValueCallback<Uri[]> files;
+    private final List<File> captureFiles = new ArrayList<>();
+    private File pendingCapture;
+    private Uri captureUri;
+    private Boolean pendingVideo;
     private PermissionRequest media;
     private String locationOrigin;
     private GeolocationPermissions.Callback location;
@@ -41,8 +53,25 @@ final class PreviewHostChrome extends WebChromeClient {
     @Override
     public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
         if (!trustedOrigin.allows(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) return false;
-        if (files != null) files.onReceiveValue(null);
+        if (files != null) {
+            callback.onReceiveValue(null);
+            return true;
+        }
         files = callback;
+        if (params.isCaptureEnabled()) {
+            for (String mediaType : params.getAcceptTypes()) {
+                if (mediaType.startsWith("image/") || mediaType.startsWith("video/")) {
+                    pendingVideo = mediaType.startsWith("video/");
+                    if (granted(Manifest.permission.CAMERA)) openCamera();
+                    else if (askingPermission) {
+                        pendingVideo = null;
+                        completeFiles(null);
+                    }
+                    else host.requestPermissions(new String[] { Manifest.permission.CAMERA }, CAPTURE_PERMISSION);
+                    return true;
+                }
+            }
+        }
         Intent picker = params.createIntent();
         try {
             host.startActivityForResult(picker, CHOOSE_FILE);
@@ -50,6 +79,39 @@ final class PreviewHostChrome extends WebChromeClient {
             completeFiles(null);
         }
         return true;
+    }
+
+    private void openCamera() {
+        if (pendingVideo == null || files == null) return;
+        boolean video = pendingVideo;
+        pendingVideo = null;
+        File directory = new File(host.getCacheDir(), "preview-captures");
+        try {
+            if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException();
+            pendingCapture = File.createTempFile("capture-", video ? ".mp4" : ".jpg", directory);
+            captureFiles.add(pendingCapture);
+            captureUri = PreviewCaptureFiles.getUriForFile(host, host.getPackageName() + ".previewcapture", pendingCapture);
+            Intent capture = new Intent(video ? MediaStore.ACTION_VIDEO_CAPTURE : MediaStore.ACTION_IMAGE_CAPTURE);
+            capture.putExtra(MediaStore.EXTRA_OUTPUT, captureUri);
+            capture.setClipData(ClipData.newRawUri("Preview capture", captureUri));
+            capture.addFlags(CAPTURE_ACCESS);
+            host.startActivityForResult(capture, CAMERA_FILE);
+        } catch (ActivityNotFoundException | SecurityException | IOException unavailable) {
+            finishCapture(Activity.RESULT_CANCELED, null);
+        }
+    }
+
+    private void finishCapture(int resultCode, Intent data) {
+        Uri provided = captureUri;
+        File file = pendingCapture;
+        captureUri = null;
+        pendingCapture = null;
+        if (provided != null) host.revokeUriPermission(provided, CAPTURE_ACCESS);
+        Uri returned = data == null ? null : data.getData();
+        Uri ready = file != null && file.length() > 0 ? provided : returned;
+        if (resultCode != Activity.RESULT_OK || ready == null || !"content".equals(ready.getScheme()))
+            completeFiles(null);
+        else completeFiles(new Uri[] { ready });
     }
 
     @Override
@@ -110,6 +172,14 @@ final class PreviewHostChrome extends WebChromeClient {
     }
 
     void receivePermissionResult(int requestCode) {
+        if (requestCode == CAPTURE_PERMISSION) {
+            if (granted(Manifest.permission.CAMERA)) openCamera();
+            else {
+                pendingVideo = null;
+                completeFiles(null);
+            }
+            return;
+        }
         if (requestCode != REQUEST_PERMISSION) return;
         askingPermission = false;
         if (media != null) {
@@ -136,7 +206,9 @@ final class PreviewHostChrome extends WebChromeClient {
     }
 
     void receiveFileResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == CHOOSE_FILE && files != null) {
+        if (requestCode == CAMERA_FILE && files != null) {
+            finishCapture(resultCode, data);
+        } else if (requestCode == CHOOSE_FILE && files != null) {
             Uri[] result = FileChooserParams.parseResult(resultCode, data);
             if (result != null) {
                 for (Uri item : result) {
@@ -151,7 +223,10 @@ final class PreviewHostChrome extends WebChromeClient {
     }
 
     void close() {
-        completeFiles(null);
+        pendingVideo = null;
+        finishCapture(Activity.RESULT_CANCELED, null);
+        for (File retained : captureFiles) retained.delete();
+        captureFiles.clear();
         if (media != null) media.deny();
         media = null;
         if (location != null) location.invoke(locationOrigin, false, false);
@@ -159,7 +234,7 @@ final class PreviewHostChrome extends WebChromeClient {
     }
 
     private boolean permissionPending() {
-        return askingPermission;
+        return askingPermission || (pendingVideo != null && !granted(Manifest.permission.CAMERA));
     }
 
     private boolean locationAvailable() {
