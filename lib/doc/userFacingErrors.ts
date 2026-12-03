@@ -774,6 +774,16 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} asks for one date, which Android doesn't show.`,
 		alternative: "ask for a date range instead",
 	},
+	"search-unmatched-heading": {
+		lead: (subject) =>
+			`${subject} has a Search field assigned to a missing heading. Web Apps cannot display the screen.`,
+		alternative: "put that field under an existing heading",
+	},
+	"search-missing-heading-wording": {
+		lead: (subject) =>
+			`${subject} has a Search heading whose wording Formplayer cannot find. Web Apps cannot open the screen.`,
+		alternative: "use a heading with its own wording",
+	},
 	"search-field-multiple-choice": {
 		lead: (subject) =>
 			`${subject} takes several choices, which Android doesn't show.`,

@@ -4342,6 +4342,56 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/field-key-without-a-search-heading",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A saved field key with no matching heading when the screen has headings",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryPromptParser/prompt@group_key"
+		],
+		"valueClass": "nonempty-unmatched-search-heading",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The field keeps its saved key and position on Android. Web Apps does not open Search when it cannot find the field's heading.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": { "cell": "saved field key", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/search-heading-key-without-wording",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A heading that asks for a locale key without wording",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.name",
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryGroupParser/group@key"
+		],
+		"valueClass": "search-heading-without-resolved-wording",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android shows the fields in order. Formplayer cannot open the Web Apps search when the requested wording is missing.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "saved heading association and locale keys",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/search-group-layout-unreadable",
 		"area": "case-search",
 		"section": "Case search",

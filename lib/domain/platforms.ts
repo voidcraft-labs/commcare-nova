@@ -302,6 +302,8 @@ export const PLATFORM_FEATURE_IDS = [
 	"barcode-search-field",
 	"search-for-blank",
 	"search-field-groups",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
 	"hidden-search-field",
 	"search-first",
 	"search",
@@ -341,6 +343,8 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"android-app-question",
 	"search-result-detail-text",
 	"raw-grouped-tile-body-field",
+	"search-unmatched-heading",
+	"search-missing-heading-wording",
 ] as const satisfies readonly PlatformFeatureId[];
 export type RefusablePlatformFeatureId =
 	(typeof REFUSABLE_PLATFORM_FEATURE_IDS)[number];
@@ -1331,6 +1335,42 @@ export const PLATFORM_FEATURES: Readonly<
 		android: {
 			reading: "ignored",
 			note: "the Search screen shows the fields in order",
+		},
+	},
+	"search-unmatched-heading": {
+		label: "Search fields with an unmatched heading",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the Search screen does not open",
+			remedy: "Put each field under a heading.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search field assigned to a heading the screen does not have",
+			why: "Web Apps does not display this Search screen.",
+			alternative: "put the field under a heading",
+		},
+	},
+	"search-missing-heading-wording": {
+		label: "Search headings with missing wording",
+		channel: "structure",
+		webApps: {
+			reading: "unavailable",
+			note: "the server cannot find the wording for a heading",
+			remedy: "Use a heading with its own wording.",
+		},
+		android: {
+			reading: "runs",
+			note: "the Search screen shows the fields in order",
+		},
+		refusal: {
+			what: "has a Search heading whose wording cannot be found",
+			why: "Formplayer looks for that wording before it opens Search in Web Apps.",
+			alternative: "use a heading with its own wording",
 		},
 	},
 	"hidden-search-field": {

@@ -74,6 +74,7 @@ const LOCALE_FILE_TRANSLATION_ROLES: ReadonlySet<TranslationUnitRole> = new Set(
 		"case-list-lookup-result-heading",
 		"search-input-label",
 		"search-input-group-label",
+		"search-input-group-hint",
 		"search-input-hint",
 		"search-input-required-message",
 		"search-input-validation-message",
@@ -123,6 +124,7 @@ export function outputLocaleRole(unit: TranslationUnit): TranslationUnitRole {
 		case "registerButton":
 			return "case-list-registration-label";
 		case "searchGroupHeading":
+		case "searchGroupLookupWording":
 			return "search-input-group-label";
 		case "promptLabel":
 			return "search-input-label";
@@ -377,7 +379,7 @@ export function readLocaleFileAsCore(
  * `key=…` that both CommCare HQ's build (`commcare_translations.py::dumps`,
  * which writes `key.strip()`, and `load`) and CommCare Core
  * (`parseAndAdd`) read defines `key` and no other string. It is not empty;
- * it holds no `=` (the line's key ends at the first), no `#` (a comment
+ * it holds no `=` (the line's key ends at the first), no unescaped `#` (a comment
  * starts there), and no line feed or carriage return (the line ends there);
  * and no character stands at either end that Java's `String.trim()` or
  * Python's `str.strip()` removes, so both read the key as written.
@@ -386,7 +388,12 @@ export function isLocaleFileKey(key: string): boolean {
 	if (key === "") return false;
 	for (let index = 0; index < key.length; index += 1) {
 		const unit = key[index];
-		if (unit === "=" || unit === "#" || unit === "\n" || unit === "\r")
+		if (
+			unit === "=" ||
+			(unit === "#" && key[index - 1] !== "\\") ||
+			unit === "\n" ||
+			unit === "\r"
+		)
 			return false;
 	}
 	const first = key.charCodeAt(0);
