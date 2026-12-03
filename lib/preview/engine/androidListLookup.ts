@@ -1,8 +1,23 @@
 import type { AndroidCalloutRecordKey } from "@/lib/case-store/store";
-import type { Expression } from "@/lib/domain/expression";
+import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import {
+	deviceLookupArgumentRows,
+	lookupEvaluateExtrasControl,
+} from "@/lib/commcare/suite/case-list/deviceLookup";
+import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
+import { xpathToString } from "../xpath/coerce";
 import { javaTrim } from "../xpath/javaString";
+import type { XPathValue } from "../xpath/types";
+import type { PreviewSearchSessionValues } from "./identity";
+import type { PreviewLookupData } from "./lookupEvaluation";
+import type { SearchScreenXPath } from "./searchExpressionEvaluation";
+import {
+	type CaseDatabaseSnapshot,
+	secondaryXPathInstances,
+} from "./xpathInstances";
 
 /** The native host decodes the Android result before passing it into Preview.
  * Presence of `primary` carries Intent.hasExtra("odk_intent_data"), even when
@@ -70,7 +85,7 @@ export function androidListLookupRows<Row>(
 /** The companion's response field evaluates once for every eligible record. */
 export function androidCalloutRecordKey(
 	caseType: string,
-	lookup: CaseListDeviceLookup & { readonly resultFormula?: Expression },
+	lookup: CaseListDeviceLookup,
 ): AndroidCalloutRecordKey | undefined {
 	if (lookup.resultHeading === undefined) return undefined;
 	if (lookup.resultFormula !== undefined)
@@ -92,24 +107,63 @@ export function androidCalloutRecordKey(
 	};
 }
 
-/** List callouts send text payloads, including blank text. The caller takes
- * these values from the worker frame before the current list selects a case. */
-export function androidListLookupExtraValues(
-	lookup: CaseListDeviceLookup,
-	context: Readonly<Partial<Record<string, string>>>,
-): [string, string][] {
-	const args = new Map<string, [string, string]>();
-	for (const extra of lookup.extras) {
-		const value =
-			"value" in extra
-				? extra.value
-				: extra.expression.kind === "term"
-					? (context[extra.expression.term.field] ?? "")
-					: String(
-							extra.expression.left.term.value +
-								extra.expression.right.term.value,
-						);
-		args.set(extra.name, [extra.name, value]);
+/** The physical argument rows are the same ones the suite and HQ JSON
+ * carry. Core keeps the final row for each key and consumes the force-evaluate
+ * control itself. The legacy installer sends the saved spelling instead. */
+export async function androidListLookupExtraValues(args: {
+	readonly lookup: CaseListDeviceLookup;
+	readonly doc: BlueprintDoc;
+	readonly moduleUuid: Uuid;
+	readonly session: PreviewSearchSessionValues;
+	readonly sessionData: Readonly<Record<string, string>>;
+	readonly caseDatabase: CaseDatabaseSnapshot | null;
+	readonly lookupData?: PreviewLookupData;
+	readonly legacyPlainText: boolean;
+	readonly evaluate: (xpath: SearchScreenXPath) => Promise<XPathValue>;
+}): Promise<[string, string][]> {
+	const physical = deviceLookupArgumentRows(
+		args.lookup,
+		moduleExpressionContexts(
+			args.doc,
+			args.moduleUuid,
+			args.lookupData?.naming,
+		),
+		"suite",
+		args.lookupData?.naming,
+	);
+	const rows = new Map(physical.map((row) => [row.key, row]));
+	const control = rows.get(lookupEvaluateExtrasControl.key);
+	const force =
+		control !== undefined &&
+		"protocolText" in control &&
+		control.protocolText === lookupEvaluateExtrasControl.value;
+	rows.delete(lookupEvaluateExtrasControl.key);
+	const literal = args.legacyPlainText && !force;
+	const instances = secondaryXPathInstances({
+		session: args.session,
+		sessionData: args.sessionData,
+		caseDatabase: args.caseDatabase,
+		lookupData: args.lookupData ?? null,
+		includeFixtureAliases: true,
+	});
+	const payload: [string, string][] = [];
+	for (const [key, row] of rows) {
+		const text =
+			"protocolText" in row
+				? row.protocolText
+				: serializeWire(row.expression, {
+						target: "suite",
+						interpolation: "none",
+					}).text;
+		// A syntactically invalid row that survives only as a legacy literal
+		// has no worker expression. Core silently skips it in the parsed mode.
+		if (!literal && row.expression === undefined) continue;
+		payload.push([
+			key,
+			literal
+				? text
+				: xpathToString(await args.evaluate({ source: text, instances })),
+		]);
 	}
-	return [...args.values()];
+	return payload;
 }
