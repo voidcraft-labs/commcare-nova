@@ -23,6 +23,7 @@ import {
 	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { projectLocalizedModule } from "@/lib/domain/localizedBlueprintProjection";
+import { searchHeadingWordingKeys } from "@/lib/domain/modules";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -109,7 +110,13 @@ export function projectWorkerModule(
 				);
 		}
 	if (mod.caseListConfig)
-		projectSearchWordingKeys(doc, language, mod.caseListConfig, profileUuid);
+		projectSearchWordingKeys(
+			doc,
+			language,
+			uuid,
+			mod.caseListConfig,
+			profileUuid,
+		);
 	const search = effectiveCaseSearchConfig(mod);
 	const sourceSearch = effectiveCaseSearchConfig(canonical);
 	if (search) {
@@ -138,6 +145,7 @@ export function projectWorkerModule(
 function projectSearchWordingKeys(
 	doc: BlueprintDoc,
 	language: LanguageTag,
+	moduleUuid: Uuid,
 	list: CaseListConfig,
 	profileUuid?: Uuid,
 ) {
@@ -147,7 +155,9 @@ function projectSearchWordingKeys(
 	const groups = new Map(
 		list.searchInputGroups?.map((group) => [group.uuid, group]),
 	);
-	const inputKeys = new Set(list.searchInputs.map(searchInputRequestKey));
+	const readKeys = new Set(list.searchInputs.map(searchInputRequestKey));
+	for (const group of list.searchInputGroups ?? [])
+		if (group.savedGroupKey !== undefined) readKeys.add(group.savedGroupKey);
 	const units = snapshotTranslationUnits(doc);
 	const readOverride = (key: string, id: TranslationUnitId) => {
 		const unit = units.get(id);
@@ -173,17 +183,20 @@ function projectSearchWordingKeys(
 			const group = groups.get(row.group.uuid);
 			if (group === undefined) continue;
 			readOverride(
-				row.group.key,
+				row.group.labelKey,
 				generatedWordingId(group.uuid, "searchGroupHeading"),
 			);
-			share(row.group.key, group.label, (text) => {
-				group.label = text;
+			share(row.group.labelKey, group.label);
+			consumers.push(() => {
+				const value =
+					overridesByKey.get(row.group.key) ?? textByKey.get(row.group.key);
+				if (value !== undefined) group.label = value;
 			});
 			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
 			const word =
 				hint && localizeTranslationUnit(doc, language, hint).effective;
 			share(
-				`${row.group.key}.hint`,
+				`${row.group.labelKey}.hint`,
 				typeof word === "string" ? word : (group.hint ?? ""),
 			);
 			continue;
@@ -223,7 +236,7 @@ function projectSearchWordingKeys(
 			});
 		}
 		const validationKey = `${key}.validation.0.text`;
-		if (!inputKeys.has(validationKey)) continue;
+		if (!readKeys.has(validationKey)) continue;
 		const validationId = generatedWordingId(input.uuid, "promptValidation");
 		readOverride(validationKey, validationId);
 		const validation = input.validation;
@@ -241,6 +254,11 @@ function projectSearchWordingKeys(
 						},
 			);
 	}
+	for (const key of searchHeadingWordingKeys(list).keys())
+		readOverride(
+			key,
+			generatedWordingId(moduleUuid, "searchGroupLookupWording", key),
+		);
 	for (const apply of consumers) apply();
 }
 

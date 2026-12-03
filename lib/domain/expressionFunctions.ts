@@ -394,7 +394,7 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		property: [2, 3],
 		via: [2, 2],
 		field: [1, 1],
-		search: [1, 1],
+		search: [1, 2],
 		user: [1, 1],
 		session: [1, 1],
 		"external-user": [1, 1],

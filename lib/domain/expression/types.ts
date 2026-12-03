@@ -93,6 +93,8 @@ export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({
 	kind: z.literal("input"),
 	searchInputUuid: uuidSchema,
+	/** The worker's current answer node in this field's Search validation. */
+	relativeToAnswer: z.literal(true).optional(),
 	/** Present when the answer belongs to another menu whose search ran for this form. */
 	supplier: uuidSchema.optional(),
 });
@@ -781,6 +783,13 @@ export type InstanceArm =
 	| { kind: "locations"; where: Expression[] }
 	| { kind: "worker-groups"; where: Expression[] }
 	| { kind: "selected-cases"; module: Uuid }
+	/** The session slot for companion results in physical order. An opening
+	 * value stored in that slot appears before the numeric counts. */
+	| {
+			kind: "case-list-lookup-counts";
+			position?: number;
+			includesOpeningValue?: true;
+	  }
 	| {
 			kind: "filtered-nodes";
 			of: Expression;
@@ -847,6 +856,7 @@ const VALUE_KINDS = new Set<string>([
 	"value-list",
 ]);
 const INSTANCE_KINDS = new Set<string>([
+	"case-list-lookup-counts",
 	"filtered-nodes",
 	"cases",
 	"table-rows",
@@ -1158,6 +1168,11 @@ const valueSchemas = [
 	z.strictObject({ kind: z.literal("value-list"), items: manyE }),
 ] as const;
 const instanceSchemas = [
+	z.strictObject({
+		kind: z.literal("case-list-lookup-counts"),
+		includesOpeningValue: z.literal(true).optional(),
+		position: z.number().int().min(1).max(2_147_483_647).optional(),
+	}),
 	z.strictObject({ kind: z.literal("filtered-nodes"), of: E, where: manyE }),
 	z
 		.strictObject({
@@ -1353,6 +1368,12 @@ export type ModuleExpressionSlotRef =
 	| {
 			readonly entity: "module";
 			readonly uuid: Uuid;
+			readonly slot: "device_lookup_extra_value";
+			readonly member: { readonly extraUuid: Uuid };
+	  }
+	| {
+			readonly entity: "module";
+			readonly uuid: Uuid;
 			readonly slot: "project_search_parameter";
 			readonly member: { readonly parameterUuid: Uuid };
 	  }
@@ -1364,6 +1385,7 @@ export type ModuleExpressionSlotRef =
 				| "module_badge"
 				| "case_list_filter"
 				| "case_list_action_condition"
+				| "device_lookup_result_key"
 				| "case_form_context_line"
 				| "case_search_filter"
 				| "search_button_display_condition"

@@ -395,10 +395,16 @@ function compiler(bindings: QueryBindings) {
 				return { ...property, caseType: origin, via: path };
 			}
 			if (["field", "search", "user"].includes(name)) {
-				return bindings.reference(
+				const reference = bindings.reference(
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
+				if (name !== "search" || args[1] === undefined) return reference;
+				if (reference.kind !== "input" || string(args[1]) !== "current")
+					throw new AuthoringInputError(
+						'Use search(field, "current") to validate the current Search answer.',
+					);
+				return { ...reference, relativeToAnswer: true };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };

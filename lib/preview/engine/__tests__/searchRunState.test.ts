@@ -343,8 +343,8 @@ describe("search run commands", () => {
 			);
 		};
 		const first = state("an old answer");
-		expect(first.draft.get("period:starting")).toBe("an old answer");
-		const picked = new Map([["period:from", "2024-03-01"]]);
+		expect(first.draft.get("=starting:period")).toBe("an old answer");
+		const picked = new Map([["=from:period", "2024-03-01"]]);
 		const edited = changeSearchRunDraft(first, first, picked, false);
 		const refreshed = reconcileSearchRunState(
 			edited,
@@ -360,7 +360,7 @@ describe("search run commands", () => {
 			state("2024-03-10", "other menu"),
 		);
 		expect(nextMenu.draft).toEqual(
-			new Map([["period:starting", "2024-03-10"]]),
+			new Map([["=starting:period", "2024-03-10"]]),
 		);
 		expect(nextMenu.submitted.size).toBe(0);
 	});
