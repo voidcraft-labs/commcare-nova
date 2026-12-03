@@ -293,8 +293,9 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		if (outcome.kind !== "read")
 			throw new Error(JSON.stringify(outcome.findings));
 		expect(outcome.defects).toEqual([]);
-		const [operation] =
-			Object.values(outcome.draft.doc.forms)[0]?.caseOperations ?? [];
+		const operation = Object.values(
+			outcome.draft.doc.forms,
+		)[0]?.caseOperations?.find((candidate) => candidate.action === "create");
 		expect(operation).toMatchObject({
 			id: "photo",
 			action: "create",

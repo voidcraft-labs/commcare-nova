@@ -2987,12 +2987,15 @@ function refusedGuardOwner(
 }
 
 function guardBeside(
+	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
 	kind: GuardKind,
 ): ReadSaveToCaseBlock | undefined {
 	const path = block.path;
-	const name = path.at(-1) as string;
+	// A published subcase keeps HQ's slot name, while its guard names
+	// the operation. Keep the same pairing used to recover its identity.
+	const name = keptName(xform, block, guards) ?? (path.at(-1) as string);
 	const parent = path.slice(0, -1).join("/");
 	const keyedParent =
 		path.length > 1 &&
@@ -3020,11 +3023,12 @@ function guardBeside(
 }
 
 function guardKindsBeside(
+	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
 ): GuardKind[] {
 	return GUARD_KINDS.filter(
-		(kind) => guardBeside(block, guards, kind) !== undefined,
+		(kind) => guardBeside(xform, block, guards, kind) !== undefined,
 	);
 }
 
@@ -3354,7 +3358,7 @@ function withTargetTypes(
 function withoutOrderingTypeWrite(
 	xform: ReadXForm,
 	proposal: NonNullable<BlockRead["proposal"]>,
-	guards: Parameters<typeof guardKindsBeside>[1],
+	guards: readonly ReadSaveToCaseBlock[],
 ): NonNullable<BlockRead["proposal"]> {
 	if (
 		proposal.retype === undefined ||
@@ -3362,7 +3366,7 @@ function withoutOrderingTypeWrite(
 		proposal.editorCaseType !== undefined ||
 		proposal.retypeCondition !== undefined ||
 		proposal.kind === "create" ||
-		guardKindsBeside(proposal.block, guards).includes("retype")
+		guardKindsBeside(xform, proposal.block, guards).includes("retype")
 	)
 		return proposal;
 	const update = xform.nodes.get(
@@ -3476,7 +3480,7 @@ export function readSaveToCaseBlocks(
 		if (proposal.kind === "update" && proposal.retypeCondition !== undefined) {
 			const { block: heldBlock } = proposal;
 			const types = GUARD_KINDS.flatMap((kind) => {
-				const guard = guardBeside(heldBlock, guards, kind);
+				const guard = guardBeside(xform, heldBlock, guards, kind);
 				const type = guard && heldRetypeGuardType(xform, guard);
 				return type === undefined ? [] : [type];
 			});
@@ -3560,7 +3564,7 @@ export function readSaveToCaseBlocks(
 	}
 	for (const candidate of proposed) {
 		let { read } = candidate;
-		const guardKinds = guardKindsBeside(read.block, guards);
+		const guardKinds = guardKindsBeside(xform, read.block, guards);
 		if (read.retypeExpression !== undefined || read.retype !== undefined) {
 			if (!guardKinds.includes("retype"))
 				read = { ...read, noRetypeKeyGuard: true };
@@ -3716,7 +3720,7 @@ export function readSaveToCaseBlocks(
 						read.renameCondition !== undefined
 					)
 						return false;
-					const present = guardKindsBeside(read.block, guards);
+					const present = guardKindsBeside(xform, read.block, guards);
 					const answers = read.writes.flatMap((row) =>
 						row.answerAsIs === undefined ? [] : [row.answerAsIs],
 					);
@@ -3781,7 +3785,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.name?.answer === undefined &&
 		!keptInSubcases(xform, firstBlock.block) &&
 		sameKinds(
-			guardKindsBeside(firstBlock.block, guards),
+			guardKindsBeside(xform, firstBlock.block, guards),
 			operationGuardKinds(ownShape(firstBlock)),
 		) &&
 		ownGuardsPrinted(firstBlock)
@@ -3882,7 +3886,7 @@ export function readSaveToCaseBlocks(
 		operationIds.add(id);
 		takenIds.add(id);
 		// The own arm's rows of an answer as it is lead with its presence.
-		const guardedScalars = guardKindsBeside(read.block, guards).includes(
+		const guardedScalars = guardKindsBeside(xform, read.block, guards).includes(
 			"text",
 		);
 		const sourceBinds = bindsUnder(xform, read.block.path);
