@@ -1676,7 +1676,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if ("mutations" in change) inline.commitMany(change.mutations);
 	};
 	const moveInput = (uuid: SearchInputDef["uuid"], toIndex: number) => {
-		if (!config.searchInputGroups)
+		if (
+			!config.searchInputGroups ||
+			config.searchInputGroups.some((group) => group.afterInput !== undefined)
+		)
 			return moveSearchInputToIndex(
 				requireRetainedModuleUuid(moduleUuid),
 				uuid,
@@ -3085,6 +3088,7 @@ function resolveInspector(args: ResolveInspectorArgs): {
 						input={input}
 						index={index}
 						siblings={sortedInputs}
+						groups={args.config.searchInputGroups}
 						caseTypes={args.caseTypes}
 						userProperties={args.userProperties}
 						currentCaseType={args.caseType}
@@ -3374,6 +3378,7 @@ function SearchInputInspectorBody({
 	input,
 	index,
 	siblings,
+	groups,
 	caseTypes,
 	userProperties,
 	currentCaseType,
@@ -3396,6 +3401,7 @@ function SearchInputInspectorBody({
 	readonly input: SearchInputDef;
 	readonly index: number;
 	readonly siblings: readonly SearchInputDef[];
+	readonly groups: CaseListConfig["searchInputGroups"];
 	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
 	readonly userProperties: ReturnType<typeof useUserProperties>;
 	readonly currentCaseType: string;
@@ -3484,6 +3490,7 @@ function SearchInputInspectorBody({
 				value={input}
 				index={index}
 				siblings={siblings}
+				groups={groups}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
 				currentCaseType={currentCaseType}

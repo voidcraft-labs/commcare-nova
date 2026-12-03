@@ -81,7 +81,9 @@ export function parentCaseConstraint(
 	const index = parentCaseIndex(doc, moduleUuid);
 	const parentUuid = doc.modules[moduleUuid]?.parentCaseModuleUuid;
 	const additionalCaseTypes =
-		parentUuid && doc.modules[parentUuid]?.caseListConfig?.additionalCaseTypes;
+		index === undefined && parentUuid
+			? doc.modules[parentUuid]?.caseListConfig?.additionalCaseTypes
+			: undefined;
 	return {
 		caseType: parentCase.caseType,
 		...(additionalCaseTypes?.length && { additionalCaseTypes }),

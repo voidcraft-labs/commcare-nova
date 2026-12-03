@@ -407,16 +407,14 @@ function compiler(bindings: QueryBindings) {
 					qualifier === "absolute"
 				)
 					return { ...reference, spelling: "absolute" };
-				if (
-					name === "search" &&
-					reference.kind === "input" &&
-					qualifier === "current"
-				)
-					return { ...reference, relativeToAnswer: true };
+				if (name === "search" && reference.kind === "input") {
+					if (qualifier === "current") return { ...reference, relativeToAnswer: true };
+					if (qualifier === "original") return { ...reference, originalSearchContext: true };
+				}
 				throw new AuthoringInputError(
 					name === "field"
 						? "Use 'absolute' as the second argument only for an absolute form path."
-						: 'Use search(field, "current") to validate the current Search answer.',
+						: 'Use search(field, "current") or search(field, "original") for a Search validation.',
 				);
 			}
 			if (name === "session") {

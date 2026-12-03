@@ -477,9 +477,11 @@ property.
   Prove blank, unchecked, missing, empty list and an answered value on the actual query.
 - **Geocoder.** The Web Apps address input broadcasts structured address components on selection and clears on
   reset. Bind a receiver by source input UUID and ordered address component choices, with the first available
-  component used. A text receiver gets the text; a lookup receiver matches the displayed option label, retaining
-  its underlying option value. At the boundary use HQ's actual receive key and component spelling, including
-  fallback lists. The address itself does not become an ordinary search parameter. Parse
+  component used. A text receiver gets the text. For a single-choice receiver, pinned Web Apps writes the
+  matching label's zero-based position as the selected value. Preserve that behavior in Preview and explain
+  it when a builder configures the receiver. A multiple-choice receiver uses the matching option values.
+  At the boundary use HQ's actual receive key and component spelling, including fallback lists. The address
+  itself does not become an ordinary search parameter. Parse
   `query.js::updateReceiver`'s representable topic and field split exactly. Represent a saved inert/unsubscribed
   receiver separately if the topic cannot resolve; never bind it heuristically to a similarly named field. Reuse
   the earlier address result/selection adapter and the authoring control, with actual geography from the enabled

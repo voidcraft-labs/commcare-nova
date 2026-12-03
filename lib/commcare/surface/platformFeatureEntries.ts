@@ -25,6 +25,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-with-text-extras",
 		"menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum",
 		"menus-and-case-lists/lookup-extras-explicit-evaluation",
+		"menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"menus-and-case-lists/lookup-extras-global-calculations",
+		"menus-and-case-lists/lookup-case-row-result-expression",
 		"menus-and-case-lists/lookup-name",
 		"menus-and-case-lists/lookup-image-jr",
 		"menus-and-case-lists/lookup-autolaunch",
@@ -89,7 +92,11 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"connect-app": [
 		"application-and-settings/connect-app-opened-in-the-connect-app",
 	],
-	"case-list-lookup-count": ["expressions-and-data/companion-lookup-count"],
+	"case-list-lookup-count": [
+		"expressions-and-data/companion-lookup-count",
+		"expressions-and-data/companion-lookup-counts",
+	],
+	"case-list-lookup-values": ["expressions-and-data/companion-lookup-values"],
 	"case-list-search-text": ["expressions-and-data/session-data-stringquery"],
 	"window-width": [
 		"expressions-and-data/session-context-window-width",
@@ -175,6 +182,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"question-alignment": ["questions/text-align-center-text-align-right"],
 	"combined-question-display": [
 		"questions/multi-token-strings-e-g-minimal-hint-as-placeholder-signature-2",
+	],
+	"advanced-case-property-name-requires-android": [
+		"forms-and-case-writes/advanced-case-property-unicode-name",
 	],
 	"advanced-index-name-requires-android": [
 		"forms-and-case-writes/advanced-open-connection-unicode-name",
@@ -335,6 +345,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"search-address-picker": [
 		"case-search/address-picker-on-a-search-screen",
+		"case-search/legacy-address-input-kept-as-address-appearance",
 		"case-search/address-picker-with-a-saved-text-default",
 		"case-search/address-picker-receiver-on-a-search-screen",
 		"case-search/address-receiver-single-choice-lookup-position",
@@ -361,6 +372,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"search-missing-heading-wording": [
 		"case-search/search-heading-key-without-wording",
+	],
+	"search-original-validation-context": [
+		"case-search/validation-calls-original-context",
 	],
 	"search-for-blank": [
 		"case-search/allow-blank-value",

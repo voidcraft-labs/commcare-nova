@@ -49,8 +49,8 @@ export function submittedSearchResultDetailAnswers(
 	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
 	const referencedInputs = new Set(columns.flatMap(columnInputs));
-	const referencedPrompts = searchInputs.filter(
-		(input) => input.kind !== "address" && referencedInputs.has(input.uuid),
+	const referencedPrompts = searchInputs.filter((input) =>
+		referencedInputs.has(input.uuid),
 	);
 	const submitted =
 		referencedPrompts.length > 0
@@ -61,7 +61,7 @@ export function submittedSearchResultDetailAnswers(
 	);
 	const earlierNames = new Map(
 		columns.flatMap((column) =>
-			"inputUuid" in column
+			"inputName" in column && column.inputUuid !== undefined
 				? [[column.inputUuid, column.inputName] as const]
 				: [],
 		),
@@ -69,6 +69,10 @@ export function submittedSearchResultDetailAnswers(
 	return new Map(
 		[...referencedInputs].map((uuid) => {
 			const prompt = prompts.get(uuid);
+			// The address widget broadcasts components to other prompts. Its own
+			// key can only hold the query manager's automatic starting value.
+			if (prompt?.kind === "address")
+				return [uuid, defaultSearch ? (values.get(prompt.name) ?? null) : null];
 			const value = submitted.get(prompt?.name ?? earlierNames.get(uuid) ?? "");
 			// Formplayer sends no prompt filters to HQ on the automatic search,
 			// but Core still writes the manager’s initialized answers to the
@@ -84,7 +88,7 @@ export function submittedSearchResultDetailAnswers(
 function columnInputs(column: Columns[number]): readonly Uuid[] {
 	return "inputUuids" in column
 		? column.inputUuids
-		: "inputUuid" in column
+		: "inputName" in column && column.inputUuid !== undefined
 			? [column.inputUuid]
 			: [];
 }
@@ -111,12 +115,14 @@ export function searchResultDetailProjection(
 	return Object.fromEntries(
 		columns.flatMap((column) => {
 			if ("text" in column) return [[column.columnUuid, column.text]];
-			if ("inputUuid" in column)
+			if ("inputName" in column)
 				return [
 					[
 						column.columnUuid,
 						column.prefix +
-							(answers.get(column.inputUuid) ?? "") +
+							(column.inputUuid === undefined
+								? ""
+								: (answers.get(column.inputUuid) ?? "")) +
 							column.suffix,
 					],
 				];

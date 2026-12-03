@@ -511,7 +511,7 @@ export function drawnSearchInputs(
 ): readonly SearchInputDef[] {
 	return searchInputs.filter((input) =>
 		input.kind === "address"
-			? rules.searchAddressPicker
+			? rules.searchAddressPicker && input.hidden !== true
 			: rules.hiddenSearchField === "editable" ||
 				(input.kind !== "hidden" && input.hidden !== true),
 	);

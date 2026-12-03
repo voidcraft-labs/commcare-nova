@@ -416,6 +416,7 @@ export function computeTypeCouplingErrors(
 export function searchFieldCandidateRefusal(
 	candidate: VisibleSearchInputDef,
 	propertyDataType: CasePropertyDataType | undefined,
+	hintSuppliesCaption = false,
 ): string | undefined {
 	if (
 		candidate.kind === "simple" &&
@@ -440,7 +441,8 @@ export function searchFieldCandidateRefusal(
 					? "This match doesn't work with this information"
 					: "This field type doesn't work with this information";
 	}
-	if (candidate.hidden === true) return hiddenSearchFieldRefusal(candidate);
+	if (candidate.hidden === true)
+		return hiddenSearchFieldRefusal(candidate, hintSuppliesCaption);
 	return undefined;
 }
 

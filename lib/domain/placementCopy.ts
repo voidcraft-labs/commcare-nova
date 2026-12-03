@@ -101,6 +101,8 @@ export function placementIneligibilitySentence(
 			return "One of its values now comes from a question in another repeat than the one it runs in.";
 		case "name-repeat":
 			return "Its name now comes from a question in another repeat than the one it runs in.";
+		case "basic-property-name":
+			return "One case property needs Advanced Case Management to keep its name.";
 		case "write-condition":
 			return "One of its saves now has a condition of its own, which Case Management can't hold.";
 		case "links":
@@ -188,8 +190,6 @@ export function advancedKindBlockerSentence(
 			return "This menu has its own grid layout, which CommCare HQ keeps on a basic menu.";
 		case "several-cases":
 			return "It now lets workers choose several cases, which an advanced menu can't do.";
-		case "several-record-types":
-			return "A case selection now offers several record types. CommCare HQ keeps that selection in an ordinary menu.";
 		case "forms-read-search":
 			return "Its forms now read the search, which an advanced menu can't do.";
 		case "case-list-menu-item-narrowed":

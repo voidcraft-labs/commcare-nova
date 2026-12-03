@@ -8,7 +8,11 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type ModuleSpec } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type ModuleSpec,
+} from "@/lib/__tests__/docHelpers";
 import {
 	advancedChainIndex,
 	advancedKindBlockers,
@@ -224,6 +228,18 @@ describe("advancedKindBlockers", () => {
 		const doc = memberMenu({ caseListMenuItem: {}, forms: [] });
 		expect(advancedKindBlockers(doc, members)).toEqual([]);
 		expect(heldKindExpresses(doc, members)).toBe(true);
+	});
+
+	it("keeps an advanced menu when its parent has an independent mixed-type Search", () => {
+		const doc = chainDoc();
+		const parent = doc.modules[testUuid(HOUSEHOLDS)];
+		parent.caseSearchConfig = {};
+		parent.caseListConfig = {
+			...caseListConfig([{ field: "case_name", header: "Name" }]),
+			additionalCaseTypes: ["member"],
+		};
+		expect(heldKindExpresses(doc, members)).toBe(true);
+		expect(parent.caseListConfig.additionalCaseTypes).toEqual(["member"]);
 	});
 
 	it("is blocked by a list that chooses several cases", () => {
