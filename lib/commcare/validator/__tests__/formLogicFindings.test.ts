@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { parseFixtureExpression } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	f,
+	parseFixtureExpression,
+} from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
+import { NEW_APP_SETTINGS } from "@/lib/domain";
 import {
 	formFixture,
 	ids,
@@ -57,6 +63,75 @@ const value = (text: string): Expression => ({
 	kind: "term",
 	term: { kind: "literal", value: text },
 });
+
+it("checks the shared companion slot when accepting a stored expression", () => {
+	const opening = testUuid("shared-computed-opening-value");
+	const answer = testUuid("shared-companion-count-answer");
+	const doc = buildDoc(
+		{
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						deviceLookup: {
+							action: "org.example.LOOKUP",
+							label: "Find a record",
+							extras: [{ name: "mode", value: "visit" }],
+							responses: ["key"],
+						},
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "hidden", id: "details", uuid: answer })],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			const [menu] = doc.moduleOrder;
+			const [form] = doc.formOrder[menu];
+			doc.forms[form].computedDatums = [
+				{
+					uuid: opening,
+					key: "fingerprintquery",
+					value: value("Clinic A"),
+				},
+			];
+		},
+	);
+	const slot = { entity: "field", uuid: answer, slot: "calculate" } as const;
+	const counts = { kind: "case-list-lookup-counts" } as const;
+	for (const exclusive of [
+		{ kind: "count", via: counts },
+		term({
+			kind: "session-datum",
+			datum: { kind: "entry-value", datum: opening },
+		}),
+	] satisfies Expression[]) {
+		expect(checkFormLogicSlot(doc, slot, exclusive)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					code: "SESSION_DATUM_NOT_SUPPLIED",
+					message: expect.stringContaining("case-list-lookup-values()"),
+				}),
+			]),
+		);
+	}
+	expect(
+		checkFormLogicSlot(doc, slot, {
+			kind: "count",
+			via: { ...counts, includesOpeningValue: true },
+		}),
+	).toEqual([]);
+});
+
 describe("time-of-day ordering at an authored slot", () => {
 	it.each(["gt", "gte", "lt", "lte"] as const)(
 		"refuses %s but retains equality",

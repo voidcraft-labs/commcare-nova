@@ -130,9 +130,10 @@ export function planSearchInputGroups(
 									previous?.savedLabelKey !== undefined && {
 										savedLabelKey: previous.savedLabelKey,
 									}),
-								...(previous?.validationCaptionInput !== undefined && {
-									validationCaptionInput: previous.validationCaptionInput,
-								}),
+								...(sharedLabelWith === undefined &&
+									previous?.validationCaptionInput !== undefined && {
+										validationCaptionInput: previous.validationCaptionInput,
+									}),
 								...(anchor !== undefined && { afterInput: anchor }),
 								...(previous?.hint !== undefined && { hint: previous.hint }),
 								...(previous?.hintFallbacks !== undefined && {
