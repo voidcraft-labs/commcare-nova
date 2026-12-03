@@ -85,7 +85,7 @@ def _built_archive(state, app_id, record, directory):
 
 def _observe(
     state, core_runner, app, form, answer, *,
-    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False, links=False,
+    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False, links=False, expected_id=None,
 ):
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
@@ -133,6 +133,8 @@ def _observe(
     result = operations.process_case_blocks(state, submission)
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    if expected_id is not None:
+        assert case_id == device.get("case_id") == server.case_id == expected_id
     if closes:
         assert case.find(f"{{{CASE}}}close") is not None
         assert device.get("status") == "closed"
@@ -475,7 +477,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked"])
+@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked", "typed-authored-id"])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -494,11 +496,12 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Outreach visits")
         _pages.new_survey_module(author, app_id, name="Visits")
-        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked"}
+        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id"}
         closes = mode == "typed-closed"
         links = mode == "typed-linked"
+        authored_id = mode == "typed-authored-id"
         named_types = {"house": "household", "field": "outreach"}
-        if not (closes or links):
+        if not (closes or links or authored_id):
             named_types["other"] = "facility"
         if typed_branches:
             from corehq.apps.app_manager.xform_builder import XFormBuilder
@@ -532,7 +535,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
         if typed_branches:
             initial_type = (
-                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links else
+                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links or authored_id else
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
         source = etree.fromstring(_source(
@@ -542,6 +545,11 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         update = etree.SubElement(case, f"{{{CASE}}}update")
         etree.SubElement(update, f"{{{CASE}}}source_category")
         model, = source.xpath("//*[local-name()='model']")
+        explicit_id = "visit-assigned-code"
+        id_calculation = "concat('visit-', 'assigned-code')"
+        if authored_id:
+            action, = model.xpath("*[@ref='/data/make_case/case/@case_id']")
+            action.set("value", id_calculation)
         etree.SubElement(model, f"{{{XFORMS}}}bind",
                          nodeset="/data/make_case/case/update/source_category",
                          calculate="concat('Category: ', /data/selection)")
@@ -609,6 +617,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             if links:
                 assert source.xpath("//*[local-name()='parent_case']/*[local-name()='case']/*[local-name()='create']")
                 assert source.xpath("//*[local-name()='linked_parent']/@relationship") == ["child"]
+            if authored_id:
+                assert source.xpath("//*[local-name()='setvalue' and @ref='/data/make_case/case/@case_id']/@value") == [id_calculation]
             return saved.stored_source
 
         def worker(stage):
@@ -620,6 +630,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
                         retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes, links=links,
+                        expected_id=explicit_id if authored_id else None,
                     )
                     if typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
