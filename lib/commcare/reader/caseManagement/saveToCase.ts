@@ -311,6 +311,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label`,
 		MUG,
 	),
+	nativeRename: take(`${Q}/a-saved-rename-keeps-its-native-text`, MUG),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -880,6 +881,8 @@ export interface ProposedBlock {
 	readonly editorCaseType?: string;
 	readonly allocatedTargetTypes?: readonly string[];
 	readonly noImplicitUpdate?: true;
+	readonly rawRename?: true;
+	readonly noRenameGuard?: true;
 	readonly noRetypeKeyGuard?: true;
 	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
@@ -3346,8 +3349,20 @@ export function readSaveToCaseBlocks(
 			read = { ...read, noRetypeKeyGuard: true };
 			candidate.read = read;
 		}
-		if (read.kind !== "create") continue;
 		const binds = bindsUnder(xform, read.block.path);
+		if (read.rename !== undefined && read.kind !== "create") {
+			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
+			const rawRename =
+				calculate !== undefined && !untrimmed(calculate).trimmed;
+			const noRenameGuard = !guardKinds.includes("text");
+			if (rawRename || noRenameGuard)
+				candidate.read = {
+					...read,
+					...(rawRename && { rawRename: true as const }),
+					...(noRenameGuard && { noRenameGuard: true as const }),
+				};
+		}
+		if (read.kind !== "create") continue;
 		const raw = (key: string) => {
 			const value = binds.get(key)?.attribs.calculate;
 			return value !== undefined && !untrimmed(value).trimmed;
@@ -4651,6 +4666,8 @@ function operationOf(
 		...(one.noImplicitUpdate !== undefined && {
 			noImplicitUpdate: true as const,
 		}),
+		...(one.rawRename && { rawRename: true as const }),
+		...(one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),
@@ -5572,12 +5589,21 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 	if (xform !== null) {
 		const operations = settled.forms[form.uuid]?.caseOperations ?? [];
 		for (const [index, operation] of operations.entries()) {
-			if (operation.action !== "update" && operation.action !== "create")
-				continue;
 			const block = reading.proposals.find(
 				(one) => one.uuid === operation.uuid,
 			)?.block;
 			if (block === undefined || failed.some((one) => one.block === block))
+				continue;
+			if (
+				operation.placement?.kind === "save-to-case" &&
+				(operation.placement.rawRename || operation.placement.noRenameGuard)
+			)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.nativeRename,
+					[MUG],
+				);
+			if (operation.action !== "update" && operation.action !== "create")
 				continue;
 			if (operation.action === "create") {
 				if (

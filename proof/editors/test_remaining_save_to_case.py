@@ -414,3 +414,128 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         assert updated["review"]["target"]["fields"][field]["label"] == {
             "parts": [{"kind": "text", "text": later}],
         }
+
+
+def test_selected_case_keeps_a_later_rename_after_its_type_changes(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from corehq import privileges
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.bases.hq_case_management import _source
+    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    with hq_check(configuration) as (state, record):
+        author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
+        app_id = CASE_LIST.build(author)
+        ops.upload_form_source(author, app_id, 0, 1, _source(("visit_name", "Visit name", "string")),
+                               "write-visit-name")
+
+        def add_case_changes(source, _form):
+            [model] = source.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance']/*")
+            xf = "{" + etree.QName(model).namespace + "}"
+            session = etree.Element(f"{xf}instance", src="jr://instance/session", id="commcaresession")
+            model.insert(1, session)
+            for block, saved_type, leaf, expression in (
+                ("new_type", "case", "case_type", "calculate=\"'visit'\""),
+                ("rename", "visit", "case_name", 'calculate="/data/visit_name"'),
+            ):
+                content, binds = _block(block, saved_type, f"<update><{leaf}/></update>", MENU_CASE,
+                                        [(f"update/{leaf}", expression)], group="/data")
+                data_xml = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
+                data.extend(etree.fromstring(data_xml.encode())[:])
+                bind_xml = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
+                model.extend(etree.fromstring(bind_xml.encode())[:])
+
+        ops.set_form_source(author, app_id, 0, 1, add_case_changes, what="retype and rename the selected case")
+        app = operations.held_app(state, app_id)
+        form = app.get_module(0).get_form(1)
+        form_id, xmlns = form.unique_id, form.xmlns
+        chosen_id = "selected-before-type-change"
+        initial = _case(chosen_id, _create("case", "Earlier name").replace("u-1", "test_uuid")
+                        + "<update><legacy_value>007</legacy_value></update>")
+        restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+        restore.append(etree.fromstring(initial.encode()))
+
+        def open_and_save():
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+            assert saved.loaded and saved.saved and not saved.page_errors
+            source = etree.fromstring(saved.stored_source.encode())
+            [rename] = source.xpath("//*[local-name()='rename']")
+            assert rename.get(f"{VELLUM}case_type") == "visit"
+            return saved
+
+        def worker(stage):
+            current = operations.held_app(state, app_id).get_form(form_id)
+            assert current.unique_id == form_id and current.xmlns == xmlns
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                run = _survey_run(core_runner, application["app"], current,
+                                  {"/data/visit_name": "  Reviewed visit  "}, restore=etree.tostring(restore))
+            assert run["end"] == "submitted", run
+            payload, _ = unmarked_submission(run)
+            submitted = etree.fromstring(payload)
+            for block_name, leaf, value in (("new_type", "case_type", "visit"), ("rename", "case_name", "  Reviewed visit  ")):
+                [block] = submitted.xpath("//*[local-name()=$name]", name=block_name)
+                case = block.find(f"{CASE}case")
+                assert case.get("case_id") == chosen_id
+                assert case.findtext(f"{CASE}update/{CASE}{leaf}") == value
+                if block_name == "rename":
+                    assert case.find(f"{CASE}update/{CASE}case_type") is None
+            before = operations.process_case_blocks(state, _submission(initial))
+            assert before.refusal is None
+            after = operations.process_case_blocks(state, payload, cases=[before.touched[chosen_id].case])
+            assert after.refusal is None
+            server = after.touched[chosen_id].case
+            device = etree.fromstring(form_step(run)["caseDb"].encode())
+            [row] = device.xpath("case[@case_id=$key]", key=chosen_id)
+            assert server.type == row.get("case_type") == "visit"
+            assert server.name == "  Reviewed visit  "
+            assert row.findtext("{*}case_name") == "Reviewed visit"
+            assert server.case_json["legacy_value"] == row.findtext("legacy_value") == "007"
+            write_evidence(f"selected-retype-rename-{stage}", {
+                "id": chosen_id, "type": server.type, "name": server.name, "legacy": server.case_json["legacy_value"],
+            })
+
+        open_and_save()
+        worker("hq-source")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "selected-rename@example.invalid", edit_locations=True)
+            captured = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(captured, project, media, CASE_LIST, claims="full")
+        write_evidence("selected-retype-rename-reader-source", source)
+        [reading] = retain.run_bundle([{
+            "id": "selected-retype-rename", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert reading["kind"] == "read", reading
+        [field] = [uuid for uuid, question in reading["held"][0]["found"]["fields"].items()
+                   if question["id"] == "visit_name"]
+        edit = "Name this visit"
+        [edited] = retain.run_bundle([{
+            "id": "selected-retype-rename-edit", "mode": "first-read", "input": source,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": field, "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            }]},
+        }])
+        assert edited["kind"] == "read", edited
+        application = edited["application"]
+        with author.step("republish-selected-retype-rename"):
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        assert edit in open_and_save().stored_source
+        worker("nova-reopened")

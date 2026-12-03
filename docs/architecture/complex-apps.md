@@ -908,7 +908,11 @@ writes against each reachable schema. A conditional type update can leave the
 prior type in place. Preview uses the type reached by the actual worker answers
 when it prepares the write. The saved Vellum label continues to supply the
 editor's property context. A saved close or index block without an update
-keeps that shape and the case's type.
+keeps that shape and the case's type. A rename can follow the same ID even
+when the earlier type was calculated or changed after the worker selected
+the case. Saved native renames keep their calculation and text guard. When
+the calculation submits boundary spaces, the stored case keeps the HQ
+spelling and the device receipt uses Core's trimmed name.
 
 An update can instead calculate the new type in the existing Save to Case
 block. The block's editor type still describes the case it opens. Its update

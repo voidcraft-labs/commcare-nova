@@ -316,10 +316,16 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		operation.action === "create" &&
 		operation.placement?.kind === "save-to-case" &&
 		operation.placement.createScalars?.noTextGuard === true;
+	const renameNeedsGuard =
+		operation.rename !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRenameGuard
+		);
 	if (
 		!withoutNativeTextGuard &&
 		(operation.action === "create" ||
-			operation.rename !== undefined ||
+			renameNeedsGuard ||
 			(operation.action === "update" && operation.owner !== undefined) ||
 			(operation.writes ?? []).some(writesFixedTextColumn))
 	)

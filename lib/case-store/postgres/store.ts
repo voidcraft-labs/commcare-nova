@@ -3717,6 +3717,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
+			keepNameText?: true;
 			preserveExistingProperties?: boolean;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
@@ -3736,17 +3737,16 @@ export class PostgresCaseStore implements CaseStore {
 			.executeTakeFirst();
 		if (discovered === undefined) throw new CaseNotFoundError(args.caseId);
 
-		// A verified link can reach a restored type outside the app's catalog.
-		// Its case columns have fixed types even before it has a property schema.
-		const updatingLinkedColumns =
-			args.preserveExistingProperties && args.patch.properties === undefined;
 		const schemaType = submitted
 			? normalizeCaseScalarTextValue(discovered.case_type)
 			: discovered.case_type;
+		// Scalar-only updates reach the case by ID and do not read its
+		// property schema. A calculated type may have no declared schema.
 		const validator =
-			updatingLinkedColumns || args.neutralTextProperties !== undefined
-				? undefined
-				: await this.getValidator(args.appId, schemaType, trx);
+			args.patch.properties !== undefined &&
+			args.neutralTextProperties === undefined
+				? await this.getValidator(args.appId, schemaType, trx)
+				: undefined;
 		const existing = await trx
 			.selectFrom("cases as c")
 			.select(["c.case_type", "c.parent_case_id", "c.properties"])
@@ -3830,11 +3830,13 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.patch.case_name === undefined
 				? {}
 				: {
-						case_name: normalizedCaseScalar(
-							"case_name",
-							args.patch.case_name,
-							args.allowBlankName ? "allow" : "reject",
-						),
+						case_name: args.keepNameText
+							? args.patch.case_name
+							: normalizedCaseScalar(
+									"case_name",
+									args.patch.case_name,
+									args.allowBlankName ? "allow" : "reject",
+								),
 					}),
 			...(args.patch.external_id === undefined
 				? {}
