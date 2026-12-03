@@ -56,6 +56,7 @@ import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
 	authoredCaseIdPrefix,
+	type CaseOperationWrite,
 	type CasePropertyDataType,
 	type CaseType,
 	type CaseWriteVia,
@@ -86,6 +87,7 @@ import {
 	MAX_AUTHORED_CASE_ID_LENGTH,
 	wholeNumberCaseKey,
 } from "@/lib/domain/caseOperationIdentity";
+import { MAX_CASE_SCALAR_TEXT_LENGTH } from "@/lib/domain/caseScalarText";
 import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
 import { BOUNDED_FLAT_FOLLOWUP_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
@@ -3567,7 +3569,7 @@ async function resolveOperationProgram(
 					stored instanceof Date
 						? localDayText(stored)
 						: evaluatedText(stored);
-				const prepared = prepareCaseScalarTextValue(text, "allow");
+				const prepared = prepareFixedColumn(write, text);
 				if (!prepared.ok) {
 					throw new SubmissionRejectedError({
 						kind: "text-value",
@@ -3601,7 +3603,7 @@ async function resolveOperationProgram(
 				// external id, a 255-character column, so the text it copies
 				// holds to that column's bound as an external id does.
 				if (write.property === "hq_user_id") {
-					const copied = prepareCaseScalarTextValue(storedText(value), "allow");
+					const copied = prepareFixedColumn(write, storedText(value));
 					if (!copied.ok)
 						throw new SubmissionRejectedError({
 							kind: "text-value",
@@ -3609,6 +3611,7 @@ async function resolveOperationProgram(
 							facet: "hq_user_id",
 							reason: copied.reason,
 						});
+					if (write.nativeScalar !== undefined) value = copied.value;
 				}
 			}
 			// Saved only when the answer differs from the case's value when the
@@ -3677,6 +3680,10 @@ async function resolveOperationProgram(
 			const received =
 				lexical === undefined ? undefined : receivedCaseDatetimeText(lexical);
 			const normalized = received !== undefined && received !== lexical;
+			const deviceText =
+				lexical !== undefined && write.nativeScalar === "raw"
+					? normalizeCaseScalarTextValue(lexical)
+					: lexical;
 			const submitted: SubmittedCaseProperty = {
 				property: write.property,
 				value: normalized
@@ -3684,8 +3691,8 @@ async function resolveOperationProgram(
 						? caseChoiceValueTokens(received)
 						: received
 					: value,
-				...(normalized && {
-					deviceValue: Array.isArray(value) ? value.map(String) : lexical,
+				...(deviceText !== received && {
+					deviceValue: Array.isArray(value) ? value.map(String) : deviceText,
 				}),
 			};
 			if (write.via !== undefined) {
@@ -4406,6 +4413,25 @@ async function noteDeviceExternalId(
 	}
 	if (part.scalars.external_id !== undefined && device.has(caseId))
 		device.set(caseId, part.scalars.external_id);
+}
+
+/** A native leaf keeps its spelling on HQ. Core's extra UTF-16 limit
+ * applies to the external ID. The copied ID and location are ordinary device properties. */
+function prepareFixedColumn(
+	write: Pick<CaseOperationWrite, "property" | "nativeScalar">,
+	text: string,
+) {
+	if (write.nativeScalar === undefined)
+		return prepareCaseScalarTextValue(text, "allow");
+	const value =
+		write.nativeScalar === "trimmed"
+			? normalizeCaseScalarTextValue(text)
+			: text;
+	if (write.property === "external_id")
+		return prepareNativeCaseScalarTextValue(value, "allow");
+	return Array.from(value).length > MAX_CASE_SCALAR_TEXT_LENGTH
+		? { ok: false as const, reason: "too-long" as const, value }
+		: { ok: true as const, value };
 }
 
 /** A write CommCare HQ keeps in a column of the case rather than among its

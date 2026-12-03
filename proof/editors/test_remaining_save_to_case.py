@@ -710,7 +710,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         else f"calculate=\"'visit'\" relevant=\"{decision}\"")]
             if disjoint_external_id:
                 leaves = "<external_id/>"
-                updates = [("update/external_id", 'calculate="concat(\'external-\', position(/data/changes))"')]
+                updates = [("update/external_id", 'calculate="concat(\' external-\', position(/data/changes), \' \')"')]
             if order_diverges:
                 name, case_type, create, identifier, writes = first
                 first = (name, case_type, create + "<update><case_type/></update>", identifier,
@@ -837,7 +837,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
                     assert row.get("case_type") == expected_type
                     if disjoint_external_id:
-                        assert observed.external_id == row.findtext("external_id") == "external-1"
+                        assert observed.external_id == " external-1 "
+                        assert row.findtext("external_id") == "external-1"
                     if shared_prefix:
                         assert row.findtext("case_name") == "Same case from the next block"
                     if existing:
@@ -969,7 +970,7 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
                         "/data/decision": flag, "/data/replacement": "Renamed by worker",
                     })
                     assert run["end"] == "submitted", run
-                    raw, _ = unmarked_submission(run)
+                    raw, generated = unmarked_submission(run)
                     submitted = etree.fromstring(raw)
                     transaction, = submitted.xpath("//*[local-name()='record_change']/*[local-name()='case']")
                     worker_id = submitted.xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
@@ -986,9 +987,10 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
                     assert (saved.name, saved.owner_id, saved.case_json["note"]) == (expected, worker_id, flag)
                     db = etree.fromstring(form_step(run)["caseDb"].encode())
                     write_evidence(f"{stage}-{flag}-name-owner-device-cases", etree.tostring(db, encoding="unicode"))
-                    # The Core recorder replaces generated IDs with stable markers.
-                    [on_device] = db.xpath("case[@case_type='visit']")
-                    assert on_device.get("case_id").startswith("@generated:uuid:")
+                    [on_device] = [
+                        row for row in db.xpath("case[@case_type='visit']")
+                        if generated.get(row.get("case_id"), row.get("case_id")) == case_id
+                    ]
                     assert on_device.get("owner_id") == worker_id
                     assert on_device.findtext("case_name") == expected
                     assert on_device.findtext("note") == flag
@@ -1029,3 +1031,91 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         assert result.status == 200 and result.response["success"], result
         assert "Rename the record?" in editor("reopened")
         worker("reopened")
+
+
+def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.variants.questions import _block
+
+    local_ids = ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z")
+    received_id = "2013-03-09T03:30:09.007000Z"
+    config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    with hq_check(config) as (state, record):
+        author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
+        app_id = CASE_LIST.build(author)
+
+        def source(name):
+            form = XFormBuilder(name)
+            form.new_question("full_name", "Name of the registration", "string")
+            return form.tostring(xml_declaration=True).decode()
+
+        ops.upload_form_source(author, app_id, 0, 0, source, "date-shaped-identities")
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+
+        def add_cases(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance']/*")
+            xf = etree.QName(model).namespace
+            for name, case_type, case_id, inner, writes in (
+                ("local_time", "family", local_ids[0], "<update><local_seen/></update>",
+                 [("update/local_seen", "'local'")]),
+                ("utc_time", "family", local_ids[1], "<update><utc_seen/></update>",
+                 [("update/utc_seen", "'utc'")]),
+                ("visit", "visit", "visit-with-datetime-index",
+                 '<index><parent case_type="family"/></index>',
+                 [("index/parent", "/data/utc_time/case/@case_id")]),
+            ):
+                create = "<create><case_type/><case_name/><owner_id/></create>"
+                content, bindings = _block(name, case_type, create + inner, f"'{case_id}'", [
+                    ("create/case_type", f'calculate="\'{case_type}\'"'),
+                    ("create/case_name", f'calculate="\'{name}\'"'),
+                    ("create/owner_id", 'calculate="/data/meta/userID"'),
+                    *((leaf, f'calculate="{value}"') for leaf, value in writes),
+                ], group="/data")
+                main = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">'
+                data.extend(etree.fromstring(f"{main}{content}</nodes>".encode())[:])
+                binds = etree.fromstring(f'<nodes xmlns="{xf}">{bindings}</nodes>'.encode())
+                assert binds[-1].get("nodeset").endswith("/@case_id")
+                model.extend(binds[:-1])
+                etree.SubElement(model, f"{{{xf}}}setvalue", {
+                    "ref": f"/data/{name}/case/@case_id", "value": f"'{case_id}'",
+                    "event": "jr:instance-first-load",
+                })
+
+        ops.set_form_source(author, app_id, 0, 0, add_cases, what="create a case for each written clock spelling")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        live = operations.held_app(state, app_id).get_module(0).get_form(form.unique_id)
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        with admitted(core_runner, arrange(built.files, tmp_path)) as app:
+            assert app["admitted"], app["problems"]
+            run = _survey_run(core_runner, app["app"], live, {"/data/full_name": "Independent registration"})
+        assert run["end"] == "submitted", run
+        raw, _ = unmarked_submission(run)
+        applied = operations.process_case_blocks(state, raw)
+        assert applied.refusal is None
+        [stored] = [meta.case for meta in applied.touched.values() if meta.case.type == "family"]
+        [parent] = applied.touched["visit-with-datetime-index"].case.indices
+        write_evidence("datetime-shaped-case-identities", {
+            "source": saved.stored_source, "submission": raw.decode(),
+            "device": form_step(run)["caseDb"], "receivedCaseId": stored.case_id,
+            "receivedIndex": parent.referenced_id,
+        })
+        assert parent.referenced_id == stored.case_id == received_id
+        assert (stored.case_json["local_seen"], stored.case_json["utc_seen"]) == ("local", "utc")
+        device = etree.fromstring(form_step(run)["caseDb"].encode())
+        assert {row.get("case_id") for row in device.xpath("case[@case_type='family']")} == set(local_ids)
+        [first] = device.xpath("case[@case_id=$id]", id=local_ids[0])
+        [second] = device.xpath("case[@case_id=$id]", id=local_ids[1])
+        assert (first.findtext("local_seen"), first.findtext("utc_seen")) == ("local", None)
+        assert (second.findtext("local_seen"), second.findtext("utc_seen")) == (None, "utc")
+        assert device.xpath("string(case[@case_id='visit-with-datetime-index']/index/parent)") == local_ids[1]
