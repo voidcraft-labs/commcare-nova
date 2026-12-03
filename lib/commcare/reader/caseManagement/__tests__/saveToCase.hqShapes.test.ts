@@ -331,7 +331,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 			}),
 		);
 		expect(valueBind(exportedBody(outcome.draft.doc), NAME).calculate).toBe(
-			"/data/r/k",
+			"current()/../../../../../k",
 		);
 	});
 });

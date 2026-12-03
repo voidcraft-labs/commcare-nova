@@ -4159,6 +4159,7 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				const matching = await store.query({
 					...list,
+					additionalCaseTypes: [],
 					reading: CASEDB_READING,
 					caseTypeSchemas: buildCaseTypeMap(doc),
 					bindings: { viewerTimeZone: "America/Los_Angeles" },

@@ -3584,8 +3584,7 @@ export function readSaveToCaseBlocks(
 		};
 		const rawName = raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
-		const noTextGuard =
-			read.action === "create" && !guardKinds.includes("text");
+		const noTextGuard = !guardKinds.includes("text");
 		if (rawName || rawOwner || noTextGuard)
 			candidate.read = {
 				...read,
@@ -4955,9 +4954,10 @@ function operationOf(
 					...(legacyAnchor !== undefined && { legacyAnchor }),
 				},
 			}),
-		...(one.createScalars !== undefined && {
-			createScalars: one.createScalars,
-		}),
+		...(one.action === "create" &&
+			one.createScalars !== undefined && {
+				createScalars: one.createScalars,
+			}),
 	};
 	const writes: CaseOperationWrite[] = [];
 	for (const write of one.writes) {

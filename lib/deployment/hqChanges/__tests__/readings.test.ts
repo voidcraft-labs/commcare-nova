@@ -454,6 +454,9 @@ describe("both readings of one app", () => {
 			source: _baseSource,
 			modules: _baseModules,
 			media: _baseMedia,
+			knownKeyedCaseMembership: originalMembership,
+			knownKeyedCaseAnchors: originalAnchors,
+			knownSharedCaseKeys: originalSharedKeys,
 			...baseShared
 		} = base;
 		const {
@@ -461,9 +464,14 @@ describe("both readings of one app", () => {
 			modules: _nowModules,
 			media: _nowMedia,
 			knownKeyedCaseMembership,
+			knownKeyedCaseAnchors,
+			knownSharedCaseKeys,
 			...nowShared
 		} = now;
+		expect(originalMembership).toBeUndefined();
 		expect(knownKeyedCaseMembership).toEqual(new Map());
+		expect(knownKeyedCaseAnchors).toEqual(originalAnchors);
+		expect(knownSharedCaseKeys).toEqual(originalSharedKeys);
 		expect(Object.keys(nowShared).sort()).toEqual(
 			Object.keys(baseShared).sort(),
 		);
