@@ -187,7 +187,14 @@ GROUP_FILTER = "targeted-tile-group-filter"
 def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, column_format
 ):
-    from proof.hq import operations
+    from contextlib import nullcontext
+
+    from corehq import privileges
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
     from proof.matrix.ops import set_json
 
@@ -209,7 +216,7 @@ def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
         for stage, grouped, raw_row in (("ordinary", False, 1), ("header", True, 0), ("body", True, 1)):
-            with unit.fork():
+            with (nullcontext() if stage == "body" else unit.fork()):
                 authoring = Authoring(unit, {}, f"grouped-width-zero-{stage}", operation=unit.operation)
                 held = operations.held_app(unit, project.app_id).modules[0].case_details.short
                 columns = {column.field: column.to_json() for column in held.columns}
@@ -246,6 +253,64 @@ def test_web_apps_draws_zero_width_values_only_in_a_grouped_tile_body(
                                          for path, _ in run.statics if path.endswith(".css")),
                         "pageErrors": run.page_errors,
                     }
+
+                if stage == "body":
+                    app_id = project.app_id
+                    native = operations.held_app(unit, app_id)
+                    identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                                  for menu in native.modules]
+                    with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                        with authoring.step("grouped-width-zero-reader"):
+                            credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                        responses = retain.app_reads(authoring, app_id, credential)
+                        data, media = retain.project_data_reads(authoring, app_id, credential)
+                    source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
+                    source["appId"] = f"grouped-width-zero-{column_format}"
+                    source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+                    request = {"id": "grouped-width-zero-read", "mode": "first-read", "input": source,
+                               "holds": [{"key": "app", "pointer": "", "value": None}]}
+                    [reading] = retain.run_bundle([request])
+                    assert reading["kind"] == "read", reading.get("findings")
+                    document_read = reading["held"][0]["found"]
+                    module_uuid = document_read["moduleOrder"][0]
+                    [emission] = retain.run_bundle([{**request, "id": "grouped-width-zero-edit", "emitApplication": {
+                        "appId": app_id, "domain": unit.domain, "mutations": [{
+                            "kind": "renameForm", "uuid": document_read["formOrder"][module_uuid][0],
+                            "newId": "Review visit details",
+                        }],
+                    }}])
+                    application = emission["application"]
+                    with authoring.step("publish-grouped-width-zero"):
+                        uploaded = operations.apply_upload(
+                            unit, nova_shaped_upload(application, application["name"], app_id=app_id)
+                        )
+                    assert uploaded.status == 200 and uploaded.response["success"], uploaded
+                    republished = operations.held_app(unit, app_id)
+                    assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                            for menu in republished.modules] == identities
+                    with project.released(formplayer_runner, database=database, driver=editor_driver,
+                                          saves=((pages.CASE_LIST, project.module_id(0)),),
+                                          label="nova-width-zero") as release:
+                        assert _tile_columns(release)[1]["format"] == column_format
+                        round_trip = Session(release, editor_driver).run([
+                            *steps.open_app("Grouped visits"),
+                            *steps.choose("Visits"),
+                            steps.SCREEN,
+                            *steps.click("#menu-region [id='row-targeted-ada-visit']", within=steps.WITHIN_MS),
+                            *steps.click("#select-case", visible=True, within=steps.WITHIN_MS),
+                            *steps.choose("Review visit details"),
+                            steps.SCREEN,
+                        ])
+                    evidence(f"tile-width-zero-round-trip-{column_format}", {
+                        "source": source, "screens": round_trip.screens,
+                        "answers": [response.json() for response in round_trip.answered("navigate_menu")],
+                    })
+                    assert not round_trip.page_errors and not round_trip.dialogs
+                    assert round_trip.screens[-1]["form"]["title"] == "Review visit details"
+                    rows = round_trip.screens[0]["list"]["rows"]
+                    assert [row["id"] for row in rows] == observed["body"]["rowIds"]
+                    assert {cell["text"] for row in rows for cell in row["cells"]
+                            if not cell["hidden"] and cell["text"] in raw_values.values()} == set(raw_values.values())
 
     evidence(f"tile-width-zero-{column_format}", observed)
     for stage, actual in observed.items():

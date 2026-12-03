@@ -8581,18 +8581,18 @@ def _held_new():
         "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             refused("app", width_zero_tile(identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            accepted("app", width_zero_tile(y=0), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(web_apps=False), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(grouped=False), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": (
             refused("app", width_zero_tile(fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
             refused("app", width_zero_tile(fmt="address", identifier="parent/@case_type"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format"),
-            accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format"),
+            accepted("app", width_zero_tile(y=0, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(web_apps=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(grouped=False, fmt="address"), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
+            accepted("app", width_zero_tile(), "schema:DetailColumn.format", f"{short}/columns/1/format", standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/case-tile-group-by-connected-case-type": (
             refused(

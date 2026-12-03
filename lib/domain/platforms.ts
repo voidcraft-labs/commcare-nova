@@ -342,7 +342,6 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"window-width",
 	"android-app-question",
 	"search-result-detail-text",
-	"raw-grouped-tile-body-field",
 	"search-unmatched-heading",
 	"search-missing-heading-wording",
 ] as const satisfies readonly PlatformFeatureId[];
@@ -1114,19 +1113,13 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"raw-grouped-tile-body-field": {
-		label: "An Android-only value below a group heading",
+		label: "A Search Only or address field in a tile group",
 		channel: "structure",
 		webApps: {
-			reading: "unavailable",
-			note: "the value is visible below the group heading",
+			reading: "different",
+			note: "the saved value shows with each case below the heading",
 		},
 		android: { reading: "runs" },
-		refusal: {
-			what: "places an Android-only field below a group heading",
-			why: "Web Apps displays the value there, including saved map locations.",
-			alternative:
-				"move the field into the heading, remove it from the tile, or turn off grouping",
-		},
 	},
 	"case-list-empty-text": {
 		label: "Your own empty case list text",

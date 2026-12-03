@@ -2651,6 +2651,13 @@ test.describe("authenticated builder", () => {
 			);
 			await expect(bodies).toHaveCount(2);
 			await expect(bodies.first()).toHaveAttribute("data-tile-columns", "6");
+			const firstOutcome = bodies.first().locator("[data-grouped-tile-value]");
+			const lastOutcome = bodies.last().locator("[data-grouped-tile-value]");
+			await expect(firstOutcome).toBeVisible();
+			await expect(firstOutcome).toHaveText("Seen");
+			await expect(lastOutcome).toBeVisible();
+			await expect(lastOutcome).toHaveText("Referred");
+			await expect(headings.first()).not.toContainText("Referred");
 		});
 
 		await test.step("every case with no such connection is one group", async () => {
