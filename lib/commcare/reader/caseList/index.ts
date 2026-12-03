@@ -1299,8 +1299,31 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		for (const joined of reading.joined.columns) {
+		const resultBindings = new Set<string>();
+		for (const i of ctx.pending.of("module", module.uuid)) {
+			const next = registrations[i];
+			if (
+				next.ref.entity !== "module" ||
+				next.ref.slot !== "case_list_column_expression"
+			)
+				continue;
+			if (ctx.pending.outcome(i).expression !== undefined)
+				resultBindings.add(
+					JSON.stringify([
+						next.ref.member.columnUuid,
+						next.ref.member.branch ?? null,
+					]),
+				);
+		}
+		for (const [index, joined] of reading.joined.columns.entries()) {
 			if (!joined.proposal.resultFormula) continue;
+			const uuid = reading.uuids[index];
+			if (
+				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
+				(joined.proposal.expression !== undefined &&
+					!resultBindings.has(JSON.stringify([uuid, null])))
+			)
+				continue;
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.searchResultCalculation,
@@ -1428,7 +1451,11 @@ function settleSearchResultDetailColumns(
 				(prompt) => searchInputRequestKey(prompt) === source.inputName,
 			);
 			if (prompts.length === 0 && source.onList !== true) {
-				branch = { text: source.prefix + source.suffix };
+				branch = {
+					unboundInputName: source.inputName,
+					prefix: source.prefix,
+					suffix: source.suffix,
+				};
 			} else if (prompts.length === 1) {
 				branch = {
 					inputUuid: prompts[0].uuid,
@@ -1448,17 +1475,16 @@ function settleSearchResultDetailColumns(
 				"field",
 				"text" in branch
 					? COLUMN_CLAIMS.searchResultDetailFixedText
-					: branch.onList
-						? COLUMN_CLAIMS.searchResultList
-						: COLUMN_CLAIMS.searchResultDetail,
+					: "unboundInputName" in branch
+						? COLUMN_CLAIMS.searchResultDetailUnbound
+						: branch.onList
+							? COLUMN_CLAIMS.searchResultList
+							: COLUMN_CLAIMS.searchResultDetail,
 				String,
 			).value;
 			branches.set(column.uuid, branch);
 		} else {
-			joined.proposal.json.refuse(
-				"field",
-				COLUMN_CLAIMS.searchResultDetailUnavailable,
-			);
+			joined.proposal.json.refuse("field", COLUMN_CLAIMS.fieldSearchInstances);
 		}
 	}
 	if (branches.size === 0) return doc;

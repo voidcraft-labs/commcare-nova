@@ -1,18 +1,25 @@
 import type { Module } from "@/lib/domain";
-import { searchInputRequestKey } from "@/lib/domain/modules";
 import type { Expression } from "@/lib/domain/expression";
-import type { ModuleExpressionContexts } from "../../expressionContext";
+import {
+	moduleFormsReadSearch,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
+import type { Uuid } from "@/lib/domain/uuid";
 import type { RewriteControl } from "../../emissionRewrites";
+import type { ModuleExpressionContexts } from "../../expressionContext";
 import { w } from "../../xpath/wire/builders";
 import { guardRead } from "../../xpath/wire/emptyRows";
 import { toWire, type WireTermBindings } from "../../xpath/wire/fromExpression";
-import type { InstanceRoot } from "../../xpath/wire/rowScope";
-import type { WireExpr } from "../../xpath/wire/tree";
-import type { Uuid } from "@/lib/domain/uuid";
 import {
 	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
 	searchInputInstance,
 } from "../../xpath/wire/instances";
+import type { InstanceRoot } from "../../xpath/wire/rowScope";
+import type { WireExpr } from "../../xpath/wire/tree";
+import {
+	searchInputInstanceId,
+	searchStorageInstance,
+} from "../case-search/types";
 
 /** Resolved wire name and literal text of the first supported result-only
  * calculation. Domain callers must bind the prompt by its UUID. */
@@ -68,6 +75,13 @@ export function resultCalculationInputNames(
 	);
 }
 
+function calculationSearchShape(menu: Module) {
+	return {
+		inlineSearch: moduleFormsReadSearch(menu),
+		resultsName: menu.searchResultsName,
+	};
+}
+
 export function resultCalculationExpressionWire(
 	expression: Expression,
 	options: {
@@ -83,7 +97,10 @@ export function resultCalculationExpressionWire(
 ): WireExpr {
 	return toWire(expression, {
 		target: options.target,
-		root: options.root,
+		root:
+			options.branch === "search-result"
+				? searchStorageInstance(calculationSearchShape(options.menu))
+				: options.root,
 		types: options.expressions({
 			slot: "case_list_column_expression",
 			member: {
@@ -96,7 +113,9 @@ export function resultCalculationExpressionWire(
 				? {
 						...options.bindings,
 						searchInputNames: resultCalculationInputNames(options.menu),
-						searchInputInstanceId: STANDALONE_SEARCH_INPUT_INSTANCE_ID,
+						searchInputInstanceId: searchInputInstanceId(
+							calculationSearchShape(options.menu),
+						),
 					}
 				: options.bindings,
 		rewrites: options.rewrites,

@@ -24,6 +24,7 @@ import {
 } from "@/lib/domain";
 import {
 	formCaseSelections,
+	menuEmittedAdvanced,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
@@ -618,7 +619,12 @@ async function readOpening(
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some((id) => !menuOffersRecordType(list, restoredTypeOf(id) ?? ""))
+				ids.some((id) => {
+					const type = restoredTypeOf(id);
+					return explicit
+						? type !== list.caseType
+						: !menuOffersRecordType(list, type ?? "");
+				})
 			)
 				return false;
 			const carried = boundAfterSubmit
@@ -693,6 +699,7 @@ async function readOpening(
 			chain.unshift(parent);
 			parent = doc.modules[parent]?.parentCaseModuleUuid;
 		}
+		const advancedEntry = menuEmittedAdvanced(doc, args.module);
 		for (const menu of chain) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
@@ -701,7 +708,10 @@ async function readOpening(
 			const under = ancestor
 				? parentCaseConstraint(doc, menu, menuSelections[ancestor])
 				: undefined;
-			if (!type || (!args.previous && !(await available(menu, ids, under))))
+			if (
+				!type ||
+				(!args.previous && !(await available(menu, ids, under, advancedEntry)))
+			)
 				return reopen;
 			menuSelections[menu] = {
 				caseType: type,
@@ -760,7 +770,7 @@ async function readOpening(
 							selectingMenu,
 							bound,
 							under,
-							false,
+							advancedEntry,
 							undefined,
 							true,
 						))

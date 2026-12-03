@@ -6,6 +6,7 @@ import {
 	NEW_APP_SETTINGS,
 	plainColumn,
 	proseText,
+	tileCell,
 } from "@/lib/domain";
 import { buildDoc, f } from "./docHelpers";
 
@@ -100,4 +101,32 @@ export function listIconVisits(appId: string, assetId: MediaAssetId) {
 			},
 		},
 	};
+}
+
+export function groupedListIconVisits(appId: string, assetId: MediaAssetId) {
+	const doc = listIconVisits(appId, assetId);
+	const module = doc.modules[visitActionModule];
+	const [name, action, state] = module.caseListConfig?.columns ?? [];
+	if (action?.kind !== "image-map" || !name || !state)
+		throw new Error(
+			"The grouped fixture needs its two list fields and action.",
+		);
+	module.caseListConfig = {
+		...caseListOf([
+			{ ...action, tile: tileCell(0, 0, 3, 1) },
+			{
+				...action,
+				uuid: uuid("body-action"),
+				mapping: action.mapping.map((rule) => ({
+					...rule,
+					uuid: uuid(`body-${rule.uuid}`),
+				})),
+				tile: tileCell(0, 1, 3, 1),
+			},
+			{ ...name, tile: tileCell(3, 1, 5, 1) },
+			{ ...state, tile: tileCell(8, 1, 4, 1) },
+		]),
+		tile: { grouping: { identifier: "parent", headerRows: 1 } },
+	};
+	return doc;
 }

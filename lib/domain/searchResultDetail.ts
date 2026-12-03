@@ -17,7 +17,7 @@ type ResolvedResultText = { readonly localText: string } & (
 	| { readonly text: string }
 	| {
 			readonly inputName: string;
-			readonly inputUuid: import("./uuid").Uuid;
+			readonly inputUuid?: Uuid;
 			readonly prefix: string;
 			readonly suffix: string;
 			readonly onList?: true;
@@ -91,33 +91,42 @@ export function resolveSearchResultDetailRoute(
 	if ("text" in branch) {
 		return canPrint(branch.text) ? { text: branch.text, localText } : undefined;
 	}
-	if (branch.explicitString && !onList) return;
-	const prompt = config.searchInputs.find(
-		(input) => input.uuid === branch.inputUuid,
+	const explicitString = "explicitString" in branch && branch.explicitString;
+	if (explicitString && !onList) return;
+	const bound = "inputUuid" in branch;
+	const prompt = config.searchInputs.find((input) =>
+		bound
+			? input.uuid === branch.inputUuid
+			: searchInputRequestKey(input) === branch.unboundInputName,
 	);
 	if (
-		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
+		(bound && prompt === undefined) ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)
 		return;
-	const inputName = searchInputRequestKey(prompt);
+	const inputName = bound
+		? prompt && searchInputRequestKey(prompt)
+		: branch.unboundInputName;
 	if (
-		config.searchInputs.some(
-			(other) =>
-				other.uuid !== prompt.uuid &&
-				searchInputRequestKey(other) === inputName,
-		)
+		inputName === undefined ||
+		!canPrint(inputName) ||
+		(prompt &&
+			config.searchInputs.some(
+				(other) =>
+					other.uuid !== prompt.uuid &&
+					searchInputRequestKey(other) === inputName,
+			))
 	)
 		return;
 	return {
 		inputName,
-		inputUuid: prompt.uuid,
+		...(prompt && { inputUuid: prompt.uuid }),
 		prefix: branch.prefix,
 		suffix: branch.suffix,
 		localText,
 		...(onList && { onList }),
-		...(branch.explicitString && { explicitString: true }),
+		...(explicitString && { explicitString: true }),
 	};
 }
 
@@ -135,7 +144,6 @@ export function searchResultCalculationCanRun(
 		!result ||
 		!config ||
 		effectiveCaseSearchConfig(module) === undefined ||
-		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) ||
 		column.searchResultDetail ||
 		column.sort ||
