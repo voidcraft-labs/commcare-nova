@@ -465,8 +465,61 @@ export function caseOperationProtectsAuthoredKey(
 		) &&
 		(operation.retypeExpression !== undefined ||
 			(operation.retype !== undefined &&
-				operation.retype !== operation.caseType))
+				(operation.retype !== operation.caseType ||
+					(operation.placement?.kind === "save-to-case" &&
+						operation.placement.keepRetypeKeyGuard === true))))
 	);
+}
+
+/** The guards an operation's block may carry, in the order they stand. */
+export const GUARD_KINDS = ["type", "retype", "text"] as const;
+export type GuardKind = (typeof GUARD_KINDS)[number];
+
+/** A write to a fixed text column an operation's writes reach: `external_id`,
+ * `location_id`, and `hq_user_id`, which HQ copies into the external id. Its
+ * value is normalized and held by the text guard. */
+export function writesFixedTextColumn(write: { property: string }): boolean {
+	return (
+		write.property === "external_id" ||
+		write.property === "location_id" ||
+		write.property === "hq_user_id"
+	);
+}
+
+/**
+ * The guards an operation's block carries, in the order they stand. A type
+ * guard holds each link to a case an expression names to that link's type;
+ * a retype guard keeps an authored-key id from being retyped; a text guard
+ * refuses a fixed-column value Core and HQ would trim, cap or leave blank.
+ */
+export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
+	const kinds: GuardKind[] = [];
+	if (
+		(operation.links ?? []).some(
+			(link) => link.target?.kind === "expression" && !link.keepTargetId,
+		)
+	)
+		kinds.push("type");
+	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");
+	const withoutNativeTextGuard =
+		operation.action === "create" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.placement.createScalars?.noTextGuard === true;
+	const renameNeedsGuard =
+		operation.rename !== undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRenameGuard
+		);
+	if (
+		!withoutNativeTextGuard &&
+		(operation.action === "create" ||
+			renameNeedsGuard ||
+			(operation.action === "update" && operation.owner !== undefined) ||
+			(operation.writes ?? []).some(writesFixedTextColumn))
+	)
+		kinds.push("text");
+	return kinds;
 }
 
 /**
