@@ -558,10 +558,26 @@ export function* makeHqChangeReadingsSteps(
 		Uuid,
 		{ prefix: string; caseType: string }
 	>();
+	const currentKeyedPlacements = new Map(
+		Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
+			(caseOperations ?? []).flatMap(({ uuid, placement }) =>
+				placement?.kind === "save-to-case" &&
+				placement.keyedCaseOrigin !== undefined
+					? [[uuid, placement.keyedCaseOrigin] as const]
+					: [],
+			),
+		),
+	);
 	for (const { prefix, formUuid, operationUuid, caseType } of base.draft
 		.identities.keyedCreates) {
 		const origin = shared.knownKeyedCaseOrigins.get(prefix) ?? prefix;
 		knownKeyedCaseMembership.set(operationUuid, { prefix: origin, caseType });
+		const placed = currentKeyedPlacements.get(operationUuid);
+		if (
+			placed?.prefix === origin &&
+			(placed.legacyScopes !== undefined || placed.newNamespace)
+		)
+			continue;
 		knownSharedCaseKeys.set(origin, [
 			...(knownSharedCaseKeys.get(origin) ?? []),
 			{ formUuid, operationUuid, caseType },
