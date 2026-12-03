@@ -71,34 +71,58 @@ async function blocksAndFindings(
 }
 
 describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", () => {
-	it("raises the new entry once at each block of targeted-migration-extension-children, every one of an earlier shape", async () => {
+	it("keeps older extension blocks and the inactive entries that allocate their case IDs", async () => {
 		const { blocks, outside, outcome } = await blocksAndFindings(
 			"targeted-migration-extension-children",
 		);
-		expect(blocks.length).toBeGreaterThan(0);
-		expect(outcome.kind).toBe("account");
-		expect(outside).toEqual(expect.arrayContaining(blocks));
-		expect(outside).toHaveLength(blocks.length);
-		// The whole account: beside each block, the form's one inactive child case
-		// (a `subcases[]` entry whose condition is `never`, which Nova wrote then
-		// beside the block that carries the extension) is one finding, whatever
-		// else the entry holds (its `relationship: extension`, the check on its
-		// name's question), since removing it on HQ's Case Management page
-		// removes all of it; no reader defect and no `unrecognized` finding.
+		expect(blocks).toHaveLength(2);
+		expect(outside).toEqual([]);
 		expect(outcome.defects).toEqual([]);
-		const NEVER = "forms-and-case-writes/subcases-condition-never";
-		expect(
-			(outcome.kind === "account" ? outcome.findings : []).map((finding) => [
-				finding.code,
-				finding.place.kind,
-				(finding.place as { path?: string }).path ?? null,
-			]),
-		).toEqual(
-			blocks.flatMap((block) => [
-				[NEVER, "form", null],
-				[OUTSIDE, "question", block.path],
-			]),
-		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		for (const block of blocks) {
+			const form =
+				doc.forms[doc.formOrder[doc.moduleOrder[block.menu]][block.form]];
+			const episode = form.caseOperations?.filter(
+				(operation) =>
+					operation.action === "create" && operation.caseType === "episode",
+			);
+			expect(episode).toEqual([
+				expect.objectContaining({
+					condition: { kind: "match-none" },
+					placement: {
+						kind: "basic",
+						slot: "subcase",
+						index: 0,
+						inactiveExtension: true,
+					},
+				}),
+				expect.objectContaining({
+					placement: expect.objectContaining({
+						kind: "save-to-case",
+						path: block.path.split("/"),
+					}),
+					target: {
+						kind: "new",
+						expr: {
+							kind: "term",
+							term: {
+								kind: "session-datum",
+								datum: { kind: "new-child-case", caseType: "episode" },
+							},
+						},
+					},
+					links: [
+						expect.objectContaining({
+							identifier: "parent",
+							relationship: "extension",
+							targetType: "patient",
+						}),
+					],
+				}),
+			]);
+		}
 	});
 
 	it("reports the unbounded repeat read on the form that makes it", async () => {

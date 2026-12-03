@@ -620,7 +620,7 @@ function savesDay(
 function sharedRowSibling(
 	generatedNodes: GeneratedNodePlan,
 	fields: ReadonlyMap<Uuid, FieldLocation>,
-	row: SharedOwnRow,
+	row: Pick<SharedOwnRow, "property" | "value" | "day">,
 ): FormPath | undefined {
 	const source = caseWriteValueField(row.value);
 	if (source === undefined) return undefined;
@@ -1592,6 +1592,12 @@ export function buildCaseOperations(
 					namePath,
 					ownSlot("case_operation_name"),
 				);
+				const trimmed = createScalars?.nameFromTrimmedAnswer
+					? sharedRowSibling(generatedNodes, fields, {
+							property: "case_name",
+							value: operation.name,
+						})
+					: undefined;
 				blockBinds.push(
 					xel(
 						"bind",
@@ -1599,10 +1605,11 @@ export function buildCaseOperations(
 							xpath: {
 								nodeset: namePath.toWire(),
 								calculate:
-									(operation.action === "create" && operation.keepNameText) ||
+									trimmed?.toWire() ??
+									((operation.action === "create" && operation.keepNameText) ||
 									createScalars?.rawName
 										? value
-										: caseScalarTextValueCalculation(value),
+										: caseScalarTextValueCalculation(value)),
 							},
 						},
 						context,
