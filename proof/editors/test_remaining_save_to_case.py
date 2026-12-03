@@ -1034,8 +1034,9 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
 
 
 @pytest.mark.parametrize("utc_type", ["family", "member"])
+@pytest.mark.parametrize("canonical_first", [False, True], ids=["two-spellings", "canonical-first"])
 def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
-    hq, core_runner, editor_driver, tmp_path, utc_type,
+    hq, core_runner, editor_driver, tmp_path, utc_type, canonical_first,
 ):
     from dataclasses import replace
 
@@ -1051,8 +1052,10 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import _block
 
-    local_ids = ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z")
     received_id = "2013-03-09T03:30:09.007000Z"
+    local_ids = ((received_id, "2013-03-09T06:30:09.007+03") if canonical_first
+                 else ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z"))
+    witness = f"{utc_type}-canonical-first" if canonical_first else utc_type
     config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(config) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
@@ -1119,7 +1122,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
             stored = applied.touched[received_id].case
             assert {row for row in applied.touched if row in (*local_ids, received_id)} == {received_id}
             [parent] = applied.touched["visit-with-datetime-index"].case.indices
-            write_evidence(f"datetime-shaped-case-identities-{utc_type}-{stage}", {
+            write_evidence(f"datetime-shaped-case-identities-{witness}-{stage}", {
                 "source": saved.stored_source, "submission": raw.decode(),
                 "device": form_step(run)["caseDb"], "receivedCaseId": stored.case_id,
                 "receivedIndex": parent.referenced_id, "receivedType": stored.type,
@@ -1146,7 +1149,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
             return retain.reading_input(answers, project, media, CASE_LIST, claims="full")
 
         reading = read_current()
-        write_evidence(f"datetime-shaped-case-identities-{utc_type}-nova-source", reading)
+        write_evidence(f"datetime-shaped-case-identities-{witness}-nova-source", reading)
         request = {"mode": "first-read", "input": reading,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
         [held] = retain.run_bundle([{"id": f"datetime-shaped-case-ids-{utc_type}", **request}])

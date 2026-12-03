@@ -86,10 +86,6 @@ import type {
  * stand-in read, and the content hash and extension every export names the
  * file by, which Preview's list filter reads an image map's path from.
  */
-/** The submissions an opening lays over the restore, newest last
- *  (`formOpeningAction.ts`, which takes as many). */
-export const MAX_UNSYNCED_ENTRIES = 32;
-
 export type AssetMetaRow = {
 	/** The wire row's status; only `ready` files are referenced. */
 	status: string;
@@ -371,7 +367,7 @@ export interface BuilderSessionState {
 	 *  order: it holds what each wrote, a case one closed among it, until it
 	 *  syncs. A new run is a device that holds none. */
 	previewUnsyncedEntries:
-		| { readonly run: string; readonly keys: readonly string[] }
+		| { readonly run: string; readonly first: string; readonly last: string }
 		| undefined;
 	/** The UUID part of Android's `deviceid` (`commcare_<uuid>`), minted when
 	 *  the store is created: one page load is one install. */
@@ -969,6 +965,8 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 	 * state. Keyed identically to `stagedUploads`; every record mutation
 	 * below keeps the two in step. */
 	const stagedUploadAborts = new Map<string, () => void>();
+	const acknowledgedPreviewEntries = new Set<string>();
+	let acknowledgementRun: string | undefined;
 
 	return createStore<BuilderSessionState>()(
 		devtools(
@@ -1025,7 +1023,11 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				previewDeviceSyncedAt: undefined as number | undefined,
 				...emptyPreviewFormRecords(),
 				previewUnsyncedEntries: undefined as
-					| { readonly run: string; readonly keys: readonly string[] }
+					| {
+							readonly run: string;
+							readonly first: string;
+							readonly last: string;
+					  }
 					| undefined,
 				/* `uuid` rather than `crypto.randomUUID`, for the reason
 				 * `newPreviewSessionId` gives: the builder opened over plain
@@ -1547,14 +1549,18 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				},
 
 				notePreviewSubmission(run: string, entryKey: string) {
+					if (acknowledgementRun !== run) {
+						acknowledgementRun = run;
+						acknowledgedPreviewEntries.clear();
+					}
+					if (acknowledgedPreviewEntries.has(entryKey)) return;
+					acknowledgedPreviewEntries.add(entryKey);
 					const held = get().previewUnsyncedEntries;
-					const keys = held?.run === run ? held.keys : [];
-					if (keys.includes(entryKey)) return;
-					/* The newest are kept: an opening reads at most this many. */
 					set({
 						previewUnsyncedEntries: {
 							run,
-							keys: [...keys, entryKey].slice(-MAX_UNSYNCED_ENTRIES),
+							first: held?.run === run ? held.first : entryKey,
+							last: entryKey,
 						},
 					});
 				},
