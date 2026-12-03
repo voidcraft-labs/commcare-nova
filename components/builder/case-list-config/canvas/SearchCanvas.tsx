@@ -25,7 +25,7 @@ import tablerMapPin from "@iconify-icons/tabler/map-pin";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import tablerSearch from "@iconify-icons/tabler/search";
 import tablerSquareCheck from "@iconify-icons/tabler/square-check";
-import { Fragment, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import {
@@ -51,6 +51,7 @@ import {
 	type SearchWorkflow,
 	searchInputDefault,
 	searchInputGroupsWithMembers,
+	searchInputRowsInSavedOrder,
 	searchScreenTitleText,
 	type Uuid,
 	visibleSearchInputs,
@@ -516,57 +517,61 @@ export function SearchCanvas({
 								aria-labelledby="search-fields-heading"
 								className="mt-2 flex list-none flex-col gap-2 p-0"
 							>
-								{searchGroups.length === 0
-									? orderedInputs.map(renderInput)
-									: searchGroups.map((group, index) => (
-											<Fragment key={group.uuid}>
-												<li>
-													<SearchGroupHeading
-														label={group.label}
-														sharedWith={
-															group.sharedLabelWith === undefined
-																? undefined
-																: orderedInputs[
-																		rowPositions.get(group.sharedLabelWith) ??
-																			-1
-																	]?.label
-														}
-														canEdit={
-															canEdit && onUpdateSearchGroups !== undefined
-														}
-														onRename={(label) =>
-															onUpdateSearchGroups?.(
-																layout.map((item) =>
-																	item.uuid === group.uuid
-																		? { ...item, label }
-																		: item,
-																),
-															)
-														}
-														onMoveUp={
-															index === 0
-																? undefined
-																: () => moveGroup(index, index - 1)
-														}
-														onMoveDown={
-															index === searchGroups.length - 1
-																? undefined
-																: () => moveGroup(index, index + 1)
-														}
-														onRemove={() => removeGroup(index)}
-														availableFields={orderedInputs.filter(
-															(input) => input.group !== group.uuid,
-														)}
-														onMoveField={(uuid) =>
-															moveFieldToGroup(uuid, group.uuid)
-														}
-													/>
-												</li>
-												{group.inputs.map((input) =>
-													renderInput(input, rowPositions.get(input.uuid) ?? 0),
+								{searchInputRowsInSavedOrder({
+									searchInputs,
+									searchInputGroups,
+								}).map((row) => {
+									if (row.kind === "field")
+										return renderInput(
+											row.input,
+											rowPositions.get(row.input.uuid) ?? 0,
+										);
+									const group = row.group;
+									const index = searchGroups.findIndex(
+										({ uuid }) => uuid === group.uuid,
+									);
+									return (
+										<li key={group.uuid}>
+											<SearchGroupHeading
+												label={group.label}
+												sharedWith={
+													group.sharedLabelWith === undefined
+														? undefined
+														: orderedInputs[
+																rowPositions.get(group.sharedLabelWith) ?? -1
+															]?.label
+												}
+												canEdit={canEdit && onUpdateSearchGroups !== undefined}
+												onRename={(label) =>
+													onUpdateSearchGroups?.(
+														layout.map((item) =>
+															item.uuid === group.uuid
+																? { ...item, label }
+																: item,
+														),
+													)
+												}
+												onMoveUp={
+													index === 0
+														? undefined
+														: () => moveGroup(index, index - 1)
+												}
+												onMoveDown={
+													index === searchGroups.length - 1
+														? undefined
+														: () => moveGroup(index, index + 1)
+												}
+												onRemove={() => removeGroup(index)}
+												availableFields={orderedInputs.filter(
+													(input) => input.group !== group.uuid,
 												)}
-											</Fragment>
-										))}
+												onMoveField={(uuid) =>
+													moveFieldToGroup(uuid, group.uuid)
+												}
+											/>
+										</li>
+									);
+								})}
 							</ol>
 						)}
 

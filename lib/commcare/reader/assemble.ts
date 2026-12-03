@@ -57,6 +57,7 @@ import {
 import {
 	caseListColumnTextShows,
 	searchHeadingWordingKeys,
+	searchInputRequestKey,
 } from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
 import type { PlatformFeatureUse } from "@/lib/domain/platformUses";
@@ -85,6 +86,7 @@ import { syntheticModuleUuid } from "../emissionPlan";
 import { expandAppShell } from "../expander";
 import {
 	effectiveWordingValue,
+	generatedSearchChecks,
 	presentedSearchWording,
 	wordingSourceUnit,
 } from "../generatedSearchWording";
@@ -1625,6 +1627,40 @@ function sourceSearchGroupKeys(
 	});
 }
 
+/** Assign the native locale key to its actual derived check after all
+ * filters and prompt expressions are bound, so its language overrides use
+ * the same unit as the check. */
+function withSearchValidationCaptions(doc: BlueprintDoc): BlueprintDoc {
+	return withCandidate(doc, (draft) => {
+		for (const uuid of doc.moduleOrder) {
+			const list = draft.modules[uuid]?.caseListConfig;
+			if (!list?.searchInputGroups?.some((group) => group.savedGroupKey))
+				continue;
+			const checks = generatedSearchChecks(doc, uuid);
+			if (checks.size === 0) continue;
+			const producers = new Map<string, Uuid>(
+				list.searchInputs.flatMap((input) =>
+					input.kind !== "hidden" &&
+					input.validation?.message === undefined &&
+					checks.has(input.uuid)
+						? [
+								[
+									`${searchInputRequestKey(input)}.validation.0.text`,
+									input.uuid,
+								] as const,
+							]
+						: [],
+				),
+			);
+			for (const group of list.searchInputGroups) {
+				if (group.savedGroupKey === undefined) continue;
+				const input = producers.get(group.savedGroupKey);
+				if (input !== undefined) group.validationCaptionInput = input;
+			}
+		}
+	});
+}
+
 /** The platform declaration depends on whether Formplayer can resolve each
  * saved heading key. Supply its app-level wording before judging platforms.
  * The regular generated wording pass still accounts for the source slots. */
@@ -2421,7 +2457,9 @@ export function* assembleDocumentSteps(
 	}
 
 	// 2. The declaration, over the document as it stands, in every reading.
-	const working = ctx.doc ?? provisionalDocument(ctx);
+	const working = withSearchValidationCaptions(
+		ctx.doc ?? provisionalDocument(ctx),
+	);
 	primeSearchHeadingWording(ctx, working);
 	const declaration = judgeDeclaration(
 		ctx,
