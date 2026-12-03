@@ -91,6 +91,8 @@ const typeFormulaCases: {
 	answerLinkId?: string;
 	seedExactLinkId?: true;
 	statusChoice?: string;
+	savedName?: string;
+	selected?: true;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -314,6 +316,21 @@ const typeFormulaCases: {
 		linked: true,
 		linkedCaseType: "household",
 	},
+	{
+		fixture: "open-case-open-later-rename",
+		answer: "  east region  ",
+		storedType: "  east region  ",
+		savedName: "  Reviewed visit  ",
+	},
+	{
+		fixture: "selected-retype-rename",
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -337,6 +354,8 @@ it.each(typeFormulaCases)(
 		answerLinkId,
 		seedExactLinkId,
 		statusChoice,
+		savedName = "Case from calculation",
+		selected,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
@@ -350,9 +369,10 @@ it.each(typeFormulaCases)(
 		const app = "signed-hq-computed-type";
 		const source = { ...imported.doc, appId: app };
 		const [module] = source.moduleOrder;
-		const [form] = source.formOrder[module];
+		const form = source.formOrder[module][selected ? 1 : 0];
+		const fieldName = selected ? "visit_name" : "selection";
 		const question = source.fieldOrder[form].find(
-			(uuid) => source.fields[uuid]?.id === "selection",
+			(uuid) => source.fields[uuid]?.id === fieldName,
 		);
 		if (!question)
 			throw new Error(
@@ -413,6 +433,7 @@ it.each(typeFormulaCases)(
 			}
 		}
 		const device = androidDevice();
+		const bound = selected && explicitId ? [explicitId] : [];
 		const context = await resolveAuthorizedPreviewContext({
 			appId: app,
 			required: "edit",
@@ -429,6 +450,7 @@ it.each(typeFormulaCases)(
 			form,
 			run: testUuid("computed-type-run"),
 			entry: testUuid("computed-type-entry"),
+			...(selected && { bound }),
 			blueprintDigest: await blueprintRevisionDigest(savedDoc),
 		};
 		const opened = await readFormOpeningAction(request, device);
@@ -451,6 +473,11 @@ it.each(typeFormulaCases)(
 		expect(before).toMatchObject([
 			{ case_type: "commcare-user", case_name: member.email, category: null },
 		]);
+		const restored = restoreOpeningCases(projection.cases, savedDoc.caseTypes);
+		const boundCases = restored.rows
+			.filter((row) => bound.includes(row.case_id))
+			.map((row) => previewCaseChoiceOf(row));
+		expect(boundCases).toHaveLength(bound.length);
 		const store = createBlueprintDocStore();
 		store.getState().load(savedDoc);
 		const engine = new EngineController();
@@ -458,21 +485,15 @@ it.each(typeFormulaCases)(
 			engine.setDocStore(store);
 			engine.setPreviewDevice(device);
 			engine.setPreviewIdentity(context.identity);
-			await engine.activateFormAsync(
-				form,
-				undefined,
-				restoreOpeningCases(projection.cases, savedDoc.caseTypes),
-				undefined,
-				{
-					appId: app,
-					boundCases: [],
-					openedEntryKey: request.entry,
-					menuSelections: {},
-					heldEntryValues: projection.resolvedEntries,
-					openingLookup: restoreOpeningLookup(projection.lookup),
-				},
-			);
-			expect(await engine.setValueAtAsync("/data/selection", answer)).toBe(
+			await engine.activateFormAsync(form, undefined, restored, undefined, {
+				appId: app,
+				boundCases,
+				openedEntryKey: request.entry,
+				menuSelections: {},
+				heldEntryValues: projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(projection.lookup),
+			});
+			expect(await engine.setValueAtAsync(`/data/${fieldName}`, answer)).toBe(
 				true,
 			);
 			if (total !== undefined)
@@ -491,7 +512,7 @@ it.each(typeFormulaCases)(
 					),
 				).toBe(true);
 			const ready = await engine.computeSubmissionMutationAsync(
-				{ caseIds: [] },
+				{ caseIds: bound },
 				request.entry,
 			);
 			if (!ready)
@@ -524,7 +545,9 @@ it.each(typeFormulaCases)(
 				);
 				return;
 			}
-			if (result.kind !== "survey") throw new Error(JSON.stringify(result));
+			if (result.kind !== "survey" && result.kind !== "followup")
+				throw new Error(JSON.stringify(result));
+			expect(result.kind).toBe(selected ? "followup" : "survey");
 			const workerRows = result.caseDatabasePatch?.rows ?? [];
 			expect(
 				workerRows.filter(
@@ -532,12 +555,12 @@ it.each(typeFormulaCases)(
 				),
 			).toHaveLength(linked ? 2 : 1);
 			const created = workerRows.find(
-				(row) => row.case_name === "Case from calculation",
+				(row) => row.case_name === savedName.trim(),
 			);
 			expect(created).toMatchObject({
 				...(explicitId && { case_id: explicitId }),
 				case_type: storedType.trim(),
-				case_name: "Case from calculation",
+				case_name: savedName.trim(),
 				owner_id: owner ?? member.id,
 				...(closed && { status: "closed" }),
 			});
@@ -560,13 +583,11 @@ it.each(typeFormulaCases)(
 						row.case_id !== answerLinkId,
 				),
 			).toHaveLength(linked ? 2 : 1);
-			expect(
-				stored.find((row) => row.case_name === "Case from calculation"),
-			).toEqual({
+			expect(stored.find((row) => row.case_name === savedName)).toEqual({
 				case_id: created?.case_id,
 				case_type: storedType,
-				case_name: "Case from calculation",
-				category: `Category: ${answer}`,
+				case_name: savedName,
+				category: selected ? null : `Category: ${answer}`,
 				note: note ?? null,
 				total: savedTotal ?? total ?? null,
 				closed: closed ?? false,

@@ -3568,6 +3568,7 @@ export class PostgresCaseStore implements CaseStore {
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
+			keepNameText?: true;
 			preserveExistingProperties?: boolean;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
@@ -3673,11 +3674,13 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.patch.case_name === undefined
 				? {}
 				: {
-						case_name: normalizedCaseScalar(
-							"case_name",
-							args.patch.case_name,
-							args.allowBlankName ? "allow" : "reject",
-						),
+						case_name: args.keepNameText
+							? args.patch.case_name
+							: normalizedCaseScalar(
+									"case_name",
+									args.patch.case_name,
+									args.allowBlankName ? "allow" : "reject",
+								),
 					}),
 			...(args.patch.external_id === undefined
 				? {}
