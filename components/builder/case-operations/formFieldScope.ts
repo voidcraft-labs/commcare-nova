@@ -14,7 +14,10 @@
 // the application is unit-testable without a document or a render.
 
 import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
-import type { FormFieldEntry } from "@/lib/doc/hooks/useFormFieldEntries";
+import type {
+	FormFieldEntry,
+	FormFieldEntryWithAncestors,
+} from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperation,
 	formFieldCanKeyCreate,
@@ -50,13 +53,18 @@ function carriesAnswer(entry: FormFieldEntry): boolean {
  * singular operation) may read, in canvas order.
  */
 export function operationFormFieldDecls(
-	entries: readonly FormFieldEntry[],
+	entries: readonly (FormFieldEntry &
+		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
 ): readonly EditorFormFieldDecl[] {
+	const ancestors = entries.find(
+		(entry) => entry.uuid === repeat,
+	)?.repeatAncestors;
 	return entries
 		.filter(
 			(entry) =>
-				carriesAnswer(entry) && operationCanReadFormField(entry.repeat, repeat),
+				carriesAnswer(entry) &&
+				operationCanReadFormField(entry.repeat, repeat, ancestors),
 		)
 		.map(declOf);
 }
@@ -136,6 +144,15 @@ export function referencedFieldUuids(
 	expression(operation.condition);
 	expression(operation.name);
 	expression(operation.owner);
+	expression(operation.ownerCondition);
+	expression(operation.ownerAfterCreate?.value);
+	expression(operation.ownerAfterCreate?.condition);
+	if (operation.action === "create")
+		expression(operation.typeChoice?.condition);
+	expression(operation.typeExpression);
+	expression(operation.retypeExpression);
+	expression(operation.retypeCondition);
+	expression(operation.closeCondition);
 	expression(operation.rename);
 	for (const write of operation.writes ?? []) {
 		expression(write.value);

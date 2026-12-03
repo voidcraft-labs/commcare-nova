@@ -3157,6 +3157,26 @@ export function collectFieldLocations(
 	return result;
 }
 
+function enclosingRepeatRead(
+	fields: ReadonlyMap<Uuid, FieldLocation>,
+	fieldRepeat: Uuid | undefined,
+	consumerRepeat: Uuid | undefined,
+): boolean {
+	if (fieldRepeat === undefined || consumerRepeat === undefined) return false;
+	if (fieldRepeat === consumerRepeat) return true;
+	const source = fields.get(fieldRepeat)?.path.segments();
+	const consumer = fields.get(consumerRepeat)?.path.segments();
+	return (
+		source !== undefined &&
+		consumer !== undefined &&
+		source.length < consumer.length &&
+		source.every(
+			(step, i) =>
+				step.kind === consumer[i].kind && step.name === consumer[i].name,
+		)
+	);
+}
+
 function bindFieldPaths(
 	fields: ReadonlyMap<Uuid, FieldLocation>,
 	consumerRepeat: Uuid | undefined,
@@ -3165,7 +3185,7 @@ function bindFieldPaths(
 	return new Map(
 		[...fields].map(([uuid, field]) => [
 			uuid,
-			field.repeat !== undefined && field.repeat === consumerRepeat
+			enclosingRepeatRead(fields, field.repeat, consumerRepeat)
 				? originalContextWirePath(targetPath, field.path)
 				: field.path.toWire(),
 		]),
@@ -3178,9 +3198,9 @@ function bindEnclosingRepeatPaths(
 	doc: BlueprintDoc,
 	fields: ReadonlyMap<Uuid, FieldLocation>,
 	targetPath: FormPath,
-): ReadonlyMap<Uuid, WirePath> {
+): NonNullable<WireTermBindings["formRepeatPositions"]> {
 	const target = targetPath.segments();
-	const positions = new Map<Uuid, WirePath>();
+	const positions = new Map<Uuid, { relative: WirePath; absolute: WirePath }>();
 	for (const [uuid, field] of fields) {
 		if (field.repeat !== uuid) continue;
 		const authored = doc.fields[uuid];
@@ -3194,7 +3214,10 @@ function bindEnclosingRepeatPaths(
 					part.kind === target[i].kind && part.name === target[i].name,
 			)
 		)
-			positions.set(uuid, originalContextWirePath(targetPath, row));
+			positions.set(uuid, {
+				relative: originalContextWirePath(targetPath, row),
+				absolute: row.toWire(),
+			});
 	}
 	return positions;
 }
@@ -3207,7 +3230,7 @@ function boundFieldPath(
 ): WireExpr {
 	const field = fields.get(uuid);
 	if (field === undefined) return w.str("");
-	return field.repeat !== undefined && field.repeat === consumerRepeat
+	return enclosingRepeatRead(fields, field.repeat, consumerRepeat)
 		? originalContextWirePath(targetPath, field.path)
 		: field.path.toWire();
 }

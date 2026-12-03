@@ -168,7 +168,10 @@ export function queryPrinter(context: QueryPrintContext) {
 			value.property === "case_id"
 		)
 			return "record-id()";
-		const reference = context.reference(value);
+		const reference =
+			value.kind === "field" && value.spelling === "absolute"
+				? undefined
+				: context.reference(value);
 		if (reference !== undefined) return reference;
 		switch (value.kind) {
 			case "literal":
@@ -230,7 +233,11 @@ export function queryPrinter(context: QueryPrintContext) {
 			case "capture-link":
 				return call("capture-link", term({ kind: "field", uuid: value.field }));
 			case "field":
-				return call("field", quote(value.uuid));
+				return call(
+					"field",
+					quote(value.uuid),
+					...(value.spelling === "absolute" ? [quote("absolute")] : []),
+				);
 			case "session-user":
 				return call(
 					value.source === "worker-record" ? "worker-record" : "external-user",

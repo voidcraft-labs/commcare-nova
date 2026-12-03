@@ -399,12 +399,17 @@ function compiler(bindings: QueryBindings) {
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
-				if (name !== "search" || args[1] === undefined) return reference;
-				if (reference.kind !== "input" || string(args[1]) !== "current")
-					throw new AuthoringInputError(
-						'Use search(field, "current") to validate the current Search answer.',
-					);
-				return { ...reference, relativeToAnswer: true };
+				if (args[1] === undefined) return reference;
+				const qualifier = string(args[1]);
+				if (name === "field" && reference.kind === "field" && qualifier === "absolute")
+					return { ...reference, spelling: "absolute" };
+				if (name === "search" && reference.kind === "input" && qualifier === "current")
+					return { ...reference, relativeToAnswer: true };
+				throw new AuthoringInputError(
+					name === "field"
+						? "Use 'absolute' as the second argument only for an absolute form path."
+						: 'Use search(field, "current") to validate the current Search answer.',
+				);
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };

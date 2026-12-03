@@ -1,10 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import {
-	isQueriedChoiceSlot,
-	relativeFormPositionField,
-	restoredCaseAttribute,
-	restoredCasePosition,
-} from "./types";
+import { formPositionField, isQueriedChoiceSlot, restoredCaseAttribute, restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -1480,7 +1475,7 @@ function admission(
 		)
 			return undefined;
 		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
-			const repeat = relativeFormPositionField(expression);
+			const repeat = formPositionField(expression)?.uuid;
 			const source = ctx.sourceNode.uuid;
 			if (
 				repeat !== undefined &&

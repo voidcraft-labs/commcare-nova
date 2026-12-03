@@ -304,6 +304,46 @@ describe("case-operation mutation planning", () => {
 		).toEqual(["patient", "visit"]);
 	});
 
+	it("scaffolds new writes on every type the selected record can keep", () => {
+		const { doc, formUuid } = fixture();
+		const retype: CaseOperation = {
+			uuid: CREATE,
+			id: "maybe_change_type",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			retype: "visit",
+			retypeCondition: eq(term(formField(NAME)), term(literal("home"))),
+		};
+		doc.forms[formUuid].caseOperations = withOwnCase(retype);
+		const update: CaseOperation = {
+			uuid: CONSUMER,
+			id: "review_selected_case",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [{ property: "route_note", value: term(literal("Entered")) }],
+		};
+		const saved = apply(doc, addCaseOperationMutations(doc, formUuid, update));
+		const updated = apply(
+			saved,
+			updateCaseOperationMutations(saved, formUuid, {
+				...update,
+				writes: [{ property: "visit_region", value: term(literal("West")) }],
+			}),
+		);
+		for (const type of ["patient", "visit"]) {
+			expect(
+				updated.caseTypes?.find(({ name }) => name === type)?.properties,
+			).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ name: "route_note" }),
+					expect.objectContaining({ name: "visit_region" }),
+				]),
+			);
+		}
+	});
+
 	it("leaves an operation where it sits when an update only changes content", () => {
 		const { doc, formUuid } = fixture();
 		doc.forms[formUuid].caseOperations = withOwnCase(

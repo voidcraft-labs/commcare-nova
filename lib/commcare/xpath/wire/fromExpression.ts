@@ -49,7 +49,7 @@ import {
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
-	relativeFormPositionField,
+	formPositionField,
 	restoredCasePosition,
 	type SessionContextField,
 	type Term,
@@ -121,7 +121,10 @@ export type WireTarget =
 export interface WireTermBindings {
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
-	readonly formRepeatPositions?: ReadonlyMap<Uuid, WirePath>;
+	readonly formRepeatPositions?: ReadonlyMap<
+		Uuid,
+		{ readonly relative: WirePath; readonly absolute: WirePath }
+	>;
 	readonly formCaseProperty?: (caseType: string, property: string) => WireExpr;
 	readonly operationIds?: ReadonlyMap<Uuid, WireExpr>;
 	readonly rootCaseIdWireExpr?: WireExpr;
@@ -1122,12 +1125,17 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "negate":
 			return w.neg(emit(expr.value));
 		case "call": {
-			const repeat = relativeFormPositionField(expr);
+			const repeat = formPositionField(expr);
 			const positioned =
 				repeat === undefined
 					? undefined
-					: ctx.bindings.formRepeatPositions?.get(repeat);
-			if (positioned !== undefined) return w.call("position", [positioned]);
+					: ctx.bindings.formRepeatPositions?.get(repeat.uuid);
+			if (positioned !== undefined)
+				return w.call("position", [
+					repeat?.spelling === "absolute"
+						? positioned.absolute
+						: positioned.relative,
+				]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [
