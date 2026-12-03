@@ -353,7 +353,8 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as built:
                 suite = etree.fromstring(built.read("suite.xml"))
-            assert suite.xpath(".//lookup/field/template/text/xpath/@function") == [template]
+            fields = suite.xpath(".//detail[lookup]/lookup/field/template/text/xpath/@function")
+            assert fields == [template, template], fields
             blobs = Blobs()
             answer = observe.app(served, blobs, archive=archive, label="case-lookup-mixed-result-types",
                                  case_lookup_returns=[{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}])
