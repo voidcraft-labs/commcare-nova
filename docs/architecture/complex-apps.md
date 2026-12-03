@@ -858,6 +858,17 @@ of that query's type. Quantified rows and runtime targets are not promoted to
 proven record identity or a complete read inventory. The own arm's writes are
 reported like every other operation's.
 
+Separate Save to Case blocks can use the same HQ key namespace. They address
+the same case when their answers yield the same key, including across forms.
+Publishing back to the source app uses its exact namespace. Preview keeps a
+separate namespace scoped to the Nova app and retains the membership that was
+read from HQ, including after a later HQ edit removes a member. A keyed block with its
+own namespace keeps its existing Preview derivation. When one older per-block Preview
+case already holds the shared key, submissions keep that case ID and its data.
+If distinct Preview cases already hold the key, the submission saves nothing
+and leaves both records available for review. HQ workers continue to use the
+original case IDs throughout.
+
 Irreversible true-only facts or append-only child events can express monotonic
 progress with calculated Results columns, filters and form expressions. Every
 writer must preserve those facts/events, and unfinished actions must not clear
