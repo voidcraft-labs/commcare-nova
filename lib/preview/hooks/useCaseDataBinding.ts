@@ -224,6 +224,7 @@ export function useCases(args: {
 	searchSubmission?: string;
 	previewRun?: string;
 	androidLookupReceipt?: string;
+	androidLookupDisplay?: "matches" | "all";
 	retainSearchResult?: boolean;
 	/** What the device worked out for the search's `_xpath_query` rows,
 	 *  which the server folds (`useSearchCsqlRuntime`). */
@@ -270,6 +271,7 @@ export function useCases(args: {
 		searchSubmission,
 		previewRun,
 		androidLookupReceipt,
+		androidLookupDisplay,
 		retainSearchResult,
 		csqlRuntime,
 		chosenCaseIds,
@@ -306,7 +308,7 @@ export function useCases(args: {
 	 * re-reads through the case data revision and the settled rows stay on
 	 * screen. */
 	const requestIdentity = ready
-		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}`
+		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}`
 		: "";
 	const reloadToken = useMemo(
 		() => [
@@ -394,6 +396,7 @@ export function useCases(args: {
 									}),
 								...(androidLookupReceipt !== undefined && {
 									androidLookupReceipt,
+									androidLookupDisplay,
 									previewRun,
 								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),

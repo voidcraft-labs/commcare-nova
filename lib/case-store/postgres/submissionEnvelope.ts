@@ -88,7 +88,10 @@ import {
 	wholeNumberCaseKey,
 } from "@/lib/domain/caseOperationIdentity";
 import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
-import { CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
+import {
+	APP_TEST_RECORD_LIMIT,
+	CASE_SELECTION_MAXIMUM,
+} from "@/lib/domain/caseSelectionLimits";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
 import {
@@ -220,7 +223,7 @@ export interface SubmissionEnvelopeHost {
 		},
 		copiedCaseLeaves?: ReadonlySet<string>,
 	): Promise<string>;
-	/** The merge + orphan-shed + validate + stamp update core. */
+	/** The merge, validation, and stamp for a submitted case update. */
 	updateCase(
 		trx: Transaction<Database>,
 		args: {
@@ -1505,6 +1508,7 @@ function rejectSelection(
 
 function validatedSelectedCaseIds(
 	args: ApplySubmissionArgs,
+	appTestNamespace: boolean,
 ): readonly string[] {
 	const ordinary = args.ordinary;
 	if (ordinary.kind !== "followup" && ordinary.kind !== "close") {
@@ -1554,9 +1558,11 @@ function validatedSelectedCaseIds(
 			? ordinary.kind === "close"
 				? FLAT_CLOSE_CASE_EFFECTS
 				: FLAT_CLOSE_SELECTED_RECORDS
-			: MAX_SELECTED_CASES;
+			: appTestNamespace
+				? APP_TEST_RECORD_LIMIT
+				: MAX_SELECTED_CASES;
 	const supportedMaximum =
-		args.boundedFlatClose && ordinary.kind === "followup"
+		appTestNamespace || (args.boundedFlatClose && ordinary.kind === "followup")
 			? CASE_SELECTION_MAXIMUM
 			: selectedRecordBudget;
 	const maximum = Math.min(authoredMaximum, selectedRecordBudget);
@@ -1711,8 +1717,11 @@ function flatCloseSelectionOf(
 }
 
 /** Verify the schedule and selected-case budget before reading or locking any case. */
-export function prepareSubmissionEnvelope(args: ApplySubmissionArgs) {
-	const selectedCaseIds = validatedSelectedCaseIds(args);
+export function prepareSubmissionEnvelope(
+	args: ApplySubmissionArgs,
+	appTestNamespace = false,
+) {
+	const selectedCaseIds = validatedSelectedCaseIds(args, appTestNamespace);
 	const flatClose = flatCloseSelectionOf(args, selectedCaseIds);
 	const program = args.operations;
 	const steps =
@@ -2656,9 +2665,8 @@ async function resolveOperationProgram(
 	}
 
 	// Resolve every executing instance's target + links.
-	const openingCaseTypes =
-		opening &&
-		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
+	const openingRows =
+		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	const caseTypesAfterEffects = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
@@ -2811,7 +2819,7 @@ async function resolveOperationProgram(
 						);
 					}
 					const existing = knownRows.get(allocation.caseId);
-					const openedType = openingCaseTypes?.get(allocation.caseId);
+					const openedType = openingRows?.get(allocation.caseId)?.case_type;
 					if (
 						allocation.identity === "exact" &&
 						existing &&
@@ -2993,11 +3001,11 @@ async function resolveOperationProgram(
 			continue;
 		}
 		if (
-			openingCaseTypes &&
+			openingRows &&
 			operation.action !== "create" &&
 			operation.target.kind === "expression" &&
 			(operation.closeCondition || operation.closeAfter) &&
-			!openingCaseTypes.has(target.caseId)
+			!openingRows.has(target.caseId)
 		) {
 			throw new SubmissionRejectedError({
 				kind: "target",
@@ -3362,9 +3370,9 @@ async function resolveOperationProgram(
 			caseId: string,
 		): Promise<StoredCaseValues | undefined> => {
 			if (!snapshots.has(caseId)) {
-				const captured = program.openingReads?.cases;
-				const row = captured
-					? captured.rows.find((row) => row.case_id === caseId)
+				const captured = opening?.cases;
+				const row = openingRows
+					? openingRows.get(caseId)
 					: await readStoredCaseValues(trx, host, appId, caseId);
 				const restoredType = row && normalizeCaseScalarTextValue(row.case_type);
 				const storedTypes =

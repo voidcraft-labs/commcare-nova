@@ -383,6 +383,9 @@ function mutationFootprint(
 				break;
 			}
 			case "setCaseListMeta":
+				// A companion result can share a native slot with a form's
+				// opening value through any of its menu routes.
+				if (Object.hasOwn(mutation.patch, "deviceLookup")) return undefined;
 				if (
 					Object.hasOwn(mutation.patch, "selection") &&
 					!addCaseSelectionDependencies(doc, mutation.uuid, scope)

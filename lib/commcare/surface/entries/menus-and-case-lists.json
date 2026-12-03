@@ -6542,7 +6542,7 @@
 		"item": "Plain Details text differs between standalone Search results and ordinary cases",
 		"valueClass": "standalone-search-result-detail-fixed-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both branches hold fixed text. A guard on a prompt absent from the Search contributes empty text.",
+		"dispositionCell": "**HELD**: both branches hold fixed text.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -6562,17 +6562,19 @@
 		"surfaceKeys": ["schema:DetailColumn.field"],
 		"subject": "case-list-columns",
 		"gates": [],
-		"item": "Standalone Search Details reads an unsupported prompt",
+		"item": "Guarded standalone Search Details text names a request key with no prompt",
 		"valueClass": "standalone-search-result-detail-without-its-offered-prompt",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the calculation needs a supported Search field and a plain Details field in a standalone Search that opens its prompts first.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the saved request key survives. It contributes empty text until a matching prompt supplies an answer.",
 		"owner": "case-list-and-detail",
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "unavailable" }
 		},
 		"emission": {
-			"cell": "the reader holds the field before it can print an incomplete calculation",
+			"cell": "Web Apps Details branch with the original roster and request-key guards",
 			"markers": []
 		}
 	},
@@ -9718,6 +9720,52 @@
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{
+		"id": "menus-and-case-lists/lookup-extras-ordered-protocol-rows",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup keeps repeated keys and evaluation controls in editor order",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-ordered-protocol-rows",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android uses the last row for each key. An empty argument key can carry a value. Android treats the reserved evaluation control as a mode setting and never sends it to the companion.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The physical argument rows and controls in order",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
+		"id": "menus-and-case-lists/lookup-extras-global-calculations",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "An Android lookup sends calculations evaluated before choosing a case",
+		"surfaceKeys": ["schema:Detail.lookup_extras"],
+		"valueClass": "lookup-typed-global-extra",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates a calculation in its list session. The legacy worker mode sends the saved text when XPath evaluation is off.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "The calculated argument in the ordered lookup extra rows",
+			"markers": []
+		},
+		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
+	},
+	{
 		"id": "menus-and-case-lists/lookup-extra-relative-without-case-context",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -10078,11 +10126,38 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/lookup-case-row-result-expression",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Case list callout",
+		"item": "Lookup confidence using a formula for each record",
+		"surfaceKeys": [
+			"schema:Detail.lookup_display_results",
+			"schema:Detail.lookup_field_header",
+			"schema:Detail.lookup_field_template"
+		],
+		"valueClass": "lookup-calculated-result-key",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android evaluates the key on each offered case before matching the response. Every eligible case with that key receives the score.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED / RUNS",
+			"webApps": { "reading": "ignored" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "`deviceLookup.resultFormula` writes the checked calculation in the results column.",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/lookup-case-id-result-without-a-header-map",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Case list callout",
-		"item": "Lookup confidence keyed by a record ID or text property with an empty heading map",
+		"item": "Lookup results with an empty or absent heading map",
 		"surfaceKeys": ["schema:Detail.lookup_display_results"],
 		"valueClass": "case-id-result-column-on-a-plain-list-with-an-empty-heading-map",
 		"disposition": "REFUSED",

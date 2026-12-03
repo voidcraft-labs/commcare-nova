@@ -87,7 +87,15 @@ export function CalculatedColumnCard({
 		appSettings.runsOnlyOn === "web-apps" &&
 		searchResultCalculationCanRun(module, proposedResult);
 	const searchPrompt =
-		searchResult && "inputUuid" in searchResult ? searchResult : undefined;
+		searchResult && "prefix" in searchResult ? searchResult : undefined;
+	const boundPromptUuid =
+		searchPrompt && "inputUuid" in searchPrompt
+			? searchPrompt.inputUuid
+			: undefined;
+	const unboundInputName =
+		searchPrompt && "unboundInputName" in searchPrompt
+			? searchPrompt.unboundInputName
+			: undefined;
 	const onList =
 		value.visibleInDetail === false && value.visibleInList !== false;
 	const resultText =
@@ -112,7 +120,7 @@ export function CalculatedColumnCard({
 			text: resultText ?? "",
 		}) !== undefined;
 	const selectedPrompt = offered.find(
-		(prompt) => prompt.uuid === searchPrompt?.inputUuid,
+		(prompt) => prompt.uuid === boundPromptUuid,
 	);
 	const localText =
 		value.expression.kind === "term" &&
@@ -232,8 +240,12 @@ export function CalculatedColumnCard({
 						<div className={INSPECTOR_LABEL_CLS}>Submitted Search answer</div>
 						<Select
 							value={
-								searchPrompt?.inputUuid ??
-								(resultText === undefined ? "none" : "text")
+								boundPromptUuid ??
+								(unboundInputName !== undefined
+									? "unbound"
+									: resultText === undefined
+										? "none"
+										: "text")
 							}
 							onValueChange={(inputUuid) => {
 								if (inputUuid === "none") {
@@ -257,9 +269,11 @@ export function CalculatedColumnCard({
 											prefix: searchPrompt?.prefix ?? "",
 											suffix: searchPrompt?.suffix ?? "",
 											...(onList && { onList: true }),
-											...(searchPrompt?.explicitString && {
-												explicitString: true,
-											}),
+											...(searchPrompt &&
+												"explicitString" in searchPrompt &&
+												searchPrompt.explicitString && {
+													explicitString: true,
+												}),
 										},
 									});
 							}}
@@ -267,11 +281,17 @@ export function CalculatedColumnCard({
 							<SelectTrigger aria-label="Submitted Search answer">
 								<SelectValue>
 									{selectedPrompt?.label ??
+										unboundInputName ??
 										(resultText === undefined ? "None" : "Fixed text")}
 								</SelectValue>
 							</SelectTrigger>
 							<SelectContent>
 								<SelectItem value="none">None</SelectItem>
+								{unboundInputName !== undefined && (
+									<SelectItem value="unbound" disabled>
+										{unboundInputName}
+									</SelectItem>
+								)}
 								{canSetResultText && (
 									<SelectItem value="text">Fixed text</SelectItem>
 								)}

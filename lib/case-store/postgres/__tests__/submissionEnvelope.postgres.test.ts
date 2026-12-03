@@ -5106,11 +5106,11 @@ describe("retype", () => {
 		},
 	);
 
-	it.each(["007", "blue"])(
-		"keeps %j when a case moves to a type that declares the property as a date",
-		async (seenOn) => {
+	it.each(["007", "blue", "2025-10-31", ""])(
+		"keeps %j on a retyped Date property until a relevant Date write replaces it",
+		async (original) => {
 			const store = makeStore();
-			const properties = { seen_on: seenOn, notes: "retained text" };
+			const properties = { seen_on: original, notes: "retained text" };
 			await store.insert({
 				appId: APP_ID,
 				row: {
@@ -5121,35 +5121,70 @@ describe("retype", () => {
 					properties: JSON.stringify(properties),
 				},
 			});
+			const retype = operation({
+				uuid: OP_A,
+				action: "update",
+				caseType: "patient_v2",
+				target: { kind: "session" },
+				retype: "patient",
+				writes: [
+					{
+						property: "seen_on",
+						value: term(literal("2025-12-01")),
+						condition: eq(literal("stay"), literal("replace")),
+					},
+				],
+			});
+			const changed = await submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram([envOp(retype)]),
+			});
+			expect(changed.caseDatabasePatch?.rows).toMatchObject([
+				{ case_id: SESSION_CASE_ID, case_type: "patient", properties },
+			]);
+			expect(await store.query({ reading: SEARCH_READING, appId: APP_ID, caseType: "patient_v2" })).toEqual([]);
+			const read = () =>
+				store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: "patient",
+				});
+			expect(await read()).toMatchObject([
+				{ case_id: SESSION_CASE_ID, properties },
+			]);
+			await expect(
+				store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE_ID,
+					patch: { properties: { seen_on: "invalid date answer" } },
+				}),
+			).rejects.toBeInstanceOf(CasePropertiesValidationError);
+			expect(await read()).toMatchObject([
+				{ case_id: SESSION_CASE_ID, properties },
+			]);
 			await submit(store, {
 				appId: APP_ID,
 				ordinary: { kind: "none" },
 				operations: rootProgram([
 					envOp(
 						operation({
-							uuid: OP_A,
 							action: "update",
-							caseType: "patient_v2",
+							caseType: "patient",
 							target: { kind: "session" },
-							retype: "patient",
+							writes: [
+								{ property: "seen_on", value: term(literal("2025-12-01")) },
+							],
 						}),
 					),
 				]),
 			});
-			expect(
-				await store.query({
-					reading: SEARCH_READING,
-					appId: APP_ID,
-					caseType: "patient_v2",
-				}),
-			).toEqual([]);
-			expect(
-				await store.query({
-					reading: SEARCH_READING,
-					appId: APP_ID,
-					caseType: "patient",
-				}),
-			).toMatchObject([{ case_id: SESSION_CASE_ID, properties }]);
+			expect(await read()).toMatchObject([
+				{
+					case_id: SESSION_CASE_ID,
+					properties: { ...properties, seen_on: "2025-12-01" },
+				},
+			]);
 		},
 	);
 
