@@ -102,7 +102,7 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                     session = Session(release, editor_driver)
                     run = session.run([
                         *steps.open_app("Visit actions"), *steps.choose("Visits"), steps.SCREEN,
-                        *steps.click("#row-first-visit .group-row button.clickable-icon img", visible=True, within=5000),
+                        *steps.click("#row-first-visit .group-row:nth-child(2) button.clickable-icon img", visible=True, within=5000),
                         *steps.arrive(any_screen=True), steps.SCREEN,
                     ], deadline=40)
                     updates = []
