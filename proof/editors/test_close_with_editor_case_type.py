@@ -9,6 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -64,15 +65,26 @@ def test_saved_close_uses_the_selected_case_with_a_different_editor_label(hq, co
                 assert record.type == "case" and record.closed is closes
 
 
-@pytest.mark.parametrize(("condition", "count", "closes"), [
-    ("/data/rounds/departed = 'yes'", 0, False),
-    ("/data/rounds/departed = 'yes'", 1, True),
-    ("/data/rounds/departed = 'yes'", 2, None),
-    ("count(/data/rounds/departed[. = 'yes']) > 0", 2, True),
-], ids=["no-row", "one-row", "several-rows-refused", "counted-match"])
+@pytest.mark.parametrize(("condition", "answers", "closes"), [
+    ("/data/rounds/departed = 'yes'", (), False),
+    ("/data/rounds/departed = 'yes'", ("yes",), True),
+    ("/data/rounds/departed = 'yes'", ("yes", "yes"), True),
+    ("/data/rounds/departed = 'yes'", ("yes", "no"), True),
+    ("/data/rounds/departed = 'yes'", ("no", "yes"), False),
+    ("/data/rounds/departed = 'yes'", ("", "yes"), None),
+    ("count(/data/rounds/departed[. = 'yes']) > 0", ("no", "yes"), True),
+], ids=["no-row", "one-row", "matching-rows", "first-matches", "second-matches", "uncached-rows", "counted-match"])
 def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
-    hq, core_runner, editor_driver, tmp_path, condition, count, closes,
+    hq, core_runner, editor_driver, tmp_path, condition, answers, closes,
 ):
+    from corehq import privileges
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+
+    count = len(answers)
     config = replace(BASE.configuration, privileges={"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (unit, _):
         author = Authoring(unit, {}, BASE.id, editor_driver, unit.operation)
@@ -92,7 +104,13 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
             })
             row = etree.SubElement(data, f"{d}rounds", {f"{JR}template": ""})
             etree.SubElement(row, f"{d}departed")
-            etree.SubElement(model, f"{x}bind", {"nodeset": "/data/rounds/departed", "type": "xsd:string"})
+            attrs = {"nodeset": "/data/rounds/departed", "type": "xsd:string"}
+            if count > 1:
+                attrs["constraint"] = " or ".join(
+                    f"(position(..) = {index} and . = '{answer}')"
+                    for index, answer in enumerate(answers)
+                )
+            etree.SubElement(model, f"{x}bind", attrs)
             group = etree.SubElement(body, f"{x}group")
             etree.SubElement(group, f"{x}label").text = "Rounds"
             repeat = etree.SubElement(group, f"{x}repeat", {
@@ -108,35 +126,73 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
         assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
         kept = etree.fromstring(saved.stored_source.encode())
         assert kept.xpath("//*[local-name()='bind' and contains(@nodeset, '/again/case/close')]/@relevant") == [condition]
-        build = compare.build(unit, app_id, unit.record)
-        assert not build.errors, build.errors
         selected_id = "selected-case"
         seeded = _case(selected_id, _create("case", "Selected record"))
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(seeded.encode()))
         table = load_answer_table()
-        table["novaKinds"]["departed-witness"] = ["yes"]
+        table["novaKinds"]["departed-witness"] = ["yes", "no"]
         table["repeats"]["add"] = 0
-        with admitted(core_runner, arrange(build.files, tmp_path)) as opened:
-            assert opened["admitted"], opened["problems"]
-            trace = core_runner.session(
-                opened["app"], restore=etree.tostring(restore), answer_table=table,
-                question_kinds={"/data/rounds/departed": "departed-witness"},
-            )
-            [run] = [run for run in trace["runs"]
-                     if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
-            if closes is None:
-                assert run["end"] != "submitted" and "XPath nodeset has more than one node" in str(run), run
-                return
-            assert run["end"] == "submitted", run
-            body, _ = unmarked_submission(run)
-            payload = etree.fromstring(body)
-            assert len(payload.findall("{*}rounds")) == count
-            [effect] = payload.findall(f".//{{*}}again/{CASE}case")
-            assert effect.get("case_id") == selected_id
-            assert (effect.find(f"{CASE}close") is not None) is closes
-            initial = operations.process_case_blocks(unit, _submission(seeded))
-            assert initial.refusal is None
-            result = operations.process_case_blocks(unit, body, cases=[initial.touched[selected_id].case])
-            assert result.refusal is None
-            assert result.touched[selected_id].case.closed is closes
+
+        def worker(stage):
+            build = compare.build(unit, app_id, unit.record)
+            assert not build.errors, build.errors
+            with admitted(core_runner, arrange(build.files, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                trace = core_runner.session(
+                    opened["app"], restore=etree.tostring(restore), answer_table=table,
+                    question_kinds={"/data/rounds/departed": "departed-witness"},
+                )
+                [run] = [run for run in trace["runs"]
+                         if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
+                written = ''.join(answer or 'empty' for answer in answers)
+                write_evidence(f"repeat-close-worker-{stage}-{count}-{written}-{closes}", run)
+                if closes is None:
+                    assert run["end"] == "form-error" and "XPath nodeset has more than one node" in str(run), run
+                    return
+                assert run["end"] == "submitted", run
+                body, _ = unmarked_submission(run)
+                payload = etree.fromstring(body)
+                actual = tuple(node.text or "" for node in payload.findall("{*}rounds/{*}departed"))
+                assert actual == answers
+                [effect] = payload.findall(f".//{{*}}again/{CASE}case")
+                assert effect.get("case_id") == selected_id
+                assert (effect.find(f"{CASE}close") is not None) is closes
+                initial = operations.process_case_blocks(unit, _submission(seeded))
+                assert initial.refusal is None
+                result = operations.process_case_blocks(unit, body, cases=[initial.touched[selected_id].case])
+                assert result.refusal is None
+                assert result.touched[selected_id].case.closed is closes
+
+        worker("original")
+        if count > 1:
+            return
+        identities = [(menu.unique_id, [(entry.unique_id, entry.xmlns) for entry in menu.forms])
+                      for menu in operations.held_app(unit, app_id).modules]
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, "bounded-repeat@example.invalid", edit_locations=True)
+            replies = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(replies, data, media, BASE, claims="full")
+        request = {"id": f"bounded-repeat-{count}", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings")
+        [departure] = [field for field in reading["held"][0]["found"]["fields"].values()
+                       if field["id"] == "departed"]
+        [publication] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": departure["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": "Did the member leave?"}]}},
+            }],
+        }}])
+        application = publication["application"]
+        with author.step("publish-bounded-repeat"):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
+        assert reopened.loaded and reopened.saved and "Did the member leave?" in reopened.stored_source, reopened
+        current = operations.held_app(unit, app_id)
+        assert [(menu.unique_id, [(entry.unique_id, entry.xmlns) for entry in menu.forms])
+                for menu in current.modules] == identities
+        worker("reopened")

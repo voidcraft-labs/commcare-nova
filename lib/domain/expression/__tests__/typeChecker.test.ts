@@ -3291,6 +3291,42 @@ describe("several values where one is needed", () => {
 			}),
 		]);
 	});
+	it.each([
+		[term(literal(0)), undefined, []],
+		[term(literal(1)), undefined, []],
+		[term(literal(2)), undefined, ["many-values:repeat"]],
+		[term(literal(1)), term(literal(2)), ["many-values:repeat"]],
+	] as const)(
+		"uses the bounded row count even when it comes from a Hidden Value (%j, %j)",
+		(calculate, initial, expected) => {
+			const base = rulesDoc();
+			const repeat = base.fields[RULES.rep];
+			const hidden = base.fields[RULES.intHidden];
+			if (repeat.kind !== "repeat" || hidden.kind !== "hidden")
+				throw new Error("The fixture needs a repeat and Hidden Value.");
+			const doc: BlueprintDoc = {
+				...base,
+				fields: {
+					...base.fields,
+					[RULES.rep]: {
+						...repeat,
+						repeat_mode: "count_bound",
+						repeat_count: term(formField(RULES.intHidden)),
+					},
+					[RULES.intHidden]: { ...hidden, calculate, default_value: initial },
+				},
+			};
+			const slot = fieldSlot(RULES.probe);
+			const expression = parseFixtureExpression(
+				doc,
+				slot,
+				"#form/rep/q = 'yes'",
+			);
+			expect(codes(slotOutcome(doc, slot, expression).errors)).toEqual(
+				expected,
+			);
+		},
+	);
 	it("refuses an answer from every entry as a label part outside the repeat", () => {
 		const doc = rulesDoc();
 		const read: Expression = term({ kind: "field", uuid: RULES.q });

@@ -1030,8 +1030,9 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
 
 
 @pytest.mark.parametrize("rename_later", [False, True], ids=["rename-first", "rename-after-note"])
-def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
-    hq, core_runner, editor_driver, tmp_path, rename_later,
+@pytest.mark.parametrize("owner_condition", [False, True], ids=["always-assign", "assign-or-rename-and-close"])
+def test_vellum_keeps_the_name_and_later_owner_as_separate_writes(
+    hq, core_runner, editor_driver, tmp_path, rename_later, owner_condition,
 ):
     from dataclasses import replace
 
@@ -1066,22 +1067,27 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         def with_case_block(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
             [data] = model.xpath("./*[local-name()='instance']/*")
+            assigned = 'calculate="/data/meta/userID"'
+            if owner_condition:
+                assigned += ' relevant="/data/decision = &apos;no&apos;"'
             rows = [
                 ("case_name", 'calculate="/data/replacement" relevant="/data/decision = &apos;yes&apos;"'),
-                ("owner_id", 'calculate="/data/meta/userID"'),
+                ("owner_id", assigned),
                 ("note", 'calculate="/data/decision"'),
             ]
             if rename_later:
                 rows.insert(0, rows.pop())
             update = "".join(f"<{property_name}/>" for property_name, _ in rows)
+            close = "<close/>" if owner_condition else ""
             content, binds = _block(
                 "record_change", "visit",
-                f"<create><case_type/><case_name/><owner_id/></create><update>{update}</update>",
+                f"<create><case_type/><case_name/><owner_id/></create><update>{update}</update>{close}",
                 "uuid()", [
                     ("create/case_type", 'calculate="\'visit\'"'),
                     ("create/case_name", 'calculate="\'Original name\'"'),
                     ("create/owner_id", 'calculate="\'-\'"'),
                     *((f"update/{property_name}", bind) for property_name, bind in rows),
+                    *((("close", 'relevant="/data/decision = &apos;yes&apos;"'),) if owner_condition else ()),
                 ], group="/data",
             )
             parent = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">'
@@ -1098,7 +1104,8 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
             model = etree.fromstring(raw.encode())
             [rename] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/case_name')]")
             [owner] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/owner_id')]")
-            assert rename.get("relevant") and owner.get("relevant") is None, raw
+            assert rename.get("relevant") == "/data/decision = 'yes'", raw
+            assert owner.get("relevant") == ("/data/decision = 'no'" if owner_condition else None), raw
             [update] = model.xpath("//*[local-name()='record_change']/*[local-name()='case']/*[local-name()='update']")
             expected_order = ["note", "case_name", "owner_id"] if rename_later else ["case_name", "owner_id", "note"]
             assert [etree.QName(leaf).localname for leaf in update] == expected_order
@@ -1123,23 +1130,28 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
                     transaction, = submitted.xpath("//*[local-name()='record_change']/*[local-name()='case']")
                     worker_id = submitted.xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
                     assert worker_id and worker_id != "-"
+                    expected_owner = "-" if owner_condition and flag == "yes" else worker_id
+                    closed = owner_condition and flag == "yes"
                     case_id = transaction.get("case_id")
                     assert transaction.findtext(f"{CASE}create/{CASE}owner_id") == "-"
-                    assert transaction.findtext(f"{CASE}update/{CASE}owner_id") == worker_id
+                    assert transaction.findtext(f"{CASE}update/{CASE}owner_id") == (None if closed else worker_id)
+                    assert (transaction.find(f"{CASE}close") is not None) is closed
                     assert transaction.findtext(f"{CASE}update/{CASE}case_name") == (
                         expected if flag == "yes" else None
                     )
                     processed = operations.process_case_blocks(state, raw)
                     assert processed.refusal is None
                     saved = processed.touched[case_id].case
-                    assert (saved.name, saved.owner_id, saved.case_json["note"]) == (expected, worker_id, flag)
+                    assert (saved.name, saved.owner_id, saved.case_json["note"], saved.closed) == (
+                        expected, expected_owner, flag, closed,
+                    )
                     db = etree.fromstring(form_step(run)["caseDb"].encode())
                     write_evidence(f"{stage}-{flag}-name-owner-device-cases", etree.tostring(db, encoding="unicode"))
                     [on_device] = [
                         row for row in db.xpath("case[@case_type='visit']")
                         if generated.get(row.get("case_id"), row.get("case_id")) == case_id
                     ]
-                    assert on_device.get("owner_id") == worker_id
+                    assert on_device.get("owner_id") == expected_owner
                     assert on_device.findtext("case_name") == expected
                     assert on_device.findtext("note") == flag
                     [registration] = db.xpath("case[@case_type='case']")
@@ -1167,7 +1179,7 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         assert effect["renameCondition"]
         assert effect["ownerAfterCreate"]["nativeUpdate"]["position"] == (2 if rename_later else 1)
         assert effect["placement"].get("renameIndex") == (1 if rename_later else None)
-        assert "condition" not in effect["ownerAfterCreate"]
+        assert ("condition" in effect["ownerAfterCreate"]) is owner_condition
         [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
         [publication] = retain.run_bundle([{
             "id": "conditional-name-and-owner-edited", "mode": "first-read", "input": reading,

@@ -51,6 +51,7 @@ export interface FormStructureField {
 	readonly rowTiming?: RowTiming;
 	/** A Hidden Value's value slot, absent where it holds neither. Where both slots are present, the calculation supplies the final answer. */
 	readonly hiddenValueSource?: "calculate" | "default_value";
+	readonly receivesOpeningAssignment?: true;
 	readonly textInput?: Pick<TextField, "keypad" | "addressLookup">;
 	readonly choices?: FormStructureChoices;
 	readonly proseSlots?: readonly (
@@ -104,6 +105,7 @@ export function formStructure(
 	if (form === undefined || moduleUuid === undefined) return undefined;
 	const layout = submissionLayout(formUuid, doc.fields, doc.fieldOrder);
 	const fields = new Map<Uuid, FormStructureField>();
+	const assigned = new Set(form.openingAssignments?.map(({ field }) => field));
 	const controlOrder = layout.independent
 		? new Map<Uuid, readonly Uuid[]>()
 		: undefined;
@@ -124,6 +126,7 @@ export function formStructure(
 				uuid,
 				id: field.id,
 				kind: field.kind,
+				...(assigned.has(uuid) && { receivesOpeningAssignment: true as const }),
 				...(field.kind === "connect_activity" && {
 					activityKind: field.activity.kind,
 				}),

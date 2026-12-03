@@ -88,6 +88,7 @@ import {
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
+import { repeatHasAtMostOneRow } from "./openingRepeat";
 import { serverOnlySearchSlot } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import {
@@ -4472,7 +4473,10 @@ function structuralSeveral(
 		),
 	);
 	const crossed = repeatsOn(term.kind === "form-node" ? term.node : term).find(
-		(repeat) => !inside.has(repeat) && !filtered.has(repeat),
+		(repeat) =>
+			!inside.has(repeat) &&
+			!filtered.has(repeat) &&
+			!repeatHasAtMostOneRow(form, repeat),
 	);
 	return crossed === undefined
 		? undefined
