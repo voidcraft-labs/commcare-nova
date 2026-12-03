@@ -3593,6 +3593,60 @@ describe("engine → builder → executor acceptance", () => {
 		).toMatchObject(shape(server));
 	});
 
+	it("keeps the native fixed-column spelling on HQ and the trimmed value on the device", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc((ids) => [
+			{
+				uuid: OP_ROOT,
+				id: "native_columns",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: { kind: "save-to-case", path: ["native_columns"] },
+				writes: [
+					{
+						property: "external_id",
+						value: term(formField(ids.note)),
+						nativeScalar: "raw",
+					},
+					{
+						property: "location_id",
+						value: term(formField(ids.note)),
+						nativeScalar: "raw",
+					},
+				],
+			},
+		]);
+		const form = doc.forms[formUuid];
+		form.caseOperations = form.caseOperations?.map((operation) =>
+			operation.action === "own"
+				? {
+						...operation,
+						writes: [
+							{ property: "op_status", value: term(formField(uuids.extra)) },
+						],
+					}
+				: operation,
+		);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		const engine = engineFor(doc, formUuid);
+		const submittedText = "  district-007  ";
+		engine.setValue("/data/note", submittedText);
+		const result = await submit(doc, engine, store);
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			),
+		).toMatchObject({
+			external_id: "district-007",
+			location_id: "district-007",
+		});
+		expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+			external_id: submittedText,
+			location_id: submittedText,
+		});
+	});
+
 	it("a repeat-scoped create runs per live iteration with that iteration's answers", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
