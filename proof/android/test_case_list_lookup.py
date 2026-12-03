@@ -56,17 +56,19 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
     from proof.editors.test_hq_own_registration_alert import _hq
     from proof.hq import operations
     from proof.hq.conftest import nova_shaped_upload
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
-    from proof.matrix.bases import hq_advanced, lookups
+    from proof.matrix.bases import lookups
+
+    base = registry.base("hq-advanced")
 
     household = replace(_case("collision-household", "Cedar"), case_type="household")
     member = replace(_case("collision-member", "Juniper"), case_type="member",
                      indices=(("parent", "household", household.case_id, "child"),))
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member))
     configuration = replace(
-        hq_advanced.BASE.configuration, flags=hq_advanced.BASE.configuration.flags | CONFIGURATION.flags,
-        privileges=hq_advanced.BASE.configuration.privileges | CONFIGURATION.privileges,
+        base.configuration, flags=base.configuration.flags | CONFIGURATION.flags,
+        privileges=base.configuration.privileges | CONFIGURATION.privileges,
     )
     path = "instance('commcaresession')/session/data/fingerprintquery"
 
@@ -85,9 +87,9 @@ def test_computed_datum_precedes_companion_count_of_the_same_name(hq, editor_dri
 
     with hq_check(configuration) as (state, _):
         author = Authoring(
-            state, {}, hq_advanced.BASE.id, operation=state.operation, driver=editor_driver,
+            state, {}, base.id, operation=state.operation, driver=editor_driver,
         )
-        app_id = hq_advanced.BASE.build(author)
+        app_id = base.build(author)
         menu = operations.held_app(state, app_id).get_module(0)
         _hq(state, "edit_module_detail_screens", app_id, menu.unique_id, data=[
             ("type", json.dumps("case")),
@@ -303,7 +305,9 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
     from proof.editors.test_hq_own_registration_alert import _hq
     from proof.hq import operations
     from proof.matrix.authoring import Authoring
-    from proof.matrix.bases import hq_advanced
+    from proof.matrix import registry
+
+    base = registry.base("hq-advanced")
 
     household = replace(_case("lookup-household", "Cedar"), case_type="household",
                         properties=(("scan_id", "007"),))
@@ -313,13 +317,13 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
     other = replace(_case("lookup-other", "Maple"), case_type="household",
                     properties=(("scan_id", "7"),))
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member, other))
-    config = replace(hq_advanced.BASE.configuration,
-                     flags=hq_advanced.BASE.configuration.flags | CONFIGURATION.flags | {"CASE_SEARCH_ADVANCED"},
-                     privileges=hq_advanced.BASE.configuration.privileges | CONFIGURATION.privileges)
+    config = replace(base.configuration,
+                     flags=base.configuration.flags | CONFIGURATION.flags | {"CASE_SEARCH_ADVANCED"},
+                     privileges=base.configuration.privileges | CONFIGURATION.privileges)
     template = "scan_id"
     with hq_check(config) as (state, _):
-        author = Authoring(state, {}, hq_advanced.BASE.id, operation=state.operation, driver=editor_driver)
-        app_id = hq_advanced.BASE.build(author)
+        author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
+        app_id = base.build(author)
         app = operations.held_app(state, app_id)
         menu = app.get_module(0)
         menu_id = menu.unique_id

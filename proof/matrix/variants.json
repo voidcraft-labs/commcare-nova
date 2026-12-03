@@ -16078,12 +16078,13 @@
 		"id": "hq-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
-		"standing": "held",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", {"$menu": 1}],
+				"pointer": "/caseListConfig/columns/1/kind",
+				"value": "plain"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "invisible_text_in_a_web_apps_grouped_tile_body"
@@ -16093,12 +16094,13 @@
 		"id": "hq-case-lists/address-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
-		"standing": "held",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", {"$menu": 1}],
+				"pointer": "/caseListConfig/columns/1/kind",
+				"value": "map-location"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "address_in_a_web_apps_grouped_tile_body"
