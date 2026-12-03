@@ -2527,7 +2527,10 @@ function readBlock(
 			const linkValuePath =
 				linkNode === undefined
 					? undefined
-					: resolveContextPath(linkNode, linkPath, root);
+					: resolveContextPath(linkNode, linkPath, root, {
+							leadingParentsOnly: true,
+							allowRelative: true,
+						});
 			if (
 				linkValuePath !== undefined &&
 				linkValuePath.join("/") === idPath.join("/")
@@ -2771,7 +2774,10 @@ function readTarget(
 	const path =
 		node === undefined
 			? undefined
-			: resolveContextPath(node, context, root, { leadingParentsOnly: true });
+			: resolveContextPath(node, context, root, {
+					leadingParentsOnly: true,
+					allowRelative: true,
+				});
 	if (path !== undefined) {
 		const absolute = `/${root}/${path.join("/")}`;
 		if (earlierCreates.has(absolute)) return { kind: "op", path: absolute };
@@ -5395,6 +5401,7 @@ function earlierSpelling(
 					source &&
 					resolveContextPath(source, path, root, {
 						leadingParentsOnly: true,
+						allowRelative: true,
 					})?.join("/");
 				if (
 					sourcePath !== undefined &&
@@ -5402,6 +5409,7 @@ function earlierSpelling(
 					output !== undefined &&
 					resolveContextPath(output, path, root, {
 						leadingParentsOnly: true,
+						allowRelative: true,
 					})?.join("/") === sourcePath
 				)
 					return true;

@@ -331,6 +331,8 @@ export interface ApplySubmissionArgs {
 	/** Server-derived only after verifying a bounded flat close's signed opening. */
 	readonly boundedFlatClose?: true;
 	readonly operations?: CaseOperationProgram;
+	/** Signed selection authority for a case-bearing form without a case block. */
+	readonly selectionOpening?: OpeningReadSet;
 	/**
 	 * Every submission claims this durable entry receipt before an ordinary or
 	 * advanced case effect runs, whether or not the form has attachment
@@ -441,6 +443,8 @@ export interface SubmissionEnvelopeResult {
 	/** Immutable receipt metadata. The Preview action exposes only whether
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
+	readonly deviceJournalOrder?: string;
+	readonly deviceJournalHasCaseAliases?: true;
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {
@@ -540,6 +544,9 @@ export function parseSubmissionEnvelopeResult(
 			(parsed as { primaryCaseId?: unknown }).primaryCaseId !== undefined &&
 			typeof (parsed as { primaryCaseId?: unknown }).primaryCaseId !==
 				"string") ||
+		("deviceJournalOrder" in parsed &&
+			(typeof parsed.deviceJournalOrder !== "string" ||
+				!/^[1-9][0-9]*$/.test(parsed.deviceJournalOrder))) ||
 		("blueprintDigest" in parsed &&
 			(typeof (parsed as { blueprintDigest?: unknown }).blueprintDigest !==
 				"string" ||

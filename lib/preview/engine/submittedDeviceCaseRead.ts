@@ -13,6 +13,7 @@ export async function readDeviceJournalPatches(
 	appId: string,
 	context: ReadyContext,
 	journal: unknown,
+	forIdentityProjection?: true,
 ): Promise<readonly DeviceCaseDatabase[] | undefined> {
 	const parsed = deviceJournalSchema.safeParse(journal);
 	if (!parsed.success || !context.sessionId)
@@ -29,14 +30,17 @@ export async function readDeviceJournalPatches(
 		persona: identity.personaUuid ?? null,
 		device,
 		run: parsed.data.run,
+		journalGeneration:
+			"generation" in parsed.data ? parsed.data.generation : undefined,
 	});
-	if ("first" in parsed.data) {
+	if ("last" in parsed.data) {
 		const { first, last } = parsed.data;
 		const patches = await store.readSubmittedCaseDatabaseJournal({
 			appId,
 			first,
 			last,
 			openingCarryScope: carryScope,
+			forIdentityProjection,
 		});
 		return patches.length > 0 ? patches : undefined;
 	}
@@ -59,7 +63,7 @@ export async function submittedDeviceCaseRead(
 	journal: unknown,
 ): Promise<DeviceCaseDatabase | undefined> {
 	if (journal === undefined) return;
-	const patches = await readDeviceJournalPatches(appId, context, journal);
+	const patches = await readDeviceJournalPatches(appId, context, journal, true);
 	if (!patches) return;
 
 	if (

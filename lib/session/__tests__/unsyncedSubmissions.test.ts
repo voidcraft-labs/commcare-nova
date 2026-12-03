@@ -8,44 +8,52 @@ import { describe, expect, it } from "vitest";
 import { createBuilderSessionStore } from "@/lib/session/store";
 
 describe("a Preview run's unsynced submissions", () => {
-	it("keeps each entry of its run once, in order, until the device syncs", () => {
-		const store = createBuilderSessionStore();
-		const run = store.getState().previewSessionId;
-		store.getState().notePreviewSubmission(run, "first");
-		store.getState().notePreviewSubmission(run, "second");
-		store.getState().notePreviewSubmission(run, "first");
-		expect(store.getState().previewUnsyncedEntries).toEqual({
-			run,
-			first: "first",
-			last: "second",
+	it("uses receipt order when responses arrive out of order", () => {
+		const { getState } = createBuilderSessionStore();
+		const {
+			previewSessionId: run,
+			previewJournalGeneration: generation,
+			notePreviewSubmission,
+		} = getState();
+		notePreviewSubmission(run, generation, "later", {
+			order: "2",
+			hasCaseAliases: true,
 		});
-		store.getState().markPreviewDeviceSynced(Date.now());
-		expect(store.getState().previewUnsyncedEntries).toBeUndefined();
-		store.getState().notePreviewSubmission(run, "first");
-		expect(store.getState().previewUnsyncedEntries).toBeUndefined();
-		store.getState().notePreviewSubmission(run, "after-sync");
-		expect(store.getState().previewUnsyncedEntries).toEqual({
+		notePreviewSubmission(run, generation, "earlier", {
+			order: "1",
+			hasCaseAliases: true,
+		});
+		expect(getState().previewUnsyncedEntries).toEqual({
 			run,
-			first: "after-sync",
-			last: "after-sync",
+			generation,
+			last: "later",
+			order: "2",
+			hasCaseAliases: true,
 		});
 	});
 
-	it("keeps a fixed-size receipt range for a long run", () => {
-		const store = createBuilderSessionStore();
-		store.getState().notePreviewSubmission("earlier-run", "old");
-		store.getState().notePreviewSubmission("this-run", "new");
-		expect(store.getState().previewUnsyncedEntries).toEqual({
-			run: "this-run",
-			first: "new",
-			last: "new",
+	it("starts a fresh journal at Sync and ignores unacknowledged pre-Sync replies", () => {
+		const { getState } = createBuilderSessionStore();
+		const {
+			previewSessionId: run,
+			previewJournalGeneration: generation,
+			notePreviewSubmission,
+		} = getState();
+		notePreviewSubmission(run, generation, "before-sync", { order: "31" });
+		getState().markPreviewDeviceSynced(Date.now());
+		const fresh = getState().previewJournalGeneration;
+		expect(fresh).not.toBe(generation);
+		notePreviewSubmission(run, generation, "late-reply", {
+			order: "32",
+			hasCaseAliases: true,
 		});
-		for (let i = 0; i < 65; i++)
-			store.getState().notePreviewSubmission("this-run", `entry-${i}`);
-		expect(store.getState().previewUnsyncedEntries).toEqual({
-			run: "this-run",
-			first: "new",
-			last: "entry-64",
+		expect(getState().previewUnsyncedEntries).toBeUndefined();
+		notePreviewSubmission(run, fresh, "after-sync", { order: "1" });
+		expect(getState().previewUnsyncedEntries).toEqual({
+			run,
+			generation: fresh,
+			last: "after-sync",
+			order: "1",
 		});
 	});
 });

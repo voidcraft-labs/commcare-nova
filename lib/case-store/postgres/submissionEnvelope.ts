@@ -1776,7 +1776,7 @@ export async function executeSubmissionEnvelope(
 	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
-	const opening = args.operations?.openingReads;
+	const opening = args.operations?.openingReads ?? args.selectionOpening;
 	const currentAccess =
 		opening &&
 		buildRestoreScope(trx, {

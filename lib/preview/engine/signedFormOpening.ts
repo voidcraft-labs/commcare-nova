@@ -43,10 +43,19 @@ export function openingCarryScope(
 		| "persona"
 		| "device"
 		| "run"
-	>,
+	> & { readonly journalGeneration?: string },
 ): string {
-	const { app, project, actor, session, worker, persona, device, run } =
-		audience;
+	const {
+		app,
+		project,
+		actor,
+		session,
+		worker,
+		persona,
+		device,
+		run,
+		journalGeneration,
+	} = audience;
 	return canonicalJsonDigest({
 		app,
 		project,
@@ -55,6 +64,7 @@ export function openingCarryScope(
 		worker,
 		persona,
 		run,
+		...(journalGeneration !== undefined && { journalGeneration }),
 		platform: device.platform,
 		androidDeviceId: previewAndroidInstallId(device),
 	});
