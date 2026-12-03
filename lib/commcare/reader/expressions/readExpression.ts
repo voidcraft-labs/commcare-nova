@@ -436,7 +436,9 @@ export function requiredInstanceIds(
 			const id = literalInstanceId(node);
 			if (
 				id &&
-				(id.value.includes(".") || needsInstanceDeclaration(node, pending.text))
+				(pending.lookupUsesDeclaredInstances ||
+					id.value.includes(".") ||
+					needsInstanceDeclaration(node, pending.text))
 			)
 				ids.add(id.value);
 		});
