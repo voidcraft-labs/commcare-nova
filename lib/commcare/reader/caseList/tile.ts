@@ -46,7 +46,10 @@ import { storedColumnKind } from "./columnIdentity";
 import { type JoinedDetails, persistHeldByExternalPullDown } from "./details";
 import { claimRestUnderFinding } from "./refusedWhole";
 
-import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
+import {
+	parseTileGroupSourceIdentifier,
+	tileGroupUsesLastPosition,
+} from "./tileGroupingSyntax";
 
 const A = "menus-and-case-lists/";
 
@@ -145,6 +148,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIdentifierTraversesScalar: refuse(
 		`${A}case-tile-group-path-through-a-scalar-index`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupIdentifierUsesLast: refuse(
+		`${A}case-tile-group-uses-last-position`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupIdentifierOutside: refuse(
@@ -686,9 +693,11 @@ export function readTile(
 			wholeHeader ? T.groupWithoutBody : T.group,
 		);
 		if (groupKey === undefined) {
-			const claim = named
-				? T.groupIdentifierOutside
-				: customGroupIndexRefusal(identifier);
+			const claim = tileGroupUsesLastPosition(identifier)
+				? T.groupIdentifierUsesLast
+				: named
+					? T.groupIdentifierOutside
+					: customGroupIndexRefusal(identifier);
 			cursor.refuse("index_identifier", claim, { name: identifier });
 			claimRestUnderFinding(
 				ctx,

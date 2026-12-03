@@ -189,7 +189,6 @@ export function TileGroupingSection({
 							});
 						};
 						return predicate.kind === "position" ||
-							predicate.kind === "last-position" ||
 							predicate.kind === "each-position" ? (
 							<TileConnectionPosition
 								key={key}
@@ -270,7 +269,7 @@ function TileConnectionPosition({
 }: {
 	readonly selection: Extract<
 		CaseTileConnectionPredicate,
-		{ kind: "position" | "last-position" | "each-position" }
+		{ kind: "position" | "each-position" }
 	>;
 	readonly onChange: (
 		predicate: CaseTileConnectionPredicate | undefined,
@@ -283,8 +282,7 @@ function TileConnectionPosition({
 			<Select
 				value={selection.kind}
 				onValueChange={(kind) => {
-					if (kind === "last-position" || kind === "each-position")
-						onChange({ kind });
+					if (kind === "each-position") onChange({ kind });
 					else if (kind === "position") onChange({ kind, position: 1 });
 				}}
 			>
@@ -293,7 +291,6 @@ function TileConnectionPosition({
 				</SelectTrigger>
 				<SelectContent>
 					<SelectItem value="position">Specific position</SelectItem>
-					<SelectItem value="last-position">Last connection</SelectItem>
 					<SelectItem value="each-position">Every connection</SelectItem>
 				</SelectContent>
 			</Select>

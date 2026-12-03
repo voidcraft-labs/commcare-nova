@@ -2,11 +2,12 @@ import {
 	type CaseTileGrouping,
 	caseTileGroupingIdentifierSchema,
 } from "@/lib/domain";
-import type {
-	CaseTileConnectionField,
-	CaseTileConnectionPredicate,
-	CaseTileConnectionTest,
-	CaseTilePositionOperand,
+import {
+	type CaseTileConnectionField,
+	type CaseTileConnectionPredicate,
+	type CaseTileConnectionTest,
+	type CaseTilePositionOperand,
+	isTilePositionTest,
 } from "@/lib/domain/caseTileConnectionTest";
 import type { FormSyntax } from "../../xpath/formSyntax";
 import { sharedFormSyntax } from "../syntaxRead";
@@ -41,7 +42,7 @@ function positionOperand(
 	if (
 		node.kind === "call" &&
 		node.args.length === 0 &&
-		(node.name === "last" || node.name === "position")
+		node.name === "position"
 	)
 		return node.name;
 }
@@ -95,17 +96,8 @@ function combineTests(
 	};
 }
 
-function positionalPredicate(step: CaseTileConnectionPredicate): boolean {
-	return (
-		step.kind === "position" ||
-		step.kind === "last-position" ||
-		step.kind === "each-position"
-	);
-}
-
 function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
 	const selected = positionOperand(node);
-	if (selected === "last") return { kind: "last-position" };
 	if (selected === "position") return { kind: "each-position" };
 	if (selected !== undefined) return { kind: "position", position: selected };
 	return connectionTest(node);
@@ -143,7 +135,10 @@ export function parseTileGroupSourceIdentifier(
 	)
 		return;
 	const tests = predicates.filter(
-		(step): step is CaseTileConnectionTest => !positionalPredicate(step),
+		(step): step is CaseTileConnectionTest =>
+			step.kind !== "position" &&
+			step.kind !== "each-position" &&
+			!isTilePositionTest(step),
 	);
 	return {
 		identifier: selection.name,
@@ -154,4 +149,26 @@ export function parseTileGroupSourceIdentifier(
 					test: tests.length === 1 ? tests[0] : combineTests("all", tests),
 				}),
 	};
+}
+
+/** Match the native unsupported selector, using the same XPath grammar as
+ * the held selectors. A string mentioning "last()" is still just text. */
+export function tileGroupUsesLastPosition(value: string): boolean {
+	const read = sharedFormSyntax(value);
+	if (!read.ok || !read.node) return false;
+	const callsLast = (node: FormSyntax): boolean => {
+		if (node.kind === "call")
+			return node.name === "last" && node.args.length === 0;
+		if (node.kind === "group" || node.kind === "negative")
+			return callsLast(node.value);
+		if (node.kind === "binary")
+			return callsLast(node.left) || callsLast(node.right);
+		return false;
+	};
+	let step = read.node.kind === "child" ? read.node.left : read.node;
+	while (step?.kind === "filter") {
+		if (callsLast(step.where)) return true;
+		step = step.base;
+	}
+	return false;
 }

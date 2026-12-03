@@ -88,8 +88,6 @@ export function tileGroupIndexSteps(grouping: GroupingKey) {
 		switch (step.kind) {
 			case "position":
 				return w.num(step.position);
-			case "last-position":
-				return w.call("last");
 			case "each-position":
 				return w.call("position");
 			default:

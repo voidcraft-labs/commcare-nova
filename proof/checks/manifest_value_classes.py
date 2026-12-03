@@ -15832,7 +15832,7 @@ def _tile_filtered_connection(identifier):
 
 def _tile_position(node):
     return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
-            or node[0] == "call" and node[1] in ("last", "position") and not node[2])
+            or node[0] == "call" and node[1] == "position" and not node[2])
 
 
 def _tile_wildcard_or_position(identifier):
@@ -15909,6 +15909,30 @@ def tile_group_index_traverses_scalar(use, manifest):
     return isinstance(identifier, str) and _tile_group_index_has_two_steps(identifier)
 
 
+def _tile_index_uses_last_position(identifier):
+    def calls_last(node):
+        if node[0] == "call":
+            return node[1:] == ("last", ())
+        if node[0] == "neg":
+            return calls_last(node[1])
+        if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE"):
+            return any(calls_last(operand) for operand in node[1:])
+        return False
+
+    step = _tile_connection_step(identifier)
+    return bool(step and any(calls_last(test) for test in step[1]))
+
+
+def tile_group_uses_last_position(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    identifier = tile[0].get("index_identifier")
+    return isinstance(identifier, str) and _tile_index_uses_last_position(identifier)
+
+
 def tile_group_identifier_outside_supported_connections(use, manifest):
     """Residual unsupported names. An empty name disables grouping."""
     at, tile = _custom_short_tile_group(use)
@@ -15924,7 +15948,8 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
             and not _tile_wildcard_or_position(identifier)
             and not _tile_group_connection_with_interior_space(identifier)
             and not _tile_group_index_has_two_steps(identifier)
-            and not _tile_group_index_starts_with_hyphen(identifier))
+            and not _tile_group_index_starts_with_hyphen(identifier)
+            and not _tile_index_uses_last_position(identifier))
 
 
 def tile_group_header_covers_all_cells(use, manifest):
@@ -16888,6 +16913,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": auto_select_on_a_single_basic_list,
     "menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app": large_maximum_on_android_only_app,
     "menus-and-case-lists/detail-max-select-value-above-2147483647": multi_select_maximum_exceeds_java_int,
+    "menus-and-case-lists/case-tile-group-uses-last-position": tile_group_uses_last_position,
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
     "menus-and-case-lists/case-tile-group-identifier-with-interior-space": tile_group_index_has_interior_space,
     "menus-and-case-lists/case-tile-group-path-through-a-scalar-index": tile_group_index_traverses_scalar,

@@ -26,7 +26,6 @@ const POSITION_OPERATORS = {
 function positionRead(operand: CaseTilePositionOperand) {
 	if (operand === "position")
 		return sql.ref("grouping_index.connection_position");
-	if (operand === "last") return sql.ref("grouping_index.connection_count");
 	return sql`${operand}::double precision`;
 }
 
@@ -67,7 +66,6 @@ export function tileConnectionRows(
 			? sql``
 			: sql`and grouping_index.identifier = ${identifier}`;
 	const byIdentifier = sql`grouping_index.identifier collate "C", grouping_index.ancestor_id`;
-	const reverseIdentifier = sql`grouping_index.identifier collate "C" desc, grouping_index.ancestor_id desc`;
 	const columns = sql`grouping_index.case_id, grouping_index.ancestor_id,
 		grouping_index.identifier, grouping_index.relationship, grouping_index.target_case_type,
 		grouping_index.depth`;
@@ -80,12 +78,10 @@ export function tileConnectionRows(
 			const position = tileConnectionPosition(step.position);
 			query = sql`select grouping_index.* from ${input} order by ${byIdentifier}
 				limit ${position === 0 ? 0 : 1} offset ${Math.max(0, position - 1)}`;
-		} else if (step.kind === "last-position") {
-			query = sql`select grouping_index.* from ${input} order by ${reverseIdentifier} limit 1`;
 		} else {
 			const ranked = isTilePositionTest(step)
-				? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position,
-					count(*) over () as connection_count from ${input}) as grouping_index`
+				? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position
+					from ${input}) as grouping_index`
 				: input;
 			query = sql`select ${columns} from ${ranked} where ${tileConnectionTest(step)}`;
 		}

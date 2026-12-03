@@ -33,7 +33,7 @@ const POSITION_COMPARE = {
 	kind: "compare-position",
 	operation: "=",
 	left: "position",
-	right: "last",
+	right: 1,
 } as const satisfies CaseTileConnectionTest;
 
 const positionOperatorLabels = {
@@ -61,7 +61,7 @@ function PositionOperand({
 			<Select
 				value={typeof value === "number" ? "number" : value}
 				onValueChange={(choice) => {
-					if (choice === "position" || choice === "last") onChange(choice);
+					if (choice === "position") onChange(choice);
 					else if (choice === "number") onChange(1);
 				}}
 			>
@@ -70,7 +70,6 @@ function PositionOperand({
 				</SelectTrigger>
 				<SelectContent>
 					<SelectItem value="position">Connection position</SelectItem>
-					<SelectItem value="last">Last position</SelectItem>
 					<SelectItem value="number">Number</SelectItem>
 				</SelectContent>
 			</Select>

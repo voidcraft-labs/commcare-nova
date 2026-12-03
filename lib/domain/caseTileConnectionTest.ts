@@ -13,10 +13,7 @@ const comparisonSchema = z.strictObject({
 	value: z.string(),
 });
 
-const positionOperandSchema = z.union([
-	z.number(),
-	z.enum(["position", "last"]),
-]);
+const positionOperandSchema = z.union([z.number(), z.literal("position")]);
 const positionComparisonSchema = z.strictObject({
 	kind: z.literal("compare-position"),
 	operation: z.enum(["=", "!=", "<", "<=", ">", ">="]),
@@ -52,7 +49,6 @@ export const caseTileConnectionTestSchema: z.ZodType<CaseTileConnectionTest> =
 export const caseTileConnectionPredicateSchema = z.union([
 	caseTileConnectionTestSchema,
 	z.strictObject({ kind: z.literal("position"), position: z.number() }),
-	z.strictObject({ kind: z.literal("last-position") }),
 	z.strictObject({ kind: z.literal("each-position") }),
 ]);
 export type CaseTileConnectionPredicate = z.infer<
@@ -96,17 +92,15 @@ export function selectTileConnections<Row>(
 	let candidates = rows;
 	for (const predicate of predicates) {
 		if (predicate.kind === "each-position") continue;
-		if (predicate.kind === "last-position") candidates = candidates.slice(-1);
-		else if (predicate.kind === "position") {
+		if (predicate.kind === "position") {
 			const position = tileConnectionPosition(predicate.position);
 			candidates = candidates.slice(position - 1, position);
 		} else {
-			candidates = candidates.filter((row, index, all) =>
+			candidates = candidates.filter((row, index) =>
 				caseTileConnectionMatches(
 					predicate,
 					(field) => read(row, field),
 					index + 1,
-					all.length,
 				),
 			);
 		}
@@ -117,10 +111,9 @@ export function selectTileConnections<Row>(
 function comparePosition(
 	test: Extract<CaseTileConnectionTest, { kind: "compare-position" }>,
 	position: number,
-	last: number,
 ): boolean {
 	const operand = (value: CaseTilePositionOperand) =>
-		value === "position" ? position : value === "last" ? last : value;
+		value === "position" ? position : value;
 	const left = operand(test.left);
 	const right = operand(test.right);
 	switch (test.operation) {
@@ -143,25 +136,24 @@ export function caseTileConnectionMatches(
 	test: CaseTileConnectionTest,
 	readField: (field: CaseTileConnectionField) => string,
 	position: number,
-	last: number,
 ): boolean {
 	switch (test.kind) {
 		case "compare-position":
-			return comparePosition(test, position, last);
+			return comparePosition(test, position);
 		case "is":
 			return readField(test.field) === test.value;
 		case "is-not":
 			return readField(test.field) !== test.value;
 		case "all":
 			return test.tests.every((child) =>
-				caseTileConnectionMatches(child, readField, position, last),
+				caseTileConnectionMatches(child, readField, position),
 			);
 		case "any":
 			return test.tests.some((child) =>
-				caseTileConnectionMatches(child, readField, position, last),
+				caseTileConnectionMatches(child, readField, position),
 			);
 		case "not":
-			return !caseTileConnectionMatches(test.test, readField, position, last);
+			return !caseTileConnectionMatches(test.test, readField, position);
 		case "constant":
 			return test.matches;
 	}

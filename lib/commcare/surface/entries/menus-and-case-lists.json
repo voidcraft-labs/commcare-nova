@@ -4190,6 +4190,27 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-uses-last-position",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A case tile group selects a connection with last()",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-connection-uses-last",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ keeps and builds the selector. Core has no last() implementation, and Formplayer cannot open the grouped list.",
+		"subject": "case-tile-group-index",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Formplayer stops the list because Core cannot evaluate last()"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

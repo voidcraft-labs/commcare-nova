@@ -78,10 +78,7 @@ import {
 	USERCASE_CASE_TYPE,
 } from "@/lib/domain";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
-import {
-	acceptsRetainedCaseText,
-	NUMERIC_DATA_TYPES,
-} from "@/lib/domain/casePropertyTypes";
+import { acceptsRetainedCaseText } from "@/lib/domain/casePropertyTypes";
 import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,

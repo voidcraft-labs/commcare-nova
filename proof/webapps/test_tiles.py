@@ -525,9 +525,10 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 @pytest.mark.parametrize("identifier", [
     "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
     "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
-    "*[last()]/@relationship", "*[position() = last()]/@relationship", "café/@relationship", "ʰ/@relationship",
+    "*[position()][@relationship = 'child'][1]/@relationship",
+    "*[@relationship = 'child'][position() < 1.5]/@relationship", "café/@relationship", "ʰ/@relationship",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
-        "wildcard-last", "wildcard-position-equals-last", "unicode-index", "jvm-index"])
+        "wildcard-each-then-filter", "wildcard-filter-then-compare-position", "unicode-index", "jvm-index"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -639,14 +640,14 @@ def test_tile_connection_survives_editor_grouping_and_selection(
             grouping = {"identifier": connection, "key": "relationship", "headerRows": 1}
             if wildcard:
                 grouping["identifier"] = "*"
-                if identifier.startswith("*[last()"):
-                    grouping["predicates"] = [{"kind": "last-position"}]
-                elif identifier.startswith("*[position()"):
-                    grouping["test"] = {"kind": "compare-position", "operation": "=", "left": "position",
-                                        "right": "last"}
+                grouping["predicates"] = [{"kind": "is", "field": "relationship", "value": "child"}]
+                if identifier.startswith("*[position()"):
+                    grouping["predicates"].insert(0, {"kind": "each-position"})
+                if "[position() <" in identifier:
+                    grouping["predicates"].append({"kind": "compare-position", "operation": "<",
+                                                   "left": "position", "right": 1.5})
                 else:
-                    grouping["predicates"] = [{"kind": "is", "field": "relationship", "value": "child"},
-                                               {"kind": "position", "position": 1}]
+                    grouping["predicates"].append({"kind": "position", "position": 1})
             assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == grouping
             [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
@@ -668,8 +669,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "my.parent/@relationship": "connection-kind",
         "my.parent[@relationship = 'child']": "filtered-connection",
         "*[@relationship = 'child'][1]/@relationship": "wildcard-position",
-        "*[last()]/@relationship": "wildcard-last",
-        "*[position() = last()]/@relationship": "wildcard-position-equals-last",
+        "*[position()][@relationship = 'child'][1]/@relationship": "wildcard-each-then-filter",
+        "*[@relationship = 'child'][position() < 1.5]/@relationship": "wildcard-filter-then-compare-position",
         "café/@relationship": "unicode-index",
         "ʰ/@relationship": "jvm-index",
     }.get(identifier, identifier)
@@ -834,6 +835,11 @@ def test_tile_index_position_uses_device_connection_order(
     evidence("tile-index-position", {"selector": selector, "screen": screen, "answers": answers,
                                     "seeded": benches, "restored": connections})
     assert not run.page_errors and not run.dialogs
+    if "last()" in selector:
+        assert screen.get("list") is None
+        refused = [reply for reply in answers if reply.get("status") == "error"]
+        assert [reply["exception"] for reply in refused] == ["cannot handle function 'last'"]
+        return
     assert screen["list"]["tiles"] is True, answers
     for edges in connections.values():
         assert [edge[0] for edge in edges] == sorted(edge[0] for edge in edges)

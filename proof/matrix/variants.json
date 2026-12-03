@@ -16154,6 +16154,17 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/tile-grouped-by-last-position",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-uses-last-position",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "named",
+			"name": "tile_grouped_by_last_position"
+		}
+	},
+	{
 		"id": "hq-case-lists/tile-grouped-by-a-spaced-index",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-identifier-with-interior-space",

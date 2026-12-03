@@ -1320,6 +1320,10 @@ def tile_grouped_by_a_dotted_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my.parent", with_body=True)
 
 
+def tile_grouped_by_last_position(authoring, app_id):
+    _tile_grouped_by_index(authoring, app_id, "*[last()]/@relationship", with_body=True)
+
+
 def tile_grouped_by_a_spaced_index(authoring, app_id):
     _tile_grouped_by_index(authoring, app_id, "my parent", with_body=True)
 
