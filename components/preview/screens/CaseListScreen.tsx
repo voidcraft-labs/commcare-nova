@@ -2105,12 +2105,14 @@ export function CaseListScreen({
 	 * tile list. The split is derived once here — the same geometry, cut into
 	 * the header a group draws once and the body every member repeats. */
 	const tileGrouping = config?.tile?.grouping;
+	const drawsGroupedCards =
+		tileGrouping !== undefined && tileGrouping.headerRows >= 0;
 	const resultsTileLayout: ResultsTileLayout | undefined = !tileActive
 		? undefined
 		: {
 				projection: tileProjection,
 				columns: tileColumns,
-				...(tileGrouping !== undefined && {
+				...(drawsGroupedCards && {
 					grouped: splitTileGridByGroupHeader(
 						tileProjection,
 						tileGrouping.headerRows,
@@ -2405,7 +2407,7 @@ export function CaseListScreen({
 			groupedResult === undefined ? undefined : groupedPageRows(groupedResult),
 		[groupedResult],
 	);
-	const filteredRows = useMemo(
+	const matchedRows = useMemo(
 		() =>
 			rowsMatchingFilterText(
 				visibleColumns,
@@ -2435,12 +2437,22 @@ export function CaseListScreen({
 			platformRules.listFilter,
 		],
 	);
-	const tileCards = useMemo(
+	const matchingGroups = useMemo(
 		() =>
 			groupedRows === undefined
 				? undefined
-				: tileGroupCards(filteredRows, groupedRows.keyOf),
-		[groupedRows, filteredRows],
+				: tileGroupCards(matchedRows, groupedRows.keyOf),
+		[groupedRows, matchedRows],
+	);
+	const tileCards = drawsGroupedCards ? matchingGroups : undefined;
+	// Negative heading rows still use the Core group order and group pager.
+	// Web Apps gives every case in that ordered page its own tile and selection.
+	const filteredRows = useMemo(
+		() =>
+			!drawsGroupedCards && matchingGroups !== undefined
+				? matchingGroups.flatMap(({ rows }) => rows)
+				: matchedRows,
+		[drawsGroupedCards, matchingGroups, matchedRows],
 	);
 	/* Whether the filter narrows what the list shows: typed text, or an
 	 * emptied box that still drops a row (Android runs it once edited). */

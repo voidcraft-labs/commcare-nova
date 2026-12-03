@@ -3375,6 +3375,14 @@ export const caseTileGroupingIdentifierSchema = z
 		"Start with a letter or underscore. Use letters, numbers, underscores, hyphens, or periods.",
 	);
 
+/** Core reads header-rows with Integer.parseInt. Web Apps treats negative
+ * values as individual tiles, still in the server's group order. */
+export const caseTileHeaderRowsSchema = z
+	.number()
+	.int()
+	.min(-2_147_483_648)
+	.max(2_147_483_647);
+
 export const caseTileGroupingSchema = z.strictObject({
 	/** The connection to group by, such as parent or site.parent. */
 	identifier: z.union([caseTileGroupingIdentifierSchema, z.literal("*")]),
@@ -3393,13 +3401,10 @@ export const caseTileGroupingSchema = z.strictObject({
 	 * — so an omitted attribute silently halves or doubles the
 	 * header depending on which side reads it.
 	 *
-	 * The constraint is layout-relative (strictly less than the tile's
-	 * occupied row extent, and never splitting a cell) and lives in
-	 * `lib/commcare/validator/rules/case-list/caseTileGrouping.ts`; a
-	 * tile's rows follow its fields (`tileRowLimit`), so no fixed bound
-	 * stands here.
+	 * Zero yields a grouped card with body cells only. Negative values
+	 * keep the individual tiles in server group order.
 	 */
-	headerRows: persistableJsonPositiveIntegerSchema,
+	headerRows: caseTileHeaderRowsSchema,
 });
 export type CaseTileGrouping = z.infer<typeof caseTileGroupingSchema>;
 
@@ -3412,8 +3417,7 @@ export type CaseTileGrouping = z.infer<typeof caseTileGroupingSchema>;
  * classifies with `const isHeaderRow = (y) => y < groupHeaderRows` and
  * the client never splits a cell across the boundary. A cell that
  * straddles is therefore drawn entirely in the header, from the
- * group's first case; the validator refuses that state rather than
- * letting per-case content silently become group content.
+ * group's first case.
  *
  * One home, called by the validator, the preview projection, and the
  * builder canvas — the same discipline `tileCellFor` carries, and for
@@ -3432,19 +3436,19 @@ export function tileCellIsGroupBody(
 	cell: Pick<TileCell, "y"> | undefined,
 	headerRows: number | undefined,
 ): boolean {
-	return cell !== undefined && headerRows !== undefined && cell.y >= headerRows;
+	return (
+		cell !== undefined &&
+		headerRows !== undefined &&
+		headerRows >= 0 &&
+		cell.y >= headerRows
+	);
 }
 
 /**
  * Every header depth that cuts THIS tile cleanly, ascending.
  *
- * A clean cut is one an author could actually have meant: something in
- * the header, something below it, and no field split across the
- * boundary. Those are exactly the three states
- * `lib/commcare/validator/rules/case-list/caseTileGrouping.ts` refuses,
- * so the builder offers this list and an author never reaches a
- * rejected commit to learn a depth was unavailable. A test pins the two
- * against each other in both directions.
+ * The builder uses the first clean cut as a starting value. It has cells
+ * on both sides and no cell extends across the boundary.
  *
  * `cells` is the SHOWN cells — what `tileCellFor` admits, never the
  * stored placements. A hidden, order-driving column keeps its cell but

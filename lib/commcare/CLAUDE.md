@@ -1889,7 +1889,11 @@ without checking the width hint. The import reader refuses the stored
 is placed in that body. The shared platform gate admits the Android-only
 placement and excludes it from Web Apps heading choices.
 
-The three refusals live in `validator/rules/case-list/caseTileGrouping.ts`, all walking only the cells `tileCellFor` admits. `lib/domain/modules.ts::tileGroupHeaderRowChoices` is their constructive twin — the depths that cut a tile cleanly — and the builder offers exactly that list, with a test pinning the two against each other in both directions. The fourth state the unit worried about is unrepresentable: `grouping` lives INSIDE `caseTileLayoutSchema`, so a `<group>` on a detail with no tile cannot be constructed.
+A heading may cover every tile cell or contain none. A cell belongs to the
+heading if it starts there, regardless of its height. A negative number keeps
+group ordering and paging in Formplayer while Web Apps draws individual
+selectable tiles. The Builder uses `tileGroupHeaderRowChoices` to suggest a
+starting value. The stored range follows Core's `Integer.parseInt`.
 
 ### Multi-select case-list emission
 

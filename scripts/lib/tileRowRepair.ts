@@ -35,7 +35,6 @@
  */
 import { z } from "zod";
 import { loadCanonicalBlueprintAtSequence } from "@/lib/agent/change-set/baseLoader";
-import { caseTileGrouping } from "@/lib/commcare/validator/rules/case-list/caseTileGrouping";
 import { caseTileLayout } from "@/lib/commcare/validator/rules/case-list/caseTileLayout";
 import { lockActorGenerationGateForAppHolder } from "@/lib/db/actorGenerationGate";
 import { appendSyntheticBatchInTransaction } from "@/lib/db/apps";
@@ -169,7 +168,7 @@ export function tileRowMoves(doc: BlueprintDoc): TileRowMove[] {
 			results,
 			tileRowLimit(resultsTileFieldCount(config)),
 			(uuid) => shownOnResults.has(uuid),
-			config.tile?.grouping?.headerRows,
+			Math.max(0, config.tile?.grouping?.headerRows ?? 0),
 		)) {
 			const before = results.get(columnUuid) as TileCell;
 			moves.push({
@@ -242,12 +241,7 @@ export function repairedTileRows(
 function tileFindings(doc: BlueprintDoc) {
 	return doc.moduleOrder.flatMap((uuid) => {
 		const module = doc.modules[uuid];
-		return module === undefined
-			? []
-			: [
-					...caseTileLayout(module, uuid, doc),
-					...caseTileGrouping(module, uuid, doc),
-				];
+		return module === undefined ? [] : caseTileLayout(module, uuid, doc);
 	});
 }
 

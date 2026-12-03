@@ -7255,7 +7255,7 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
         and not _tile_wildcard_or_position(identifier)
     ):
         return False
-    if type(header_rows) is not int or header_rows < 1:
+    if type(header_rows) is not int or header_rows < 0:
         return False
     box = _tile_box(column)
     return box is not None and _grid_fit(box, _offered_rows(detail, kind)) == "fits" and box[1] >= header_rows
@@ -15555,6 +15555,14 @@ def tile_group_header_covers_all_cells(use, manifest):
             and _tile_header_covers_all_cells(group, detail))
 
 
+def tile_group_header_rows_outside_core_integer(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    return bool(tile is not None and at.key == "header_rows"
+                and (type(at.value) is not int or not -2_147_483_648 <= at.value <= 2_147_483_647))
+
+
 def _tile_header_covers_all_cells(group, detail):
     header_rows = group.get("header_rows")
     if header_rows is None:
@@ -16497,7 +16505,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
         tile_group_identifier_outside_supported_connections
     ),
-    "menus-and-case-lists/case-tile-group-header-covers-all-cells": tile_group_header_covers_all_cells,
+    "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tile_group_header_rows_outside_core_integer,
     "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": invisible_in_web_apps_grouped_tile_body,
     "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "menus-and-case-lists/column-reading-an-unknown-hash-property": column_hash_property,
@@ -16521,6 +16529,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
     "menus-and-case-lists/case-tile-group-by-filtered-connection": tile_group_by_filtered_connection,
     "menus-and-case-lists/case-tile-group-by-wildcard-or-position": tile_group_by_wildcard_or_position,
+    "menus-and-case-lists/case-tile-group-header-covers-all-cells": tile_group_header_covers_all_cells,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),
