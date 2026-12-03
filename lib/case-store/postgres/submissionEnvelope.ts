@@ -59,6 +59,7 @@ import {
 	type CaseType,
 	type CaseWriteVia,
 	caseChoiceValueTokens,
+	caseOperationProtectsAuthoredKey,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
@@ -106,6 +107,7 @@ import {
 import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
 import {
+	matchesRestoredType,
 	type ResolvedCaseOperationTypeStep,
 	validateCaseOperationTargetDescriptor,
 	validateResolvedCaseOperationTypeSequence,
@@ -2697,10 +2699,12 @@ async function resolveOperationProgram(
 						);
 					}
 					const existing = knownRows.get(allocation.caseId);
+					const openedType = openingCaseTypes?.get(allocation.caseId);
 					if (
 						allocation.identity === "exact" &&
 						existing &&
-						openingCaseTypes?.get(allocation.caseId) !== operation.caseType
+						(openedType === undefined ||
+							!matchesRestoredType(existing.caseType, openedType))
 					)
 						throw new SubmissionRejectedError({
 							kind: "target",
@@ -3233,7 +3237,8 @@ async function resolveOperationProgram(
 				const allowed = instance.envelope.linkedRecordTypes?.get(
 					step.identifier,
 				);
-				if (allowed?.size && !allowed.has(linked.caseType))
+				const restoredType = normalizeCaseScalarTextValue(linked.caseType);
+				if (allowed?.size && !allowed.has(restoredType))
 					throw new SubmissionRejectedError({
 						kind: "target",
 						operationUuid: operation.uuid,
@@ -3243,7 +3248,7 @@ async function resolveOperationProgram(
 				linkedTargets.set(step.identifier, linked);
 				if (skipped) continue;
 				destinationCaseId = linked.caseId;
-				actualType = linked.caseType;
+				actualType = restoredType;
 				const answer = caseWriteValueField(write.value);
 				const answerType =
 					answer && !answer.link && program.formFieldTypes?.get(answer.field);
@@ -3606,6 +3611,10 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
+			...(entry.exactCreateId && { createsWithExplicitId: true }),
+			...(caseOperationProtectsAuthoredKey(operation) && {
+				protectsAuthoredKey: true,
+			}),
 			...(operation.retype === undefined
 				? {}
 				: { resultCaseType: operation.retype }),
@@ -4169,20 +4178,19 @@ async function applyCreateEffect(
 		(operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
-		// Create-of-existing merges (duplicate authored key, a retry of
-		// the same definition): the create block's facets apply over the
-		// existing row, exactly as Core/HQ accept a create for a known
-		// id. The rolling proof already refused a stored-type mismatch.
+		// A native create with an explicit ID sets the type and merges its
+		// leaves onto the existing row. Nova's derived keys already carry a type.
 		if (
-			operation.retype !== undefined &&
-			operation.retype !== operation.caseType
+			entry.exactCreateId ||
+			(operation.retype !== undefined &&
+				operation.retype !== operation.caseType)
 		) {
 			await applyRetypeEffect(
 				trx,
 				host,
 				appId,
 				{ ...entry, preparedRename: entry.preparedName },
-				operation.retype,
+				operation.retype ?? operation.caseType,
 				device,
 			);
 		} else if (
@@ -4355,7 +4363,10 @@ async function applyRetypeEffect(
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
 	const computed =
-		entry.instance.envelope.operation.retypeExpression !== undefined;
+		entry.exactCreateId === true ||
+		entry.instance.envelope.operation.retypeExpression !== undefined ||
+		(entry.instance.envelope.operation.action === "create" &&
+			entry.instance.envelope.operation.typeExpression !== undefined);
 	const sourceDeclared = computed
 		? undefined
 		: await host.declaredProperties(
@@ -4751,8 +4762,10 @@ async function lockLinkedRecord(
 	const destination = signedRow(edge.ancestor_id);
 	if (!start || !destination) return reject("not-found-or-out-of-scope");
 	if (
-		edge.target_case_type !== destination.case_type ||
-		RESERVED_CASE_OPERATION_TYPES.has(destination.case_type)
+		!matchesRestoredType(destination.case_type, edge.target_case_type) ||
+		RESERVED_CASE_OPERATION_TYPES.has(
+			normalizeCaseScalarTextValue(destination.case_type),
+		)
 	)
 		return reject("case-type-mismatch");
 	const rows = await loadTargetRows(
@@ -4767,7 +4780,7 @@ async function lockLinkedRecord(
 	if (!current || !rows.has(origin)) return reject("not-found-or-out-of-scope");
 	if (
 		rows.get(origin)?.caseType !== start.case_type ||
-		current.caseType !== edge.target_case_type
+		current.caseType !== destination.case_type
 	)
 		return reject("case-type-mismatch");
 	const live = await trx

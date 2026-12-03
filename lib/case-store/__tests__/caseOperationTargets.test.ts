@@ -205,23 +205,30 @@ describe("case-operation runtime target descriptors", () => {
 	});
 
 	it("keeps deterministic authored-key identities type-stable", () => {
-		expect(
-			validateResolvedCaseOperationTypeSequence([
-				{
-					operationUuid: "retype-keyed",
-					action: "update",
-					target: {
-						caseId: "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:key",
-						snapshotCaseType: "patient",
-					},
-					expectedCaseType: "patient",
-					resultCaseType: "visit",
-				},
-			]),
-		).toMatchObject({
-			ok: false,
-			reason: "authored-key-identity-is-type-stable",
-		});
+		const step = {
+			operationUuid: "retype-keyed",
+			action: "update" as const,
+			target: {
+				caseId: "nova-case-v1:9ac52723-445f-54a7-8c1b-7e90c985637b:key",
+				snapshotCaseType: "patient",
+			},
+			expectedCaseType: "patient",
+		};
+		for (const resultCaseType of ["patient", "visit"]) {
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{ ...step, resultCaseType, protectsAuthoredKey: true },
+				]),
+			).toMatchObject({
+				ok: false,
+				reason: "authored-key-identity-is-type-stable",
+			});
+			expect(
+				validateResolvedCaseOperationTypeSequence([
+					{ ...step, resultCaseType },
+				]),
+			).toEqual({ ok: true });
+		}
 	});
 });
 
