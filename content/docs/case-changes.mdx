@@ -15,6 +15,10 @@ When you bring in a form from CommCare HQ, a supported case change stored
 among its questions keeps that position. Nova keeps any checks on its case
 name and connections next to the change in the submitted form.
 
+A condition on a case change can use an answer from a repeat that can only
+have one row. For example, a form can close a case when the answer in its
+one departure row is **Yes**. With no departure row, that answer is blank.
+
 For an approval time that must survive later edits, save it in a dedicated
 property that holds a date and time. A date property holds only the calendar
 day: a date and time question saved to one keeps the day it was answered on,

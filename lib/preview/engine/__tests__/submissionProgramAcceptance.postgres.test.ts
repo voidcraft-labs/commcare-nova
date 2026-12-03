@@ -313,7 +313,13 @@ describe("engine → builder → executor acceptance", () => {
 			]) {
 				await store.insert({
 					appId: APP_ID,
-					row: { case_id, case_type: caseType, case_name, properties: {} },
+					row: {
+						case_id,
+						case_type: caseType,
+						case_name,
+						status: "open",
+						properties: {},
+					},
 				});
 			}
 			const snapshot = await store.readDeviceCaseDatabase({
