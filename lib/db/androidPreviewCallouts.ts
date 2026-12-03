@@ -172,7 +172,7 @@ export async function completeAndroidPreviewCallout(
 	const updated = await sql<{ id: string }>`
 		UPDATE public.android_preview_callouts AS callout
 		SET return_digest = NULL, result = ${JSON.stringify(result)}::jsonb,
-			expires_at = CASE WHEN ${result.kind} = 'case-list'
+			expires_at = CASE WHEN ${result.kind === "case-list" && result.matches !== undefined && !Object.hasOwn(result, "primary")}
 				THEN clock_timestamp() + interval '24 hours' ELSE expires_at END
 		WHERE return_digest = ${digest(reply)} AND expires_at > clock_timestamp()
 			AND (${result.kind} = 'unavailable' OR ${result.kind} = launch_kind)

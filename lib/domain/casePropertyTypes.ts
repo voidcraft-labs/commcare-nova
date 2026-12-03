@@ -104,6 +104,11 @@ export const NUMERIC_DATA_TYPES: ReadonlySet<string> = new Set([
 	"decimal",
 ]);
 
+/** A case may retain text from an earlier type with one of these declarations. */
+export function acceptsRetainedCaseText(type: CasePropertyDataType): boolean {
+	return NUMERIC_DATA_TYPES.has(type) || type === "date";
+}
+
 /**
  * Ordered data types — admit `lt` / `lte` / `gt` / `gte` comparisons and
  * `between` ranges: numbers, dates and dates with times, the type

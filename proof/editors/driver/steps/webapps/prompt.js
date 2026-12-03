@@ -8,8 +8,7 @@
 // - a text box: the value typed in, through the element's own value setter,
 //   and the input and change events a browser fires, the second of which the
 //   client reads (`changeQueryField`);
-// - a drop-down of one choice: the option of that key selected, and its
-//   change event;
+// - a drop-down: the options of those keys selected, and its change event;
 // - a set of check boxes: a click on each box whose key the value names
 //   (joined as Formplayer joins them) and is not checked, and on each
 //   checked one it leaves out.
@@ -40,6 +39,21 @@
 		);
 		if (!differing.length) return "unchanged";
 		for (const box of differing) box.click();
+		return true;
+	}
+	if (field.matches("select[multiple]")) {
+		const wanted = new Set(value.split("#,#").filter(Boolean));
+		const options = [...field.options];
+		if (
+			[...wanted].some((key) => !options.some((option) => option.value === key))
+		)
+			return "unanswerable";
+		const differing = options.filter(
+			(option) => option.selected !== wanted.has(option.value),
+		);
+		if (!differing.length) return "unchanged";
+		for (const option of differing) option.selected = wanted.has(option.value);
+		changed(field);
 		return true;
 	}
 	if (field.matches("select:not([multiple])")) {

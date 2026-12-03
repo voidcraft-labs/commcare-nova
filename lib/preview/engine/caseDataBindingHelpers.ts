@@ -1,5 +1,5 @@
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { dateRetypeOverwrite } from "@/lib/domain/caseRetype";
 import { connectActivitySites } from "@/lib/domain/connectActivitySites";
 import type { ConnectSubmissionProgram } from "@/lib/domain/connectSubmissionFacts";
@@ -1029,7 +1029,7 @@ async function readGroupedCases(
  * for future denser layouts without making the client the resource authority. */
 const CASE_LIST_PAGE_LIMIT_CEILING = 100;
 
-function normalizeCaseListPage(
+export function normalizeCaseListPage(
 	page: { readonly offset: number; readonly limit: number } | undefined,
 ): { readonly offset: number; readonly limit: number } | undefined {
 	if (page === undefined) return undefined;

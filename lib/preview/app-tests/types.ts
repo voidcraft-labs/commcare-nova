@@ -247,6 +247,12 @@ function actionSchema<R extends z.ZodType<string>>(reference: R) {
 				.min(1)
 				.max(PREVIEW_CASE_SELECTION_MAXIMUM),
 		}),
+		z.strictObject({
+			kind: z.literal("checkRecords"),
+			caseIds: z.array(z.string().min(1).max(255)).min(1).max(50),
+			checked: z.boolean(),
+		}),
+		z.strictObject({ kind: z.literal("continueSelection") }),
 		z.strictObject({ kind: z.literal("clearSearch") }),
 		z.strictObject({
 			kind: z.literal("search"),
@@ -442,6 +448,8 @@ export type AppTestScreen =
 				readonly values: readonly import("../engine/searchResultDetailProjection").RetainedSearchCalculation[];
 			}[];
 			offset?: number;
+			/** Checked choices are held in the isolated worker session in check order. */
+			checkedCaseIds?: readonly string[];
 	  }
 	| {
 			kind: "form";
