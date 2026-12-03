@@ -1513,6 +1513,11 @@ export function CaseListScreen({
 	const lookupTextHere =
 		lookupUsesText?.frame === lookupFrame && lookupUsesText?.run === lookupRun;
 	const activeLookup = lookupTextHere ? undefined : lookupMatchesHere;
+	// Android filters the complete restored entity list, and a returned
+	// barcode can identify a case on any of Preview's pages. While running
+	// that text filter, page its matches instead of filtering a server page.
+	const filtersCompleteLookupList =
+		platformRules.caseListDeviceLookup && lookupTextHere;
 	const lastAutomaticLookup = useRef<string | undefined>(undefined);
 	const requestLookup = async () => {
 		if (
@@ -1551,10 +1556,12 @@ export function CaseListScreen({
 				if (projected.kind === "text") {
 					setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 					setFilterBox({ text: projected.text, edited: true });
+					choosePage(0);
 					return;
 				}
 				setLookupUsesText(undefined);
 				setLookupMatch({ frame: lookupFrame, run: lookupRun, receipt });
+				choosePage(0);
 				return true; // Keep the verified receipt with the list's selection step.
 			},
 		);
@@ -1975,7 +1982,10 @@ export function CaseListScreen({
 		// fresh `caseTypes` reference re-fires the load on a schema edit.
 		caseTypes,
 		parentCase: parentCaseConstraint,
-		page: readsLegacyAutomaticSelection ? undefined : casePage,
+		page:
+			readsLegacyAutomaticSelection || filtersCompleteLookupList
+				? undefined
+				: casePage,
 		...(readsLegacyAutomaticSelection && { automaticSelection: true as const }),
 		/* What the worker owns is the list's identity; a claim re-reads the
 		 * list through the case data revision and keeps the settled rows on
@@ -2298,24 +2308,21 @@ export function CaseListScreen({
 	 * whose numbers count groups, while `totalMatchingCases` keeps counting
 	 * cases. A grouped page is unbounded in rows by construction: N groups
 	 * arrive with however many cases they hold. */
-	const settledPageOffset =
+	const serverPageOffset =
 		groupedResult?.pageOffset ??
 		(state.kind === "rows"
 			? (state.pageOffset ?? requestedPageIndex * CASE_LIST_PAGE_SIZE)
 			: requestedPageIndex * CASE_LIST_PAGE_SIZE);
-	const settledPageSize =
+	const serverPageSize =
 		groupedResult?.pageSize ??
 		(state.kind === "rows" ? (state.pageSize ?? CASE_LIST_PAGE_SIZE) : 0);
-	const settledPageIndex =
-		settledPageSize > 0
-			? Math.floor(settledPageOffset / settledPageSize)
+	const serverPageIndex =
+		serverPageSize > 0
+			? Math.floor(serverPageOffset / serverPageSize)
 			: requestedPageIndex;
 	/** What the pager counts: groups when the list is grouped, cases when not. */
-	const pagedUnitTotal = groupedResult?.totalGroupCount ?? totalMatchingCases;
-	const pagedUnitCount = groupedResult?.groups.length ?? loadedRows.length;
-	const pageStart = pagedUnitCount === 0 ? 0 : settledPageOffset + 1;
-	const pageEnd = settledPageOffset + pagedUnitCount;
-	const pageLocalFilter = pagedUnitTotal > pagedUnitCount;
+	const serverUnitTotal = groupedResult?.totalGroupCount ?? totalMatchingCases;
+	const serverUnitCount = groupedResult?.groups.length ?? loadedRows.length;
 	const routeCase = useMemo<CaseRowWithCalculated | null>(() => {
 		if (!routeCaseId || routeCaseReplaced) return null;
 		const projected = loadedRows.find((row) => row.case_id === routeCaseId);
@@ -2598,17 +2605,53 @@ export function CaseListScreen({
 	const tileCards = drawsGroupedCards ? matchingGroups : undefined;
 	// Negative heading rows still use the Core group order and group pager.
 	// Web Apps gives every case in that ordered page its own tile and selection.
-	const filteredRows = useMemo(
-		() =>
-			!drawsGroupedCards && matchingGroups !== undefined
-				? matchingGroups.flatMap(({ rows }) => rows)
-				: matchedRows,
-		[drawsGroupedCards, matchingGroups, matchedRows],
-	);
+	const completeLookupPage = filtersCompleteLookupList
+		? Math.min(
+				requestedPageIndex,
+				Math.max(0, Math.ceil(matchedRows.length / CASE_LIST_PAGE_SIZE) - 1),
+			)
+		: undefined;
+	const settledPageIndex = completeLookupPage ?? serverPageIndex;
+	const settledPageOffset =
+		completeLookupPage === undefined
+			? serverPageOffset
+			: completeLookupPage * CASE_LIST_PAGE_SIZE;
+	const settledPageSize =
+		completeLookupPage === undefined ? serverPageSize : CASE_LIST_PAGE_SIZE;
+	const filteredRows = useMemo(() => {
+		if (completeLookupPage !== undefined)
+			return matchedRows.slice(
+				settledPageOffset,
+				settledPageOffset + CASE_LIST_PAGE_SIZE,
+			);
+		if (!drawsGroupedCards && matchingGroups !== undefined)
+			return matchingGroups.flatMap(({ rows }) => rows);
+		return matchedRows;
+	}, [
+		completeLookupPage,
+		drawsGroupedCards,
+		matchingGroups,
+		matchedRows,
+		settledPageOffset,
+	]);
+	const pagedUnitTotal = filtersCompleteLookupList
+		? matchedRows.length
+		: serverUnitTotal;
+	const pagedUnitCount = filtersCompleteLookupList
+		? filteredRows.length
+		: serverUnitCount;
+	const pageStart = pagedUnitCount === 0 ? 0 : settledPageOffset + 1;
+	const pageEnd = settledPageOffset + pagedUnitCount;
+	const pageLocalFilter =
+		!filtersCompleteLookupList && serverUnitTotal > serverUnitCount;
 	/* Whether the filter narrows what the list shows: typed text, or an
 	 * emptied box that still drops a row (Android runs it once edited). */
+	const matchingFilterCount = filtersCompleteLookupList
+		? matchedRows.length
+		: filteredRows.length;
 	const filterActive =
-		filterText !== "" || filteredRows.length !== loadedRows.length;
+		!activeLookup &&
+		(filterText !== "" || matchingFilterCount !== loadedRows.length);
 	const caseCount = (count: number) =>
 		message(count === 1 ? "caseCountOne" : "caseCountMany", {
 			count: count.toLocaleString(),
@@ -2623,10 +2666,10 @@ export function CaseListScreen({
 		total:
 			groupedResult !== undefined
 				? groupCount(pagedUnitTotal)
-				: caseCount(totalMatchingCases),
+				: caseCount(pagedUnitTotal),
 	});
 	const filteredCount = message("filteredCount", {
-		shown: filteredRows.length.toLocaleString(),
+		shown: matchingFilterCount.toLocaleString(),
 		total: caseCount(loadedRows.length),
 	});
 	const visibleResultCount = filterActive
@@ -4435,6 +4478,7 @@ export function CaseListScreen({
 							if (lookupFrame && lookupRun)
 								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
+							if (lookupFrame && text !== filterText) choosePage(0);
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
 								platformRules.sortMenu,
@@ -4442,7 +4486,7 @@ export function CaseListScreen({
 							if (text !== filterText && sortAfter !== sortChoice)
 								chooseSort(sortAfter);
 						}}
-						resultCount={filterActive ? filteredRows.length : undefined}
+						resultCount={filterActive ? matchingFilterCount : undefined}
 						scope={pageLocalFilter ? "page" : "results"}
 					/>
 					{pageLocalFilter && (
