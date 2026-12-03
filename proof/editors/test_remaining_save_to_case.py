@@ -377,10 +377,13 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 }, restore=etree.tostring(restore))
                 assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                 submitted, _ = unmarked_submission(run)
-                root_close, repeated_create = [
+                blocks = [
                     block for block in etree.fromstring(submitted).iter(f"{CASE}case")
                     if block.get("case_id") == keyed
                 ]
+                # A generated control can submit an empty case block for this
+                # ID. The authored close and create remain the two effects.
+                root_close, repeated_create = [block for block in blocks if len(block)]
                 assert sorted(etree.QName(child).localname for child in root_close) == [
                     "close", *(["update"] if root_writes_reason else []),
                 ]

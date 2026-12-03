@@ -4151,7 +4151,7 @@ describe("engine → builder → executor acceptance", () => {
 			for (const property of parentDays) {
 				const predicate = eq(
 					prop(
-						utcType,
+						"patient",
 						property,
 						ancestorPath(relationStep("parent", utcType)),
 					),
