@@ -24,12 +24,19 @@ import {
 	loadCasesAction,
 	loadSearchResultsSnapshotAction,
 } from "../caseDataBinding";
+import { previewAsMe, previewSessionValues } from "../identity";
+import { previewLookupData } from "../lookupEvaluation";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
 import {
 	keepSearchResultDetail,
 	readKeptSearchResultDetail,
 	SearchDetailFrameTooLarge,
 } from "../searchResultReceipt";
+import {
+	changeSearchRunDraft,
+	openSearchRunState,
+	webSearchOpeningState,
+} from "../searchRunState";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const ACTOR = "search-response-worker";
@@ -837,6 +844,7 @@ it.each([
 		property: "village",
 		answer: "north",
 		other: "south",
+		hidden: false,
 	},
 	{
 		widget: "select",
@@ -844,6 +852,7 @@ it.each([
 		property: "district",
 		answer: "d1",
 		other: "d2",
+		hidden: false,
 	},
 	{
 		widget: "multi-select",
@@ -851,6 +860,7 @@ it.each([
 		property: "district",
 		answer: "d2#,#d1",
 		other: "different",
+		hidden: false,
 	},
 	{
 		widget: "checkboxes",
@@ -858,10 +868,35 @@ it.each([
 		property: "district",
 		answer: "d2#,#d1",
 		other: "different",
+		hidden: false,
+	},
+	{
+		widget: "select",
+		fixture: "hidden-select1-choice-results",
+		property: "district",
+		answer: "d1",
+		other: "d1",
+		hidden: true,
+	},
+	{
+		widget: "multi-select",
+		fixture: "hidden-select-choice-results",
+		property: "district",
+		answer: "d1#,#d2",
+		other: "d1",
+		hidden: true,
+	},
+	{
+		widget: "checkboxes",
+		fixture: "hidden-checkbox-choice-results",
+		property: "district",
+		answer: "d1#,#d2",
+		other: "d1",
+		hidden: true,
 	},
 ] as const)(
-	"keeps a submitted related-case prompt ($widget) in signed Search Details",
-	async ({ widget, fixture, property, answer, other }) => {
+	"keeps the submitted prompt in signed Search Details ($fixture)",
+	async ({ widget, fixture, property, answer, other, hidden }) => {
 		const input = JSON.parse(
 			readFileSync(
 				`proof/hq-reads/worker-choice-journeys/${fixture}.json`,
@@ -870,13 +905,14 @@ it.each([
 		) as LaneReadInput;
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
-		const appId = `signed-related-search-detail-${widget}`;
+		const appId = `signed-${fixture}`;
 		const original = { ...reading.doc, appId };
 		const [moduleUuid] = original.moduleOrder;
 		const config = original.modules[moduleUuid].caseListConfig;
 		const column = config?.columns.find(
 			(item) =>
 				item.kind === "calculated" &&
+				item.notOnList &&
 				item.searchResultDetail &&
 				"inputUuid" in item.searchResultDetail,
 		);
@@ -890,13 +926,14 @@ it.each([
 		const promptId = column.searchResultDetail.inputUuid;
 		const prompt = config?.searchInputs?.find((item) => item.uuid === promptId);
 		const namePrompt = config?.searchInputs?.[0];
-		if (prompt?.kind !== "simple" || namePrompt?.kind !== "simple") {
+		if (prompt?.kind !== "simple" || namePrompt?.kind !== "simple" || !config) {
 			throw new Error(
 				"Expected the client's name and related village prompts.",
 			);
 		}
 		expect(prompt.property).toBe(property);
 		expect(prompt.type).toBe(widget);
+		expect(prompt.hidden === true).toBe(hidden);
 		const lookup = reading.lookup;
 		const districts = lookup?.definitions.find(
 			({ tag }) => tag === "districts",
@@ -994,9 +1031,10 @@ it.each([
 			caseType: "client",
 			caseTypeSchemas: buildCaseTypeMap(doc),
 		});
+		const workerName = "Search details witness";
 		await sql`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES (${appId},${PROJECT},'detail-parent','household','Upper village','open',${ACTOR},${JSON.stringify({ [property]: answer.split("#,#").at(-1) })}::jsonb),
-		(${appId},${PROJECT},'detail-client','client','Related village witness','open',${ACTOR},${JSON.stringify({ [property]: other, last_visit: "2025-01-01" })}::jsonb)`.execute(
+		(${appId},${PROJECT},'detail-client','client',${workerName},'open',${ACTOR},${JSON.stringify({ [property]: other, last_visit: "2025-01-01" })}::jsonb)`.execute(
 			h.db(),
 		);
 		await sql`INSERT INTO case_indices(case_id,ancestor_id,identifier,relationship,depth,target_case_type)
@@ -1025,6 +1063,34 @@ it.each([
 		const blueprint = toRscSerializableDoc(doc);
 		const previewRun = crypto.randomUUID();
 		const submission = crypto.randomUUID();
+		let inputValues: Record<string, string> = { [namePrompt.name]: workerName };
+		if (hidden) {
+			const session = previewSessionValues(
+				previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+				device,
+			);
+			const environment = {
+				doc,
+				moduleUuid,
+				lookup: previewLookupData({
+					definitions: lookup.definitions,
+					rowsByTable: lookup.rowsByTable,
+					projectRevision: "1",
+				}),
+			};
+			const inputs = config.searchInputs;
+			const opened = webSearchOpeningState(
+				inputs,
+				openSearchRunState(moduleUuid, inputs, session, environment),
+			);
+			const answers = new Map(opened.draft);
+			answers.set(namePrompt.name, workerName);
+			const sent = changeSearchRunDraft(opened, opened, answers, true);
+			expect(sent.submitted.get(prompt.name)).toBe(answer);
+			inputValues = Object.fromEntries(sent.submitted);
+		} else {
+			inputValues[prompt.name] = answer;
+		}
 		const results = await loadCasesAction({
 			appId,
 			moduleUuid,
@@ -1035,10 +1101,7 @@ it.each([
 			previewRun,
 			searchSubmission: submission,
 			device,
-			inputValues: {
-				[namePrompt.name]: "Related village witness",
-				[prompt.name]: answer,
-			},
+			inputValues,
 			page: { offset: 0, limit: 10 },
 		});
 		if (results.kind !== "rows" || !results.resultReceipt)
@@ -1046,6 +1109,19 @@ it.each([
 		expect(results.rows.map(({ case_id }) => case_id)).toEqual([
 			"detail-client",
 		]);
+		if (hidden) {
+			const listColumn = config.columns.find(
+				(item) =>
+					item.kind === "calculated" &&
+					item.searchResultDetail &&
+					"onList" in item.searchResultDetail &&
+					item.searchResultDetail.onList,
+			);
+			if (!listColumn) throw Error("The HQ form needs a Results column");
+			expect(results.rows[0].calculated[listColumn.uuid]).toBe(
+				`Choices [${answer}]`,
+			);
+		}
 		const detail = await loadCaseDataAction(
 			appId,
 			"client",
