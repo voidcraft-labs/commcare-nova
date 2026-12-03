@@ -113,6 +113,7 @@ export interface ReceiptRunTransition {
 }
 
 export interface FormOpeningProjection {
+	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	readonly webActivity?: WebFormActivityEntry;
 	/** A bound restore's start is the conservative proof of when the
 	 * worker could first see the rows. Held through the choice walk. */
