@@ -320,7 +320,10 @@ function sourcesIn(
 			} = menu.element;
 			if (name !== "menu" || !id) continue;
 			const owned = children(menu);
-			const context = menus.get(id) ?? { commands: [], sources: new Map() };
+			const context: {
+				commands: string[];
+				sources: Map<string, string | null>;
+			} = menus.get(id) ?? { commands: [], sources: new Map() };
 			for (const command of commandIds(owned)) context.commands.push(command);
 			for (const [name, source] of declaredBy(owned))
 				context.sources.set(name, source);
