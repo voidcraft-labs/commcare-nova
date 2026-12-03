@@ -148,11 +148,16 @@ export function TileGroupingSection({
 						<Select
 							value={grouping.key ?? "case"}
 							onValueChange={(key) => {
-								if (key !== "case" && key !== "case-type") return;
+								if (
+									key !== "case" &&
+									key !== "case-type" &&
+									key !== "relationship"
+								)
+									return;
 								onGroupingChange({
 									identifier: grouping.identifier,
 									headerRows: grouping.headerRows,
-									...(key === "case-type" && { key }),
+									...(key !== "case" && { key }),
 								});
 							}}
 						>
@@ -164,12 +169,15 @@ export function TileGroupingSection({
 								<SelectValue>
 									{grouping.key === "case-type"
 										? "Connected case type"
-										: "Connected case"}
+										: grouping.key === "relationship"
+											? "Connection kind"
+											: "Connected case"}
 								</SelectValue>
 							</SelectTrigger>
 							<SelectContent align="start">
 								<SelectItem value="case">Connected case</SelectItem>
 								<SelectItem value="case-type">Connected case type</SelectItem>
+								<SelectItem value="relationship">Connection kind</SelectItem>
 							</SelectContent>
 						</Select>
 					</Field>

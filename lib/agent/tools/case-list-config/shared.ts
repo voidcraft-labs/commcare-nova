@@ -565,7 +565,7 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 				"The name of the case connection to group by, often `parent`. The heading is drawn from the first case in the group, so use heading fields that the members share.",
 			),
 			key: caseTileGroupingSchema.shape.key.describe(
-				"Pass case-type to put different connected cases of the same type under one heading. Leave this out to give every connected case its own group.",
+				"Use case-type to group by the connected case type, or relationship to group by the connection kind. Omit this to group by the connected case.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
 				`How many of the tile's top rows form the group heading. Rows above the line are drawn ONCE per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut: at least one field above it, at least one below it, and no field crossing it (a crossing field is drawn wholly in the heading, so every other case's value in it disappears).`,

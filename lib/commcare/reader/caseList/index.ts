@@ -1294,8 +1294,31 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		for (const joined of reading.joined.columns) {
+		const resultBindings = new Set<string>();
+		for (const i of ctx.pending.of("module", module.uuid)) {
+			const next = registrations[i];
+			if (
+				next.ref.entity !== "module" ||
+				next.ref.slot !== "case_list_column_expression"
+			)
+				continue;
+			if (ctx.pending.outcome(i).expression !== undefined)
+				resultBindings.add(
+					JSON.stringify([
+						next.ref.member.columnUuid,
+						next.ref.member.branch ?? null,
+					]),
+				);
+		}
+		for (const [index, joined] of reading.joined.columns.entries()) {
 			if (!joined.proposal.resultFormula) continue;
+			const uuid = reading.uuids[index];
+			if (
+				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
+				(joined.proposal.expression !== undefined &&
+					!resultBindings.has(JSON.stringify([uuid, null])))
+			)
+				continue;
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.searchResultCalculation,

@@ -304,6 +304,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/retype-keeps-text-on-numeric-properties`,
 		MUG,
 	),
+	retainedDateText: take(`${Q}/retype-keeps-text-on-date-properties`, MUG),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -5297,6 +5298,12 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				xform.cursor.within(
 					{ element: block.element },
 					SAVE_TO_CASE_CLAIMS.retainedNumericText,
+					[MUG],
+				);
+			if (plan.wirePortable && plan.textKeptOnDates.length > 0)
+				xform.cursor.within(
+					{ element: block.element },
+					SAVE_TO_CASE_CLAIMS.retainedDateText,
 					[MUG],
 				);
 			if (plan.wirePortable && plan.datesKeptAsText.length > 0)

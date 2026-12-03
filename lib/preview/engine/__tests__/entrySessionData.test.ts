@@ -333,6 +333,7 @@ describe("entrySessionData", () => {
 		["parent", undefined, "h1"],
 		["my-parent", undefined, "h1"],
 		["my-parent", "case-type", "household"],
+		["my-parent", "relationship", "child"],
 	] as const)(
 		"evaluates a grouped tile's %s companion over the chosen case (%s)",
 		(identifier, key, expected) => {
