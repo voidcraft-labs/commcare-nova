@@ -40,6 +40,7 @@ import {
 	editPreviewSelection,
 	type PreviewSelectionAudience,
 	readPreviewSelectionPage,
+	readSealedPreviewSelection,
 } from "@/lib/case-store/postgres/previewCaseSelections";
 import { prepareCaptureSubmissionBytes } from "@/lib/case-store/postgres/submissionAttachments";
 import {
@@ -99,7 +100,10 @@ import {
 	searchOwnerOverride,
 } from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import {
+	searchResultDetailColumns,
+	showsSearchResultOnDetail,
+} from "@/lib/domain/searchResultDetail";
 import { CANONICAL_UUID_PATTERN, uuidSchema } from "@/lib/domain/uuid";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -186,6 +190,7 @@ import {
 	claimPriorSelectionsSchema,
 	SearchChoiceUnavailable,
 	type SearchClaimSource,
+	searchClaimInputSchema,
 	searchClaimMemberships,
 	searchClaimSourceSchema,
 } from "./searchClaimSelection";
@@ -934,10 +939,19 @@ const expiredSelection = {
 } as const;
 
 export async function openPreviewSelectionAction(
-	args: RunningCaseReadArgs & SelectionRequest,
+	args: RunningCaseReadArgs &
+		SelectionRequest & {
+			snapshotOf?: { id: string; editRevision: string };
+		},
 ) {
 	try {
-		const request = selectionRequest.safeParse(args);
+		const request = selectionRequest
+			.extend({
+				snapshotOf: z
+					.object({ id: uuidSchema, editRevision: uuidSchema })
+					.optional(),
+			})
+			.safeParse(args);
 		if (!request.success || args.caseIds !== undefined) return expiredSelection;
 		const prepared = await prepareRunningCaseRead({ ...args, page: undefined });
 		if (prepared.kind !== "read") return prepared;
@@ -966,6 +980,7 @@ export async function openPreviewSelectionAction(
 			audience,
 			saved.selection.maximum,
 			saved.selection.autoSelect === true,
+			request.data.snapshotOf,
 		);
 		return built
 			? { kind: "selection" as const, selection: built }
@@ -986,6 +1001,7 @@ const selectionPage = z.object({
 	kind: z.literal("page"),
 	after: z.number().int().nonnegative(),
 	size: z.number().int().min(1).max(100),
+	chosenOnly: z.boolean().optional(),
 });
 
 const selectionEdit = z.discriminatedUnion("kind", [
@@ -1000,12 +1016,12 @@ const selectionEdit = z.discriminatedUnion("kind", [
 	}),
 	z.object({ kind: z.literal("all") }),
 	z.object({ kind: z.literal("clear") }),
-	z.object({ kind: z.literal("seal") }),
 ]);
 
 export async function updatePreviewSelectionAction(
 	args: SelectionRequest & {
 		selection: string;
+		editRevision?: string;
 		device?: PreviewDevice;
 		operation: z.input<typeof selectionPage> | z.input<typeof selectionEdit>;
 	},
@@ -1014,6 +1030,7 @@ export async function updatePreviewSelectionAction(
 		const request = selectionRequest
 			.extend({
 				selection: uuidSchema,
+				editRevision: uuidSchema.optional(),
 				operation: z.union([selectionPage, selectionEdit]),
 			})
 			.safeParse(args);
@@ -1029,7 +1046,7 @@ export async function updatePreviewSelectionAction(
 		const audience = selectionAudience(request.data, context);
 		if (!audience) return expiredSelection;
 		const db = await getCaseStoreDatabase();
-		const { operation, selection } = request.data;
+		const { operation, selection, editRevision } = request.data;
 		if (operation.kind === "page") {
 			const page = await readPreviewSelectionPage(
 				db,
@@ -1037,13 +1054,15 @@ export async function updatePreviewSelectionAction(
 				selection,
 				operation.after,
 				operation.size,
+				operation.chosenOnly,
 			);
 			return page ? { kind: "page" as const, ...page } : expiredSelection;
 		}
+		if (!editRevision) return expiredSelection;
 		const updated = await editPreviewSelection(
 			db,
 			audience,
-			selection,
+			{ id: selection, editRevision },
 			operation,
 		);
 		return updated
@@ -1073,11 +1092,7 @@ export async function loadCasesAction(
 				.searchResultDetailText
 				? searchResultDetailColumns(doc, module)
 				: [];
-		const detailColumns = resultColumns.filter((column) =>
-			"onDetail" in column
-				? column.onDetail
-				: !("onList" in column && column.onList),
-		);
+		const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
 		const listColumns = resultColumns.filter(
 			(column) => "onList" in column && column.onList,
 		);
@@ -1095,18 +1110,15 @@ export async function loadCasesAction(
 						args.defaultSearch === true,
 						module?.caseListConfig?.searchInputs,
 					);
-		let retain: Parameters<typeof readCases>[2];
+		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
 		if (scope && module && moduleFormsReadSearch(module))
-			retain = {
-				kind: "instance",
-				keep: (instance) =>
-					keepSearchResult(
-						scope,
-						prepared.context,
-						searchResultsSnapshotFromInstance(instance),
-					),
-			};
-		else if (scope && submittedAnswers && detailColumns.length > 0) {
+			retain.keepInstance = (instance) =>
+				keepSearchResult(
+					scope,
+					prepared.context,
+					searchResultsSnapshotFromInstance(instance),
+				);
+		if (scope && submittedAnswers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
@@ -1116,33 +1128,30 @@ export async function loadCasesAction(
 			const calculatedIds = detailColumns.flatMap((column) =>
 				"inputUuids" in column ? [column.columnUuid] : [],
 			);
-			retain = {
-				kind: "detail",
-				keep: (visibleCaseIds, rows) => {
-					const visible = new Set(visibleCaseIds);
-					return keepSearchResultDetail(
-						{ ...scope, previewRun },
-						prepared.context,
-						{
-							visibleCaseIds,
-							...(calculatedIds.length > 0 && {
-								calculations: rows
-									.filter((row) => visible.has(row.case_id))
-									.map((row) => ({
-										caseId: row.case_id,
-										values: calculatedIds.map((columnUuid) => ({
-											columnUuid,
-											value: row.calculated[columnUuid] ?? null,
-										})),
+			retain.keepDetail = (visibleCaseIds, rows) => {
+				const visible = new Set(visibleCaseIds);
+				return keepSearchResultDetail(
+					{ ...scope, previewRun },
+					prepared.context,
+					{
+						visibleCaseIds,
+						...(calculatedIds.length > 0 && {
+							calculations: rows
+								.filter((row) => visible.has(row.case_id))
+								.map((row) => ({
+									caseId: row.case_id,
+									values: calculatedIds.map((columnUuid) => ({
+										columnUuid,
+										value: row.calculated[columnUuid] ?? null,
 									})),
-							}),
-							answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
-								inputUuid,
-								answer,
-							})),
-						},
-					);
-				},
+								})),
+						}),
+						answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
+							inputUuid,
+							answer,
+						})),
+					},
+				);
 			};
 		}
 		if (!args.automaticSelection) {
@@ -1554,14 +1563,40 @@ function claimAccessRefusal(
 /* The claim actions' plain JSON arguments (a Map, Set or File would make
  * React encode multipart). The store checks the ids' bounds
  * (`ClaimCasesInputError`) and the device its shape (`previewDeviceInput`). */
-const claimSearchedCasesArgs = z.strictObject({
-	appId: z.string().min(1),
-	caseIds: z.array(z.string().min(1).max(255)).min(1).max(1000),
-	sources: z.array(searchClaimSourceSchema).min(1).max(100),
-	prior: claimPriorSelectionsSchema.max(100),
-	personaUuid: z.string().optional(),
-	device: z.unknown().optional(),
+const claimSeal = z.strictObject({
+	id: uuidSchema,
+	revision: uuidSchema,
+	previewRun: uuidSchema,
 });
+const searchClaimHandle = claimSeal.extend({ source: searchClaimInputSchema });
+export type PreviewSearchClaimHandle = z.input<typeof searchClaimHandle>;
+
+const priorClaimHandle = claimSeal.extend({
+	moduleUuid: uuidSchema,
+	sourceModule: uuidSchema,
+	answers: searchClaimInputSchema.shape.answers.optional(),
+	defaultSearch: z.literal(true).optional(),
+});
+export type PreviewPriorClaimHandle = z.input<typeof priorClaimHandle>;
+
+const claimSearchedCasesArgs = z
+	.strictObject({
+		appId: z.string().min(1),
+		caseIds: z.array(z.string().min(1).max(255)).max(1000),
+		sources: z.array(searchClaimSourceSchema).max(100),
+		selection: searchClaimHandle.optional(),
+		selections: z.array(searchClaimHandle).max(100).optional(),
+		prior: claimPriorSelectionsSchema.max(100),
+		priorSelections: z.array(priorClaimHandle).max(100).optional(),
+		personaUuid: z.string().optional(),
+		device: z.unknown().optional(),
+	})
+	.refine(
+		(data) =>
+			data.selection !== undefined ||
+			(data.selections?.length ?? 0) > 0 ||
+			(data.caseIds.length > 0 && data.sources.length > 0),
+	);
 const workerClaimsArgs = z.object({
 	appId: z.string().min(1),
 	personaUuid: z.string().optional(),
@@ -1581,6 +1616,9 @@ export async function claimSearchedCasesAction(args: {
 	caseIds: readonly string[];
 	sources?: readonly SearchClaimSource[];
 	prior?: readonly ClaimPriorSelection[];
+	selection?: PreviewSearchClaimHandle;
+	selections?: readonly PreviewSearchClaimHandle[];
+	priorSelections?: readonly PreviewPriorClaimHandle[];
 	personaUuid?: string;
 	device?: PreviewDevice;
 }): Promise<ClaimSearchedCasesResult> {
@@ -1607,6 +1645,16 @@ export async function claimSearchedCasesAction(args: {
 		const menus = new Set(
 			[...parsed.sources, ...parsed.prior].map((source) => source.moduleUuid),
 		);
+		const claimSelections = [
+			...(parsed.selection ? [parsed.selection] : []),
+			...(parsed.selections ?? []),
+		];
+		const priorSelections = parsed.priorSelections ?? [];
+		for (const { source } of claimSelections) menus.add(source.moduleUuid);
+		for (const { moduleUuid, sourceModule } of priorSelections) {
+			menus.add(moduleUuid);
+			menus.add(sourceModule);
+		}
 		const tableIds = new Set(
 			extractLookupReferenceOccurrences(
 				doc,
@@ -1646,18 +1694,103 @@ export async function claimSearchedCasesAction(args: {
 			restoreScope: context.restoreScope,
 			selections: {},
 		};
+		const appId = parsed.appId;
+		const blueprintDigest = canonicalJsonDigest(toPersistableDoc(doc));
+		const sealOf = (seal: z.output<typeof claimSeal>, sourceModule: Uuid) => {
+			const maximum =
+				doc.modules[sourceModule]?.caseListConfig?.selection?.maximum;
+			const audience = selectionAudience(
+				{
+					appId,
+					moduleUuid: sourceModule,
+					previewRun: seal.previewRun,
+					blueprintDigest,
+				},
+				context,
+			);
+			if (maximum === undefined || audience === undefined)
+				throw new SearchChoiceUnavailable();
+			return { id: seal.id, revision: seal.revision, audience, maximum };
+		};
+		const priorByModule = new Map(
+			priorSelections.map((prior) => [
+				prior.moduleUuid,
+				{ request: prior, seal: sealOf(prior, prior.sourceModule) },
+			]),
+		);
+		if (priorByModule.size !== priorSelections.length)
+			throw new SearchChoiceUnavailable();
+		const prior = [...parsed.prior];
+		if (priorByModule.size > 0) {
+			const db = await getCaseStoreDatabase();
+			await db.transaction().execute(async (tx) => {
+				for (const { request, seal } of priorByModule.values()) {
+					const resolved = await readSealedPreviewSelection(
+						tx,
+						seal.audience,
+						seal.id,
+						seal.revision,
+						seal.maximum,
+					);
+					if (!resolved) throw new SearchChoiceUnavailable();
+					prior.push({
+						moduleUuid: request.moduleUuid,
+						caseIds: resolved.records.map(({ caseId }) => caseId),
+						answers: request.answers,
+						defaultSearch: request.defaultSearch,
+					});
+				}
+			});
+		}
 		const fromSearches = await searchClaimMemberships(
 			world,
 			parsed.sources,
-			parsed.prior,
+			prior,
 		);
+		const sealedSearches: NonNullable<
+			Parameters<typeof context.store.claimCases>[0]["sealedSearches"]
+		>[number][] = [];
+		for (const selection of claimSelections) {
+			const memberships = await searchClaimMemberships(
+				world,
+				[],
+				prior,
+				selection.source,
+			);
+			const own = memberships.pop();
+			if (!own) throw new SearchChoiceUnavailable();
+			fromSearches.push(...memberships);
+			sealedSearches.push({
+				...sealOf(selection, selection.source.moduleUuid),
+				query: own.query,
+			});
+		}
+		const securedParents = new Set<Uuid>();
+		const unsealed = fromSearches.filter((membership) => {
+			const module = membership.prerequisiteModule;
+			if (module === undefined) return true;
+			const prior = priorByModule.get(module);
+			if (prior === undefined) return true;
+			if (!securedParents.has(module)) {
+				securedParents.add(module);
+				sealedSearches.push({
+					...prior.seal,
+					query: membership.query,
+					prerequisite: true,
+				});
+			}
+			return false;
+		});
 		const { created, alreadyClaimed } = await context.store.claimCases({
-			appId: parsed.appId,
+			appId,
 			caseIds: parsed.caseIds,
-			fromSearches,
+			fromSearches: unsealed,
+			...(sealedSearches.length > 0 && { sealedSearches }),
 			expectedAppMutationSeq: context.baseSeq,
 		});
-		return { kind: "claimed", created, alreadyClaimed };
+		return claimSelections.length > 0
+			? { kind: "claimed-selection", created: created.length }
+			: { kind: "claimed", created, alreadyClaimed };
 	} catch (err) {
 		const refusal = serverPreviewDataRefusalOf(err);
 		if (refusal) return { kind: "refused", message: refusal.message };
@@ -1889,11 +2022,7 @@ export async function loadCaseDataAction(
 						const columns = searchResultDetailColumns(
 							environment.doc,
 							menu,
-						).filter((column) =>
-							"onDetail" in column
-								? column.onDetail
-								: !("onList" in column && column.onList),
-						);
+						).filter(showsSearchResultOnDetail);
 						if (columns.length === 0) return;
 						const frame = await readKeptSearchResultDetailFrame(
 							{

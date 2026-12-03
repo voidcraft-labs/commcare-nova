@@ -411,6 +411,11 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		cases: NonNullable<typeof selectedMenuCase>["cases"],
 	) => {
 		const formModule = menuSource.modules[formModuleUuid];
+		const selected = previewMenuCaseContext(
+			menuSource,
+			formModuleUuid,
+			menuCaseSelections,
+		).selectedCase;
 		const choices =
 			formModule !== undefined && moduleFormsReadSearch(formModule)
 				? [
@@ -426,7 +431,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		if (claimIds.length > 0) {
 			const outcome = await claimSearchedCases(claimIds, choices);
 			if (outcome.kind === "superseded") return;
-			if (outcome.kind !== "claimed") {
+			if (outcome.kind !== "claimed" && outcome.kind !== "claimed-selection") {
 				showToast(
 					"error",
 					"message" in outcome
@@ -442,6 +447,10 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		 * and holds no form. */
 		setPreviewCaseTarget({
 			formUuid,
+			...(selected?.recordSelection && {
+				recordSelection: selected.recordSelection,
+				recordSelectionCount: selected.recordSelectionCount ?? cases.length,
+			}),
 			cases: cases.map(({ caseId, caseName }) => ({
 				caseId,
 				...(caseName !== undefined && { caseName }),

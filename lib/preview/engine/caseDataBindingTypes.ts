@@ -104,6 +104,7 @@ export type LoadCasesResult =
 			/** Primary matches before the device filters or groups them. */
 			searchMatchCount?: number;
 			resultReceipt?: string;
+			resultDetailReceipt?: string;
 			/** Empty with a nonzero count when automatic selection exceeds its maximum. */
 			rows: ReadonlyArray<CaseRowWithCalculated>;
 			/** Full ROW population matching the authored + worker query, in
@@ -238,9 +239,10 @@ export type LoadPersonaOwnedCaseCountResult =
 /**
  * Result of `claimSearchedCasesAction`: the running worker claimed the cases
  * it chose from a search. `created` names the hosts this call claimed and
- * `alreadyClaimed` the hosts the worker already held a claim on, both in the
- * order the caller sent them. `case-gone` is a chosen case the app's case
- * data no longer holds; nothing was claimed.
+ * `alreadyClaimed` the hosts the worker already held a claim on. A sealed
+ * selection returns a count so the list need not travel back to the browser.
+ * `case-gone` means a chosen case is gone or has left the selection. The
+ * transaction leaves every claim unchanged.
  */
 export type ClaimSearchedCasesResult =
 	| {
@@ -248,6 +250,7 @@ export type ClaimSearchedCasesResult =
 			created: readonly string[];
 			alreadyClaimed: readonly string[];
 	  }
+	| { kind: "claimed-selection"; created: number }
 	| { kind: "case-gone"; message: string }
 	| { kind: "refused"; message: string }
 	| { kind: "unauthenticated" }

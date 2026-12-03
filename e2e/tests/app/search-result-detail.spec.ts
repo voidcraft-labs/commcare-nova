@@ -97,3 +97,24 @@ test("a new Details calculation can use a menu's Search text prompt", {
 	).toHaveValue("");
 	await saved;
 });
+
+test("a Results-only calculation leaves ordinary record Details reachable", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { clinic, resultList, searched, prompt } = SEARCH_STANDING_SEED;
+	const main = page.locator("main");
+	const search = main.getByRole("search", { name: "Search" });
+
+	await openBuilder(page, searchStanding.route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await main.getByRole("button", { name: new RegExp(`^${clinic.name}`) }).click();
+	await main.getByRole("button", { name: new RegExp(`^${resultList.name}`) }).click();
+	await search.getByRole("textbox", { name: prompt.label }).fill(searched.answer);
+	await search.getByRole("button", { name: "Search All Cases", exact: true }).click();
+	await expect(main.getByText(`${searched.caseName} entered ${searched.answer}`, { exact: true })).toBeVisible();
+	await main.getByRole("button", { name: new RegExp(`^View details for ${searched.caseName}`) }).click();
+	await expect(page).toHaveURL(/\/cases\//);
+	await expect(main.getByText("Patient", { exact: true })).toBeVisible();
+	await expect(main.getByText(`${searched.caseName} entered ${searched.answer}`, { exact: true })).toHaveCount(0);
+});

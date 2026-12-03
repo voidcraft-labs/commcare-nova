@@ -19,7 +19,7 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -1046,7 +1046,7 @@ export function classifyField(field: string): FieldClass {
 	// `case_id`, which no case holds (Core holds the id as the attribute alone,
 	// `CaseChildElement`): the column is blank for every case.
 	if (renamed === "case_id") return { kind: "finding", claim: C.caseIdElement };
-	if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(renamed))
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(renamed))
 		return { kind: "finding", claim: C.hashProperty };
 	return { kind: "property", name: renamed };
 }
@@ -2040,7 +2040,7 @@ function readColumn(
 	if (
 		field.xpath &&
 		options.standaloneResultDetailText &&
-		format === "plain" &&
+		(format === "plain" || format === "markdown") &&
 		!options.inTile &&
 		!options.dataRows &&
 		!options.fixtureRow &&
@@ -2053,7 +2053,7 @@ function readColumn(
 		});
 		if (result) {
 			column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
-			column.take("format", C.plain, String).value;
+			column.take("format", format === "markdown" ? C.markdownOther : C.plain, String).value;
 			const expressionSource = (text: string): ColumnExpressionSource => ({
 				text,
 				at: { json: column, key: "field" },
@@ -2065,6 +2065,7 @@ function readColumn(
 			return proposal(
 				{
 					kind: "calculated",
+					...(format === "markdown" && { showAs: "formatted-text" }),
 					...base,
 					expression:
 						result.local === undefined
