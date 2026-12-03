@@ -1,5 +1,10 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import { formPositionField, isQueriedChoiceSlot, restoredCaseAttribute, restoredCasePosition } from "./types";
+import {
+	formPositionField,
+	isQueriedChoiceSlot,
+	restoredCaseAttribute,
+	restoredCasePosition,
+} from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 

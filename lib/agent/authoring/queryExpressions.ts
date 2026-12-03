@@ -401,9 +401,17 @@ function compiler(bindings: QueryBindings) {
 				);
 				if (args[1] === undefined) return reference;
 				const qualifier = string(args[1]);
-				if (name === "field" && reference.kind === "field" && qualifier === "absolute")
+				if (
+					name === "field" &&
+					reference.kind === "field" &&
+					qualifier === "absolute"
+				)
 					return { ...reference, spelling: "absolute" };
-				if (name === "search" && reference.kind === "input" && qualifier === "current")
+				if (
+					name === "search" &&
+					reference.kind === "input" &&
+					qualifier === "current"
+				)
 					return { ...reference, relativeToAnswer: true };
 				throw new AuthoringInputError(
 					name === "field"
