@@ -977,7 +977,12 @@ export class EngineController {
 		session: EntrySessionData | undefined,
 	): Pick<
 		FormEngineRuntimeOptions,
-		"sessionData" | "selectedCases" | "searches" | "searchResults" | "device"
+		| "sessionData"
+		| "selectedCases"
+		| "searches"
+		| "searchResults"
+		| "device"
+		| "caseListLookupCounts"
 	> {
 		const doc = this.docStore?.getState();
 		const device =
@@ -986,6 +991,7 @@ export class EngineController {
 		return {
 			...device,
 			sessionData: session.data,
+			caseListLookupCounts: session.caseListLookupCounts,
 			selectedCases: session.selectedCases,
 			...(session.searches === undefined ? {} : { searches: session.searches }),
 			...(session.searchResults === undefined

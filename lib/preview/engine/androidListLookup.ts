@@ -1,3 +1,7 @@
+import type { AndroidCalloutRecordKey } from "@/lib/case-store/store";
+import type { Expression } from "@/lib/domain/expression";
+import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
+import type { CaseListDeviceLookup } from "@/lib/domain/modules";
 import { javaTrim } from "../xpath/javaString";
 
 /** The native host decodes the Android result before passing it into Preview.
@@ -61,4 +65,51 @@ export function androidListLookupRows<Row>(
 	return [...values].flatMap(([key, strength]) =>
 		(byKey.get(key) ?? []).map((row) => ({ row, strength })),
 	);
+}
+
+/** The companion's response field evaluates once for every eligible record. */
+export function androidCalloutRecordKey(
+	caseType: string,
+	lookup: CaseListDeviceLookup & { readonly resultFormula?: Expression },
+): AndroidCalloutRecordKey | undefined {
+	if (lookup.resultHeading === undefined) return undefined;
+	if (lookup.resultFormula !== undefined)
+		return { kind: "expression", expression: lookup.resultFormula };
+	const affixes = lookup.resultKeyAffixes;
+	if (lookup.resultProperty === undefined)
+		return { kind: "record-id", ...affixes };
+	const property = term(prop(caseType, lookup.resultProperty));
+	if (affixes === undefined)
+		return { kind: "expression", expression: property };
+	const tokens = [
+		...(affixes.prefix === undefined ? [] : [term(literal(affixes.prefix))]),
+		property,
+		...(affixes.suffix === undefined ? [] : [term(literal(affixes.suffix))]),
+	];
+	return {
+		kind: "expression",
+		expression: concat(tokens[0], ...tokens.slice(1)),
+	};
+}
+
+/** List callouts send text payloads, including blank text. The caller takes
+ * these values from the worker frame before the current list selects a case. */
+export function androidListLookupExtraValues(
+	lookup: CaseListDeviceLookup,
+	context: Readonly<Partial<Record<string, string>>>,
+): [string, string][] {
+	const args = new Map<string, [string, string]>();
+	for (const extra of lookup.extras) {
+		const value =
+			"value" in extra
+				? extra.value
+				: extra.expression.kind === "term"
+					? (context[extra.expression.term.field] ?? "")
+					: String(
+							extra.expression.left.term.value +
+								extra.expression.right.term.value,
+						);
+		args.set(extra.name, [extra.name, value]);
+	}
+	return [...args.values()];
 }

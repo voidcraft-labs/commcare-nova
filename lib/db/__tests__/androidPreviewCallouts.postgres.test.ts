@@ -27,6 +27,7 @@ const audience: AndroidCalloutAudience = {
 	previewRun: uuidSchema.parse(randomUUID()),
 	frame: "follow-up/child-list",
 };
+const owner = uuidSchema.parse(randomUUID());
 const request: AndroidCompanionLaunch = {
 	kind: "case-list",
 	protocol: ANDROID_COMPANION_VERSION,
@@ -50,7 +51,11 @@ beforeEach(async () => {
 });
 
 it("binds one native response to the signed-in app, run and frame", async () => {
-	const { id, claim } = await createAndroidPreviewCallout(audience, request);
+	const { id, claim } = await createAndroidPreviewCallout(
+		audience,
+		request,
+		owner,
+	);
 	expect(await readAndroidPreviewCallout(audience, id)).toEqual({
 		kind: "pending",
 	});
@@ -112,8 +117,8 @@ it("binds one native response to the signed-in app, run and frame", async () => 
 });
 
 it("drops expired launches and refuses a reply after sign-out", async () => {
-	const first = await createAndroidPreviewCallout(audience, request);
-	const second = await createAndroidPreviewCallout(audience, request);
+	const first = await createAndroidPreviewCallout(audience, request, owner);
+	const second = await createAndroidPreviewCallout(audience, request, owner);
 	const device = await claimAndroidPreviewCallout(second.claim);
 	if (!device) throw new Error("The fixture device did not get a launch.");
 	await sql`UPDATE public.android_preview_callouts SET expires_at = clock_timestamp() WHERE id = ${first.id}::uuid`.execute(

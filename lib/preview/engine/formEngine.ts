@@ -582,6 +582,7 @@ export interface FormEngineRuntimeOptions {
 	 *  (`entrySessionData.ts`). Absent, no datum is valued and each reads
 	 *  blank. */
 	readonly sessionData?: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	/** The entry's several-case selections, datum id → case ids in
 	 *  selection order, which a batch form reads as the selected-entities
 	 *  instance under the datum's id. */
@@ -956,6 +957,7 @@ export class FormEngine {
 			caseDatabase: caseDatabase ?? null,
 			caseTypes: input.caseTypes,
 			sessionData: this.sessionData,
+			caseListLookupCounts: runtimeOptions.caseListLookupCounts,
 			searchAnswers: this.searchAnswers,
 			...(runtimeOptions.selectedCases === undefined
 				? {}
