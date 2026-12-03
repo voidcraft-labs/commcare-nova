@@ -3937,7 +3937,12 @@ const deviceLookupSumOperand = z.strictObject({
 });
 const deviceLookupExtraSchema = z.union([
 	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
-	z.strictObject({ name: deviceLookupExtraName, legacyText: z.string() }),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		legacyText: z.string(),
+		// The original Android profile sends this value as protocol text.
+		legacyLiteral: z.literal(true).optional(),
+	}),
 	z.strictObject({
 		name: deviceLookupExtraName,
 		value: z.string(),
