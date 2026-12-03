@@ -73,6 +73,172 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
+it.each(["family", "member"])(
+	"runs the retained HQ clock-ID journey in signed Preview (second type %s)",
+	async (secondType) => {
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic clock IDs signed opening");
+		const fixture = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/datetime-shaped-case-identities-${secondType}.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const imported = await readForLane(fixture);
+		if (imported.kind !== "read") throw new Error(JSON.stringify(imported));
+		const app = "signed-hq-datetime-case-ids";
+		const source = { ...imported.doc, appId: app };
+		const [module] = source.moduleOrder;
+		const [form] = source.formOrder[module];
+		const question = source.fieldOrder[form].find(
+			(uuid) => source.fields[uuid]?.id === "full_name",
+		);
+		if (!question)
+			throw new Error("The HQ registration question was not imported.");
+		const label = {
+			parts: [{ kind: "text" as const, text: "Name for this visit" }],
+		};
+		const edited = mutationCommitVerdict(
+			source,
+			[
+				{
+					kind: "updateField",
+					uuid: question,
+					targetKind: "text",
+					patch: { label },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		await h.seedProjectMember(member.id, project, "owner");
+		await h.seedAppWithBlueprint(edited.nextDoc, {
+			id: app,
+			owner: member.id,
+			projectId: project,
+		});
+		await h.pool().query(
+			`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+			VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+			[member.session, member.id],
+		);
+		const device = androidDevice();
+		const context = await resolveAuthorizedPreviewContext({
+			appId: app,
+			required: "edit",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready" || !context.blueprint)
+			throw new Error(JSON.stringify(context));
+		const saved = hydratePersistedBlueprint(context.blueprint);
+		expect(saved.fields[question]).toMatchObject({ label });
+		const opening = {
+			app,
+			module,
+			form,
+			run: testUuid("retained-hq-clock-id-run"),
+			entry: testUuid("retained-hq-clock-id-entry"),
+			blueprintDigest: await blueprintRevisionDigest(saved),
+		};
+		const opened = await readFormOpeningAction(opening, device);
+		if (opened.kind !== "opening" || !opened.projection.complete)
+			throw new Error(JSON.stringify(opened));
+		const docs = createBlueprintDocStore();
+		docs.getState().load(saved);
+		const engine = new EngineController();
+		try {
+			engine.setDocStore(docs);
+			engine.setPreviewDevice(device);
+			engine.setPreviewIdentity(context.identity);
+			const restored = restoreOpeningCases(
+				opened.projection.cases,
+				saved.caseTypes,
+			);
+			await engine.activateFormAsync(form, undefined, restored, undefined, {
+				appId: app,
+				boundCases: [],
+				openedEntryKey: opening.entry,
+				menuSelections: {},
+				heldEntryValues: opened.projection.resolvedEntries,
+				openingLookup: restoreOpeningLookup(opened.projection.lookup),
+			});
+			expect(
+				await engine.setValueAtAsync(
+					"/data/full_name",
+					"Independent registration",
+				),
+			).toBe(true);
+			const ready = await engine.computeSubmissionMutationAsync(
+				{ caseIds: [] },
+				opening.entry,
+			);
+			if (!ready)
+				throw new Error("Preview could not prepare the registration.");
+			const result = await submitFormAction(
+				{
+					...ready.mutation,
+					formOpening: { run: opening.run, module, evidence: opened.evidence },
+				},
+				app,
+				opening.blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				opening.run,
+			);
+			if (!("caseDatabasePatch" in result) || !result.caseDatabasePatch)
+				throw new Error(JSON.stringify(result));
+			const [localId, utcId, receivedId] = [
+				"2013-03-09T06:30:09.007+03",
+				"2013-03-09T03:30:09.007Z",
+				"2013-03-09T03:30:09.007000Z",
+			];
+			const visitId = "visit-with-datetime-index";
+			expect(
+				result.caseDatabasePatch.rows.find((row) => row.case_id === localId),
+			).toMatchObject({
+				case_type: "family",
+				properties: { local_seen: "local" },
+			});
+			expect(
+				result.caseDatabasePatch.rows.find((row) => row.case_id === utcId),
+			).toMatchObject({
+				case_type: secondType,
+				properties: { utc_seen: "utc" },
+			});
+			expect(
+				result.caseDatabasePatch.rows.find((row) => row.case_id === visitId)
+					?.parent_case_id,
+			).toBe(utcId);
+			expect(result.caseDatabasePatch.unsyncedReceivedCaseIds).toEqual([
+				receivedId,
+			]);
+			const fresh = await context.store.readDeviceCaseDatabase({
+				appId: app,
+				restoreScope: context.restoreScope,
+			});
+			expect(
+				fresh.rows.filter((row) =>
+					[localId, utcId, receivedId].includes(row.case_id),
+				),
+			).toMatchObject([
+				{
+					case_id: receivedId,
+					case_type: secondType,
+					properties: { local_seen: "local", utc_seen: "utc" },
+				},
+			]);
+			expect(
+				fresh.rows.find((row) => row.case_id === visitId)?.parent_case_id,
+			).toBe(receivedId);
+		} finally {
+			engine.dispose();
+		}
+	},
+);
+
 const recordedTypeAnswer = "  east region  ";
 const typeFormulaCases: {
 	fixture: string;

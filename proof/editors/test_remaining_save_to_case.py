@@ -1138,9 +1138,14 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
         inspect("original", "Name of the registration")
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             credential = operations.seed_api_user(state, "device-case-id-journey@example.invalid", edit_locations=True)
-            answers = retain.app_reads(author, app_id, credential)
-            project, media = retain.project_data_reads(author, app_id, credential)
-        reading = retain.reading_input(answers, project, media, CASE_LIST, claims="full")
+
+        def read_current():
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                answers = retain.app_reads(author, app_id, credential)
+                project, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(answers, project, media, CASE_LIST, claims="full")
+
+        reading = read_current()
         write_evidence(f"datetime-shaped-case-identities-{utc_type}-nova-source", reading)
         request = {"mode": "first-read", "input": reading,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
@@ -1161,3 +1166,24 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
         result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert result.status == 200 and result.response["success"], result
         inspect("reopened", label)
+        [published] = retain.run_bundle([{
+            **request, "id": f"datetime-shaped-case-ids-{utc_type}-published", "input": read_current(),
+        }])
+        assert published["kind"] == "read", published.get("findings")
+        baseline = {key: value for key, value in published["held"][0]["found"].items()
+                    if key not in {"fieldParent", "refIndex"}}
+        later = "Name checked in HQ"
+        changed = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id, edit={
+            "way": "builder-model", "path": "/data/full_name", "label": later,
+        })
+        assert changed.loaded and changed.saved and not changed.page_errors
+        [reviewed] = retain.run_bundle([{
+            **request, "id": f"datetime-shaped-case-ids-{utc_type}-review", "input": read_current(),
+            "expected": baseline, "reviewChanges": True,
+        }])
+        assert reviewed["kind"] == "read", reviewed.get("findings")
+        assert reviewed["review"]["kind"] == "changes", reviewed["review"]
+        assert reviewed["review"]["target"]["fields"][question["uuid"]]["label"] == {
+            "parts": [{"kind": "text", "text": later}],
+        }
+        inspect("later-hq-edit", later)
