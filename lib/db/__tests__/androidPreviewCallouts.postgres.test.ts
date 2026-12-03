@@ -14,6 +14,7 @@ import {
 	createAndroidPreviewCallout,
 	readAndroidPreviewCallout,
 	reclaimExpiredAndroidPreviewCallouts,
+	registerAndroidPreviewCaptureUpload,
 	retireAndroidPreviewCallout,
 } from "../androidPreviewCallouts";
 import { setupAppStateTestDb } from "./appStateTestDb";
@@ -137,5 +138,121 @@ it("drops expired launches and refuses a reply after sign-out", async () => {
 	).toBe(false);
 	expect(await readAndroidPreviewCallout(audience, second.id)).toEqual({
 		kind: "expired",
+	});
+});
+
+it("admits only confirmed native uploads for the same call and the mapped repeat path", async () => {
+	const capture = {
+		name: "photo",
+		fieldUuid: uuidSchema.parse(randomUUID()),
+		instancePath: "/data/visits[2]/photo",
+	};
+	const entryKey = randomUUID();
+	const launched = await createAndroidPreviewCallout(
+		audience,
+		{
+			kind: "form",
+			protocol: ANDROID_COMPANION_VERSION,
+			action: "org.nova.proof.CAPTURE",
+			extras: [],
+			responseKeys: ["photo"],
+			captureKeys: ["photo"],
+			captureScope: { entryKey, targets: [capture] },
+		},
+		owner,
+	);
+	const device = await claimAndroidPreviewCallout(launched.claim);
+	if (!device) throw new Error("The device did not receive its capture grant.");
+	const attachmentId = randomUUID();
+	const attachmentName = `${attachmentId}.jpg`;
+	const sizeBytes = 2 * 1024 * 1024;
+	await h
+		.db()
+		.insertInto("form_attachments")
+		.values({
+			attachment_id: attachmentId,
+			attachment_name: attachmentName,
+			app_id: audience.appId,
+			project_id: audience.projectId,
+			created_by: audience.actorId,
+			entry_key: entryKey,
+			field_uuid: capture.fieldUuid,
+			instance_path: capture.instancePath,
+			original_filename: "device.jpg",
+			extension: ".jpg",
+			content_type: "image/jpeg",
+			size_bytes: sizeBytes,
+			gcs_object_key: `captures-staged/${audience.projectId}/${attachmentName}`,
+			object_generation: null,
+			object_checksum: null,
+			prepared_generation: null,
+			status: "pending",
+			last_preparation_error: null,
+			expires_at: new Date(Date.now() + 60_000),
+		})
+		.execute();
+	const result: AndroidCompanionResult = {
+		kind: "form",
+		extras: [
+			{
+				name: "photo",
+				value: "content://proof/photo",
+				captures: [
+					{
+						...capture,
+						attachment: {
+							attachmentId,
+							attachmentName,
+							sizeBytes,
+							originalFilename: "device.jpg",
+						},
+					},
+				],
+			},
+		],
+	};
+	expect(
+		await completeAndroidPreviewCallout(device.reply, {
+			kind: "form",
+			identity: {
+				success: true,
+				writes: [
+					{
+						kind: "named",
+						name: "unrequested_biometric_template",
+						value: "synthetic",
+					},
+				],
+			},
+		}),
+	).toBe(false);
+	expect(
+		await registerAndroidPreviewCaptureUpload(device.reply, attachmentId, {
+			...capture,
+			instancePath: "/data/visits[3]/photo",
+		}),
+	).toBe(false);
+	expect(
+		await registerAndroidPreviewCaptureUpload(
+			device.reply,
+			attachmentId,
+			capture,
+		),
+	).toBe(true);
+	expect(await completeAndroidPreviewCallout(device.reply, result)).toBe(false);
+	await h
+		.db()
+		.updateTable("form_attachments")
+		.where("attachment_id", "=", attachmentId)
+		.set({
+			status: "staged",
+			object_generation: "17",
+			object_checksum: "proof",
+		})
+		.execute();
+	expect(await completeAndroidPreviewCallout(device.reply, result)).toBe(true);
+	expect(await readAndroidPreviewCallout(audience, launched.id)).toEqual({
+		kind: "ready",
+		result,
 	});
 });
