@@ -725,7 +725,7 @@ function conditionTextValues(
 			return {
 				values: new Set([text]),
 				excluded: condition.kind === "neq",
-				exact: condition.kind === "eq",
+				exact: true,
 			};
 	}
 	if (condition.kind === "in" && isScalarAnswer(condition.left, field)) {
