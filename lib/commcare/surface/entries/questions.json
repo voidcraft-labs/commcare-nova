@@ -7575,11 +7575,11 @@
 		"id": "questions/vellum-attributes-a-bind-carries-unread",
 		"area": "questions",
 		"section": "Binds, actions, model and head content",
-		"item": "`vellum:required` on a bind, and each `vellum:vellum__…` attribute: a shadow HQ's form builder writes and never reads, carried from save to save",
+		"item": "`vellum:required` and `vellum:jr__constraintMsg` on a bind, and each `vellum:vellum__…` attribute: a shadow HQ's form builder writes and never reads, carried from save to save",
 		"surfaceKeys": [],
-		"noSurfaceKey": "HQ's form builder never asks for these attributes (it reads `required` alone, `parser.js::parseBindElement`), and the vellum family records only what the form builder asks of its own markup (`proof/surface/families/vellum.py::markup`), so they have no surface item.",
+		"noSurfaceKey": "HQ's form builder never asks for these attributes (it reads `required` and `jr:constraintMsg` directly, `parser.js::parseBindElement`), and the vellum family records only what the form builder asks of its own markup (`proof/surface/families/vellum.py::markup`), so they have no surface item.",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` as the shadow of a required condition (`util.js::writeHashtags`), keeps it unread as a raw bind attribute (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`) and writes that again on every save with one more `vellum__` (HQ's wash template app carries such chains); HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`)",
+		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` as the shadow of a required condition and `vellum:jr__constraintMsg` as the shadow of a validation message expression (`util.js::writeHashtags`), keeps the shadows unread as a raw bind attribute (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`) and writes that again on every save with one more `vellum__` (HQ's wash template app carries such chains); HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`)",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"
