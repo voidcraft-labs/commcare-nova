@@ -202,8 +202,8 @@ def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
                     assert get_wrapped_owner(case.owner_id) is None
 
 @pytest.mark.parametrize(("key_question", "answers"), [
-    ("age", ("0", "7")),
-    ("colour", ("red", "blue")),
+    ("age", (("0", "0"), ("7", "7"))),
+    ("colour", (("1", "red"), ("2", "blue"))),
 ], ids=["whole-number", "single-choice"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
@@ -232,9 +232,9 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
-            for key in answers:
+            for answer, key in answers:
                 run = _survey_run(core_runner, application["app"], form, {
-                    f"/data/{key_question}": key, "/data/full_name": "Outside the repeat",
+                    f"/data/{key_question}": answer, "/data/full_name": "Outside the repeat",
                     "/data/household_size": "2", "/data/members/member_name": "One member",
                 })
                 assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
