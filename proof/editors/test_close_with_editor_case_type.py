@@ -9,6 +9,7 @@ from proof.core.artifacts import TEMPLATE_RESTORE
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
+from proof.editors.conftest import write_evidence
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.test_case_processing import _case, _create, _submission
@@ -126,7 +127,11 @@ def test_close_condition_compares_one_repeat_value_or_counts_matching_rows(
             [run] = [run for run in trace["runs"]
                      if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
             if closes is None:
-                assert run["end"] != "submitted" and "XPath nodeset has more than one node" in str(run), run
+                if run["end"] == "submitted":
+                    body, _ = unmarked_submission(run)
+                    write_evidence("direct-comparison-with-several-rows", {"run": run, "submission": body.decode()})
+                    pytest.fail(body.decode())
+                assert "XPath nodeset has more than one node" in str(run), run
                 return
             assert run["end"] == "submitted", run
             body, _ = unmarked_submission(run)
