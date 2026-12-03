@@ -153,7 +153,7 @@ export function validateBlueprintDeep(
 										message: "This expression has no valid owning slot.",
 									},
 								]
-							: formLogicFindings(expression, ctx);
+							: formLogicFindings(expression, ctx, doc);
 					// A calculated value in prose is checked in its prose slot and
 					// reported on the text it belongs to.
 					for (const error of findings)
@@ -267,7 +267,7 @@ export function validateBlueprintDeep(
 									message: "This expression has no valid owning slot.",
 								},
 							]
-						: formLogicFindings(expression, ctx);
+						: formLogicFindings(expression, ctx, doc);
 				for (const error of findings) {
 					// Indices into `formLinkEntries`: the destinations in
 					// order, then the otherwise link.

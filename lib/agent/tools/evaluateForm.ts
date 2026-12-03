@@ -77,7 +77,7 @@ export const evaluateFormInputSchema = formAddressSchema
 			.max(100)
 			.optional()
 			.describe(
-				"Values from the preceding Search, by visible Search field name. Date ranges use name:from and name:to. On Web Apps, a field the worker also searched for blank adds name:blank, set to true; Android's Search screen has no such box. Hidden values are worked out by the search, so leave them out.",
+				"Values from the preceding Search, by visible Search field name. Date ranges use name:from and name:to. When a field already has that exact name, use =from:name or =to:name for the range bound. On Web Apps, a field the worker also searched for blank adds name:blank, or =blank:name if a field has that exact name. Set that answer to true; Android's Search screen has no such box. Hidden values are worked out by the search, so leave them out.",
 			),
 		language: languageTagSchema.optional(),
 		platform: z

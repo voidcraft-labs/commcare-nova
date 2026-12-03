@@ -836,6 +836,140 @@ def test_published_android_search_keeps_the_saved_keys_when_web_apps_cannot_open
             assert changed["label"] == "Name in Nova"
 
 
+@pytest.mark.parametrize("name", ['worker "zone"', "worker's zone"], ids=["double-quote", "apostrophe"])
+def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(android_documents, hq, android_walk_evidence, name):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-key-quotes", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"key": name, "walk": walk})
+            if "'" in name:
+                assert not any("query" in step for step in walk.get("steps", [])), walk
+                raised = walk["raised"]
+                assert raised["class"] == "java.lang.NullPointerException", raised
+                assert 'Cannot invoke "Object.getClass()"' in raised["message"], raised
+            else:
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and list(query["prompts"]) == [name], query
+
+
+@pytest.mark.parametrize("expression", [".", "current()"], ids=["self", "original-context"])
+def test_android_sends_search_answers_without_evaluating_the_saved_check(
+    android_documents, hq, android_walk_evidence, editor_driver, expression,
+):
+    from corehq import privileges
+
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    test = f"string-length({expression}) < {len(observe.QUERY_ANSWER)}"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        module = operations.held_app(unit, app_id).get_module(0)
+        identities = (module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [{
+            "doc_type": "CaseSearchProperty", "name": "case_name", "label": {"en": "Client name"},
+            "validations": [{
+                "doc_type": "Assertion", "test": test, "text": {"en": "The answer is too long"},
+            }],
+        }])
+
+        def reopen(label):
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, identities[0], unit=unit)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            menu = operations.held_app(unit, app_id).get_module(0)
+            assert (menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) == identities
+            [prompt] = menu.search_config.properties
+            assert prompt.label["en"] == label
+            assert prompt.validations[0].test == test
+
+        def worker(stage, label):
+            with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+                blobs = Blobs()
+                probe = observe.app(served, blobs, label=stage, archive=observe.release_archive(served), commands=[command], views=True)
+                answer = blobs.get_json(probe["answer"])
+                assert answer["install"] == "Installed", answer
+                walk = answer["walks"][command]
+                [query] = [step["query"] for step in walk["steps"] if "query" in step]
+                assert label in _texts(query["controls"]), query
+                typed = query["withAnswer"]
+                assert typed["answer"] == observe.QUERY_ANSWER
+                assert typed["RemoteQuerySessionManager.getErrors"] == {}, walk
+                assert typed["RemoteQuerySessionManager.getRawQueryParams"]["case_name"] == [observe.QUERY_ANSWER], walk
+                return {"stage": stage, "walk": walk, "exchanges": blobs.get_json(probe["hq"])}
+
+        reopen("Client name")
+        before = worker("source", "Client name")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("android-search-validation-context:api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+
+            def read(stage, **options):
+                answers = retain.app_reads(author, app_id, credential)
+                project_data, media = retain.project_data_reads(author, app_id, credential)
+                inputs = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+                inputs["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+                (result,) = retain.run_bundle([{
+                    "id": f"android-search-validation-context-{stage}", "mode": "first-read", "input": inputs,
+                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
+                }])
+                assert result["kind"] == "read", result.get("findings")
+                return result["held"][0]["found"], result
+
+            imported, _ = read("source")
+            menu = imported["moduleOrder"][0]
+            [field] = imported["modules"][menu]["caseListConfig"]["searchInputs"]
+            content = {key: value for key, value in field.items() if key != "uuid"}
+            content["label"] = "Name in Nova"
+            _, edited = read("nova-edit", emitApplication={
+                "appId": app_id, "domain": unit.domain,
+                "mutations": [{"kind": "updateSearchInput", "moduleUuid": menu, "uuid": field["uuid"], "searchInput": content}],
+            })
+            payload = edited["application"]
+            with author.step("android-search-validation-context:publish"):
+                uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+            assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+
+            reopen("Name in Nova")
+            after = worker("published", "Name in Nova")
+            reread, _ = read("published")
+            [changed] = reread["modules"][menu]["caseListConfig"]["searchInputs"]
+            assert changed["uuid"] == field["uuid"] and changed["label"] == "Name in Nova"
+            assert changed["validation"] == field["validation"]
+        android_walk_evidence({"expression": expression, "before": before, "after": after, "identities": identities})
+
+
 @pytest.mark.parametrize("variant_name", [
     "address-picker-with-stored-default",
     "address-picker-with-a-calculated-default",
