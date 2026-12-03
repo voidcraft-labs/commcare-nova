@@ -13,6 +13,7 @@ export function submittedSearchResultDetailAnswers(
 	values: ReadonlyMap<string, string>,
 	defaultSearch: boolean,
 	searchInputs: readonly SearchInputDef[] = [],
+	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
 	const referencedInputs = new Set(
 		columns.flatMap((column) =>
@@ -26,7 +27,7 @@ export function submittedSearchResultDetailAnswers(
 	);
 	const submitted =
 		referencedPrompts.length > 0 && !defaultSearch
-			? withSearchInputExpressionValues(referencedPrompts, values)
+			? withSearchInputExpressionValues(searchInputs, values, encoding)
 			: values;
 	const logicalNames = new Map(
 		referencedPrompts.map((prompt) => [prompt.uuid, prompt.name]),

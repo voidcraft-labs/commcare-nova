@@ -115,6 +115,7 @@ export async function appTestDetails(
 			),
 			screen.source.searchEntry?.defaultSearch === true,
 			mod.caseListConfig?.searchInputs,
+			"tool",
 		),
 	);
 	const result =
@@ -201,6 +202,7 @@ async function readDisplayRow(
 				withSearchInputExpressionValues(
 					config.searchInputs,
 					new Map(answers?.map((row) => [row.name, row.value])),
+					"tool",
 				),
 				context.clock.timeZone,
 			),
