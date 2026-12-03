@@ -213,6 +213,7 @@ async function appTestCompletedSearch(
 			new Map(
 				(prior.searchAnswers ?? []).map(({ name, value }) => [name, value]),
 			),
+			"tool",
 		);
 		return {
 			menu: supplier,
@@ -290,30 +291,22 @@ async function appTestFormContext(
 			screen.formUuid,
 			screen.moduleUuid,
 		)) {
-			if (supplier === screen.moduleUuid) {
-				if (read.readsResults && !searchResults)
-					searchResults = (
-						await appTestCompletedSearch(
-							context,
-							scope,
-							state,
-							supplier,
-							true,
-							formReadsSearchScore(context.doc, screen.formUuid),
-						)
-					).results;
-			} else {
-				frames.push(
-					await appTestCompletedSearch(
-						context,
-						scope,
-						state,
-						supplier,
-						read.readsResults,
-						formReadsSearchScore(context.doc, screen.formUuid),
-					),
-				);
-			}
+			const own = supplier === screen.moduleUuid;
+			const needsResults =
+				read.readsResults && (!own || searchResults === undefined);
+			// A no-matches form already carries its exact submitted answers.
+			if (own && screen.searchAnswers !== undefined && !needsResults) continue;
+			const completed = await appTestCompletedSearch(
+				context,
+				scope,
+				state,
+				supplier,
+				needsResults,
+				formReadsSearchScore(context.doc, screen.formUuid),
+			);
+			if (own && completed.results !== undefined)
+				searchResults = completed.results;
+			if (!own || screen.searchAnswers === undefined) frames.push(completed);
 		}
 		searches = frames;
 	}

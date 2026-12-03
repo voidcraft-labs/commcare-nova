@@ -1,5 +1,5 @@
 import { isDateFormatPreset, resolveCommCareDatePattern } from "../dateFormats";
-import { caseReferenceText } from "../hashtagSegments";
+import { caseReferenceText, isSearchHashtagAddress } from "../hashtagSegments";
 import type { LookupColumnId, LookupTableId } from "../lookupIds";
 import type { LookupRead } from "../lookupRead";
 import type { Uuid } from "../uuid";
@@ -420,7 +420,12 @@ function printWith(
 					ctx.searchInputName?.(term.searchInputUuid, term.supplier),
 					path,
 				);
-				if (name !== undefined) emit(`#search/${name}`);
+				if (name !== undefined)
+					emit(
+						isSearchHashtagAddress(name, term.supplier !== undefined)
+							? `#search/${name}`
+							: `search(${quoteXPathLiteral(term.searchInputUuid)})`,
+					);
 				break;
 			}
 			case "session-user":
