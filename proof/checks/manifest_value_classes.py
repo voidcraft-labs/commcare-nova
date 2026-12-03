@@ -6776,7 +6776,7 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
         identifier = grouping.get("index_identifier")
         template = detail.get("case_tile_template")
         if (template in ("custom", "icon_text_grid") and isinstance(identifier, str)
-                and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None):
+                and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is not None):
             if template == "icon_text_grid":
                 assigned = {value for col in _columns(detail) if isinstance(value := col.get("case_tile_field"), str)}
                 if not NAMED_TILE_FIELDS <= assigned:
@@ -7249,7 +7249,7 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
     identifier, header_rows = group.get("index_identifier"), group.get("header_rows", 2)
     if not isinstance(identifier, str) or (
         TILE_GROUP_CONNECTION.fullmatch(identifier) is None
-        and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
+        and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
     ):
         return False
     if type(header_rows) is not int or header_rows < 1:
@@ -15374,11 +15374,11 @@ def _custom_short_tile_group(use, templates=("custom",)):
 
 TILE_GROUP_CONNECTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*")
-TILE_GROUP_CONNECTED_CASE_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*/@case_type")
+TILE_GROUP_CONNECTION_ATTRIBUTE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*/@(?:case_type|relationship)")
 
 
-def tile_group_by_connected_case_type(use, manifest):
-    """The active short tile's group reads the type recorded on a case index."""
+def tile_group_by_connection_attribute(use, manifest):
+    """The active short tile's group reads an attribute recorded on a case index."""
     at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
     if at is None:
         return None
@@ -15387,7 +15387,7 @@ def tile_group_by_connected_case_type(use, manifest):
     group, detail = tile
     identifier = group.get("index_identifier")
     return (isinstance(identifier, str)
-            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is not None
+            and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is not None
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
@@ -15445,7 +15445,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
             and TILE_GROUP_CONNECTION.fullmatch(identifier) is None
-            and TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(identifier) is None
+            and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
             and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is None
             and not _tile_group_index_has_two_steps(identifier)
             and not _tile_group_index_starts_with_hyphen(identifier))
@@ -15462,7 +15462,7 @@ def tile_group_header_covers_all_cells(use, manifest):
     name = group.get("index_identifier")
     return (isinstance(name, str)
             and (TILE_GROUP_CONNECTION.fullmatch(name) is not None
-                 or TILE_GROUP_CONNECTED_CASE_TYPE.fullmatch(name) is not None)
+                 or TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(name) is not None)
             and _tile_header_covers_all_cells(group, detail))
 
 
@@ -16429,7 +16429,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
     "case-search/address-receiver-single-choice-lookup-position": single_choice_receives_from_address,
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
-    "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
+    "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),

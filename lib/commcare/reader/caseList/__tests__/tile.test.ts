@@ -237,39 +237,45 @@ describe("tiles", () => {
 		},
 	);
 
-	it("keeps a grouped tile's connected case type through HQ and a second reading", async () => {
-		const columns = [
-			plainColumn(uuid(1), "case_name", "Name", {
-				tile: tileCell(0, 0, 12, 1),
-			}),
-			plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
-		];
-		const grouping = {
-			identifier: "my.parent",
-			key: "case-type",
-			headerRows: 1,
-		} as const;
-		const doc = patients(columns, { list: { tile: { grouping } } });
-		const reading = await readLists(doc, {
-			firstPassOnly: false,
-			edit: (app) => {
-				Object.assign(app.modules[0].case_details.short.columns[0], {
-					show_border: false,
-					show_shading: false,
-				});
-			},
-		});
-		expect(closedCodes(reading)).toEqual([]);
-		expect(
-			reading.app.modules[0]?.case_details.short.case_tile_group,
-		).toMatchObject({
-			index_identifier: "my.parent/@case_type",
-			header_rows: 1,
-		});
-		expect(listOf(reading).tile?.grouping).toEqual(grouping);
-		expect(listOf(reading).columns[0].tile).not.toHaveProperty("showBorder");
-		expect(listOf(reading).columns[0].tile).not.toHaveProperty("showShading");
-	});
+	it.each([
+		["case-type", "case_type"],
+		["relationship", "relationship"],
+	] as const)(
+		"keeps a grouped tile's %s through HQ and a second reading",
+		async (key, attribute) => {
+			const columns = [
+				plainColumn(uuid(1), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+				}),
+				plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
+			];
+			const grouping = {
+				identifier: "my.parent",
+				key,
+				headerRows: 1,
+			} as const;
+			const doc = patients(columns, { list: { tile: { grouping } } });
+			const reading = await readLists(doc, {
+				firstPassOnly: false,
+				edit: (app) => {
+					Object.assign(app.modules[0].case_details.short.columns[0], {
+						show_border: false,
+						show_shading: false,
+					});
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			expect(
+				reading.app.modules[0]?.case_details.short.case_tile_group,
+			).toMatchObject({
+				index_identifier: `my.parent/@${attribute}`,
+				header_rows: 1,
+			});
+			expect(listOf(reading).tile?.grouping).toEqual(grouping);
+			expect(listOf(reading).columns[0].tile).not.toHaveProperty("showBorder");
+			expect(listOf(reading).columns[0].tile).not.toHaveProperty("showShading");
+		},
+	);
 
 	it("points to the heading when there is no body under a valid connection", async () => {
 		const name = plainColumn(uuid(1), "case_name", "Name", {
@@ -309,7 +315,7 @@ describe("tiles", () => {
 		["parent/parent", "case-tile-group-path-through-a-scalar-index"],
 		["parent/*", "case-tile-group-path-through-a-scalar-index"],
 		[
-			"parent/@relationship",
+			"parent/@unsupported",
 			"case-tile-group-identifier-outside-an-xml-element-name",
 		],
 	])(

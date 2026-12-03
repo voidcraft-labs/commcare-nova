@@ -2113,8 +2113,9 @@ and reports a dangling or incompatible source at the selection that needs repair
 
 A tile can also GROUP its cases: `caseListConfig.tile.grouping` carries an
 `identifier` (a case-index name that uses the case operation connection grammar,
-including hyphens) and `headerRows`. Cases sharing that connection appear
-together under one heading. Grouping lives INSIDE the tile
+including hyphens) and `headerRows`. The group key can be the target ID, the
+recorded target case type, or the recorded connection kind. The case list and its
+form session read the same index attribute when a key is selected. Grouping lives INSIDE the tile
 layout, so "a group on a detail with no tile" is unrepresentable rather than
 merely rejected, and turning the tile off clears the grouping in the same write.
 

@@ -109,7 +109,7 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 		`${A}detail-case-tile-group-index-identifier-header-rows`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
-	groupCaseType: take(
+	groupIndexAttribute: take(
 		`${A}case-tile-group-by-connected-case-type`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
@@ -695,7 +695,9 @@ export function readTile(
 				config.grouping = {
 					...cursor.take(
 						"index_identifier",
-						groupKey.key === "case-type" ? T.groupCaseType : T.groupIdentifier,
+						groupKey.key === undefined
+							? T.groupIdentifier
+							: T.groupIndexAttribute,
 						() => groupKey,
 					).value,
 					headerRows: cursor.take("header_rows", T.groupRows, Number).value,

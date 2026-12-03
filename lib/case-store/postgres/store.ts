@@ -2282,7 +2282,9 @@ export class PostgresCaseStore implements CaseStore {
 		const indexGroupKey = sql.ref(
 			args.indexGroupKey === "case-type"
 				? "grouping_index.target_case_type"
-				: "grouping_index.ancestor_id",
+				: args.indexGroupKey === "relationship"
+					? "grouping_index.relationship"
+					: "grouping_index.ancestor_id",
 		);
 		const groupKey = sql<string>`coalesce((select ${indexGroupKey} from case_indices as grouping_index where grouping_index.case_id = c.case_id and grouping_index.identifier = ${args.indexIdentifier} and grouping_index.depth = 1 order by grouping_index.ancestor_id limit 1), '')`;
 

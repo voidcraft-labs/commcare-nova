@@ -29,7 +29,7 @@
 // The `function` value is the only thing the device validates, and it
 // validates it loosely: `DetailGroupParser::parse` runs
 // `XPathParseTool.parseXPath` and nothing else. Nova narrows it to a
-// single case index or its case type attribute. The index name can include
+// single case index or one of its two case index attributes. The index name can include
 // a hyphen or period after its first character.
 
 import type { Element } from "domhandler";
@@ -43,19 +43,26 @@ import {
 
 type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key">;
 
-/** The case index supplies either its target ID or its target case type. */
+const INDEX_ATTRIBUTES = {
+	"case-type": "case_type",
+	relationship: "relationship",
+} as const;
+
+/** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
 	return [
 		w.step("index"),
 		w.step(grouping.identifier),
-		...(grouping.key === "case-type" ? [w.attr("case_type")] : []),
+		...(grouping.key === undefined
+			? []
+			: [w.attr(INDEX_ATTRIBUTES[grouping.key])]),
 	];
 }
 
 export function tileGroupSourceIdentifier(grouping: GroupingKey): string {
-	return grouping.key === "case-type"
-		? `${grouping.identifier}/@case_type`
-		: grouping.identifier;
+	return grouping.key === undefined
+		? grouping.identifier
+		: `${grouping.identifier}/@${INDEX_ATTRIBUTES[grouping.key]}`;
 }
 
 /** HQ stores the suffix as part of the free-text index identifier. */
@@ -67,8 +74,9 @@ export function parseTileGroupSourceIdentifier(
 	if (!caseTileGroupingIdentifierSchema.safeParse(identifier).success)
 		return undefined;
 	if (attribute === undefined) return { identifier };
-	if (attribute === "@case_type" && tail.length === 0)
-		return { identifier, key: "case-type" };
+	if (tail.length > 0) return undefined;
+	if (attribute === "@case_type") return { identifier, key: "case-type" };
+	if (attribute === "@relationship") return { identifier, key: "relationship" };
 	return undefined;
 }
 
