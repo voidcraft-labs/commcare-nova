@@ -1500,6 +1500,28 @@ function untypedTested(
 /** Every row, in the order of the table. */
 export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 	{
+		// A historical type-only reference prints the first allocation of
+		// that type. Reading its actual id retains the responsible action.
+		id: "first-child-allocation",
+		rewrite(node, context) {
+			const leaf = termOf(node);
+			if (
+				leaf?.kind !== "session-datum" ||
+				leaf.datum.kind !== "new-child-case" ||
+				leaf.datum.operation !== undefined
+			)
+				return undefined;
+			const { caseType } = leaf.datum;
+			const exact = context.supplies.refs.find(
+				({ ref }) =>
+					ref.kind === "new-child-case" &&
+					ref.caseType === caseType &&
+					ref.operation !== undefined,
+			);
+			return exact && { kind: "term", term: { ...leaf, datum: exact.ref } };
+		},
+	},
+	{
 		id: "field-spelling",
 		rewrite(node, context, at) {
 			const read = formRead(node);

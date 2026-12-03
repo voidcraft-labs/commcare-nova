@@ -49,11 +49,26 @@ def _survey_run(core_runner, app, form, answers, *, restore=None):
     return runs[0]
 
 
-@pytest.mark.parametrize(("index_name", "same_type"), [
-    ("parent", False), ("household_ref", False), ("parent", True),
-], ids=["original", "named-child-link", "second-allocation-of-same-type"])
+def _inactive_subcase_export_paths(form):
+    from corehq.apps.export.models.new import ExportGroupSchema, FormExportDataSchema
+
+    group = ExportGroupSchema(path=[])
+    FormExportDataSchema._add_export_items_for_cases(group, [form], [])
+    [inactive] = [action for action in form.actions.subcases if action.condition.type == "never"]
+    prefix = f"{inactive.form_element_name}.index."
+    return [item.path for item in group.items if item.label.startswith(prefix)]
+
+
+@pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name"), [
+    ("parent", False, False, False), ("household_ref", False, False, False),
+    ("household.ref", False, False, False), ("café", False, False, False),
+    ("parent", True, False, False), ("child_ref", True, True, False),
+    ("parent", False, False, True),
+], ids=["original", "named-child-link", "dotted-child-link", "unicode-child-link",
+        "second-allocation-of-same-type", "two-creates-sharing-an-allocation",
+        "keep-required-on-an-external-id-question"])
 def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
-    hq, core_runner, editor_driver, tmp_path, index_name, same_type,
+    hq, core_runner, editor_driver, tmp_path, index_name, same_type, shared_id, external_name,
 ):
     import json
     from pathlib import Path
@@ -83,8 +98,20 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             attachment = f"{registration['unique_id']}.xml"
             xml = etree.fromstring(source["_attachments"][attachment].encode())
             (target,) = xml.xpath("//*[local-name()='setvalue' and contains(@ref, '/nova_subcase_0/case/@case_id')]")
-            target.set("value", "instance('commcaresession')/session/data/case_id_new_episode_2")
+            allocation = 1 if shared_id else 2
+            target.set("value", f"instance('commcaresession')/session/data/case_id_new_episode_{allocation}")
             source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
+    required = "/data/patient_name != 'Skip'"
+    if external_name:
+        registration = source["modules"][0]["forms"][0]
+        registration["actions"]["subcases"][0]["name_update"]["question_path"] = "/data/nova_trimmed_contact_name"
+        registration["actions"]["open_case"]["external_id"] = "/data/nova_trimmed_episode_name"
+        attachment = f"{registration['unique_id']}.xml"
+        xml = etree.fromstring(source["_attachments"][attachment].encode())
+        [name_bind] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/episode_name']")
+        name_bind.set("required", required)
+        name_bind.set(f"{VELLUM}requiredCondition", required)
+        source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
         with state.operation("adopt-old-extension-source", b"retained-extension"):
             result = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
@@ -96,14 +123,27 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
                  if any(child.condition.type == "never" for child in form.actions.subcases)]
         assert len(forms) == 2
         for form in forms:
+            [before] = [child for child in form.actions.subcases if child.condition.type == "never"]
+            export_before = _inactive_subcase_export_paths(form)
             saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
             assert saved.save and saved.save.status == 200 and not saved.refused, saved
             current = operations.held_app(state, app_id).get_form(form.unique_id)
             [held] = [child for child in current.actions.subcases if child.condition.type == "never"]
             assert held.case_type == "episode" and held.name_update.question_path
+            export_after = _inactive_subcase_export_paths(current)
+            if before.relationship == "extension":
+                assert held.relationship == "child"
+                assert len(export_before) == 3 and len(export_after) == 2
+                assert "host" in str(export_before) and "parent" in str(export_after)
+            write_evidence(f"inactive-subcase-export-{form.unique_id}", {
+                "before": [str(path) for path in export_before], "after": [str(path) for path in export_after],
+            })
             builder = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
             assert builder.loaded and builder.saved and not builder.page_errors, builder
             xml = etree.fromstring(builder.stored_source.encode())
+            if external_name and current == operations.held_app(state, app_id).get_module(0).get_form(0):
+                [seen] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/episode_name']/@required")
+                assert seen == required
             assert xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']/*[local-name()='index']/*/@relationship") == ["extension"]
         current = operations.held_app(state, app_id)
         assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in current.modules] == original
@@ -126,25 +166,34 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
                     parent_id = extension.findtext(f"{CASE}index/{CASE}parent")
                     case_id = extension.get("case_id")
                     assert parent_id and case_id and case_id != parent_id
-                    assert len(xml.xpath(f"//*[@case_id='{case_id}']/*[local-name()='create']")) == 1
+                    overlaps = shared_id and "contact_name" in answer_paths
+                    writes = xml.xpath(f"//*[@case_id='{case_id}']/*[local-name()='create']")
+                    assert len(writes) == (2 if overlaps else 1)
+                    if overlaps:
+                        assert [node.findtext(f"{CASE}case_name") for node in writes] == [
+                            "Kept episode_name", "Kept contact_name",
+                        ]
                     assert extension.find(f"{CASE}index/{CASE}parent").get("relationship") == "extension"
                     result = operations.process_case_blocks(state, raw)
                     assert result.refusal is None, result.refusal
                     child = result.touched[case_id].case
-                    assert child.type == "episode" and child.name == f"Kept {answer_paths[1]}"
-                    [link] = child.indices
+                    assert child.type == "episode"
+                    assert child.name == ("Kept contact_name" if overlaps else f"Kept {answer_paths[1]}")
+                    [link] = [one for one in child.indices if one.identifier == "parent"]
                     assert (link.referenced_id, link.relationship) == (parent_id, "extension")
                     if "contact_name" in answer_paths:
                         [contact] = [one.case for one in result.touched.values() if one.case.name == "Kept contact_name"]
                         assert contact.type == ("episode" if same_type else "contact")
-                        assert contact.case_id != case_id
+                        assert (contact.case_id == case_id) == overlaps
                         if same_type:
-                            allocated = [item for item in run["trace"] if item.get("datum") == "case_id_new_episode_2"]
+                            allocated = [item for item in run["trace"]
+                                         if item.get("datum") == f"case_id_new_episode_{allocation}"]
                             assert len(allocated) == 1
                             marked = etree.fromstring(form_step(run)["submission"].encode())
                             [written] = marked.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']/@case_id")
                             assert written == allocated[0]["step"]["value"], (written, allocated)
-                        [connection] = contact.indices
+                        [connection] = [one for one in contact.indices
+                                        if not overlaps or one.identifier == index_name]
                         assert (connection.identifier, connection.referenced_id, connection.relationship) == (
                             index_name, parent_id, "child",
                         )
@@ -156,7 +205,10 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             replies = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(replies, data, media, BASE, claims="full")
-        source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+        source["declaration"] = {
+            "runsOnlyOn": None if index_name.isascii() else "android",
+            "splitDatetime": False,
+        }
         write_evidence(f"legacy-extension-reader-source-{index_name}-{same_type}", source)
         request = {"id": "legacy-extension-source", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
@@ -164,6 +216,8 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
         assert reading["kind"] == "read", reading.get("findings")
         [question] = [field for field in reading["held"][0]["found"]["fields"].values()
                       if field["id"] == "episode_name"]
+        if external_name:
+            assert question.get("required"), question
         [publication] = retain.run_bundle([{**request, "emitApplication": {
             "appId": app_id, "domain": state.domain, "mutations": [{
                 "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
