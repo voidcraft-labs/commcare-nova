@@ -2715,8 +2715,9 @@ function readOrdinaryAdvancedActions(
 						(sourceLogic?.required === undefined ||
 							sameXPathText(sourceLogic.required, "true()")) &&
 						sourceLogic?.relevant === undefined &&
+						// The bound validator checks which relationship values the
+						// answer can supply, independent of comparison order.
 						validation !== undefined &&
-						sameXPathText(validation, ". = 'child' or . = 'extension'") &&
 						!field.expressions.some((slot) => slot.slot === "default_value") &&
 						!own &&
 						context === "" &&

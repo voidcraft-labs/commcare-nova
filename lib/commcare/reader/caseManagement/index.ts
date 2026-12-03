@@ -73,6 +73,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
+import { absolutePath } from "../xform/generated";
 import {
 	ADVANCED_CLAIMS,
 	advancedKindBlockClaim,
@@ -607,11 +608,15 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 	const doc = ctx.doc;
 	if (!doc) return;
 	const changes = new Map<Uuid, Expression | undefined>();
+	const savedNameChecks = new Set<Uuid>();
 	for (const menu of ctx.draft.modules)
 		for (const form of menu.forms) {
 			if (form.xform === null || doc.forms[form.uuid] === undefined) continue;
-			const fields = readFields(form.xform).filter(
-				(field) => field.scalarConstraint,
+			const fields = readFields(form.xform);
+			const trimmed = new Set(
+				form.xform.generated.flatMap(({ purpose, owner }) =>
+					purpose === "trimmed" ? [owner] : [],
+				),
 			);
 			if (fields.length === 0) continue;
 			const guards = caseScalarTextGuards(doc, form.uuid, {
@@ -620,16 +625,21 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 			for (const field of fields) {
 				const uuid = field.uuid;
 				const held = field.scalarConstraint;
-				if (
-					uuid === undefined ||
-					!held ||
-					!caseScalarTextGuardIsChecked(field.kind)
-				)
+				if (uuid === undefined || !caseScalarTextGuardIsChecked(field.kind))
 					continue;
 				const guard = guards.get(uuid);
 				const built = doc.fields[uuid];
 				if (
+					guard === "reject" &&
+					field.scalarCheck !== "reject" &&
+					trimmed.has(absolutePath(field.node, field.node.rootName))
+				) {
+					savedNameChecks.add(uuid);
+					continue;
+				}
+				if (
 					!guard ||
+					!held ||
 					guard !== field.scalarCheck ||
 					built === undefined ||
 					!("validate" in built) ||
@@ -651,8 +661,14 @@ export function settleScalarConstraints(ctx: ReadContext): void {
 				}
 			}
 		}
-	if (changes.size === 0) return;
+	if (changes.size === 0 && savedNameChecks.size === 0) return;
 	ctx.doc = withCandidate(doc, (draft) => {
+		for (const uuid of savedNameChecks) {
+			const field = draft.fields[uuid];
+			if (field && caseScalarTextGuardIsChecked(field.kind)) {
+				Object.assign(field, { caseNameUsesSavedValidation: true });
+			}
+		}
 		for (const [uuid, validate] of changes) {
 			const field = draft.fields[uuid];
 			if (!field || !("validate" in field)) continue;

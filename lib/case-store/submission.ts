@@ -173,6 +173,8 @@ export interface EnvelopeCaseOperation {
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
 	readonly basicOwnNameDay?: true;
+	/** The committed question checks the length of a trimmed case name and accepts whitespace. */
+	readonly allowBlankCreateName?: true;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */
