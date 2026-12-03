@@ -252,7 +252,8 @@ def _republish_with_question_edit(state, editor_driver, app_id, form, witness):
     ("age", (("0", "0"), ("7", "7"))),
     ("colour", (("1", "red"), ("2", "blue"))),
     ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
-], ids=["whole-number", "single-choice", "hidden-value"])
+    ("visit_date", (("2024-02-29", "2024-02-29"), ("2026-12-03", "2026-12-03"))),
+], ids=["whole-number", "single-choice", "hidden-value", "calendar-date"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
@@ -312,10 +313,16 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     assert applied.touched[expected_id].case.type == "visit"
 
 
-@pytest.mark.parametrize("write_note", [False, True], ids=["name-only", "with-property"])
-@pytest.mark.parametrize("close_after", [False, True], ids=["root-closes", "both-close"])
+@pytest.mark.parametrize(("write_note", "close_after", "root_writes_reason"), [
+    (False, False, False),
+    (True, False, False),
+    (False, True, False),
+    (True, True, False),
+    (True, True, True),
+], ids=["name-only", "with-property", "both-close-name-only", "both-close-with-property",
+        "both-close-with-disjoint-properties"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path, write_note, close_after,
+    hq, core_runner, editor_driver, tmp_path, write_note, close_after, root_writes_reason,
 ):
     from dataclasses import replace
 
@@ -342,6 +349,18 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                     })
                 if close_after:
                     etree.SubElement(case, f"{CASE}close")
+                if root_writes_reason:
+                    [root_case] = root.xpath("//*[local-name()='nova_operations']/*[*[local-name()='case']/*[local-name()='close']]/*[local-name()='case' and not(*[local-name()='create'])]")
+                    root_case.insert(0, etree.Element(f"{CASE}update"))
+                    etree.SubElement(root_case[0], f"{CASE}closed_reason")
+                    form_root = root.xpath("//*[local-name()='instance'][1]/*[local-name()='data']")[0]
+                    [path] = root_case.xpath("ancestor::*[local-name()='data']/*[local-name()='nova_operations']/*[*[local-name()='case' and *[local-name()='close'] and not(*[local-name()='create'])]]")
+                    operation = etree.QName(path).localname
+                    model = form_root.getparent().getparent()
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                        "nodeset": f"/data/nova_operations/{operation}/case/update/closed_reason",
+                        "calculate": "'Last visit completed'",
+                    })
 
             ops.set_form_source(author, app_id, 0, 0, edit, what="save and close the repeated case")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
@@ -350,7 +369,7 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         for stage in ("hq-source", "nova-reopened"):
             if stage == "nova-reopened":
-                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-root-close-{write_note}-{close_after}")
+                form = _republish_with_question_edit(state, editor_driver, app_id, form, f"repeat-root-close-{write_note}-{close_after}-{root_writes_reason}")
             built = compare.build(state, app_id, record)
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
@@ -361,18 +380,16 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 }, restore=etree.tostring(restore))
                 assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                 submitted, _ = unmarked_submission(run)
-                effects = [
-                    etree.QName(child).localname
-                    for block in etree.fromstring(submitted).iter(f"{CASE}case")
+                root_close, repeated_create = [
+                    block for block in etree.fromstring(submitted).iter(f"{CASE}case")
                     if block.get("case_id") == keyed
-                    for child in block
                 ]
-                expected_effects = ["close", "create", "update"]
-                if write_note:
-                    expected_effects.append("update")
-                if close_after:
-                    expected_effects.append("close")
-                assert effects == expected_effects
+                assert sorted(etree.QName(child).localname for child in root_close) == [
+                    "close", *(["update"] if root_writes_reason else []),
+                ]
+                assert sorted(etree.QName(child).localname for child in repeated_create) == sorted([
+                    "create", "update", *(["update"] if write_note else []), *(["close"] if close_after else []),
+                ])
                 initial = operations.process_case_blocks(state, _submission(stored))
                 assert initial.refusal is None
                 applied = operations.process_case_blocks(
@@ -387,6 +404,8 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 assert device_case.findtext("case_name") == member_name
                 if write_note:
                     assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
+                if root_writes_reason:
+                    assert result.case_json["closed_reason"] == device_case.findtext("closed_reason") == "Last visit completed"
 
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [

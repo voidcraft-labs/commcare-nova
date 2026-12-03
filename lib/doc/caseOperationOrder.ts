@@ -471,7 +471,8 @@ export function caseOperationWireOrderViolationDetails(
 /** The root selects an existing case from the opening snapshot. A plain
  * namespaced create of the same type can update its name and owner, and
  * preserves its closed status unless it also closes the case. Both
- * closes use the same submission metadata. */
+ * closes use the same submission metadata. Disjoint leaf writes can also
+ * run in either order. */
 export function rootCloseCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
@@ -481,7 +482,8 @@ export function rootCloseCommutesWithKeyedRepeat(
 		close.forEach === undefined &&
 		close.target.kind === "expression" &&
 		close.placement?.kind === "save-to-case" &&
-		!close.writes?.length &&
+		!close.links?.length &&
+		closeWritesCommuteWithCreate(close, create) &&
 		create.action === "create" &&
 		create.forEach !== undefined &&
 		create.target.kind === "new" &&
@@ -497,6 +499,34 @@ export function rootCloseCommutesWithKeyedRepeat(
 		!create.writes?.some((write) => write.via !== undefined) &&
 		!create.links?.length
 	);
+}
+
+function closeWritesCommuteWithCreate(
+	close: CaseOperation,
+	create: CaseOperation,
+): boolean {
+	const createProperties = new Set(
+		create.writes?.map(({ property }) => property),
+	);
+	for (const { property, via } of close.writes ?? []) {
+		if (
+			via !== undefined ||
+			property === "name" ||
+			property === "case_name" ||
+			property === "owner_id" ||
+			property === "userid" ||
+			property === "case_type" ||
+			createProperties.has(property)
+		)
+			return false;
+		if (
+			(property === "external_id" || property === "hq_user_id") &&
+			(createProperties.has("external_id") ||
+				createProperties.has("hq_user_id"))
+		)
+			return false;
+	}
+	return true;
 }
 
 /** An earlier update of a distinct row or of disjoint ordinary properties

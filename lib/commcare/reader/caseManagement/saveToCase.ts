@@ -2557,7 +2557,11 @@ function readBlock(
 				);
 				if (read.kind === "worker-record" || read.kind === "new")
 					return { ok: false };
-				if (read.kind === "session" && !isSessionDatumPath(linkNode)) {
+				if (
+					read.kind === "session" &&
+					!isSessionDatumPath(linkNode) &&
+					!isSelectedCaseRowId(xform, block, linkValuePath)
+				) {
 					linkTarget = {
 						kind: "expression",
 						text,
@@ -2838,6 +2842,25 @@ function readTarget(
 			return { kind: "expression", text: selected, site };
 	}
 	return { kind: "session", text };
+}
+
+/** A several-case form's generated row carries the current selected case
+ * in @id. A link that reads it still targets the ordinary case for this row. */
+function isSelectedCaseRowId(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	path: readonly string[] | undefined,
+): boolean {
+	if (path?.at(-1) !== "@id") return false;
+	const parent = path.slice(0, -1).join("/");
+	return block.wrappers.some((wrapper) => {
+		const role = xform.roles.get(wrapper);
+		return (
+			role?.kind === "case-region" &&
+			role.container === "selected-case" &&
+			wrapper.path.join("/") === parent
+		);
+	});
 }
 
 /** A selected case or prior entry-created case is supplied as a session datum. */
@@ -3561,7 +3584,8 @@ export function readSaveToCaseBlocks(
 		};
 		const rawName = raw("case/create/case_name");
 		const rawOwner = raw("case/create/owner_id");
-		const noTextGuard = !guardKinds.includes("text");
+		const noTextGuard =
+			read.action === "create" && !guardKinds.includes("text");
 		if (rawName || rawOwner || noTextGuard)
 			candidate.read = {
 				...read,
