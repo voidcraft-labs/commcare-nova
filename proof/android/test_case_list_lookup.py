@@ -294,8 +294,9 @@ def test_case_list_lookup_uses_the_saved_result_field(hq, editor_driver, heading
 
 
 
-def test_android_lookup_matches_the_same_saved_property_on_both_search_result_types(hq, editor_driver):
-    """A lookup in Search results reads the field on the actual case of each type."""
+@pytest.mark.parametrize("remote_only", [False, True], ids=["property", "remote-relative-and-restored"])
+def test_android_lookup_matches_the_same_saved_property_on_both_search_result_types(hq, editor_driver, remote_only):
+    """A Search match reads the result row separately from the worker's restored casedb."""
     import json
 
     from corehq import privileges
@@ -318,6 +319,7 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                      properties=(("scan_id", "007"),),
                      indices=(("parent", "household", household.case_id, "child"),))
     other = replace(_case("lookup-other", "Maple"), case_type="household",
+                    owner_id="lookup-another-worker" if remote_only else casedata.USER_ID,
                     properties=(("scan_id", "7"),))
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member, other))
     config = replace(base.configuration,
@@ -326,7 +328,9 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                      },
                      privileges=base.configuration.privileges | CONFIGURATION.privileges,
                      case_search_enabled=True)
-    template = "scan_id"
+    template = ("concat(scan_id, ':', count(instance('casedb')/casedb/case[@case_type = 'household']))"
+                if remote_only else "scan_id")
+    both_types, only_maple = ("007:1", "7:1") if remote_only else ("007", "7")
     with hq_check(config) as (state, _):
         author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
         app_id = base.build(author)
@@ -379,7 +383,9 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                 answer = observe.app(
                     served, blobs, archive=archive, label=stage,
                     commands=[command], search_answers={storage: {}},
-                    case_lookup_returns_by_detail={search_detail: [{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}]},
+                    case_lookup_returns_by_detail={
+                        search_detail: [{"identifyKeys": [both_types]}, {"identifyKeys": [only_maple]}],
+                    },
                 )
                 installed = blobs.get_json(answer["answer"])
                 searches = [exchange for exchange in blobs.get_json(answer["hq"]) if "/phone/search/" in exchange["url"]]
@@ -414,7 +420,10 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
             doc = read["held"][0]["found"]
             menu_uuid = doc["moduleOrder"][0]
             lookup = doc["modules"][menu_uuid]["caseListConfig"]["deviceLookup"]
-            assert lookup["resultProperty"] == template, lookup
+            if remote_only:
+                assert lookup["resultFormula"]["kind"] == "call" and lookup["resultFormula"]["fn"] == "concat", lookup
+            else:
+                assert lookup["resultProperty"] == template, lookup
             label = "Match the household or member scan"
             [changed] = retain.run_bundle([{
                 "id": "case-lookup-mixed-result-types-edit", **options,
@@ -1542,7 +1551,7 @@ def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
     """Lookup settings are kept by HQ, but do not themselves declare a fixture."""
     from proof.editors import pages
     from proof.hq import operations
-    from proof.matrix import ops
+    from proof.matrix import ops, registry
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import lookups
 
@@ -1557,7 +1566,7 @@ def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
         app_id, menu_id = _lookup_case_list(
             state, editor_driver, extras=[{"key": "villages", "value": expression}],
         )
-        author = Authoring(state, {}, tag, operation=state.operation, driver=editor_driver)
+        author = Authoring(state, {}, registry.base("hq-lookups").id, operation=state.operation, driver=editor_driver)
         lookups.make_tables(author, [lookups.TABLES[1]])
         if column_declares_fixture:
             ops.set_json(author, app_id, "/modules/0/case_details/short/columns/-", {
