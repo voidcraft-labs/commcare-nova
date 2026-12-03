@@ -410,7 +410,7 @@ test("requires the new reader for retained worker clocks after the live case is 
 test("fences rollback when a native retype leaves values the preceding writer cannot edit", async ({
 	db,
 }) => {
-	const app = "retained-native-properties";
+	const app = "app-test";
 	const declaration = {
 		type: "object",
 		additionalProperties: false,
@@ -429,7 +429,7 @@ test("fences rollback when a native retype leaves values the preceding writer ca
 		.values(
 			makeCaseRow({
 				app_id: app,
-				project_id: "retained-props",
+				project_id: "project-test",
 				case_type: "visit",
 				case_id: "retained-props",
 				properties: JSON.stringify({
