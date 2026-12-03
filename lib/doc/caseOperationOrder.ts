@@ -21,6 +21,7 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
+import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
 import { isConditionArm } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
@@ -371,9 +372,7 @@ export function caseOperationWireOrderViolationDetails(
 	);
 	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
 	const rootFields = fieldsOutsideRepeats(doc, formUuid);
-	const rootTextFields = [...rootFields].filter(
-		(uuid) => doc.fields[uuid]?.kind === "text",
-	);
+	const rootTextFields = scalarTextFields(doc, rootFields);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
 	const earlierNonCreates: TargetedCaseOperation[] = [];
@@ -510,7 +509,7 @@ function keyedCreateOrderMatters(
 	operation: TargetedCaseOperation,
 	creates: ReadonlyMap<Uuid, CaseOperation>,
 	rootFields: ReadonlySet<Uuid>,
-	rootTextFields: readonly Uuid[],
+	rootTextFields: readonly ScalarTextField[],
 ): boolean {
 	if (operation.target.kind === "new") return false;
 	if (
@@ -606,60 +605,152 @@ function fieldsOutsideRepeats(
 	return fields;
 }
 
-/** Restrict the values that can enable an operation, using one scalar answer
- * shared across all repeat iterations. An unrecognized expression supplies no
- * restriction. Both comparisons must be textual to avoid XPath coercion. */
+type ScalarTextField = Extract<
+	BlueprintDoc["fields"][Uuid],
+	{ kind: "text" | "single_select" }
+>;
+
+function scalarTextFields(
+	doc: BlueprintDoc,
+	fields: ReadonlySet<Uuid>,
+): ScalarTextField[] {
+	return [...fields].flatMap((uuid) => {
+		const field = doc.fields[uuid];
+		return field?.kind === "text" || field?.kind === "single_select"
+			? [field]
+			: [];
+	});
+}
+
+interface TextPossibilities {
+	readonly values: ReadonlySet<string>;
+	readonly excluded: boolean;
+	/** Unknown clauses can narrow a bound, but that bound cannot then be negated. */
+	readonly exact: boolean;
+}
+
+function complement(values: TextPossibilities): TextPossibilities {
+	return { ...values, excluded: !values.excluded };
+}
+
+function intersectText(
+	a: TextPossibilities,
+	b: TextPossibilities,
+): TextPossibilities {
+	const exact = a.exact && b.exact;
+	if (a.excluded === b.excluded) {
+		return {
+			values: a.excluded
+				? a.values.union(b.values)
+				: a.values.intersection(b.values),
+			excluded: a.excluded,
+			exact,
+		};
+	}
+	const [outside, inside] = a.excluded ? [a, b] : [b, a];
+	return {
+		values: inside.values.difference(outside.values),
+		excluded: false,
+		exact,
+	};
+}
+
+function isScalarAnswer(value: Expression, field: ScalarTextField): boolean {
+	return (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		value.term.uuid === field.uuid &&
+		value.term.filters === undefined &&
+		value.term.role === undefined
+	);
+}
+
+function fixedComparisonText(
+	value: Expression,
+	field: ScalarTextField,
+): string | undefined {
+	const fixed = fixedChoiceText(value);
+	if (fixed !== undefined) return fixed;
+	if (
+		value.kind !== "term" ||
+		value.term.kind !== "choice" ||
+		value.term.field !== field.uuid ||
+		value.term.options.length !== 1 ||
+		field.kind !== "single_select" ||
+		field.optionsSource.kind !== "inline"
+	)
+		return undefined;
+	const [option] = value.term.options;
+	return field.optionsSource.options.find((one) => one.uuid === option)?.value;
+}
+
+/** One scalar Text or Single choice answer is shared across every repeat row.
+ * Compute an upper bound on the codes that can make a condition true. */
 function conditionTextValues(
 	condition: Expression | undefined,
-	field: Uuid,
-): ReadonlySet<string> | undefined {
-	if (condition?.kind === "match-none") return new Set();
-	if (condition?.kind === "and" || condition?.kind === "or") {
-		const union = condition.kind === "or";
-		let values: ReadonlySet<string> | undefined;
-		for (const clause of condition.clauses) {
-			const next = conditionTextValues(clause, field);
-			if (next === undefined) {
-				if (union) return undefined;
-				continue;
-			}
-			values =
-				values === undefined
-					? next
-					: union
-						? values.union(next)
-						: values.intersection(next);
-		}
-		return values;
+	field: ScalarTextField,
+): TextPossibilities {
+	const all = (exact: boolean): TextPossibilities => ({
+		values: new Set(),
+		excluded: true,
+		exact,
+	});
+	if (condition === undefined || condition.kind === "match-all")
+		return all(true);
+	if (condition.kind === "match-none") return complement(all(true));
+	if (condition.kind === "not") {
+		const inner = conditionTextValues(condition.clause, field);
+		return inner.exact ? complement(inner) : all(false);
 	}
-	if (condition?.kind !== "eq") return undefined;
-	const { left, right } = condition;
-	if (left.kind !== "term" || right.kind !== "term") return undefined;
-	const [answer, literal] =
-		left.term.kind === "field"
-			? [left.term, right.term]
-			: [right.term, left.term];
-	return answer.kind === "field" &&
-		answer.uuid === field &&
-		answer.filters === undefined &&
-		answer.role === undefined &&
-		literal.kind === "literal" &&
-		typeof literal.value === "string"
-		? new Set([literal.value])
-		: undefined;
+	if (condition.kind === "and" || condition.kind === "or") {
+		const union = condition.kind === "or";
+		return condition.clauses.reduce(
+			(bound, clause) => {
+				const next = conditionTextValues(clause, field);
+				return union
+					? complement(intersectText(complement(bound), complement(next)))
+					: intersectText(bound, next);
+			},
+			union ? complement(all(true)) : all(true),
+		);
+	}
+	if (condition.kind === "eq" || condition.kind === "neq") {
+		const { left, right } = condition;
+		const text = isScalarAnswer(left, field)
+			? fixedComparisonText(right, field)
+			: isScalarAnswer(right, field)
+				? fixedComparisonText(left, field)
+				: undefined;
+		if (text !== undefined)
+			return {
+				values: new Set([text]),
+				excluded: condition.kind === "neq",
+				exact: condition.kind === "eq",
+			};
+	}
+	if (condition.kind === "in" && isScalarAnswer(condition.left, field)) {
+		const values = condition.values.map((term) =>
+			fixedComparisonText({ kind: "term", term }, field),
+		);
+		if (values.every((value) => value !== undefined))
+			return { values: new Set(values), excluded: false, exact: true };
+	}
+	return all(false);
 }
 
 function disjointCaseOperationConditions(
 	left: Expression | undefined,
 	right: Expression | undefined,
-	rootTextFields: readonly Uuid[],
+	rootTextFields: readonly ScalarTextField[],
 ): boolean {
 	if (left?.kind === "match-none" || right?.kind === "match-none") return true;
 	if (left === undefined || right === undefined) return false;
 	return rootTextFields.some((field) => {
-		const a = conditionTextValues(left, field);
-		const b = conditionTextValues(right, field);
-		return a !== undefined && b !== undefined && a.isDisjointFrom(b);
+		const shared = intersectText(
+			conditionTextValues(left, field),
+			conditionTextValues(right, field),
+		);
+		return !shared.excluded && shared.values.size === 0;
 	});
 }
 
@@ -1211,8 +1302,9 @@ export function analyzeCaseOperationTargetOrder(
 			operation.condition,
 		]),
 	);
-	const rootTextFields = [...fieldsOutsideRepeats(doc, formUuid)].filter(
-		(uuid) => doc.fields[uuid]?.kind === "text",
+	const rootTextFields = scalarTextFields(
+		doc,
+		fieldsOutsideRepeats(doc, formUuid),
 	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const moduleCaseType = moduleCaseTypeForForm(doc, formUuid);

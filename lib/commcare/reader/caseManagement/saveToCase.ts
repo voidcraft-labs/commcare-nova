@@ -2769,7 +2769,9 @@ function readTarget(
 	const root = xform.parsed.dataRoot.name;
 	const node = parse(text);
 	const path =
-		node === undefined ? undefined : resolveContextPath(node, context, root);
+		node === undefined
+			? undefined
+			: resolveContextPath(node, context, root, { leadingParentsOnly: true });
 	if (path !== undefined) {
 		const absolute = `/${root}/${path.join("/")}`;
 		if (earlierCreates.has(absolute)) return { kind: "op", path: absolute };
@@ -5390,12 +5392,17 @@ function earlierSpelling(
 				const source = parse(stored.attribs.calculate);
 				const output = parse(emitted);
 				const sourcePath =
-					source && resolveContextPath(source, path, root)?.join("/");
+					source &&
+					resolveContextPath(source, path, root, {
+						leadingParentsOnly: true,
+					})?.join("/");
 				if (
 					sourcePath !== undefined &&
 					singletonCreateIds.has(sourcePath) &&
 					output !== undefined &&
-					resolveContextPath(output, path, root)?.join("/") === sourcePath
+					resolveContextPath(output, path, root, {
+						leadingParentsOnly: true,
+					})?.join("/") === sourcePath
 				)
 					return true;
 			}
