@@ -37,7 +37,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
-	usePreviewHasCaseAliases,
+	usePreviewHasLocalCases,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
@@ -81,7 +81,7 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
-	const hasCaseAliases = usePreviewHasCaseAliases();
+	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -131,7 +131,7 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
-			hasCaseAliases ||
+			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)

@@ -2,13 +2,14 @@ import { USERCASE_CASE_TYPE } from "@/lib/domain";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
-/** Project the rows whose identity or links differ between the test device
+/** Project the rows whose identity, values or links differ between the test device
  * and its database. Ordinary test rows can still be queried directly. */
-export function deviceCaseIdentityPatch(
+export function localDeviceCasePatch(
 	snapshot: CaseDatabaseSnapshot,
 ): CaseDatabaseSnapshot | undefined {
 	const identities = new Set(snapshot.unsyncedReceivedCaseIds);
 	for (const row of snapshot.rows) {
+		if (row.deviceDiffersFromRestore) identities.add(row.case_id);
 		if (row.deviceReceivedCaseId === undefined) continue;
 		identities.add(row.case_id);
 		identities.add(row.deviceReceivedCaseId);

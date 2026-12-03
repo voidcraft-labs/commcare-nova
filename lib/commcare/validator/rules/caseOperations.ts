@@ -968,7 +968,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text or Whole number answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or explicitly share its case across rows using a Text, Single select or Whole number answer outside the repeat.",
 				),
 			);
 		}

@@ -71,6 +71,29 @@ the column required for every future writer.
 
 **Case ids are opaque CommCare wire identities, not intrinsically UUIDs.** The authored-key identity contract deliberately admits deterministic ids such as `nova-case-v1:<namespace-uuid>:external-123`; `idFrom` is an exact authored key inside that Nova-owned app/form/operation/type namespace, never a raw global CommCare id. Storage matches the contract: the whole identity family — `cases.case_id`, `parent_case_id`, `case_indices.{case_id,ancestor_id}`, `parked_case_values.case_id`, plus its PK/indexes and the one FK — is `text` (the `20260724030000_opaque_case_ids` migration, which resolves the `cases` schema explicitly because privilege convergence relocates it), Nova-generated ids default to `uuidv7()::text`, and no UUID cast or UUID-only parser survives in the read/write path. Two consequences are load-bearing: the durable default ordering is `(opened_on, case_id)` ascending — `PostgresCaseStore.query` emits it explicitly when no sort is supplied, and the preview sort-key builder leads its unsorted arms with `date_opened` — because ids carry NO time order; and the builder URL is the one boundary a case id crosses as a path segment, percent-encoded by `lib/routing/location.ts::serializePath` and decoded by `parsePathToLocation`. `scripts/scan-case-id-storage.ts` reports the family's state and the non-UUID-shaped value census (read-only; run it as the pre/post check around the widening and as the production rescan).
 
+A signed device journal keeps worker-visible case rows after a submission.
+Each receipt records its run and monotonic order in the same transaction as
+its case effects. A case whose text, links, transaction day or identity
+differs from the server restore stays visible in SQL-backed lists until
+Sync. Rows the form never changed do not replace a newer row on a later
+list. Form calculations continue to use the signed opening they received.
+Dates for a local write use the worker's zone. A fresh restore uses HQ's
+calendar day, and the storage timestamps retain their instant.
+
+On a form-initiated type change, the transaction preserves each untouched
+case value. Where a numeric property's declaration changes, it stores the
+source type's lexical value, such as integer `7` or decimal `7.0`. New
+answers still validate under the destination declaration. A linked write
+can replace a retained value when its new answer satisfies the property's
+existing declaration.
+
+The submitted-value scan reports both device values that require the new
+reader and existing case rows whose declared properties the previous writer
+would reject. Include active App Test namespaces in the scan. If either
+count is positive, recover forward with the compatible writer or restore
+the approved cutover checkpoint. The receipt-order migration preserves
+active App Tests and the receipts they already hold.
+
 ## The atomic submission envelope — `applySubmission`
 
 A worker-record write resolves exactly one open `commcare-user` row by
