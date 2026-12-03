@@ -3655,6 +3655,7 @@ async function resolveOperationProgram(
 						"rename",
 						evaluatedText(bag?.rename),
 						instance.envelope.basicOwnNameDay ||
+							instance.envelope.allowBlankRename ||
 							instance.envelope.blankSavesNothing ||
 							savedRename?.noRenameGuard
 							? "allow"
@@ -4842,7 +4843,7 @@ async function applyCreateEffect(
 				operation.keepNameText === true
 			: operation.placement.rawRename === true);
 	const allowsNativeName =
-		(entry.preparedRename === undefined && entry.preparedName === "") ||
+		finalName === "" ||
 		(operation.placement?.kind === "save-to-case" &&
 			((entry.preparedRename !== undefined &&
 				operation.placement.noRenameGuard) ||
@@ -4991,6 +4992,7 @@ async function applyMutationEffect(
 				caseId: entry.caseId,
 				submittedCaseType: entry.submittedCaseType,
 				...((entry.instance.envelope.basicOwnNameDay ||
+					entry.instance.envelope.allowBlankRename ||
 					savedRename?.noRenameGuard) && {
 					allowBlankName: true,
 				}),

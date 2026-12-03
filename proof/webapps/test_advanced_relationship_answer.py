@@ -60,24 +60,156 @@ def test_an_advanced_index_forwards_the_unrestricted_relationship_answer(
         })
 
 
+@pytest.mark.parametrize(("constraint", "picker"), [
+    (". = 'child' or . = 'extension'", "name"),
+    ("'extension' = . or . = 'child'", "name"),
+    (". = 'child'", "name"),
+    (". = 'extension'", "name"),
+    (". = 'child' or . = 'extension'", "separate-text"),
+    (". = 'child' or . = 'extension'", "inline-select"),
+], ids=["both", "reordered", "only-child", "only-extension", "separate-text", "inline-select"])
 def test_hq_build_requires_the_optional_relationship_answer_when_it_names_the_case(
-    hq, webapps_documents,
+    hq, core_runner, webapps_documents, editor_driver, tmp_path, constraint, picker,
 ):
+    from corehq import privileges
+
+    from proof.editors import compare, pages, vellum
+    from proof.editors.test_advanced_label_write import HOUSEHOLD, _restore, _seed
+    from proof.editors.test_remaining_save_to_case import _survey_run
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.observe.build import arrange
+    from proof.observe.sessions import admitted, unmarked_submission
+
     document = webapps_documents["hq-advanced"]
     with webapps_hq.authored_project(document, "A") as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         registry.named_change("open_relationship_from_optional_constrained_text")(author, project.app_id)
+
+        question_path = "/data/notes" if picker == "name" else "/data/link_kind"
+
+        def store_constraint(root, _form):
+            [note] = root.xpath("//*[local-name()='bind'][@nodeset='/data/notes']")
+            if picker == "name":
+                note.set("constraint", constraint)
+                return
+            note.attrib.pop("constraint")
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance' and not(@id)]/*")
+            [body] = root.xpath("//*[local-name()='body']")
+            etree.SubElement(data, f"{{{etree.QName(data).namespace}}}link_kind")
+            xforms = etree.QName(note).namespace
+            bind = etree.SubElement(model, f"{{{xforms}}}bind", nodeset=question_path, type="xsd:string", required="true()")
+            prompt = etree.SubElement(body, f"{{{xforms}}}{'select1' if picker == 'inline-select' else 'input'}", ref=question_path)
+            etree.SubElement(prompt, f"{{{xforms}}}label").text = "Relationship"
+            if picker == "inline-select":
+                for value in ("child", "extension"):
+                    item = etree.SubElement(prompt, f"{{{xforms}}}item")
+                    etree.SubElement(item, f"{{{xforms}}}label").text = value.capitalize()
+                    etree.SubElement(item, f"{{{xforms}}}value").text = value
+            else:
+                bind.set("constraint", constraint)
+
+        ops.set_form_source(author, project.app_id, 1, 0, store_constraint, what="save the accepted relationships")
+        if picker != "name":
+            ops.set_json(author, project.app_id,
+                         "/modules/1/forms/0/actions/open_cases/0/case_indices/0/relationship_question",
+                         question_path)
         form = operations.held_app(project.unit, project.app_id).modules[1].forms[0]
         stored_note, = etree.fromstring(form.source.encode()).xpath(
-            "//*[local-name()='bind'][@nodeset='/data/notes']"
+            "//*[local-name()='bind'][@nodeset=$path]", path=question_path,
         )
-        assert stored_note.get("required") is None
+        assert stored_note.get("required") == (None if picker == "name" else "true()")
 
         source = form.render_xform()
         root = etree.fromstring(source.encode() if isinstance(source, str) else source)
-        note, = root.xpath("//*[local-name()='bind'][@nodeset='/data/notes']")
+        note, = root.xpath("//*[local-name()='bind'][@nodeset=$path]", path=question_path)
         assert note.get("required") == "true()"
-        assert note.get("constraint") == ". = 'child' or . = 'extension'"
+        assert note.get("constraint") == (None if picker == "inline-select" else constraint)
         assert root.xpath(
             "//*[local-name()='bind'][contains(@nodeset, '/parent/@relationship')]/@calculate"
-        ) == ["/data/notes"]
+        ) == [question_path]
+        original = (form.get_module().unique_id, form.unique_id, form.xmlns)
+        state = project.unit
+        app_id = project.app_id
+
+        def worker_links(phase, current):
+            built = compare.build(state, app_id, state.record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / phase)) as opened:
+                assert opened["admitted"], opened["problems"]
+                for answer in ("child", "extension"):
+                    if f"'{answer}'" not in constraint:
+                        continue
+                    case_name = answer if picker == "name" else "Created member"
+                    run = _survey_run(core_runner, opened["app"], current, {
+                        "/data/notes": case_name,
+                        question_path: answer,
+                    }, restore=_restore())
+                    assert run["end"] == "submitted", run
+                    payload, _ = unmarked_submission(run)
+                    parents = operations.process_case_blocks(state, _submission(*_seed()))
+                    assert parents.refusal is None
+                    processed = operations.process_case_blocks(
+                        state, payload, cases=[entry.case for entry in parents.touched.values()],
+                    )
+                    assert processed.refusal is None, processed.refusal
+                    [created] = [entry.case for entry in processed.touched.values()
+                                 if entry.case.name == case_name]
+                    [link] = [link for link in created.indices if link.identifier == "parent"]
+                    assert (link.referenced_id, link.relationship) == (HOUSEHOLD, answer)
+
+        worker_links("hq-authored", form)
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("retained-relationship-api"):
+                credential = operations.seed_api_user(state, "relationship@example.org")
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            reading = retain.reading_input(answers, tables, media, registry.base("hq-advanced"), claims="full")
+            options = {
+                "mode": "first-read", "input": reading,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            [read] = retain.run_bundle([{"id": "relationship-question-source", **options}])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            menu = doc["moduleOrder"][1]
+            form_uuid = doc["formOrder"][menu][0]
+            [question] = [
+                doc["fields"][field] for field in doc["fieldOrder"][form_uuid]
+                if doc["fields"][field]["id"] == question_path.rsplit("/", 1)[-1]
+            ]
+            [link] = [link for operation in doc["forms"][form_uuid]["caseOperations"]
+                      for link in operation.get("links", []) if "relationshipQuestion" in link]
+            assert link["relationshipQuestion"] == question["uuid"] and link["identifier"] == "parent", link
+            [edit] = retain.run_bundle([{
+                "id": "relationship-question-label-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "updateField", "uuid": question["uuid"], "targetKind": question["kind"],
+                    "patch": {"label": {"parts": [{"kind": "text", "text": "Relationship reviewed in Nova"}]}},
+                }]},
+            }])
+            assert edit["kind"] == "read", edit.get("findings")
+            application = edit["application"]
+            with author.step("relationship-question-in-place-publish"):
+                result = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert result.status == 200 and result.response["success"], result
+            reopened = pages.fresh_section_save(
+                editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form.unique_id,
+            )
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors
+            held = operations.held_app(state, app_id).modules[1].forms[0]
+            assert (held.get_module().unique_id, held.unique_id, held.xmlns) == original
+            source = held.render_xform()
+            root = etree.fromstring(source.encode() if isinstance(source, str) else source)
+            assert root.xpath(
+                "//*[local-name()='bind'][contains(@nodeset, '/parent/@relationship')]/@calculate"
+            ) == [question_path]
+            assert "Relationship reviewed in Nova" in etree.tostring(root, encoding="unicode")
+            worker_links("nova-republished", held)

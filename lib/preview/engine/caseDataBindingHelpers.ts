@@ -3236,19 +3236,32 @@ export function buildCaseOperationProgramFromDoc(args: {
 						? "childless"
 						: "omitted";
 		const targetTypes = directTargetTypes.get(operation.uuid);
-		const nameFieldUuid = operation.name && bareRead(operation.name);
-		const nameField =
-			nameFieldUuid === undefined ? undefined : doc.fields[nameFieldUuid];
+		const usesSavedNameValidation = (value: Expression | undefined) => {
+			if (value === undefined || authoredCaseChanges.has(operation.uuid))
+				return false;
+			const fieldUuid = bareRead(value);
+			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
+			return field !== undefined && caseNameUsesSavedValidation(field);
+		};
+		const creates =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		const rename =
+			operation.action === "own" && form.type !== "registration"
+				? operation.name
+				: operation.action === "create" || operation.action === "update"
+					? operation.rename
+					: undefined;
 		return {
 			operation,
 			guardConditions,
-			...((operation.action === "create" ||
-				(operation.action === "own" && form.type === "registration")) &&
-				nameField !== undefined &&
-				!authoredCaseChanges.has(operation.uuid) &&
-				caseNameUsesSavedValidation(nameField) && {
+			...(creates &&
+				usesSavedNameValidation(operation.name) && {
 					allowBlankCreateName: true as const,
 				}),
+			...(usesSavedNameValidation(rename) && {
+				allowBlankRename: true as const,
+			}),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&

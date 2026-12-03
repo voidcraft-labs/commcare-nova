@@ -2706,18 +2706,15 @@ function readOrdinaryAdvancedActions(
 						(slot) => slot.slot === "validate",
 					)?.text;
 					if (
-						field?.kind === "text" &&
-						field === name?.field &&
+						((field?.kind === "text" && validation !== undefined) ||
+							(field?.kind === "single_select" && field.items?.length)) &&
 						field.parent === null &&
 						field.dataParent === null &&
-						// HQ's Advanced build already requires the case name even
-						// when the stored question has no required bind.
-						(sourceLogic?.required === undefined ||
-							sameXPathText(sourceLogic.required, "true()")) &&
+						// The Advanced build supplies Required on the case name too.
+						(field === name?.field ||
+							(sourceLogic?.required !== undefined &&
+								sameXPathText(sourceLogic.required, "true()"))) &&
 						sourceLogic?.relevant === undefined &&
-						validation !== undefined &&
-						sameXPathText(validation, ". = 'child' or . = 'extension'") &&
-						!field.expressions.some((slot) => slot.slot === "default_value") &&
 						!own &&
 						context === "" &&
 						indices.length === 1 &&
