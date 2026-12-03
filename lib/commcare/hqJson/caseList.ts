@@ -4,10 +4,8 @@ import {
 } from "../suite/case-list/calculationText";
 import { detailBindings } from "../suite/case-list/detailBindings";
 import {
-	deviceLookupExtraWire,
-	lookupCaseKeyWire,
-	lookupEvaluateExtrasControl,
-	lookupEvaluateExtrasWire,
+	deviceLookupArgumentRows,
+	deviceLookupResultWire,
 } from "../suite/case-list/deviceLookup";
 
 // lib/commcare/hqJson/caseList.ts
@@ -1079,7 +1077,7 @@ function projectSearchProperties(
 		}
 		const { group } = row;
 		return {
-			name: group.key,
+			name: group.labelKey,
 			is_group: true,
 			group_key: group.key,
 			label: localization.searchGroupTextMap(group, "label"),
@@ -1722,27 +1720,24 @@ export function projectCaseListForHq(
 				caseListWordingUnitId(mod.uuid, "lookup"),
 			);
 			pair.short.lookup_field_template = hqXPath(
-				lookupCaseKeyWire(
-					deviceLookup.resultProperty,
-					deviceLookup.resultKeyAffixes,
+				deviceLookupResultWire(
+					deviceLookup,
+					expressions,
+					"hq-json",
+					lookupNaming,
 				),
 			);
 		}
 		pair.short.lookup_autolaunch = deviceLookup.automatic === true;
-		pair.short.lookup_extras = [
-			...deviceLookup.extras.map((extra) => ({
-				key: extra.name,
-				value: hqXPath(deviceLookupExtraWire(extra)),
-			})),
-			...(deviceLookup.evaluateExtras === true
-				? [
-						{
-							key: lookupEvaluateExtrasControl.key,
-							value: hqXPath(lookupEvaluateExtrasWire()),
-						},
-					]
-				: []),
-		];
+		pair.short.lookup_extras = deviceLookupArgumentRows(
+			deviceLookup,
+			expressions,
+			"hq-json",
+			lookupNaming,
+		).map((row) => ({
+			key: row.key,
+			value: "protocolText" in row ? row.protocolText : hqXPath(row.expression),
+		}));
 		pair.short.lookup_responses = deviceLookup.responses.map((key) => ({
 			key,
 		}));

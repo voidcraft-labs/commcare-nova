@@ -1063,7 +1063,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			to: "2024-03-11",
 		});
 		expect(
-			webSearchRangeDraft([range], new Map([["dates:starting", "unfinished"]]))
+			webSearchRangeDraft([range], new Map([["=starting:dates", "unfinished"]]))
 				.unavailable?.inputUuid,
 		).toBe(range.uuid);
 	},

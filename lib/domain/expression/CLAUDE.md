@@ -336,13 +336,26 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   lists (`CheckError.caseLists`). Form text spells it
   `instance('commcaresession')/session/data/stringquery`; the record dialect
   has no spelling, and no Postgres-target slot admits it.
-- `case-list-lookup-count {module}` names the list whose Android companion
-  lookup contributed a result to the form’s session. Only a directly reached
-  basic follow-up with one list selection and no alternate entry or child return admits the read
-  (`caseListLookupCountSource`). It is numeric when the one result count is
-  present, including zero, and blank otherwise. It counts distinct returned
-  keys even when no worker-visible match has that key. The form text spells
-  it `case-list-lookup-count()`, and browser Preview leaves it absent.
+- `case-list-lookup-count {module}` identifies the only selection that can
+  supply an Android companion result on a directly reached Basic follow-up.
+  `caseListLookupCountSource` checks the basic parent-selection chain and
+  refuses to name a supplier when another entry or return may change the
+  frame. The count includes distinct keys outside the list, preserves a
+  returned zero and is blank when absent. The form text uses
+  `case-list-lookup-count()`, and browser Preview leaves it absent.
+- `case-list-lookup-counts()` reads the ordered result nodes. A step that
+  returned an empty identification contributes zero. A step that supplied no
+  identification contributes nothing. Core gives the nodes one shared name,
+  `fingerprintquery`, and supplies no selection identity. A 1-based position
+  addresses that result sequence. A filter over the sequence reads its
+  current result as a numeric node.
+- An entry can put a computed opening value in the same session
+  slot. Core writes that value first and appends every returned count in
+  selection order. `case-list-lookup-values()` addresses this shared slot
+  and gives each position text semantics. An ordinary opening with no
+  companion result still holds the computed value. Web Apps holds that value
+  without any companion counts. The physical slot is
+  independent of the supply identities used by ordinary opening expressions.
 - The session context fields type by what Core writes: `drift` and
   `window_width` as whole numbers (`int`, held as strings), the other five as
   text. `window_width` is admitted only where `SlotProfile.windowWidth` holds,
