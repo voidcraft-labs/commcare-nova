@@ -492,10 +492,10 @@ export function resolveSearchInputDefaults(
 				dayNumberEpochOf(session),
 				deviceTimeZone,
 			);
-		} else if (input.kind === "address") {
+		} else {
+			// Core's Query Manager keeps the initialized node and its text.
+			// A Text default can supply a blank node or boundary whitespace.
 			values.set(input.name, value);
-		} else if (value.trim() !== "") {
-			values.set(input.name, value.trim());
 		}
 	}
 	return values;
@@ -510,10 +510,9 @@ export function resolveSearchInputDefaults(
  * value typed by the worker. A hidden input reads no sibling answer
  * (the validator refuses `input(...)` in its value), so each expression
  * evaluates over the session alone. A value whose lookup carriers the
- * held snapshot does not cover contributes nothing this resolution; a
- * blank result is omitted, matching an unanswered prompt, as is a hidden
- * field with no value, which Core seeds no answer for
- * (`RemoteQuerySessionManager.initUserAnswers`).
+ * held snapshot does not cover contributes nothing this resolution. A
+ * configured blank default still supplies a node when Query Manager opens.
+ * A hidden prompt with no default supplies no answer.
  */
 export function resolveSearchHiddenValues(
 	searchInputs: readonly SearchInputDef[],
@@ -534,7 +533,6 @@ export function resolveSearchHiddenValues(
 			lookupData,
 			environment.sessionData,
 		);
-		if (value === "") continue;
 		values.set(input.name, value);
 	}
 	return values;

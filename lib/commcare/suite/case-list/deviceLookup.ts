@@ -1,11 +1,21 @@
 import type { Element } from "domhandler";
+import type { Expression } from "@/lib/domain/expression/types";
 import type {
+	CaseListDeviceLookup,
 	DeviceLookupExtra,
 	LookupResultKeyAffixes,
 } from "@/lib/domain/modules";
+import type { Uuid } from "@/lib/domain/uuid";
 import { el, type WireElementContext, xel } from "../../elementBuilders";
+import type { ModuleExpressionContexts } from "../../expressionContext";
+import {
+	identityLookupWireNaming,
+	type LookupWireNaming,
+} from "../../lookup/naming";
+import { sameXPathText } from "../../reader/syntaxCompare";
 import { w } from "../../xpath/wire/builders";
-import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
+import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 
 export const lookupEvaluateExtrasControl = {
@@ -13,25 +23,21 @@ export const lookupEvaluateExtrasControl = {
 	value: "yes",
 } as const;
 
-export function isLookupEvaluateExtrasControl(value: unknown): boolean {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		Object.keys(value).length === 2 &&
-		"key" in value &&
-		value.key === lookupEvaluateExtrasControl.key &&
-		"value" in value &&
-		value.value === lookupEvaluateExtrasControl.value
-	);
-}
-
-/** Android checks this control as the unquoted token `yes`. */
-export function lookupEvaluateExtrasWire(): WireExpr {
-	return w.context([w.step(lookupEvaluateExtrasControl.value)]);
-}
-
 /** Values the companion receives before the worker chooses a case. */
-export function deviceLookupExtraWire(extra: DeviceLookupExtra): WireExpr {
+function deviceLookupExtraWire(
+	extra: Exclude<DeviceLookupExtra, { shadowedText: string }>,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	if ("formula" in extra)
+		return deviceLookupExtraFormulaWire(
+			extra.formula,
+			extra.uuid,
+			expressions,
+			target,
+			naming,
+		);
 	if ("value" in extra) return w.str(extra.value);
 	const expression = extra.expression;
 	if (expression.kind === "term")
@@ -42,6 +48,85 @@ export function deviceLookupExtraWire(extra: DeviceLookupExtra): WireExpr {
 		w.num(expression.left.term.value),
 		w.num(expression.right.term.value),
 	);
+}
+
+/** Ordinary arguments are expressions. Evaluation controls are raw protocol
+ * values Core compares to the exact token yes. The same list owns both wire carriers. */
+export function deviceLookupArgumentRows(
+	lookup: CaseListDeviceLookup,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+) {
+	const controls =
+		lookup.evaluationControls ??
+		(lookup.evaluateExtras
+			? [
+					{
+						before: lookup.extras.length,
+						value: lookupEvaluateExtrasControl.value,
+					},
+				]
+			: []);
+	const rows: Array<
+		| { key: string; expression: WireExpr }
+		| { key: string; protocolText: string; expression?: WireExpr }
+	> = [];
+	let seen = 0;
+	for (let position = 0; position <= lookup.extras.length; position++) {
+		while (controls[seen]?.before === position) {
+			rows.push({
+				key: lookupEvaluateExtrasControl.key,
+				protocolText: controls[seen++].value,
+			});
+		}
+		const extra = lookup.extras[position];
+		if (extra === undefined) continue;
+		if ("shadowedText" in extra) {
+			rows.push({ key: extra.name, protocolText: extra.shadowedText });
+			continue;
+		}
+		const expression = deviceLookupExtraWire(
+			extra,
+			expressions,
+			target,
+			naming,
+		);
+		const spelling = extra.savedSpelling;
+		const printed =
+			spelling === undefined
+				? undefined
+				: serializeWire(expression, {
+						target: "hq-json",
+						interpolation: "none",
+					}).text;
+		rows.push(
+			spelling !== undefined &&
+				printed !== undefined &&
+				sameXPathText(spelling, printed)
+				? { key: extra.name, protocolText: spelling, expression }
+				: { key: extra.name, expression },
+		);
+	}
+	return rows;
+}
+
+/** A legacy device can use the original text as protocol data. Keep the
+ * checked calculation's instance reads when either spelling evaluates. */
+export function lookupArgumentElement(
+	row: ReturnType<typeof deviceLookupArgumentRows>[number],
+	wire: WireElementContext,
+): Element {
+	const element =
+		row.expression === undefined
+			? el("extra", { key: row.key })
+			: xel(
+					"extra",
+					{ attributes: { key: row.key }, xpath: { value: row.expression } },
+					wire,
+				);
+	if ("protocolText" in row) element.attribs.value = row.protocolText;
+	return element;
 }
 
 export function lookupConfidenceLocaleId(moduleIndex: number): string {
@@ -64,11 +149,68 @@ export function lookupCaseKeyWire(
 			]);
 }
 
+/** Arguments are resolved once, before the list has supplied a case row. */
+export function deviceLookupExtraFormulaWire(
+	formula: Expression,
+	extraUuid: Uuid,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	return toWire(formula, {
+		target,
+		types: expressions({
+			slot: "device_lookup_extra_value",
+			member: { extraUuid },
+		}),
+		bindings: {
+			lookup: {
+				naming: naming ?? identityLookupWireNaming(),
+				instanceScope: "suite",
+			},
+		},
+	});
+}
+
+/** The response column runs with each candidate row as its case context. */
+export function deviceLookupResultFormulaWire(
+	formula: Expression,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	return toWire(formula, {
+		target,
+		types: expressions({ slot: "device_lookup_result_key" }),
+		bindings: {
+			lookup: {
+				naming: naming ?? identityLookupWireNaming(),
+				instanceScope: "suite",
+			},
+		},
+	});
+}
+
+export function deviceLookupResultWire(
+	lookup: CaseListDeviceLookup,
+	expressions: ModuleExpressionContexts,
+	target: "hq-json" | "suite",
+	naming?: LookupWireNaming,
+): WireExpr {
+	return lookup.resultFormula === undefined
+		? lookupCaseKeyWire(lookup.resultProperty, lookup.resultKeyAffixes)
+		: deviceLookupResultFormulaWire(
+				lookup.resultFormula,
+				expressions,
+				target,
+				naming,
+			);
+}
+
 export function lookupConfidenceColumn(
 	moduleIndex: number,
 	wire: WireElementContext,
-	resultProperty?: string,
-	resultKeyAffixes?: LookupResultKeyAffixes,
+	key: WireExpr,
 ): Element {
 	return el("field", {}, [
 		el("header", {}, [
@@ -82,7 +224,7 @@ export function lookupConfidenceColumn(
 					"xpath",
 					{
 						xpath: {
-							function: lookupCaseKeyWire(resultProperty, resultKeyAffixes),
+							function: key,
 						},
 					},
 					wire,

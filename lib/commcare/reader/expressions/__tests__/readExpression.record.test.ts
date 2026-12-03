@@ -471,45 +471,28 @@ describe("a record slot's text read as HQ's build interpolates it", () => {
 		});
 	});
 
-	it("keeps another comparison on the host outside the supported list filter", () => {
+	it.each([
+		"#host/village != 'north'",
+		"#host/village = ''",
+		"village = #host/village",
+		"#host/village = 'north' or (village = 'north' and #host/village = '')",
+		"concat(#host/village, '!') = 'south!'",
+	])("keeps linked scalar reads in list filter %s", (source) => {
 		const doc = patientsDoc();
 		const ref = {
 			entity: "module",
 			uuid: moduleOf(doc),
 			slot: "case_list_filter",
 		} as const;
-		const judgment = readExpression(
-			doc,
-			registration(doc, ref, "#host/village != 'x'"),
-			readEnv(),
-		);
-		if (judgment.kind === "bound")
-			expect(judgment.candidate).not.toMatchObject({
-				left: {
-					kind: "term",
-					term: { kind: "prop", via: { kind: "ancestor" } },
-				},
-			});
-		// The whole stage holds none of it: the slot claims its HELD-NEW
-		// entry, for the host relation.
 		const reading = readExpressions(
 			doc,
-			[registration(doc, ref, "#host/village != 'x'")],
+			[registration(doc, ref, source)],
 			readEnv(),
 		);
-		expect(reading.bound[0]).toBeUndefined();
+		expect(JSON.stringify(reading.bound[0])).toContain('"readReached":true');
 		expect(
-			reading.claims
-				.filter(
-					(claim) => claim.source === 0 && claim.detail.reason !== undefined,
-				)
-				.map((claim) => [claim.entryId, claim.detail.reason]),
-		).toEqual([
-			[
-				"menus-and-case-lists/detail-filter-value-outside-predicate",
-				"relation:host",
-			],
-		]);
+			reading.claims.filter((claim) => claim.detail.reason !== undefined),
+		).toEqual([]);
 	});
 });
 
