@@ -77,7 +77,7 @@ import type {
 import {
 	isConditionArm,
 	isRelationPath,
-	relativeFormPositionField,
+	formPositionField,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";
@@ -312,7 +312,7 @@ export function compileExpression(
 		case "selected-cases":
 		case "case-list-search-text":
 		case "case-list-lookup-count": {
-			const repeat = relativeFormPositionField(expr);
+			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
 					? undefined
