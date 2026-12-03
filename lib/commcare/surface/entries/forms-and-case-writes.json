@@ -4976,11 +4976,15 @@
 		"gates": []
 	},
 	{
-		"id": "forms-and-case-writes/basic-subcase-named-index",
+		"id": "forms-and-case-writes/subcases-reference-id-any-other-value",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
 		"item": "A saved name for a basic subcase link",
-		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"surfaceKeys": [
+			"schema:Form.actions",
+			"schema:FormActions.subcases",
+			"schema:OpenSubCaseAction.reference_id"
+		],
 		"valueClass": "named-xml-index",
 		"disposition": "HELD",
 		"dispositionCell": "**HELD**: Case Management keeps the saved name, and the worker submits the child link under that name.",
@@ -4998,27 +5002,22 @@
 		"gates": []
 	},
 	{
-		"id": "forms-and-case-writes/subcases-reference-id-any-other-value",
+		"id": "forms-and-case-writes/subcases-reference-id-invalid-name",
 		"area": "forms-and-case-writes",
 		"section": "Basic form actions",
-		"item": "`subcases[].reference_id` any other value",
+		"item": "`subcases[].reference_id` with no saved connection spelling",
 		"surfaceKeys": [
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.reference_id"
 		],
-		"valueClass": "custom-index-name",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: not HQ-editable: the `custom-parent-ref` flag that offered it was removed",
+		"valueClass": "subcase-index-outside-portable-name",
+		"disposition": "HELD-NEW",
+		"dispositionCell": "**HELD-NEW**: a saved name outside the basic reader’s current connection grammar",
 		"subject": "child-cases",
-		"reasons": [
-			{
-				"kind": "not-hq-editable",
-				"named": "the `custom-parent-ref` flag that offered it was removed"
-			}
-		],
+		"owner": "forms-and-case-management",
 		"platforms": {
-			"kind": "none",
+			"kind": "not-applicable",
 			"cell": "—"
 		},
 		"emission": {
@@ -5352,10 +5351,10 @@
 		"section": "Basic form actions",
 		"subsection": "Case-property typing",
 		"item": "A whole-number question opens on a case property that a follow-up saves as free text",
-		"surfaceKeys": [],
-		"noSurfaceKey": "Two case-property writers share submitted text storage with a typed opening assignment.",
+		"surfaceKeys": ["schema:Form.actions"],
+		"valueClass": "mixed-text-and-whole-number-opening",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: the property keeps submitted text. The whole-number question casts the selected record's value at opening. Signed Formplayer opens 007 as 7, leaves the stored spelling alone on an unchanged submission, and reports the question when a selected record holds invalid text.",
+		"dispositionCell": "**HELD**: the property keeps submitted text. The whole-number question casts the selected record's value at opening. Formplayer and signed Preview open 007 as 7, leave the stored spelling alone on an unchanged submission, and reports the question when a selected record holds invalid text.",
 		"slotChanges": [],
 		"platforms": { "kind": "not-applicable", "cell": "n/a" },
 		"emission": { "cell": "n/a", "markers": ["n/a"] },

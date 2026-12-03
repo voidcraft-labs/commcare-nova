@@ -378,7 +378,7 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 	},
 	"advanced-index-name-requires-android": {
-		label: "Advanced connection names with non-ASCII characters",
+		label: "Case Management connection names with non-ASCII characters",
 		channel: "structure",
 		webApps: {
 			reading: "unavailable",
