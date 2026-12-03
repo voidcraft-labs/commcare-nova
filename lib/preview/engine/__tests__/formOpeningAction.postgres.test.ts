@@ -344,6 +344,16 @@ const typeFormulaCases: {
 		rounds: 2,
 	},
 	{
+		fixture: "selected-repeat-first-retype",
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+	},
+	{
 		fixture: "selected-repeat-write-retype",
 		answer: "  Reviewed visit  ",
 		storedType: "visit",

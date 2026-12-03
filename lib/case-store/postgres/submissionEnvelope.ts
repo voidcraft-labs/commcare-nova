@@ -386,6 +386,7 @@ interface PhysicalInstance {
 	readonly perSelectedCase: boolean;
 	readonly sessionCaseId: string | undefined;
 	readonly formFields: ReadonlyMap<Uuid, FormFieldBindingValue>;
+	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
 
@@ -518,6 +519,7 @@ function planPhysicalInstances(
 					scopeRepeat: repeat,
 					iteration,
 					formFields: bindings.formFields,
+					repeatPositions: bindings.repeatPositions,
 					absentFields: bindings.absentFields,
 				};
 				for (const envelope of once)
@@ -2022,6 +2024,7 @@ async function resolveOperationProgram(
 		}
 		return {
 			formFields: instance.formFields,
+			formRepeatPositions: instance.repeatPositions,
 			operationIds: operationIdsFor(instances, allocations, index),
 			actingUserId: host.actingUserId,
 			...(program.entryDatums && { entryDatums: program.entryDatums }),
@@ -2545,7 +2548,7 @@ async function resolveOperationProgram(
 		opening &&
 		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
 	const resolvedInstances: ResolvedInstance[] = [];
-	const allocatedTypes = new Map<string, string>();
+	const caseTypesAfterEffects = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
 		let instance = openedInstance;
@@ -2892,18 +2895,20 @@ async function resolveOperationProgram(
 			});
 		}
 
-		// An operation reference carries the allocated ID. Resolve its storage
-		// schema from the branch of the earlier create that actually ran.
-		const allocatedType =
-			instance.envelope.allocatedTargetTypes === undefined
+		// The same ID can survive a case type change, including across repeat
+		// rows. Convert a write against the type the executed prefix left.
+		const rollingType =
+			caseTypesAfterEffects.get(target.caseId) ?? target.snapshotCaseType;
+		const restoredType =
+			rollingType === undefined
 				? undefined
-				: allocatedTypes.get(target.caseId);
+				: normalizeCaseScalarTextValue(rollingType);
 		if (
-			allocatedType !== undefined &&
-			allocatedType !== operation.caseType &&
-			instance.envelope.allocatedTargetTypes?.has(allocatedType)
+			restoredType !== undefined &&
+			restoredType !== operation.caseType &&
+			instance.envelope.directTargetTypes?.has(restoredType)
 		) {
-			operation = { ...operation, caseType: allocatedType };
+			operation = { ...operation, caseType: restoredType };
 			instance = { ...instance, envelope: { ...instance.envelope, operation } };
 		}
 
@@ -3630,13 +3635,11 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
-		if (operation.action === "create")
-			allocatedTypes.set(target.caseId, operation.retype ?? operation.caseType);
-		else if (
-			operation.retype !== undefined &&
-			allocatedTypes.has(target.caseId)
-		)
-			allocatedTypes.set(target.caseId, operation.retype);
+		if (operation.action === "create" || operation.retype !== undefined)
+			caseTypesAfterEffects.set(
+				target.caseId,
+				operation.retype ?? operation.caseType,
+			);
 		resolvedInstances.push({
 			instance,
 			index,
@@ -3688,6 +3691,7 @@ async function resolveOperationProgram(
 	for (const entry of resolvedInstances) {
 		if (!entry.executed) continue;
 		const operation = entry.instance.envelope.operation;
+		const authored = instances[entry.index].envelope.operation;
 		typeSteps.push({
 			operationUuid: operation.uuid,
 			action: operation.action,
@@ -3698,7 +3702,7 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
-			...(targetsCaseIdWithoutTypeAssertion(operation) && { targetById: true }),
+			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
 			...(entry.exactCreateId && { createsWithExplicitId: true }),
 			...(caseOperationProtectsAuthoredKey(operation) && {
 				protectsAuthoredKey: true,

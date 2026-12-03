@@ -679,7 +679,7 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
-		const incomingTypes = targetOrder.allocatedTargetTypes.get(operation.uuid);
+		const incomingTypes = targetOrder.directTargetTypes.get(operation.uuid);
 		const writtenTypes =
 			incomingTypes === undefined
 				? undefined
@@ -900,7 +900,7 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== operation.caseType
+			operation.retype !== producer.caseType
 		) {
 			errors.push(
 				opError(
