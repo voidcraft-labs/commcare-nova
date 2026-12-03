@@ -271,7 +271,7 @@ test("the signed Android host automatically starts a companion when the worker o
 			})),
 		);
 		await launchCompanion(
-			`/android-preview/start?app=${automaticAppId}`,
+			`/android-preview/start?app=${automaticAppId}&worker=${ANDROID_DEVICE_LOOKUP.worker.uuid}&lang=eng`,
 			"PreviewHostActivity",
 		);
 		let authorize: Page | undefined;
@@ -305,7 +305,13 @@ test("the signed Android host automatically starts a companion when the worker o
 		const host = await device.webView({ pkg: companion });
 		const runtime = await host.page();
 		try {
-			await runtime.waitForURL(`**/build/${automaticAppId}`);
+			await runtime.waitForURL(
+				(url) =>
+					url.pathname === `/build/${automaticAppId}` &&
+					url.searchParams.get("worker") ===
+						ANDROID_DEVICE_LOOKUP.worker.uuid &&
+					url.searchParams.get("lang") === "eng",
+			);
 		} catch (error) {
 			const { stdout } = await execFile("adb", [
 				"logcat",
@@ -321,31 +327,50 @@ test("the signed Android host automatically starts a companion when the worker o
 		}
 		const preview = runtime.locator("main[data-preview-scroll-container]");
 		await preview.getByRole("button", { name: "Start", exact: true }).click();
-		await writeCompanionFixture({ barcode: ANDROID_DEVICE_LOOKUP.reachedName });
-		const handoff = runtime.waitForResponse(async (answer) => {
-			if (new URL(answer.url()).pathname !== "/api/android-preview/session")
-				return false;
-			const sent = answer.request().postDataJSON();
-			if (sent?.operation !== "read") return false;
-			expect(answer.status()).toBe(200);
-			const reply = await answer.json();
-			expect(reply.kind).not.toBe("expired");
-			return reply.kind === "ready";
-		});
-		await preview.getByRole("button", { name: /^Visits/ }).click();
-		expect(await (await handoff).json()).toMatchObject({
-			kind: "ready",
-			result: {
-				kind: "case-list",
-				extras: [["barcode", ANDROID_DEVICE_LOOKUP.reachedName]],
-			},
-		});
-		const rows = preview.locator("[data-case-result-row]");
-		await expect(rows).toHaveCount(1);
-		await expect(rows.first()).toContainText(ANDROID_DEVICE_LOOKUP.reachedName);
+		const openVisitList = async (barcode: string) => {
+			await writeCompanionFixture({ barcode });
+			const opened = runtime.waitForResponse(
+				(answer) =>
+					new URL(answer.url()).pathname === "/api/android-preview/session" &&
+					answer.request().postDataJSON()?.operation === "open",
+			);
+			const handoff = runtime.waitForResponse(async (answer) => {
+				if (new URL(answer.url()).pathname !== "/api/android-preview/session")
+					return false;
+				const sent = answer.request().postDataJSON();
+				if (sent?.operation !== "read") return false;
+				expect(answer.status()).toBe(200);
+				const reply = await answer.json();
+				expect(reply.kind).not.toBe("expired");
+				return reply.kind === "ready";
+			});
+			await preview.getByRole("button", { name: /^Visits/ }).click();
+			expect(
+				(await opened).request().postDataJSON()?.request.extras,
+			).toContainEqual(["worker", ANDROID_DEVICE_LOOKUP.worker.name]);
+			expect(await (await handoff).json()).toMatchObject({
+				kind: "ready",
+				result: { kind: "case-list", extras: [["barcode", barcode]] },
+			});
+			const rows = preview.locator("[data-case-result-row]");
+			await expect(rows).toHaveCount(1);
+			await expect(rows.first()).toContainText(barcode);
+		};
+		const back = () => execFile("adb", ["shell", "input", "keyevent", "4"]);
+		await openVisitList(ANDROID_DEVICE_LOOKUP.reachedName);
+		await back();
 		await expect(
-			preview.getByText("Unmatched visit", { exact: true }),
-		).toHaveCount(0);
+			preview.getByRole("button", { name: /^Visits/ }),
+		).toBeVisible();
+		await openVisitList("Unmatched visit");
+		await back();
+		await expect(
+			preview.getByRole("button", { name: /^Visits/ }),
+		).toBeVisible();
+		await back();
+		await expect(
+			preview.getByRole("button", { name: "Start", exact: true }),
+		).toBeVisible();
 	} finally {
 		try {
 			await chrome?.close();
