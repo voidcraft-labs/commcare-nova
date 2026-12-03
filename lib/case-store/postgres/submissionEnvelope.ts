@@ -3655,6 +3655,7 @@ async function resolveOperationProgram(
 						"rename",
 						evaluatedText(bag?.rename),
 						instance.envelope.basicOwnNameDay ||
+							instance.envelope.allowBlankRename ||
 							instance.envelope.blankSavesNothing ||
 							savedRename?.noRenameGuard
 							? "allow"
@@ -3900,6 +3901,9 @@ async function resolveOperationProgram(
 				value = prepareText(
 					write.property === "case_name" ? "rename" : "owner",
 					raw,
+					instance.envelope.allowBlankNameWrites?.has(writeIndex)
+						? "allow"
+						: "reject",
 				);
 			} else if (isScalarColumnWrite(write.property)) {
 				const stored = bag?.writes.get(writeIndex);
@@ -4671,6 +4675,7 @@ async function applyOperationEffects(
 					preserveExistingProperties: writes.some(
 						(write) => write.linkedCaseType !== undefined,
 					),
+					...(named?.value === "" && { allowBlankName: true }),
 					patch: {
 						...(named !== undefined && {
 							case_name: storedText(named.value),
@@ -4842,7 +4847,7 @@ async function applyCreateEffect(
 				operation.keepNameText === true
 			: operation.placement.rawRename === true);
 	const allowsNativeName =
-		(entry.preparedRename === undefined && entry.preparedName === "") ||
+		finalName === "" ||
 		(operation.placement?.kind === "save-to-case" &&
 			((entry.preparedRename !== undefined &&
 				operation.placement.noRenameGuard) ||
@@ -4991,6 +4996,7 @@ async function applyMutationEffect(
 				caseId: entry.caseId,
 				submittedCaseType: entry.submittedCaseType,
 				...((entry.instance.envelope.basicOwnNameDay ||
+					entry.instance.envelope.allowBlankRename ||
 					savedRename?.noRenameGuard) && {
 					allowBlankName: true,
 				}),
