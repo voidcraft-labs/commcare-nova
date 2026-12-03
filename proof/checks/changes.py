@@ -240,18 +240,13 @@ class Change:
             return search_order_unused_suffix_removed(difference)
         if self.change == "search-value-guards" and difference.kind == "changed":
             if suite_validation_test_change(difference):
-                return redundant_search_quote_guard(difference.before, difference.after) is not None
-            if (
-                difference.check == "source" and difference.artifact == "app.json"
-                and _shaped("/modules/*/search_config/properties/*/validations/*/test", difference.path)
-                and isinstance(difference.before, str)
-            ):
+                return appended_search_quote_guard(difference.before, difference.after) is not None
+            if source_validation_test_change(difference):
                 from proof.checks.xpath_tree import tree
 
-                # A generated source guard can already acquire another clause.
-                # Only the newly admitted authored lowercase test needs this certificate here.
-                if lowercase_search_answer(tree(difference.before)) is not None:
-                    return redundant_search_quote_guard(difference.before, difference.after) is not None
+                # A previously generated guard may acquire a second runtime clause.
+                if quote_guard_answer(tree(difference.before)) is None:
+                    return appended_search_quote_guard(difference.before, difference.after) is not None
         # Formplayer's Java String.trim removes boundary U+0000 through U+0020 (caseScalarTextValueCalculation).
         if (
             self.change == "case-names-checked"
@@ -321,6 +316,15 @@ def suite_validation_test_change(difference):
     )
 
 
+def source_validation_test_change(difference):
+    return (
+        difference.check == "source" and difference.kind == "changed"
+        and difference.artifact == "app.json"
+        and _shaped("/modules/*/search_config/properties/*/validations/*/test", difference.path)
+        and isinstance(difference.before, str)
+    )
+
+
 def lowercase_search_answer(original):
     """The answer path and field read by the anchored plain lowercase check, from a parsed XPath tree."""
     match original:
@@ -362,29 +366,24 @@ def quote_guard_answer(test):
                 return search_validation_answer_name(answer)
 
 
-def redundant_search_quote_guard(before, after):
-    """Only an exact same-answer conjunction that leaves the lowercase check unchanged."""
+def appended_search_quote_guard(before, after):
+    """The original validation followed by the exact two-delimiter check."""
     from proof.checks.xpath_tree import tree
 
     if not isinstance(before, str) or not isinstance(after, str):
         return None
-    original = tree(before)
-    checked = lowercase_search_answer(original)
-    if checked is None:
+    original, updated = tree(before), tree(after)
+    if original is None or updated is None:
         return None
-    answer, field = checked
-    parts = (
-        ("call", "count", (answer,)),
-        ("call", "contains", (answer, ("str", "'"))),
-        ("call", "contains", (answer, ("str", '"'))),
-    )
-    updated = tree(after)
-    for contains in (parts[1:], parts[:0:-1]):
-        condition = ("AND", (parts[0], *contains))
-        guard = ("call", "not", (condition,))
-        if updated == ("AND", (original, guard)):
-            return field
-    return None
+    if original == ("call", "true", ()):
+        return quote_guard_answer(updated)
+    if updated[0] != "AND":
+        return None
+    authored = original[1] if original[0] == "AND" else (original,)
+    clauses = updated[1]
+    if clauses[:-1] != authored or clauses[-1] in authored:
+        return None
+    return quote_guard_answer(clauses[-1])
 
 
 def trimmed_case_name(before, after):
@@ -1558,10 +1557,19 @@ def holders(
         elif change.change == "search-value-guards" and suite_validation_test_change(difference):
             steps = _xml_steps(difference.at)
             owner = sites.builds.get((difference.artifact, *steps[1:-2]))
-            field = redundant_search_quote_guard(difference.before, difference.after)
+            field = appended_search_quote_guard(difference.before, difference.after)
             score = (
                 len(owner) - 1 if owner is not None and owner[-1] == field
                 and any(tuple(unescaped(place)) == owner[:-1] for place in where) else None
+            )
+        elif change.change == "search-value-guards" and source_validation_test_change(difference):
+            field = appended_search_quote_guard(difference.before, difference.after)
+            steps = unescaped(difference.at)
+            owner = sites.builds.get(("app.json", "search-property", steps[1], steps[4]))
+            score = (
+                _most_exact(where, located)
+                if field is None or owner is not None and owner[-1] == field
+                else None
             )
         elif change.change == LEGACY_SEARCH_GROUP_WORDING:
             from proof.checks import search_group_wording

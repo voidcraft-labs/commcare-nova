@@ -179,6 +179,16 @@ def build_sites(files, source=None, *, profile=None):
 
     built, media = {}, {}
 
+    for menu_index, module in enumerate((source or {}).get("modules") or []):
+        properties = (module.get("search_config") or {}).get("properties") or []
+        for field_index, row in enumerate(properties):
+            name = row.get("name")
+            if name and not row.get("is_group"):
+                menu, index = str(menu_index), str(field_index)
+                built[("app.json", "search-property", menu, index)] = (
+                    "menu", menu, "search_config", "properties", index, "validations", name,
+                )
+
     def children(element, name):
         return [child for child in element if isinstance(child.tag, str) and qname(child.tag)[1] == name]
 

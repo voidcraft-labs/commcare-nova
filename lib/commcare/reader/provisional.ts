@@ -1130,20 +1130,8 @@ export function applyExpressionReading(
 				place: { kind: "lookup-table", tag },
 				declaredOnly: true,
 			});
-	for (const { source, ...rewrite } of reading.rewrites) {
-		const at = ctx.pending.site(source).at;
-		const registration = ctx.pending.list()[source];
-		ctx.facts.rewrites.push(
-			"json" in at
-				? { ...rewrite, pointer: `${at.json.pointer}/${pointerToken(at.key)}` }
-				: registration.mode.target === "xform"
-					? {
-							...rewrite,
-							formExpression: sourceFormExpression(registration.text),
-						}
-					: rewrite,
-		);
-	}
+	for (const { source, ...rewrite } of reading.rewrites)
+		recordExpressionRewrite(ctx, source, rewrite);
 	ctx.facts.expressionRounds = reading.rounds;
 	const sources = new Map<Uuid, ReadonlyMap<string, string>>();
 	for (const module of ctx.draft.modules)
@@ -1160,6 +1148,26 @@ export function applyExpressionReading(
 				form === undefined ? undefined : sources.get(form),
 			);
 		});
+}
+
+/** Record the export difference at the checked source, including any registration rebound later. */
+export function recordExpressionRewrite(
+	ctx: ReadContext,
+	source: number,
+	rewrite: Omit<ExpressionReading["rewrites"][number], "source">,
+): void {
+	const at = ctx.pending.site(source).at;
+	const registration = ctx.pending.list()[source];
+	ctx.facts.rewrites.push(
+		"json" in at
+			? { ...rewrite, pointer: `${at.json.pointer}/${pointerToken(at.key)}` }
+			: registration.mode.target === "xform"
+				? {
+						...rewrite,
+						formExpression: sourceFormExpression(registration.text),
+					}
+				: rewrite,
+	);
 }
 
 /** Try the compact condition against the actual form, table and case catalog.
