@@ -16206,6 +16206,20 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/tile-grouped-by-web-apps-connection",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/case-tile-group-web-apps-connection-name",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": { "op": "named", "name": "tile_grouped_by_web_apps_connection" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/tile/grouping",
+				"value": { "identifier": "ʰ", "key": "relationship", "headerRows": 1 }
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/tile-grouped-by-an-index-attribute",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/case-tile-group-by-connected-case-type",

@@ -4190,6 +4190,32 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-web-apps-connection-name",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A grouped tile reads a connection name accepted by Web Apps and rejected by Android",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-web-apps-connection-name",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a grouped tile keeps the original connection name on a Web Apps deployment.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the worker cannot read this connection name)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the worker cannot read this connection name"
+			}
+		},
+		"emission": {
+			"cell": "The native connection step, including its tests and attribute",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-uses-last-position",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

@@ -15886,6 +15886,19 @@ def tile_group_by_filtered_connection(use, manifest):
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
+def tile_group_web_apps_connection_name(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    group, _ = tile
+    identifier = group.get("index_identifier")
+    step = _tile_connection_step(identifier) if isinstance(identifier, str) else None
+    return bool(step and step[0] != "*" and _worker_name_acceptance(step[0]) == (True, False)
+                and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
+
+
 def _tile_group_index_starts_with_hyphen(identifier):
     return (identifier.startswith("-")
             and _tile_group_connection_name(identifier[1:]))
@@ -16970,6 +16983,7 @@ POSITIVE_VALUE_CLASSES = {
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
     "menus-and-case-lists/case-tile-group-by-filtered-connection": tile_group_by_filtered_connection,
     "menus-and-case-lists/case-tile-group-by-wildcard-or-position": tile_group_by_wildcard_or_position,
+    "menus-and-case-lists/case-tile-group-web-apps-connection-name": tile_group_web_apps_connection_name,
     "menus-and-case-lists/case-tile-group-header-covers-all-cells": tile_group_header_covers_all_cells,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text

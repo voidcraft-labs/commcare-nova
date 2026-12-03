@@ -304,6 +304,9 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/case-tile-group-by-wildcard-or-position",
 		"menus-and-case-lists/case-tile-group-header-covers-all-cells",
 	],
+	"web-tile-connection-name": [
+		"menus-and-case-lists/case-tile-group-web-apps-connection-name",
+	],
 	"case-list-faster-loading": [
 		"menus-and-case-lists/module-show-case-list-optimization-options",
 		"menus-and-case-lists/optimization-cache-lazy-load-cache-and-lazy-load",

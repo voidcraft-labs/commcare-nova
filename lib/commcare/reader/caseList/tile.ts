@@ -30,6 +30,7 @@ import {
 	tileCellBottomEdge,
 	tileCellIsGroupBody,
 	tileCellsOverlap,
+	tileConnectionNeedsWebApps,
 	tileRowLimit,
 } from "@/lib/domain/modules";
 import { recordFromEntries } from "@/lib/domain/records";
@@ -124,6 +125,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupWildcardOrPosition: take(
 		`${A}case-tile-group-by-wildcard-or-position`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupWebAppsConnection: take(
+		`${A}case-tile-group-web-apps-connection-name`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupRows: take(
@@ -721,13 +726,15 @@ export function readTile(
 			config.grouping = {
 				...cursor.take(
 					"index_identifier",
-					groupKey.identifier === "*" || groupKey.predicates !== undefined
-						? T.groupWildcardOrPosition
-						: groupKey.test !== undefined
-							? T.groupTest
-							: groupKey.key === undefined
-								? T.groupIdentifier
-								: T.groupIndexAttribute,
+					tileConnectionNeedsWebApps(groupKey.identifier)
+						? T.groupWebAppsConnection
+						: groupKey.identifier === "*" || groupKey.predicates !== undefined
+							? T.groupWildcardOrPosition
+							: groupKey.test !== undefined
+								? T.groupTest
+								: groupKey.key === undefined
+									? T.groupIdentifier
+									: T.groupIndexAttribute,
 					() => groupKey,
 				).value,
 				headerRows: cursor.take("header_rows", T.groupRows, () =>
