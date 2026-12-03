@@ -12,7 +12,9 @@ import {
 	identityLookupWireNaming,
 	type LookupWireNaming,
 } from "../../lookup/naming";
+import { literalText } from "../../reader/caseList/literalText";
 import { sameXPathText } from "../../reader/syntaxCompare";
+import { sharedFormSyntax } from "../../reader/syntaxRead";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath, toWire } from "../../xpath/wire/fromExpression";
 import { serializeWire } from "../../xpath/wire/serialize";
@@ -100,10 +102,15 @@ export function deviceLookupArgumentRows(
 						target: "hq-json",
 						interpolation: "none",
 					}).text;
+		const sameFixedValue = () => {
+			if (spelling === undefined || !("value" in extra)) return false;
+			const syntax = sharedFormSyntax(spelling);
+			return syntax.ok && literalText(syntax.node, true) === extra.value;
+		};
 		rows.push(
 			spelling !== undefined &&
 				printed !== undefined &&
-				sameXPathText(spelling, printed)
+				(sameXPathText(spelling, printed) || sameFixedValue())
 				? { key: extra.name, protocolText: spelling, expression }
 				: { key: extra.name, expression },
 		);

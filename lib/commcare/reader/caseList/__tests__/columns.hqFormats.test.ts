@@ -1227,26 +1227,31 @@ describe("a detail's persistence switches", () => {
 
 describe("a detail's callout and tabs", () => {
 	it("brings in fixed text lookup extras and keeps fallback response order", async () => {
+		const savedSpelling = `concat("Worker", "'s ", '"visit"')`;
 		const reading = await readDetails((short) => {
 			Object.assign(short, {
 				lookup_enabled: true,
 				lookup_action: "org.nova.proof.CASE_LOOKUP",
 				lookup_name: "Find a visit",
 				lookup_autolaunch: true,
-				lookup_extras: [
-					{ key: "mode", value: `concat("Worker's ", '"visit"')` },
-				],
+				lookup_extras: [{ key: "mode", value: savedSpelling }],
 				lookup_responses: [{ key: "first" }, { key: "second" }],
 			});
-		});
+		}, false);
 		expect(closedCodes(reading)).toEqual([]);
 		expect(listOf(reading).deviceLookup).toEqual({
 			action: "org.nova.proof.CASE_LOOKUP",
 			label: "Find a visit",
 			automatic: true,
-			extras: [{ name: "mode", value: `Worker's "visit"` }],
+			extras: [{ name: "mode", value: `Worker's "visit"`, savedSpelling }],
 			responses: ["first", "second"],
 		});
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect(detail.lookup_extras).toEqual([
+			{ key: "mode", value: savedSpelling },
+		]);
 	});
 
 	it("writes the lookup evaluation control as Android’s unquoted token", async () => {
@@ -1426,54 +1431,61 @@ describe("a detail's callout and tabs", () => {
 	);
 
 	it.each([
-		["1 + 2", undefined],
-		["2147483646 + 1", undefined],
-		["2147483647 + 1", "lookup-enabled-lookup-action"],
-		["1.0 + 2", "lookup-enabled-lookup-action"],
-		["1+2", undefined],
-		["1+ 2", "lookup-enabled-lookup-action"],
-		["('scan')", "lookup-enabled-lookup-action"],
-		["properties/mode", "lookup-extra-relative-without-case-context"],
-		["'properties/mode'", undefined],
-		["'3'", undefined],
-	] as const)(
-		"accounts for the exact meaning of the lookup argument %s",
-		async (value, finding) => {
-			const reading = await readDetails((short) => {
-				Object.assign(short, {
-					lookup_enabled: true,
-					lookup_action: "org.example.SCAN",
-					lookup_name: "Scan",
-					lookup_extras: [{ key: "mode", value }],
-					lookup_responses: [{ key: "patient_id" }],
-				});
-			}, finding !== undefined);
-			expect(closedCodes(reading)).toEqual(finding ? [`${M}${finding}`] : []);
-			if (finding === undefined)
-				expect(reading.app.modules[0].case_details.short.lookup_extras).toEqual(
-					[{ key: "mode", value }],
-				);
-			if (value.startsWith("'")) {
-				expect(listOf(reading).deviceLookup?.extras).toEqual([
-					{ name: "mode", value: value.slice(1, -1) },
-				]);
-			} else if (finding === undefined) {
-				const [left, right] = value.split("+").map(Number);
-				expect(listOf(reading).deviceLookup?.extras).toEqual([
-					{
-						name: "mode",
-						...(!value.includes(" ") && { compactSum: true }),
-						expression: {
-							kind: "arith",
-							op: "+",
-							left: { kind: "term", term: { kind: "literal", value: left } },
-							right: { kind: "term", term: { kind: "literal", value: right } },
-						},
-					},
-				]);
-			}
-		},
-	);
+		["1 + 2", "sum"],
+		["2147483646 + 1", "sum"],
+		["2147483647 + 1", "formula"],
+		["1.0 + 2", "formula"],
+		["1+2", "compact-sum"],
+		["1+ 2", "formula"],
+		["('scan')", "formula"],
+		["properties/mode", "missing-case"],
+		["'properties/mode'", "text"],
+		["'3'", "text"],
+	] as const)("keeps the argument %s as %s", async (value, kind) => {
+		const reading = await readDetails((short) => {
+			Object.assign(short, {
+				lookup_enabled: true,
+				lookup_action: "org.example.SCAN",
+				lookup_name: "Scan",
+				lookup_extras: [{ key: "mode", value }],
+				lookup_responses: [{ key: "patient_id" }],
+			});
+		}, false);
+		if (kind === "missing-case") {
+			expect(closedCodes(reading)).toEqual([
+				`${M}lookup-extra-relative-without-case-context`,
+			]);
+			return;
+		}
+		expect(closedCodes(reading)).toEqual([]);
+		const doc = reading.ctx.doc;
+		if (!doc) throw new Error("The lookup did not settle.");
+		const detail = (await emittedApp(doc)).modules[0].case_details.short;
+		expect(detail.lookup_extras).toEqual([{ key: "mode", value }]);
+		const [extra] = listOf(reading).deviceLookup?.extras ?? [];
+		if (kind === "text") {
+			expect(extra).toEqual({ name: "mode", value: value.slice(1, -1) });
+		} else if (kind === "formula") {
+			expect(extra).toMatchObject({
+				name: "mode",
+				uuid: expect.any(String),
+				formula: { kind: value.startsWith("(") ? "term" : "arith" },
+				savedSpelling: value,
+			});
+		} else {
+			const [left, right] = value.split("+").map(Number);
+			expect(extra).toEqual({
+				name: "mode",
+				...(kind === "compact-sum" && { compactSum: true }),
+				expression: {
+					kind: "arith",
+					op: "+",
+					left: { kind: "term", term: { kind: "literal", value: left } },
+					right: { kind: "term", term: { kind: "literal", value: right } },
+				},
+			});
+		}
+	});
 
 	it("raises a callout on the list as one finding, each of its keys claimed under it", async () => {
 		const reading = await readDetails((short) => {
