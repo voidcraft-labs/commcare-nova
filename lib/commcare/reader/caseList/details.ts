@@ -2229,11 +2229,7 @@ export function readCaseDetails(
 		autoLaunch &&
 		search.inline_search === true &&
 		(search.instance_name == null || search.instance_name === "inline");
-	const standalonePromptRoute =
-		isJsonObject(search) &&
-		search.auto_launch === true &&
-		search.inline_search !== true &&
-		search.default_search !== true;
+	const standalonePromptRoute = autoLaunch && search.inline_search !== true;
 	const standaloneResultDetailText =
 		ctx.facts.webAppsOnInHq && standalonePromptRoute;
 	const caseList = module.json.peek("case_list");
