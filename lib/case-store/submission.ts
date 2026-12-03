@@ -107,6 +107,8 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
  */
 export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
+	/** Core's zero-based position within each enclosing repeat. */
+	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Non-relevant fields are blank for expressions but absent from the submission. */
 	readonly absentFields?: ReadonlySet<Uuid>;
 }
@@ -148,8 +150,8 @@ export interface EnvelopeCaseOperation {
 		readonly target?: string;
 		readonly links: ReadonlyMap<number, string>;
 	};
-	/** Admitted storage types for a direct reference to an earlier create. */
-	readonly allocatedTargetTypes?: ReadonlySet<string>;
+	/** Admitted storage types for the selected or created case this block references. */
+	readonly directTargetTypes?: ReadonlySet<string>;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that

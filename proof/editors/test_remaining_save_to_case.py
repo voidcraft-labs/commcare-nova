@@ -416,11 +416,12 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         }
 
 
-@pytest.mark.parametrize(("repeated", "write_note"), [
-    (False, False), (True, False), (True, True),
-], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id"])
+@pytest.mark.parametrize(("repeated", "write_note", "only_first_row"), [
+    (False, False, False), (True, False, False), (True, True, False), (True, False, True), (True, True, True),
+], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id",
+        "only-the-first-row-retypes", "all-rows-write-but-only-the-first-retypes"])
 def test_selected_case_keeps_a_later_rename_after_its_type_changes(
-    hq, core_runner, editor_driver, tmp_path, repeated, write_note,
+    hq, core_runner, editor_driver, tmp_path, repeated, write_note, only_first_row,
 ):
     from dataclasses import replace
 
@@ -440,9 +441,13 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
-        witness = "selected-repeat-write-retype" if write_note else (
-            "selected-repeat-retype-rename" if repeated else "selected-retype-rename"
-        )
+        witness = {
+            (False, False, False): "selected-retype-rename",
+            (True, False, False): "selected-repeat-retype-rename",
+            (True, True, False): "selected-repeat-write-retype",
+            (True, False, True): "selected-repeat-first-retype",
+            (True, True, True): "selected-repeat-write-conditional-retype",
+        }[repeated, write_note, only_first_row]
 
         def form_source(name):
             source = XFormBuilder(name)
@@ -468,6 +473,8 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 rows = repeated and block == "new_type"
                 parent = data.find("{*}changes") if rows else data
                 writes = f"<{leaf}/>"
+                if rows and only_first_row:
+                    expression += ' relevant="position(current()/../../../..) = 0"'
                 calculates = [(f"update/{leaf}", expression)]
                 if rows and write_note:
                     writes += "<source_note/>"
@@ -516,10 +523,11 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             effects = [(etree.QName(wrapper).localname, wrapper.find(f"{CASE}case"))
                        for wrapper in submitted.xpath("//*[local-name()='new_type' or local-name()='rename']")]
             assert [kind for kind, _ in effects] == ["new_type"] * (2 if repeated else 1) + ["rename"]
-            for kind, case in effects:
+            for index, (kind, case) in enumerate(effects):
                 assert case.get("case_id") == chosen_id
                 if kind == "new_type":
-                    assert case.findtext(f"{CASE}update/{CASE}case_type") == "visit"
+                    expected_type = None if only_first_row and index == 1 else "visit"
+                    assert case.findtext(f"{CASE}update/{CASE}case_type") == expected_type
                     if write_note:
                         assert case.findtext(f"{CASE}update/{CASE}source_note") == "Round completed"
                 else:

@@ -874,7 +874,7 @@ export interface ProposedBlock {
 	readonly action: "own" | "create" | "update" | "close";
 	readonly caseType: string;
 	readonly editorCaseType?: string;
-	readonly allocatedTargetTypes?: readonly string[];
+	readonly directTargetTypes?: readonly string[];
 	readonly noImplicitUpdate?: true;
 	readonly rawRename?: true;
 	readonly noRenameGuard?: true;
@@ -3189,7 +3189,7 @@ function withCreatedTargetType(
 		: types[0];
 	return {
 		...proposal,
-		...(types.length > 1 && { allocatedTargetTypes: types }),
+		...(types.length > 1 && { directTargetTypes: types }),
 		...(actual !== undefined &&
 			actual !== proposal.caseType && {
 				caseType: actual,
@@ -3337,8 +3337,7 @@ export function readSaveToCaseBlocks(
 		let { read } = candidate;
 		const guardKinds = guardKindsBeside(read.block, guards);
 		if (
-			(read.retypeExpression !== undefined ||
-				(read.retype !== undefined && read.retype !== read.caseType)) &&
+			(read.retypeExpression !== undefined || read.retype !== undefined) &&
 			!guardKinds.includes("retype")
 		) {
 			read = { ...read, noRetypeKeyGuard: true };

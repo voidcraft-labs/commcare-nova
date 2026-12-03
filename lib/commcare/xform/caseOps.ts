@@ -999,7 +999,7 @@ export function buildCaseOperations(
 	const {
 		guards: inheritedGuardUuids,
 		expressionSnapshotTypes,
-		allocatedTargetTypes,
+		directTargetTypes,
 	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 	const byOperationUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
@@ -1419,7 +1419,7 @@ export function buildCaseOperations(
 			(producer?.action === "create" &&
 				(producer.typeExpression !== undefined ||
 					producer.typeChoice !== undefined)) ||
-			allocatedTargetTypes.has(operation.uuid);
+			directTargetTypes.has(operation.uuid);
 		const omitsEmptyUpdate =
 			(operation.action === "close" &&
 				operation.closeCondition !== undefined) ||
