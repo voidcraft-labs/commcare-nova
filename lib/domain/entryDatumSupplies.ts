@@ -256,6 +256,22 @@ export function rootSelectionAlignment(
 	return result;
 }
 
+/** A type-only case ID names the first allocation. An explicit saved ID can
+ * name any allocation, even when two actions open the same case type. */
+function addNewChildCaseSupplies(
+	creates: readonly { operationUuid: Uuid; caseType: string }[],
+	add: (ref: DatumRef) => void,
+): void {
+	const counts = new Map<string, number>();
+	for (const { caseType } of creates)
+		counts.set(caseType, (counts.get(caseType) ?? 0) + 1);
+	for (const { caseType, operationUuid } of creates) {
+		add({ kind: "new-child-case", caseType });
+		if ((counts.get(caseType) ?? 0) > 1)
+			add({ kind: "new-child-case", caseType, operation: operationUuid });
+	}
+}
+
 function suppliedAtEntry(
 	doc: BlueprintDoc,
 	entry: DatumEntry,
@@ -345,8 +361,7 @@ function suppliedAtEntry(
 				(form.type === "registration" ||
 					caseSelectionCardinality(mod) === "single")
 			)
-				for (const { caseType } of rootBasicSubcaseCreates(doc, entry.form))
-					add({ kind: "new-child-case", caseType });
+				addNewChildCaseSupplies(rootBasicSubcaseCreates(doc, entry.form), add);
 		}
 		if (
 			selected.includes(entry.module) &&
@@ -471,14 +486,12 @@ function suppliedAtAdvancedEntry(
 				selection: implicitFormSelectionId(entry.form, "worker-record"),
 			});
 	}
-	for (const open of actions.opens) {
-		if (open.repeat !== undefined) continue;
-		add(
-			open.own
-				? { kind: "new-case" }
-				: { kind: "new-child-case", caseType: open.caseType },
-		);
-	}
+	const rootOpens = actions.opens.filter((open) => open.repeat === undefined);
+	if (rootOpens.some((open) => open.own)) add({ kind: "new-case" });
+	addNewChildCaseSupplies(
+		rootOpens.filter((open) => !open.own),
+		add,
+	);
 	return { refs: [...refs.values()] };
 }
 

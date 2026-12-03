@@ -40,10 +40,16 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 		kind: z.literal("basic"),
 		slot: z.literal("subcase"),
 		index: z.number().int().nonnegative(),
+		/** Older inactive actions saved this metadata even though HQ builds a child link. */
+		inactiveExtension: z.literal(true).optional(),
 	}),
 	/** The one basic subcase of its repeat, written at the row's `case`. Its
 	 *  index in `subcases` reaches no path, so it holds none. */
-	z.strictObject({ kind: z.literal("basic"), slot: z.literal("subcase-row") }),
+	z.strictObject({
+		kind: z.literal("basic"),
+		slot: z.literal("subcase-row"),
+		inactiveExtension: z.literal(true).optional(),
+	}),
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
 
@@ -118,6 +124,7 @@ export const saveToCasePlacementSchema = z.strictObject({
 	/** The native create can calculate its scalar leaves without Nova's wrappers. */
 	createScalars: z
 		.strictObject({
+			nameFromTrimmedAnswer: z.literal(true).optional(),
 			rawName: z.literal(true).optional(),
 			rawOwner: z.literal(true).optional(),
 			noTextGuard: z.literal(true).optional(),
@@ -144,9 +151,13 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 			if (b.kind !== "basic" || a.slot !== b.slot) return false;
 			if (a.slot === "own" && b.slot === "own")
 				return a.externalIdCalendarDayField === b.externalIdCalendarDayField;
-			return (
-				a.slot !== "subcase" || (b.slot === "subcase" && a.index === b.index)
-			);
+			if (a.slot === "subcase" && b.slot === "subcase")
+				return (
+					a.index === b.index && a.inactiveExtension === b.inactiveExtension
+				);
+			if (a.slot === "subcase-row" && b.slot === "subcase-row")
+				return a.inactiveExtension === b.inactiveExtension;
+			return true;
 		case "advanced":
 			return (
 				b.kind === "advanced" &&
@@ -186,6 +197,8 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 						scope.caseType === other?.caseType
 					);
 				}) &&
+				a.createScalars?.nameFromTrimmedAnswer ===
+					b.createScalars?.nameFromTrimmedAnswer &&
 				a.createScalars?.rawName === b.createScalars?.rawName &&
 				a.createScalars?.rawOwner === b.createScalars?.rawOwner &&
 				a.createScalars?.noTextGuard === b.createScalars?.noTextGuard &&

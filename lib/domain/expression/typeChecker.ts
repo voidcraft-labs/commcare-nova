@@ -2207,15 +2207,16 @@ function chosenCaseAdmission(
 	datum: DatumRef,
 	ctx: ExpressionContext,
 ): CheckError | undefined {
-	// A case change's target, or a link's, may name a case the form's entry
-	// chose (an advanced form's chain load is that session value), read as
-	// the form reads any session value: supplied by its entry as one case.
+	// A case change's target or link can read a case ID supplied by its
+	// entry, including an ID allocated there before the form opens.
 	if (
 		ctx.slot.slot === "case_operation_target_expression" ||
 		ctx.slot.slot === "case_operation_link_target_expression"
 	)
 		return (datum.kind === "selected-case" ||
-			datum.kind === "form-selection") &&
+			datum.kind === "form-selection" ||
+			datum.kind === "new-case" ||
+			datum.kind === "new-child-case") &&
 			ctx.supplies.refs.some(
 				(supply) =>
 					supply.scalar && datumRefKey(supply.ref) === datumRefKey(datum),

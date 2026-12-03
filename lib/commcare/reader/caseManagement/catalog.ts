@@ -639,7 +639,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				)
 					links.push({
 						child: caseType,
-						identifier: "parent",
+						identifier: op.linkIdentifier ?? "parent",
 						parent: menuType,
 						relationship: "child",
 					});

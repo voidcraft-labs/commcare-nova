@@ -819,7 +819,6 @@ export function subcaseReasons(
 	if (
 		links.length !== 1 ||
 		link === undefined ||
-		link.identifier !== "parent" ||
 		link.relationship !== "child" ||
 		!targetsOwnCase(f, link.target)
 	)
@@ -844,12 +843,18 @@ export function subcaseReasons(
 		reasons.push({ reason: "write-condition" });
 	if (writesCasePropertyBasicEditorCannotKeep(operation))
 		reasons.push({ reason: "basic-property-name" });
-	reasons.push(
-		...tagged(
-			stateCondition(f, operation.condition, { own: false, repeat }).reasons,
-			"operation",
-		),
-	);
+	const heldInactive =
+		operation.condition?.kind === "match-none" &&
+		operation.placement?.kind === "basic" &&
+		(operation.placement.slot === "subcase" ||
+			operation.placement.slot === "subcase-row");
+	if (!heldInactive)
+		reasons.push(
+			...tagged(
+				stateCondition(f, operation.condition, { own: false, repeat }).reasons,
+				"operation",
+			),
+		);
 	const sharer = context.sharers.get(operation.uuid);
 	if (
 		f.operations.some((op) => op !== sharer && changesCase(op, operation.uuid))

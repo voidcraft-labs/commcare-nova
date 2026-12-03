@@ -1164,6 +1164,8 @@ function datumEdges(
 			return;
 		case "new-child-case":
 			sink.edge(caseTypeTargetKey(datum.caseType), slot);
+			if (datum.operation !== undefined)
+				sink.edge(entityTargetKey(datum.operation), slot);
 			break;
 		case "new-case":
 		case "worker-record":

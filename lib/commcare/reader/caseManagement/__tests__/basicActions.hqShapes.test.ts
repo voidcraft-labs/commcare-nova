@@ -1776,14 +1776,7 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		]);
 	});
 
-	it("refuses a child case that never opens once, whatever its name and external id read", async () => {
-		// HQ's build writes every `subcases[]` entry, a `never` one with a create
-		// whose relevance is `false()` (`xform.py::XForm._create_casexml`), and
-		// removing the child on HQ's Case Management page removes all of it. The
-		// failure this catches: the check Nova's emitter conjoins onto the
-		// question the child's external id reads (`caseScalarTextGuard.ts`) left
-		// beside the one finding as an `unrecognized` constraint, since the
-		// document leaves the refused child out.
+	it("keeps an inactive child action and its name, writes and index settings", async () => {
 		const KID = testUuid("never-kid");
 		const CODE = testUuid("never-code");
 		const NOTE = testUuid("never-note");
@@ -1880,10 +1873,26 @@ describe("one cause, one finding, at a basic form's case actions", () => {
 		};
 		for (const [label, edit] of Object.entries(edits)) {
 			const reading = await readMenusOf(doc, (json) => edit(json as AppJson));
-			expect(
-				reading.findings.map((one) => [one.code, one.place.kind]),
-				label,
-			).toEqual([[`${F}/subcases-condition-never`, "form"]]);
+			expect(reading.findings, label).toEqual([]);
+			if (reading.outcome.kind !== "read") throw new Error(label);
+			const held = Object.values(reading.outcome.draft.doc.forms).find(
+				(form) => form.name === "Visit",
+			);
+			const create = held?.caseOperations?.find(
+				(operation) => operation.action === "create",
+			);
+			expect(create, label).toMatchObject({
+				condition: { kind: "match-none" },
+				placement: { kind: "basic", slot: "subcase", index: 0 },
+				links: [
+					{
+						identifier:
+							label === "never, an extension of a host" ? "host" : "parent",
+						relationship: "child",
+						targetType: "patient",
+					},
+				],
+			});
 		}
 	});
 

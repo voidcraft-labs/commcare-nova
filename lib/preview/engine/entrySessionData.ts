@@ -418,7 +418,10 @@ export function entrySessionData(
 	for (const row of ids) {
 		const datum = values.get(row.id);
 		if (row.scalar && datum !== undefined)
-			for (const ref of row.refs) datumsByRef[datumRefKey(ref)] = datum.value;
+			for (const ref of row.refs) {
+				const key = datumRefKey(ref);
+				if (!Object.hasOwn(datumsByRef, key)) datumsByRef[key] = datum.value;
+			}
 	}
 	return {
 		data,

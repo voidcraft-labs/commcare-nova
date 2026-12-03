@@ -721,7 +721,10 @@ function instancePath(
 				hint?.kind === "session-datum" &&
 				datum.refs.some((ref) => datumRefKey(ref) === datumRefKey(hint.datum))
 					? hint.datum
-					: datum.refs[0];
+					: (datum.refs.find(
+							(ref) =>
+								ref.kind === "new-child-case" && ref.operation !== undefined,
+						) ?? datum.refs[0]);
 			return binder.term({ kind: "session-datum", datum: ref }, whole);
 		}
 		refuse(
