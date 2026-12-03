@@ -38,7 +38,8 @@
  * - `claims`: the reading's claim log in full.
  *
  * A first read may request `emitApplication` for a native witness. This returns the production
- * update JSON under the adopted HQ identities for a source with no media to upload.
+ * update JSON under the adopted HQ identities. Retained media must already be present at
+ * its adopted paths on the same target.
  * Optional mutations pass through the same admission and commit gate as the builder.
  *
  * Each difference carries the value `expected` holds at its path and the
@@ -57,6 +58,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource } from "@/lib/commcare/hq/appSource";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	type AssetManifest,
+	jrFileRef,
+} from "@/lib/commcare/multimedia/assetWirePath";
 import { canonDocument } from "@/lib/commcare/reader/canon";
 import { externalKeyText } from "@/lib/commcare/reader/identity";
 import { externalIdentityMap } from "@/lib/commcare/reader/identityMap";
@@ -81,7 +86,7 @@ import {
 	makeTranslationUnitId,
 } from "@/lib/domain";
 import { remapAssetRefs } from "@/lib/domain/mediaRefs";
-import type { MediaAssetId } from "@/lib/domain/multimedia";
+import { asMediaAssetId, type MediaAssetId } from "@/lib/domain/multimedia";
 import {
 	type LaneDeclaration,
 	type LaneReadInput,
@@ -315,10 +320,34 @@ function firstPublishApplication(
 	input: LaneReadInput,
 	target: NonNullable<Request["emitApplication"]>,
 ) {
-	if (reading.media?.files.length)
-		throw new Error(
-			"An application-only witness needs a source with no media to upload.",
-		);
+	const assetPaths = new Map(
+		reading.media?.paths.map(({ assetId, wirePath }) => [assetId, wirePath]),
+	);
+	const assets: AssetManifest = new Map(
+		(reading.media?.files ?? []).map((file) => {
+			const wirePath = assetPaths.get(file.assetId);
+			if (
+				input.appId !== target.appId ||
+				wirePath === undefined ||
+				!file.paths.includes(jrFileRef(wirePath))
+			)
+				throw new Error(
+					"An application-only witness needs its media at the original HQ target.",
+				);
+			const assetId = asMediaAssetId(file.assetId);
+			return [
+				assetId,
+				{
+					assetId,
+					wirePath,
+					kind: file.kind,
+					mimeType: file.mimeType,
+					extension: file.extension,
+					contentHash: file.contentHash,
+				},
+			];
+		}),
+	);
 	const lookupContext = reading.lookup
 		? {
 				kind: "available" as const,
@@ -345,7 +374,7 @@ function firstPublishApplication(
 	return hqImportApplication({
 		prepared: {
 			doc,
-			assets: new Map(),
+			assets,
 			attachmentTarget: null,
 			lookupNaming:
 				reading.lookup && lookupWireNaming(reading.lookup.definitions),
