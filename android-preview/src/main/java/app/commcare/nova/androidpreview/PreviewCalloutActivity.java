@@ -18,6 +18,8 @@ import java.util.concurrent.Executors;
 
 public final class PreviewCalloutActivity extends Activity {
     private static final int CALLOUT = 1;
+    private static final String RESPONSE_SPEC = "response-spec";
+    private static final String REPLY_CAPABILITY = "reply-capability";
     private static final String LAUNCH_PATH = "/android-preview/open";
     private static final String DEVICE_PATH = "/api/android-preview/device";
     private static final int BODY_LIMIT = 2 * 1024 * 1024;
@@ -34,9 +36,18 @@ public final class PreviewCalloutActivity extends Activity {
         status.setText("Opening the Android app for Nova Preview.");
         setContentView(status);
         if (savedInstance != null) {
-            // An external activity can outlive its caller in a low-memory
-            // process. A result with no live request must have no effect.
-            status.setText("Preview lost this request. Open the Android app again in Nova.");
+            String responseSpec = savedInstance.getString(RESPONSE_SPEC);
+            String completion = savedInstance.getString(REPLY_CAPABILITY);
+            if (responseSpec != null && completion != null) {
+                try {
+                    request = new JSONObject(responseSpec);
+                    reply = completion;
+                    return;
+                } catch (org.json.JSONException invalid) {
+                    request = null;
+                }
+            }
+            status.setText("Return to Nova to open the Android app again.");
             return;
         }
         Uri launch = getIntent().getData();
@@ -70,9 +81,10 @@ public final class PreviewCalloutActivity extends Activity {
             String completion = claimed.getString("reply");
             if (nextRequest.getInt("protocol") != 1) throw new IllegalArgumentException("Unsupported version");
             Intent intent = CalloutCodec.intent(nextRequest);
+            JSONObject responseSpec = CalloutCodec.responseSpec(nextRequest);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                request = nextRequest;
+                request = responseSpec;
                 reply = completion;
                 try {
                     startActivityForResult(intent, CALLOUT);
@@ -84,6 +96,18 @@ public final class PreviewCalloutActivity extends Activity {
             });
         } catch (Exception failure) {
             showStatus("This request could not be opened. Return to Nova and try again.");
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (request != null && reply != null) {
+            // Keep only the information needed to receive the result after
+            // Android recreates this Activity. The capability still expires
+            // at Nova and cannot be used by an unrelated Preview.
+            outState.putString(RESPONSE_SPEC, request.toString());
+            outState.putString(REPLY_CAPABILITY, reply);
         }
     }
 
@@ -155,6 +179,6 @@ public final class PreviewCalloutActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        network.shutdownNow();
+        network.shutdown();
     }
 }

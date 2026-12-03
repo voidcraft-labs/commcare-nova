@@ -60,6 +60,13 @@ final class CalloutCodec {
         return outgoing;
     }
 
+    static JSONObject responseSpec(JSONObject request) throws JSONException {
+        JSONObject spec = new JSONObject().put("kind", request.getString("kind"))
+                .put("responseKeys", request.getJSONArray("responseKeys"));
+        if (request.has("captureKeys")) spec.put("captureKeys", request.getJSONArray("captureKeys"));
+        return spec;
+    }
+
     static JSONObject unavailable(String reason) throws JSONException {
         return new JSONObject().put("kind", "unavailable").put("reason", reason);
     }
