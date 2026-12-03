@@ -27,19 +27,13 @@ import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
 import { requireSession } from "@/lib/auth-utils";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import {
-	confirmFormAttachment,
 	deleteUnsubmittedFormAttachment,
 	FormAttachmentWriteRejectedError,
-	loadFormAttachmentForEdit,
 	retargetStagedFormAttachment,
 } from "@/lib/db/formAttachments";
-import { MAX_CAPTURE_BYTES_ON_ANY_PLATFORM } from "@/lib/domain/captureFormats";
 import { log } from "@/lib/logger";
-import {
-	deleteAsset,
-	deleteAssetGeneration,
-	getStoredObjectMetadata,
-} from "@/lib/storage/media";
+import { confirmFormAttachmentUpload } from "@/lib/storage/formAttachmentUpload";
+import { deleteAsset, deleteAssetGeneration } from "@/lib/storage/media";
 
 const retargetBodySchema = z.strictObject({
 	expectedInstancePath: z.string().min(1).max(1024),
@@ -57,67 +51,14 @@ export async function POST(
 		const session = await requireSession(req);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
 
-		// Read, then measure, then flip: in that order. The row's own key is
-		// the authority on where the bytes went, never a client-supplied
-		// path; and measuring first is what lets the flip record the REAL
-		// size in one write. Flipping first and correcting after would either
-		// hold the transaction open across a GCS round trip or leave a
-		// placeholder that the idempotent retry path declines to overwrite.
-		const existing = await loadFormAttachmentForEdit({
-			attachmentId,
-			actorUserId: session.user.id,
-			expectedAppId: appId,
-			expectedProjectId: projectId,
-		});
-		if (existing === null) throw new ApiError("Attachment not found", 404);
-
-		const stored = await getStoredObjectMetadata(existing.gcsObjectKey);
-		if (stored === null) {
-			throw new ApiError(
-				"The file didn't finish uploading. Attach it again.",
-				409,
-			);
-		}
-		if (
-			stored.size > MAX_CAPTURE_BYTES_ON_ANY_PLATFORM ||
-			stored.size !== existing.sizeBytes ||
-			stored.contentType !== existing.contentType
-		) {
-			// Unreachable through the signed URL's byte-range binding, which
-			// GCS enforces at the storage boundary. Kept as a fail-closed
-			// backstop rather than an assumption.
-			await deleteAssetGeneration(
-				existing.gcsObjectKey,
-				stored.generation,
-			).catch((err: unknown) => {
-				log.warn("[attachments] mismatched upload cleanup failed", { err });
-			});
-			throw new ApiError(
-				"The uploaded file does not match the file selected by the form. Attach it again.",
-				400,
-			);
-		}
-
-		const confirmed = await confirmFormAttachment({
-			attachmentId,
-			actorUserId: session.user.id,
-			expectedAppId: appId,
-			expectedProjectId: projectId,
-			sizeBytes: stored.size,
-			objectGeneration: stored.generation,
-			objectChecksum: stored.checksum,
-		});
-		if (confirmed.kind === "not_found") {
-			throw new ApiError("Attachment not found", 404);
-		}
-
-		return NextResponse.json({
-			ok: true,
-			attachmentId: confirmed.attachment.attachmentId,
-			attachmentName: confirmed.attachment.attachmentName,
-			originalFilename: confirmed.attachment.originalFilename,
-			sizeBytes: stored.size,
-		});
+		return NextResponse.json(
+			await confirmFormAttachmentUpload(
+				appId,
+				projectId,
+				session.user.id,
+				attachmentId,
+			),
+		);
 	} catch (err) {
 		if (err instanceof FormAttachmentWriteRejectedError) {
 			return handleApiError(new ApiError(err.message, 409));

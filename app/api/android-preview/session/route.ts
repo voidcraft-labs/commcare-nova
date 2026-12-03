@@ -13,6 +13,10 @@ import {
 } from "@/lib/db/appAccess";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { declaredPlatforms, isCaptureFieldKind } from "@/lib/domain";
+import {
+	captureInstancePathMatchesTemplate,
+	committedCapturePath,
+} from "@/lib/domain/captureFormats";
 import { uuidSchema } from "@/lib/domain/uuid";
 import {
 	ANDROID_COMPANION_BODY_LIMIT,
@@ -72,6 +76,38 @@ function retainsCallout(
 				: [];
 		}),
 	);
+	const captureScope = request.captureScope;
+	if (captureScope) {
+		let invokedFrame: unknown;
+		try {
+			invokedFrame = JSON.parse(frame);
+		} catch {
+			return false;
+		}
+		if (
+			!Array.isArray(invokedFrame) ||
+			invokedFrame[1] !== captureScope.entryKey
+		)
+			return false;
+		for (const { name, fieldUuid, instancePath } of captureScope.targets) {
+			if (
+				!captures.has(name) ||
+				!action.receive.some(
+					(target) => target.name === name && target.question === fieldUuid,
+				)
+			)
+				return false;
+			const destination = committedCapturePath(doc, fieldUuid);
+			if (
+				!destination ||
+				!captureInstancePathMatchesTemplate(
+					instancePath,
+					destination.instancePathTemplate,
+				)
+			)
+				return false;
+		}
+	}
 	return (
 		request.extras.every(([key, value]) =>
 			key === "odk_intent_data" && typeof value === "string"
@@ -121,7 +157,12 @@ export async function POST(request: Request): Promise<Response> {
 				"view",
 			);
 			const doc = hydratePersistedBlueprint(auth.app.blueprint);
-			if (!retainsCallout(doc, input.owner, input.request, input.frame))
+			if (
+				(input.request.kind === "form" &&
+					input.request.captureScope &&
+					!auth.canEdit) ||
+				!retainsCallout(doc, input.owner, input.request, input.frame)
+			)
 				throw new ApiError(
 					"This Android action changed. Open it again in Preview.",
 					409,
