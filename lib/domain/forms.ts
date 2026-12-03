@@ -516,7 +516,10 @@ export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 		(operation.action === "create" ||
 			renameNeedsGuard ||
 			(operation.action === "update" && operation.owner !== undefined) ||
-			(operation.writes ?? []).some(writesFixedTextColumn))
+			(operation.writes ?? []).some(
+				(write) =>
+					writesFixedTextColumn(write) && write.nativeScalar === undefined,
+			))
 	)
 		kinds.push("text");
 	return kinds;
@@ -592,6 +595,8 @@ export const caseOperationWriteSchema = z.strictObject({
 	via: caseWriteViaSchema.optional(),
 	/** Saves only when the answer differs from the case's current value. */
 	onlyIfChanged: z.literal(true).optional(),
+	/** A native Save to Case leaf that bypasses Nova's generated column guard. */
+	nativeScalar: z.enum(["raw", "trimmed"]).optional(),
 });
 export type CaseOperationWrite = {
 	property: string;
@@ -600,6 +605,7 @@ export type CaseOperationWrite = {
 	fromLinkedRecord?: true;
 	via?: CaseWriteVia;
 	onlyIfChanged?: true;
+	nativeScalar?: "raw" | "trimmed";
 };
 
 /**

@@ -25,7 +25,6 @@ import { isConditionArm } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
-import { CASE_SCALAR_PROPERTY_NAMES } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { deepEqual } from "./deepEqual";
 import { orderedFieldUuids } from "./fieldWalk";
@@ -551,17 +550,23 @@ function keyedCreateOrderMatters(
 		create.writes?.map((write) => [write.property, write.value]),
 	);
 	return writes.some(({ property, value }) => {
-		if (
-			CASE_SCALAR_PROPERTY_NAMES.has(property) ||
-			property === "name" ||
-			property === "hq_user_id"
-		)
-			return true;
-		const createdValue = createdProperties.get(property);
-		if (createdValue === undefined) return false;
-		return !(
-			deepEqual(createdValue, value) && repeatInvariantValue(value, rootFields)
-		);
+		// The create itself assigns the name. HQ also copies hq_user_id
+		// into the external ID when applying an update.
+		if (property === "case_name" || property === "name") return true;
+		const aliases =
+			property === "external_id" || property === "hq_user_id"
+				? ["external_id", "hq_user_id"]
+				: [property];
+		return aliases.some((alias) => {
+			const createdValue = createdProperties.get(alias);
+			return (
+				createdValue !== undefined &&
+				!(
+					deepEqual(createdValue, value) &&
+					repeatInvariantValue(value, rootFields)
+				)
+			);
+		});
 	});
 }
 

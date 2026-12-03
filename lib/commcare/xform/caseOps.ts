@@ -1875,8 +1875,9 @@ export function buildCaseOperations(
 				// external id) are fixed text columns whatever their declared type,
 				// so its value is normalized and checked by the text guard, which
 				// `operationGuardKinds` gives every operation that writes it.
-				if (writesFixedTextColumn(write)) {
-					optionalScalarTextPaths.push(writePath);
+				if (writesFixedTextColumn(write) && write.nativeScalar !== "raw") {
+					if (write.nativeScalar === undefined)
+						optionalScalarTextPaths.push(writePath);
 					attributes.calculate = caseScalarTextValueCalculation(value);
 				} else {
 					attributes.calculate = value;

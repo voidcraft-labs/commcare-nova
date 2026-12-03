@@ -820,6 +820,7 @@ type ProposedTarget =
 
 interface ProposedRow {
 	readonly property: string;
+	readonly nativeScalar?: CaseOperationWrite["nativeScalar"];
 	readonly value:
 		| {
 				readonly kind: "text";
@@ -3773,6 +3774,10 @@ export function readSaveToCaseBlocks(
 		operationIds.add(id);
 		takenIds.add(id);
 		// The own arm's rows of an answer as it is lead with its presence.
+		const guardedScalars = guardKindsBeside(read.block, guards).includes(
+			"text",
+		);
+		const sourceBinds = bindsUnder(xform, read.block.path);
 		const writes = own
 			? read.writes.map(({ answerAsIs, condition, ...row }) =>
 					answerAsIs === undefined
@@ -3784,7 +3789,16 @@ export function readSaveToCaseBlocks(
 								}),
 							},
 				)
-			: read.writes;
+			: read.writes.map((write): ProposedRow => {
+					if (guardedScalars || !writesFixedTextColumn(write)) return write;
+					const calculate = sourceBinds.get(`case/update/${write.property}`)
+						?.attribs.calculate;
+					if (calculate === undefined) return write;
+					return {
+						...write,
+						nativeScalar: untrimmed(calculate).trimmed ? "trimmed" : "raw",
+					};
+				});
 		if (shared && read.shared !== undefined) {
 			reading.proposals.push({
 				...sharedOwn(ctx, xform, read, read.shared),
@@ -4858,6 +4872,9 @@ function operationOf(
 		if (value === undefined) return undefined;
 		writes.push({
 			property: write.property,
+			...(write.nativeScalar !== undefined && {
+				nativeScalar: write.nativeScalar,
+			}),
 			value:
 				write.value.kind === "answer" && write.value.calendarDay
 					? dateCoerce(value)
