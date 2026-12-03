@@ -630,7 +630,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             worker("nova-reopened-zero", row_count=0)
 
 
-@pytest.mark.parametrize("guard_shape", ["stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key"])
+@pytest.mark.parametrize("guard_shape", ["stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key", "same-form-key-no-sibling"])
 def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
 
@@ -647,7 +647,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     from proof.matrix.variants.questions import MENU_CASE, _block
 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
-    same_form_key = guard_shape == "same-form-key"
+    same_form_key = guard_shape.startswith("same-form-key")
+    siblings = guard_shape != "same-form-key-no-sibling"
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
@@ -689,11 +690,13 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     ("create/owner_id", 'calculate="/data/meta/userID"'),
                 ])
                 update_target = "current()/../../../first_change/case/@case_id"
+            leaves = "<case_type/>" + ("<source_note/>" if siblings else "")
+            updates = [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\"")]
+            if siblings:
+                updates.append(("update/source_note", "calculate=\"'Kept sibling'\""))
             for name, case_type, inner, identifier, writes in [
                 first,
-                ("try_again", "case", "<update><case_type/><source_note/></update>", update_target,
-                 [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\""),
-                  ("update/source_note", "calculate=\"'Kept sibling'\"")]),
+                ("try_again", "case", f"<update>{leaves}</update>", update_target, updates),
                 (guard, "visit", "<update><case_type/></update>",
                  f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
                  [("update/case_type", f'calculate="{guard_type}"')]),
@@ -763,7 +766,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     observed = after.touched[case_id].case
                     expected_type = "visit" if omit_inactive or decision == "yes" else "case"
                     assert observed.type == expected_type
-                    assert observed.case_json["source_note"] == "Kept sibling"
+                    if siblings:
+                        assert observed.case_json["source_note"] == "Kept sibling"
+                    else:
+                        assert "source_note" not in observed.case_json
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
                     [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
                     assert row.get("case_type") == expected_type

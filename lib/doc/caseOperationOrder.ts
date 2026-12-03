@@ -519,17 +519,19 @@ function keyedCreateOrderMatters(
 	)
 		return false;
 
+	const hasTypeUpdate =
+		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	const keepsCreatedType =
+		hasTypeUpdate && preservesAuthoredCreateType(operation, create);
 	if (
 		operation.action !== "update" ||
 		operation.caseType !== create.caseType ||
 		operation.rename !== undefined ||
 		operation.owner !== undefined ||
-		((operation.retype !== undefined ||
-			operation.retypeExpression !== undefined) &&
-			!preservesAuthoredCreateType(operation, create)) ||
+		(hasTypeUpdate && !keepsCreatedType) ||
 		operation.closeAfter ||
 		(operation.links?.length ?? 0) > 0 ||
-		writes.length === 0 ||
+		(writes.length === 0 && !keepsCreatedType) ||
 		create.writes?.some((write) => (write.via?.length ?? 0) > 0)
 	)
 		return true;
