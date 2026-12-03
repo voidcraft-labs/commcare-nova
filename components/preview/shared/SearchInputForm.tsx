@@ -103,6 +103,10 @@ import {
 	heldCheckRefusal,
 	type SearchCheckWorld,
 } from "@/lib/preview/engine/searchCheckRefusal";
+import {
+	searchDraftKey,
+	searchDraftPart,
+} from "@/lib/preview/engine/searchDraftKeys";
 import type {
 	PreviewSearchEnvironment,
 	SearchScreenXPath,
@@ -660,7 +664,9 @@ export function SearchInputForm({
 			);
 			if (discard !== undefined) {
 				updated.delete(discard);
-				updated.delete(discard.slice(0, discard.lastIndexOf(":")) + ":opening");
+				const part = searchDraftPart(discard);
+				if (part?.part === "starting")
+					updated.delete(searchDraftKey(part.name, "opening"));
 			}
 			if (next === "") {
 				updated.delete(key);
@@ -1062,26 +1068,28 @@ function SearchInputWidget({
 			return (
 				<DateRangeRow
 					{...chrome}
-					fromValue={draft.get(`${input.name}:from`) ?? ""}
-					toValue={draft.get(`${input.name}:to`) ?? ""}
+					fromValue={draft.get(searchDraftKey(input.name, "from")) ?? ""}
+					toValue={draft.get(searchDraftKey(input.name, "to")) ?? ""}
 					startingText={
 						startingLabel ??
-						(!draft.has(`${input.name}:from`)
-							? androidStartingRangeLabel(draft.get(`${input.name}:starting`))
+						(!draft.has(searchDraftKey(input.name, "from"))
+							? androidStartingRangeLabel(
+									draft.get(searchDraftKey(input.name, "starting")),
+								)
 							: undefined)
 					}
 					onChangeFrom={(next) =>
 						setKey(
-							`${input.name}:from`,
+							searchDraftKey(input.name, "from"),
 							utcMidnightDays ? androidSelectedRangeDay(next) : next,
-							`${input.name}:starting`,
+							searchDraftKey(input.name, "starting"),
 						)
 					}
 					onChangeTo={(next) =>
 						setKey(
-							`${input.name}:to`,
+							searchDraftKey(input.name, "to"),
 							utcMidnightDays ? androidSelectedRangeDay(next) : next,
-							`${input.name}:starting`,
+							searchDraftKey(input.name, "starting"),
 						)
 					}
 					error={error}

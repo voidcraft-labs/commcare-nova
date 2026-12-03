@@ -40,6 +40,21 @@
 /** Regex source for ONE hashtag segment (namespace or path segment). */
 export const HASHTAG_SEGMENT_SOURCE = "[A-Za-z0-9_-]+";
 
+const SEARCH_HASHTAG_ADDRESS = new RegExp(`^${HASHTAG_SEGMENT_SOURCE}$`);
+const QUALIFIED_SEARCH_HASHTAG_ADDRESS = new RegExp(
+	`^${HASHTAG_SEGMENT_SOURCE}/${HASHTAG_SEGMENT_SOURCE}$`,
+);
+
+/** An exact Search request key may need an identity reference instead of a hashtag. */
+export function isSearchHashtagAddress(
+	address: string,
+	qualified: boolean,
+): boolean {
+	return (
+		qualified ? QUALIFIED_SEARCH_HASHTAG_ADDRESS : SEARCH_HASHTAG_ADDRESS
+	).test(address);
+}
+
 /** The namespaces reference text fixes, which no case type's short form can take. */
 export const HASHTAG_FIXED_NAMESPACES = [
 	"form",

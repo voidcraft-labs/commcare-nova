@@ -14827,10 +14827,7 @@ PROMPT_REQUEST_KEYS = frozenset(
         "_xpath_query",
     }
 )
-# A Search field's name (``lib/domain/modules.ts::SEARCH_INPUT_NAME_PATTERN``), matched whole.
-SEARCH_INPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-
-
+# A Search field's name (``lib/domain/modules.ts::SEARCH_INPUT_NAME_PATTERN``).
 _SEARCH_KEY_EDGE_SPACE = " \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
 
@@ -14838,13 +14835,16 @@ def _search_label_key(name):
     return (
         bool(name) and name[-1] not in _SEARCH_KEY_EDGE_SPACE
         and not re.search(r"(?<!\\)#", name)
-        and not any(char in "=\ufffe\uffff" or unicodedata.category(char) in ("Cc", "Cs") for char in name)
+        and not any(char in "=\ufffe\uffff" or (ord(char) < 32 and char != "\t") or unicodedata.category(char) == "Cs" for char in name)
     )
 
 
 def _search_group_membership_key(name):
     return bool(name) and not any(char in "\ufffe\uffff" or unicodedata.category(char) in ("Cc", "Cs") for char in name)
 
+
+def _search_input_name(name):
+    return "'" not in name and _search_label_key(name)
 # The case attributes a prompt can be named for, and the case's name, which HQ's search matches by its own rule: a
 # prompt without ``exclude`` named for one is another class's (``prompts.ts::ATTRIBUTE_PROMPT_NAMES``).
 ATTRIBUTE_PROMPT_NAMES = frozenset({"case_id", "owner_id", "status", "name"})
@@ -14915,7 +14915,7 @@ def three_parent_links_text_prompt_key(use, manifest):
 
 def prompt_key_outside_nova_s_name_grammar(use, manifest):
     """``case-search/prompt-key-outside-nova-s-name-grammar``: a prompt's ``name`` outside a Search field's grammar
-    (``SEARCH_INPUT_NAME``), or, on a prompt that is neither hidden nor ``exclude``, a case property Nova's grammar
+    (``_search_input_name``), or, on a prompt that is neither hidden nor ``exclude``, a case property Nova's grammar
     does not name (``_x``, ``date-opened``, ``external-id``), as Nova's reader reads it
     (``prompts.ts``, ``nameOutside``). A name HQ reads as a request setting of its own, and a case attribute's name
     on a prompt without ``exclude``, are other classes'."""
@@ -14925,7 +14925,7 @@ def prompt_key_outside_nova_s_name_grammar(use, manifest):
     name = prompt.get("name")
     if not isinstance(name, str):
         return None
-    if (name in PROMPT_REQUEST_KEYS or direct_parent_text_prompt_key(use, manifest)
+    if ("'" in name or name in PROMPT_REQUEST_KEYS or direct_parent_text_prompt_key(use, manifest)
             or direct_parent_date_prompt_key(use, manifest)
             or two_parent_links_date_prompt_key(use, manifest)
             or three_parent_links_date_prompt_key(use, manifest)
@@ -14934,11 +14934,19 @@ def prompt_key_outside_nova_s_name_grammar(use, manifest):
             or two_parent_links_text_prompt_key(use, manifest)
             or three_parent_links_text_prompt_key(use, manifest)):
         return False
-    if SEARCH_INPUT_NAME.fullmatch(name) is None:
+    if not _search_input_name(name):
         return True
     if prompt.get("hidden") is True or prompt.get("exclude") is True or name in ATTRIBUTE_PROMPT_NAMES:
         return False
     return not _authored_property_name(name)
+
+
+def prompt_key_containing_an_apostrophe(use, manifest):
+    prompt = _prompt_slot(use, "name")
+    if prompt is None:
+        return None
+    name = prompt.get("name")
+    return (prompt.get("is_group") is not True and isinstance(name, str) and "'" in name)
 
 
 def auto_select_on_a_single_basic_list(use, manifest):
@@ -16322,6 +16330,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/index-identifier-outside-an-xml-element-name": index_identifier_outside_an_xml_name,
     "forms-and-case-writes/index-identifier-unaddressable-in-worker-xpath": index_identifier_unaddressable_in_worker_xpath,
     "case-search/prompt-key-outside-nova-s-name-grammar": prompt_key_outside_nova_s_name_grammar,
+    "case-search/prompt-key-containing-an-apostrophe": prompt_key_containing_an_apostrophe,
     "questions/data-root-name-that-workers-cannot-address": unaddressable_answer_root,
     "questions/answer-root-that-the-form-designer-reads-as-its-own-element": designer_reserved_answer_root,
     "menus-and-case-lists/callout-with-no-extras-or-no-responses": lookup_without_arguments,
