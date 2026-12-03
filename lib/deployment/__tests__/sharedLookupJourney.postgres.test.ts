@@ -854,6 +854,15 @@ it("brings in an HQ service visit, edits it, submits its signed Preview, and upd
 		expect(JSON.stringify(received.source)).toContain(
 			"Which service did the person visit?",
 		);
+		// The pinned HQ editor and worker journey receives this same app file.
+		expect(await publishedApplication(peer, remoteAppId)).toEqual(
+			JSON.parse(
+				readFileSync(
+					"proof/hq-reads/worker-choice-journeys/service-visit-journey-update.json",
+					"utf8",
+				),
+			),
+		);
 		expect(received.tables).toEqual([lookup]);
 		expect(peer.unexpected).toEqual([]);
 	});
