@@ -26,14 +26,17 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
         tables = AuthoredTables(document.root / "authored" / "tables.json")
         restore, restored = hq_restore(unit, document_case_database(document), tables, "fingerprint-query")
         assert restore == {"served": True} and restored
-        for label in ("guarded", "canonical", "bare", "singleton"):
+        for label in ("guarded", "canonical", "bare", "indexed", "indexed-size", "singleton", "two-unavailable"):
             with unit.fork():
                 authoring = Authoring(unit, {}, label, operation=unit.operation)
                 expression = {
                     "bare": PATH,
+                    "indexed": f"string({PATH}[1])",
+                    "indexed-size": f"count({PATH}[1])",
                     "guarded": f"if(count({PATH}) = 0, '{FALLBACK}', string({PATH}[1]))",
                     "canonical": f"'{FALLBACK}'",
                     "singleton": f"if(count({PATH}) = 1, '{FALLBACK}', string({PATH}[2]))",
+                    "two-unavailable": f"if(count({PATH}) = 2, '{FALLBACK}', string({PATH}[2]))",
                 }[label]
 
                 def edit(root, _form):
@@ -70,9 +73,13 @@ def test_retained_survey_bare_lookup_count_without_a_supplier(hq, core_runner, t
     assert "fingerprintquery" in str(bare["step"]["error"])
     assert "not a valid question or value" in str(bare["step"]["error"])
     assert "submission" not in bare["step"]
-    singleton = observed["singleton"]
-    assert singleton["end"] == "form-did-not-open", singleton
-    assert "fingerprintquery" in str(singleton["step"]["error"]), singleton
+    indexed_size = observed["indexed-size"]
+    assert indexed_size["end"] == "submitted", indexed_size
+    assert etree.fromstring(indexed_size["step"]["submission"].encode()).findtext("{*}language") == "0"
+    for label in ("indexed", "singleton", "two-unavailable"):
+        missing = observed[label]
+        assert missing["end"] == "form-did-not-open", missing
+        assert "fingerprintquery" in str(missing["step"]["error"]), missing
 
 
 def test_retained_advanced_form_supplies_its_declared_fingerprint_query(hq, core_runner, tmp_path):

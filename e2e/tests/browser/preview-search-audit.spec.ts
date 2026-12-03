@@ -76,8 +76,8 @@ test("Search calendars follow the worker language while authoring defaults and d
 			)
 			.toEqual({
 				case_name: "Ada",
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-31",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-31",
 			});
 		await page.getByRole("button", { name: "Español", exact: true }).click();
 		await from.click();
@@ -158,7 +158,7 @@ test("Search date ranges remain usable on a narrow screen and submit the actual 
 		await page.getByRole("button", { name: /January 2nd, 2024/ }).click();
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect(page.getByLabel("Submitted search")).toHaveText(
-			'{"case_name":"Ada","registered:to":"2024-01-31","registered:from":"2024-01-02"}',
+			'{"case_name":"Ada","=to:registered":"2024-01-31","=from:registered":"2024-01-02"}',
 		);
 		expect(
 			await page.evaluate(
@@ -376,8 +376,8 @@ test("workers can replace a readable three-date starting value on the search scr
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
 			.toEqual({
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-15",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-15",
 			});
 	} finally {
 		await peer.close();
@@ -401,7 +401,7 @@ test("Web Apps offers a search for blank under a field that allows it, and Andro
 			.poll(async () =>
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
-			.toEqual({ case_name: "Amina", "case_name:blank": "true" });
+			.toEqual({ case_name: "Amina", "=blank:case_name": "true" });
 		await page.goto(`${peer.origin}/?platform=android&blank`);
 		await expect(
 			page.getByLabel("Patient name", { exact: true }),
@@ -547,6 +547,29 @@ test("A chosen address fills Search through its linked field and never sends the
 		await page.goto(`${peer.origin}/?platform=android&address`);
 		await expect(address).toHaveCount(0);
 		await expect(name).toBeEditable();
+
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank`);
+		await address.fill("Visit Road");
+		await page.getByRole("option", { name: "18 Visit Road" }).click();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await page.getByRole("button", { name: "Clear the address" }).click();
+		await expect(address).toHaveValue("");
+		const pickerBlank = page.locator('[data-search-for-blank="address"]');
+		const receiverBlank = page.locator('[data-search-for-blank="region"]');
+		await pickerBlank.check();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await expect(name).toHaveValue("");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.fill("Worker entry");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.blur();
+		await expect(receiverBlank).toBeChecked();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({ case_name: "Worker entry", "=blank:region": "true" });
 	} finally {
 		try {
 			if (!page.isClosed())
