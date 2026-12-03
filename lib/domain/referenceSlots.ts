@@ -2483,6 +2483,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.editorCaseType": "wire-token",
 	"caseOperations[].placement.noImplicitUpdate": "config",
 	"caseOperations[].placement.rawRename": "config",
+	"caseOperations[].placement.inactiveExtension": "config",
 	"caseOperations[].placement.noRenameGuard": "config",
 	"caseOperations[].placement.renameIndex": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
@@ -2503,6 +2504,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].caseType":
 		"wire-token",
 	"caseOperations[].placement.createScalars.rawName": "config",
+	"caseOperations[].placement.createScalars.nameFromTrimmedAnswer": "config",
 	"caseOperations[].placement.createScalars.rawOwner": "config",
 	"caseOperations[].placement.createScalars.noTextGuard": "config",
 	// An advanced action's tag is the element name HQ writes its block at
