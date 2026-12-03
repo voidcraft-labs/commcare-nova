@@ -1123,6 +1123,22 @@ function validateOperation(
 		operationSlot(ctx, operation, "case_operation_rename"),
 		errors,
 	);
+	if (operation.renameCondition !== undefined && operation.rename === undefined)
+		errors.push(
+			opError(
+				ctx,
+				operation,
+				"CASE_OPERATION_EXPRESSION_TYPE",
+				"Give the case a new name for this condition.",
+			),
+		);
+	validatePredicateSlot(
+		ctx,
+		operation,
+		operation.renameCondition,
+		operationSlot(ctx, operation, "case_operation_rename_condition"),
+		errors,
+	);
 
 	validateWrites(
 		ctx,
@@ -2793,7 +2809,8 @@ type OperationScalarSlot =
 	| "case_operation_owner_condition"
 	| "case_operation_later_owner"
 	| "case_operation_later_owner_condition"
-	| "case_operation_rename";
+	| "case_operation_rename"
+	| "case_operation_rename_condition";
 function operationSlot(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,

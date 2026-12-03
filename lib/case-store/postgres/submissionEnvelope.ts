@@ -2312,6 +2312,7 @@ async function resolveOperationProgram(
 		write?: number;
 		laterOwner?: true;
 		retype?: true;
+		rename?: true;
 	}> = [];
 	const skippedWrites = new Map<number, Set<number>>();
 	const skipWrite = (instance: number, write: number) => {
@@ -2335,7 +2336,7 @@ async function resolveOperationProgram(
 				slot: "owner condition",
 			});
 		}
-		if (operation.ownerAfterCreate !== undefined) {
+		if (operation.ownerAfterCreate?.condition !== undefined) {
 			leafGuardSlots.push({ instance: index, laterOwner: true });
 			leafGuardRequests.push({
 				instance: index,
@@ -2353,6 +2354,16 @@ async function resolveOperationProgram(
 				operationUuid: operation.uuid,
 				operationId: operation.id,
 				slot: "case type change condition",
+			});
+		}
+		if (operation.renameCondition !== undefined) {
+			leafGuardSlots.push({ instance: index, rename: true });
+			leafGuardRequests.push({
+				instance: index,
+				predicate: operation.renameCondition,
+				operationUuid: operation.uuid,
+				operationId: operation.id,
+				slot: "rename condition",
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
@@ -2393,10 +2404,15 @@ async function resolveOperationProgram(
 	const skippedOwners = new Set<number>();
 	const skippedLaterOwners = new Set<number>();
 	const skippedRetypes = new Set<number>();
+	const skippedRenames = new Set<number>();
 	for (const [slotIndex, slot] of leafGuardSlots.entries()) {
 		if (leafGuardResults[slotIndex] === true) continue;
 		if (slot.retype) {
 			skippedRetypes.add(slot.instance);
+			continue;
+		}
+		if (slot.rename) {
+			skippedRenames.add(slot.instance);
 			continue;
 		}
 		if (slot.laterOwner) {
@@ -2473,7 +2489,7 @@ async function resolveOperationProgram(
 				expression: operation.retypeExpression,
 			});
 		}
-		if (operation.rename !== undefined) {
+		if (operation.rename !== undefined && !skippedRenames.has(index)) {
 			request(index, "rename", { expression: operation.rename });
 		}
 		if (operation.owner !== undefined && !skippedOwners.has(index)) {
@@ -3267,7 +3283,8 @@ async function resolveOperationProgram(
 				: prepareText(
 						"owner",
 						evaluatedText(bag?.laterOwner),
-						operation.ownerAfterCreate.nativeUpdate === undefined
+						operation.ownerAfterCreate.nativeUpdate === undefined ||
+							operation.ownerAfterCreate.nativeUpdate.guarded
 							? "reject"
 							: "allow",
 						operation.ownerAfterCreate.nativeUpdate?.raw
@@ -3280,6 +3297,7 @@ async function resolveOperationProgram(
 				: undefined;
 		let preparedRename =
 			operation.rename === undefined ||
+			skippedRenames.has(index) ||
 			(instance.envelope.blankSavesNothing &&
 				!sharedAnswerPresent(
 					instance.envelope,

@@ -197,6 +197,13 @@ export function CaseOperationDetailCanvas({
 		member: { operationUuid },
 	} as const;
 	const retypeConditionContext = useExpressionSlotContext(retypeConditionSlot);
+	const renameConditionSlot = {
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_rename_condition",
+		member: { operationUuid },
+	} as const;
+	const renameConditionContext = useExpressionSlotContext(renameConditionSlot);
 	const laterOwnerConditionSlot = {
 		entity: "form",
 		uuid: formUuid,
@@ -851,7 +858,7 @@ export function CaseOperationDetailCanvas({
 					/>
 				)}
 
-				{operation.action === "update" && (
+				{(operation.action === "update" || operation.action === "create") && (
 					<OptionalExpressionSection
 						slot={{
 							entity: "form",
@@ -859,7 +866,11 @@ export function CaseOperationDetailCanvas({
 							slot: "case_operation_rename",
 							member: { operationUuid },
 						}}
-						title="Give the case a new name"
+						title={
+							operation.action === "create"
+								? "Rename after creation"
+								: "Give the case a new name"
+						}
 						description="Changes what people see this case called."
 						addLabel="Set a new name"
 						clearLabel="Leave the name alone"
@@ -868,16 +879,58 @@ export function CaseOperationDetailCanvas({
 						value={operation.rename}
 						canEdit={operationCanEdit}
 						seed={() => seedRenameValue(destination, formFields)}
-						onChange={(rename) => commit({ ...operation, rename })}
+						onChange={(rename) =>
+							commit({
+								...operation,
+								rename,
+								...(rename === undefined && { renameCondition: undefined }),
+							})
+						}
 						constraint={caseOperationTextConstraint()}
 						editorScope={editorScope}
 						footer={
-							nameSwitch !== undefined && (
-								<FacetOnlyIfChangedToggle
-									toggle={nameSwitch}
-									onCommit={commit}
-								/>
-							)
+							<>
+								{nameSwitch !== undefined && (
+									<FacetOnlyIfChangedToggle
+										toggle={nameSwitch}
+										onCommit={commit}
+									/>
+								)}
+								{operation.renameCondition !== undefined ? (
+									<ConditionSlotEditor
+										slot={renameConditionSlot}
+										value={operation.renameCondition}
+										onChange={(renameCondition) =>
+											commit({ ...operation, renameCondition })
+										}
+										rootLabel="rename only when this is true"
+										{...editorScope}
+									/>
+								) : (
+									operation.rename !== undefined &&
+									nameSwitch === undefined && (
+										<AddSlotButton
+											label="Add a rename condition"
+											disabled={
+												!operationCanEdit ||
+												renameConditionContext === undefined
+											}
+											onClick={() => {
+												if (!renameConditionContext) return;
+												commit({
+													...operation,
+													renameCondition: firstComparisonDefault({
+														expressionContext: renameConditionContext,
+														...editorScope,
+														...editorAxesOf(renameConditionContext),
+														knownInputs: [],
+													}),
+												});
+											}}
+										/>
+									)
+								)}
+							</>
 						}
 					/>
 				)}
@@ -962,32 +1015,19 @@ export function CaseOperationDetailCanvas({
 									commit({ ...operation, ownerAfterCreate: undefined });
 									return;
 								}
-								if (laterOwnerConditionContext === undefined) return;
-								const condition =
-									operation.ownerAfterCreate?.condition ??
-									firstComparisonDefault({
-										expressionContext: laterOwnerConditionContext,
-										...editorScope,
-										...editorAxesOf(laterOwnerConditionContext),
-										knownInputs: [],
-									});
 								commit({
 									...operation,
-									ownerAfterCreate: { ...operation.ownerAfterCreate, value, condition },
+									ownerAfterCreate: { ...operation.ownerAfterCreate, value },
 								});
 							}}
 							editorScope={editorScope}
 							footer={
-								operation.ownerAfterCreate !== undefined && (
+								operation.ownerAfterCreate?.condition !== undefined ? (
 									<ConditionSlotEditor
 										slot={laterOwnerConditionSlot}
 										value={operation.ownerAfterCreate.condition}
 										onChange={(condition) => {
-											if (
-												condition === undefined ||
-												operation.ownerAfterCreate === undefined
-											)
-												return;
+											if (operation.ownerAfterCreate === undefined) return;
 											commit({
 												...operation,
 												ownerAfterCreate: {
@@ -999,6 +1039,35 @@ export function CaseOperationDetailCanvas({
 										rootLabel="when the initial owner changes"
 										{...editorScope}
 									/>
+								) : (
+									operation.ownerAfterCreate !== undefined && (
+										<AddSlotButton
+											label="Add an owner change condition"
+											disabled={
+												!operationCanEdit ||
+												laterOwnerConditionContext === undefined
+											}
+											onClick={() => {
+												if (
+													!laterOwnerConditionContext ||
+													!operation.ownerAfterCreate
+												)
+													return;
+												commit({
+													...operation,
+													ownerAfterCreate: {
+														...operation.ownerAfterCreate,
+														condition: firstComparisonDefault({
+															expressionContext: laterOwnerConditionContext,
+															...editorScope,
+															...editorAxesOf(laterOwnerConditionContext),
+															knownInputs: [],
+														}),
+													},
+												});
+											}}
+										/>
+									)
 								)
 							}
 						/>

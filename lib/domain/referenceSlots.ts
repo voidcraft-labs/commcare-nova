@@ -772,6 +772,13 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_rename_condition",
+		path: "caseOperations[].renameCondition",
+		kind: "expression",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_write_property",
 		path: "caseOperations[].writes[].property",
 		kind: "case-property-ref",
@@ -1619,6 +1626,7 @@ function expressionRefForEntry(
 		case "case_operation_owner_condition":
 		case "case_operation_later_owner":
 		case "case_operation_later_owner_condition":
+		case "case_operation_rename_condition":
 		case "case_operation_rename": {
 			const operation = form.caseOperations?.[indices[0] ?? -1];
 			return operation === undefined
@@ -2451,6 +2459,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].ownerAfterCreate.keepOwnerTextAfterWrites": "config",
 	"caseOperations[].ownerAfterCreate.nativeUpdate.position": "config",
 	"caseOperations[].ownerAfterCreate.nativeUpdate.raw": "config",
+	"caseOperations[].ownerAfterCreate.nativeUpdate.guarded": "config",
 	"caseOperations[].renameOnlyIfChanged": "config",
 	"caseOperations[].ownerOnlyIfChanged": "config",
 	// Imported case-type calculations contain literal pieces only.

@@ -1277,6 +1277,7 @@ export function buildCaseOperations(
 				| "case_operation_owner_condition"
 				| "case_operation_later_owner"
 				| "case_operation_later_owner_condition"
+				| "case_operation_rename_condition"
 				| "case_operation_rename",
 		): FormExpressionSlotRef => ({
 			entity: "form",
@@ -1360,15 +1361,14 @@ export function buildCaseOperations(
 		});
 		const links = operation.links ?? [];
 		const requiredScalarTextPaths: FormPath[] = [];
-		let conditionalOwner:
-			| {
-					path: FormPath;
-					condition: Expression;
-					slot:
-						| "case_operation_owner_condition"
-						| "case_operation_later_owner_condition";
-			  }
-			| undefined;
+		const conditionalTextPaths: {
+			path: FormPath;
+			condition: Expression;
+			slot:
+				| "case_operation_owner_condition"
+				| "case_operation_later_owner_condition"
+				| "case_operation_rename_condition";
+		}[] = [];
 		const optionalScalarTextPaths: FormPath[] = [];
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
@@ -1642,7 +1642,17 @@ export function buildCaseOperations(
 					operation.placement?.kind === "save-to-case"
 						? operation.placement
 						: undefined;
-				if (!saved?.noRenameGuard) requiredScalarTextPaths.push(renamePath);
+				const renameCondition = operation.renameCondition;
+				if (!saved?.noRenameGuard) {
+					if (renameCondition === undefined)
+						requiredScalarTextPaths.push(renamePath);
+					else
+						conditionalTextPaths.push({
+							path: renamePath,
+							condition: renameCondition,
+							slot: "case_operation_rename_condition",
+						});
+				}
 				const value = emitExpression(
 					rename,
 					renamePath,
@@ -1654,6 +1664,13 @@ export function buildCaseOperations(
 						{
 							xpath: {
 								nodeset: renamePath.toWire(),
+								...(renameCondition !== undefined && {
+									relevant: emitExpression(
+										renameCondition,
+										renamePath,
+										ownSlot("case_operation_rename_condition"),
+									),
+								}),
 								calculate: saved?.rawRename
 									? value
 									: caseScalarTextValueCalculation(value),
@@ -1705,14 +1722,16 @@ export function buildCaseOperations(
 				const slot = create
 					? "case_operation_later_owner_condition"
 					: "case_operation_owner_condition";
-				if (ownerCondition === undefined)
-					requiredScalarTextPaths.push(ownerPath);
-				else if (!keepLaterOwnerTextAfterWrites && nativeOwner === undefined)
-					conditionalOwner = {
-						path: ownerPath,
-						condition: ownerCondition,
-						slot,
-					};
+				if (nativeOwner === undefined || nativeOwner.guarded) {
+					if (ownerCondition === undefined)
+						requiredScalarTextPaths.push(ownerPath);
+					else if (!keepLaterOwnerTextAfterWrites)
+						conditionalTextPaths.push({
+							path: ownerPath,
+							condition: ownerCondition,
+							slot,
+						});
+				}
 				const value = emitExpression(
 					owner,
 					ownerPath,
@@ -2077,23 +2096,15 @@ export function buildCaseOperations(
 				// executor one normalized value; this check fails the submission
 				// before an invalid value can diverge.
 				check = w.and(
-					...(conditionalOwner !== undefined
-						? [
-								w.or(
-									w.not(
-										emitExpression(
-											conditionalOwner.condition,
-											idPath,
-											ownSlot(conditionalOwner.slot),
-										),
-									),
-									caseScalarTextValueGuard(
-										originalContextWirePath(idPath, conditionalOwner.path),
-										"reject",
-									),
-								),
-							]
-						: []),
+					...conditionalTextPaths.map(({ condition, path, slot }) =>
+						w.or(
+							w.not(emitExpression(condition, idPath, ownSlot(slot))),
+							caseScalarTextValueGuard(
+								originalContextWirePath(idPath, path),
+								"reject",
+							),
+						),
+					),
 					...requiredScalarTextPaths.map((path) =>
 						caseScalarTextValueGuard(
 							originalContextWirePath(idPath, path),

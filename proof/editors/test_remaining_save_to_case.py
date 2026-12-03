@@ -877,3 +877,138 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         assert reopened.loaded and reopened.saved and not reopened.page_errors
         assert edited in reopened.stored_source
         worker("reopened")
+
+
+def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    from dataclasses import replace
+
+    from corehq import privileges
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.bases.new_app import BASE as CASE_LIST
+    from proof.matrix.variants.questions import _block
+
+    config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    with hq_check(config) as (state, record):
+        author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
+        app_id = CASE_LIST.build(author)
+
+        def source(name):
+            form = XFormBuilder(name)
+            form.new_question("full_name", "Full name", "string")
+            form.new_question("decision", "Change the name?", "string")
+            form.new_question("replacement", "New name", "string")
+            return form.tostring(xml_declaration=True).decode()
+
+        ops.upload_form_source(author, app_id, 0, 0, source, "conditional-name-and-owner")
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        form_id, xmlns = form.unique_id, form.xmlns
+
+        def with_case_block(root, _form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance']/*")
+            content, binds = _block(
+                "record_change", "visit",
+                "<create><case_type/><case_name/><owner_id/></create>"
+                "<update><case_name/><owner_id/><note/></update>",
+                "uuid()", [
+                    ("create/case_type", 'calculate="\'visit\'"'),
+                    ("create/case_name", 'calculate="\'Original name\'"'),
+                    ("create/owner_id", 'calculate="/data/meta/userID"'),
+                    ("update/case_name", 'calculate="/data/replacement" relevant="/data/decision = \'yes\'"'),
+                    ("update/owner_id", 'calculate="\'-\'"'),
+                    ("update/note", 'calculate="/data/decision"'),
+                ], group="/data",
+            )
+            parent = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">'
+            data.extend(etree.fromstring(f"{parent}{content}</nodes>".encode())[:])
+            parent = f'<nodes xmlns="{etree.QName(model).namespace}">'
+            model.extend(etree.fromstring(f"{parent}{binds}</nodes>".encode())[:])
+
+        ops.set_form_source(author, app_id, 0, 0, with_case_block, what="condition only the case rename")
+
+        def editor(stage):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            raw = saved.stored_source
+            model = etree.fromstring(raw.encode())
+            [rename] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/case_name')]")
+            [owner] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/owner_id')]")
+            assert rename.get("relevant") and owner.get("relevant") is None, raw
+            write_evidence(f"{stage}-name-condition-owner-source", raw)
+            return raw
+
+        def worker(stage):
+            live = operations.held_app(state, app_id).get_form(form_id)
+            assert live.xmlns == xmlns
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                for flag, expected in (("yes", "Renamed by worker"), ("no", "Original name")):
+                    run = _survey_run(core_runner, application["app"], live, {
+                        "/data/full_name": "Unrelated registration",
+                        "/data/decision": flag, "/data/replacement": "Renamed by worker",
+                    })
+                    assert run["end"] == "submitted", run
+                    raw, _ = unmarked_submission(run)
+                    transaction, = etree.fromstring(raw).xpath("//*[local-name()='record_change']/*[local-name()='case']")
+                    case_id = transaction.get("case_id")
+                    assert transaction.findtext(f"{CASE}create/{CASE}owner_id") != "-"
+                    assert transaction.findtext(f"{CASE}update/{CASE}owner_id") == "-"
+                    assert transaction.findtext(f"{CASE}update/{CASE}case_name") == (
+                        expected if flag == "yes" else None
+                    )
+                    processed = operations.process_case_blocks(state, raw)
+                    assert processed.refusal is None
+                    saved = processed.touched[case_id].case
+                    assert (saved.name, saved.owner_id, saved.case_json["note"]) == (expected, "-", flag)
+                    db = etree.fromstring(form_step(run)["caseDb"].encode())
+                    [on_device] = db.xpath("case[@case_id=$id]", id=case_id)
+                    assert on_device.findtext("case_name") == expected
+                    assert on_device.findtext("note") == flag
+                    [registration] = db.xpath("case[@case_type='case']")
+                    assert registration.findtext("case_name") == "Unrelated registration"
+                    write_evidence(f"{stage}-{flag}-name-and-owner", {
+                        "caseName": saved.name, "owner": saved.owner_id, "note": saved.case_json["note"],
+                    })
+
+        editor("original")
+        worker("original")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "rename-journey@example.invalid", edit_locations=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        reading = retain.reading_input(answers, project, media, CASE_LIST, claims="full")
+        write_evidence("rename-and-owner-reader-source", reading)
+        [held] = retain.run_bundle([{
+            "id": "conditional-name-and-owner", "mode": "first-read", "input": reading,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert held["kind"] == "read", held.get("findings")
+        doc = held["held"][0]["found"]
+        [effect] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
+                    if effect["id"] == "record_change"]
+        assert effect["renameCondition"] and effect["ownerAfterCreate"]["nativeUpdate"]["position"] == 1
+        assert "condition" not in effect["ownerAfterCreate"]
+        [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
+        [publication] = retain.run_bundle([{
+            "id": "conditional-name-and-owner-edited", "mode": "first-read", "input": reading,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": "Rename the record?"}]}},
+            }]},
+        }])
+        application = publication["application"]
+        result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        assert "Rename the record?" in editor("reopened")
+        worker("reopened")
