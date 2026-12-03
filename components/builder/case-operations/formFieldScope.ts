@@ -14,7 +14,10 @@
 // the application is unit-testable without a document or a render.
 
 import type { EditorFormFieldDecl } from "@/components/builder/shared/formFieldPresentation";
-import type { FormFieldEntry } from "@/lib/doc/hooks/useFormFieldEntries";
+import type {
+	FormFieldEntry,
+	FormFieldEntryWithAncestors,
+} from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperation,
 	formFieldCanKeyCreate,
@@ -50,13 +53,18 @@ function carriesAnswer(entry: FormFieldEntry): boolean {
  * singular operation) may read, in canvas order.
  */
 export function operationFormFieldDecls(
-	entries: readonly FormFieldEntry[],
+	entries: readonly (FormFieldEntry &
+		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
 ): readonly EditorFormFieldDecl[] {
+	const ancestors = entries.find(
+		(entry) => entry.uuid === repeat,
+	)?.repeatAncestors;
 	return entries
 		.filter(
 			(entry) =>
-				carriesAnswer(entry) && operationCanReadFormField(entry.repeat, repeat),
+				carriesAnswer(entry) &&
+				operationCanReadFormField(entry.repeat, repeat, ancestors),
 		)
 		.map(declOf);
 }

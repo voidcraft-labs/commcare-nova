@@ -1693,7 +1693,7 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
-	it("correlates table-lookup filters with the operation repeat ancestry only", () => {
+	it("reads a parent row in both lookup filters and direct case effects", () => {
 		const built = nestedRepeatFixture();
 		const repeatCodes = (
 			fieldUuid: Uuid,
@@ -1763,7 +1763,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
-		).toContain("CASE_OPERATION_REPEAT_CORRELATION");
+		).toEqual([]);
 
 		built.doc.forms[built.formUuid].caseOperations = [
 			...ownArms(built.doc.forms[built.formUuid]),
@@ -1774,7 +1774,7 @@ describe("case-operation target and dependency safety", () => {
 		];
 		expect(
 			validateCandidate(built.doc, LOOKUP_CONTEXT).map((error) => error.code),
-		).toContain("CASE_OPERATION_REPEAT_CORRELATION");
+		).toEqual([]);
 	});
 
 	it("type-checks runtime targets and every value slot", () => {

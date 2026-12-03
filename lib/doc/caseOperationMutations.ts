@@ -1036,7 +1036,7 @@ export function addCaseOperationAfterMutations(
 	if (!parsed.success) return [];
 	const value = withoutPlacement(parsed.data);
 	const targetTypes =
-		value.target?.kind === "op"
+		value.target?.kind === "op" || value.target?.kind === "session"
 			? analyzeCaseOperationTargetOrder(
 					doc,
 					formUuid,
@@ -1105,7 +1105,7 @@ export function updateCaseOperationMutations(
 			delete value.typeCalculation;
 	}
 	const targetTypes =
-		value.target?.kind === "op"
+		value.target?.kind === "op" || value.target?.kind === "session"
 			? analyzeCaseOperationTargetOrder(
 					doc,
 					formUuid,
