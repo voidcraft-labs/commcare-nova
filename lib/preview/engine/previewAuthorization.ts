@@ -1,5 +1,6 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
 import "server-only";
+import { getPreviewSession } from "@/lib/auth/androidPreviewSession";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import { getSession } from "@/lib/auth-utils";
 import { type CaseStore, withProjectContext } from "@/lib/case-store";
@@ -136,7 +137,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 }): Promise<AuthorizedPreviewContext> {
 	const suppliedDevice =
 		args.device === undefined ? undefined : previewDeviceInput(args.device);
-	const session = await getSession();
+	const session = await getPreviewSession(args.appId);
 	const memberIdentity = previewAsMe(session?.user);
 	if (!session || memberIdentity === null) return { kind: "unauthenticated" };
 

@@ -54,6 +54,17 @@ export function canOpenAndroidCompanion(userAgent: string): boolean {
 	return /\bAndroid\b/.test(userAgent);
 }
 
+export function runsInAndroidPreviewHost(userAgent: string): boolean {
+	return /\bNovaAndroidPreviewHost\/1\b/.test(userAgent);
+}
+
+export function androidPreviewCalloutBridge() {
+	const host = window as Window & {
+		NovaPreviewCallout?: { postMessage: (href: string) => void };
+	};
+	return host.NovaPreviewCallout;
+}
+
 export async function openAndroidCompanion(
 	frame: AndroidCompanionFrame,
 	owner: z.infer<typeof uuidSchema>,

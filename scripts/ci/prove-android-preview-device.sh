@@ -3,7 +3,7 @@ set -euo pipefail
 
 proof_logs="${RUNNER_TEMP:-/tmp}/nova-android-preview"
 mkdir -p "$proof_logs"
-trap 'adb logcat -d -s ActivityTaskManager AndroidRuntime > "$proof_logs/logcat.txt" || true' EXIT
+trap 'adb logcat -d -s ActivityTaskManager AndroidRuntime NovaPreviewHost NovaPreviewCallout > "$proof_logs/logcat.txt" || true' EXIT
 
 shopt -s nullglob
 app_apks=(android-preview/build/outputs/apk/debug/*.apk)

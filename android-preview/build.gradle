@@ -48,6 +48,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation 'androidx.webkit:webkit:1.15.0'
     implementation 'org.commcarehq.commcare:support-library:12.5'
     implementation 'com.simprints:libsimprints:2024.2.2'
     testImplementation 'junit:junit:4.13.2'
