@@ -19,7 +19,7 @@
  * edit mode.
  */
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { EditableTitle } from "@/components/builder/EditableTitle";
 import {
@@ -30,8 +30,13 @@ import { useAppName } from "@/lib/doc/hooks/useAppName";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useMaterializableCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
+import { useOrderedModules } from "@/lib/doc/hooks/useModuleIds";
 import { makeTranslationUnitId } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	canOpenAndroidCompanion,
+	runsInAndroidPreviewHost,
+} from "@/lib/preview/androidCompanion";
 import {
 	type DeviceHomeButton,
 	deviceHomeButtons,
@@ -50,6 +55,7 @@ import {
 	usePreviewDevice,
 	usePreviewDeviceSyncedAt,
 	usePreviewFormRecords,
+	usePreviewPersonaUuid,
 	useSetPreviewAtDeviceHome,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
@@ -73,18 +79,57 @@ export function DeviceHomeScreen() {
 			| string
 			| undefined) ??
 		canonicalAppName;
-	const { language } = useBuilderLanguage();
+	const { language, profileUuid } = useBuilderLanguage();
 	const appSettings = useAppSettings();
 	const buttons = deviceHomeButtons(appSettings, language, {
 		archiveAvailable: true,
 	});
 	const [list, setList] = useState<FormList>();
+	useEffect(() => {
+		if (!list) return;
+		const back = (event: Event) => {
+			event.preventDefault();
+			setList(undefined);
+		};
+		window.addEventListener("nova-android-preview-back", back);
+		return () => window.removeEventListener("nova-android-preview-back", back);
+	}, [list]);
+	const appId = useAppId();
+	const access = useAccessPhase();
+	const persona = usePreviewPersonaUuid();
+	const hasAutomaticLookup = useOrderedModules().some(
+		(module) => module.caseListConfig?.deviceLookup?.automatic === true,
+	);
+	const [canConnect, setCanConnect] = useState(false);
+	useEffect(() => {
+		const agent = navigator.userAgent;
+		setCanConnect(
+			canOpenAndroidCompanion(agent) && !runsInAndroidPreviewHost(agent),
+		);
+	}, []);
 
 	return (
 		<ContentFrame width="5xl" className="p-6 space-y-4">
 			<div className="flex items-center gap-2">
 				<EditableTitle value={appName} readOnly ariaLabel="Application name" />
 			</div>
+			{!list &&
+				appId &&
+				access === "authorized" &&
+				hasAutomaticLookup &&
+				canConnect && (
+					<a
+						className={HOME_BUTTON_CLS}
+						href={`/android-preview/start?${new URLSearchParams({
+							app: appId,
+							lang: language,
+							...(profileUuid && { installation: profileUuid }),
+							...(persona && { worker: persona }),
+						})}`}
+					>
+						Open Android Preview for automatic lookups
+					</a>
+				)}
 			{list && buttons.some((button) => button.key === list) ? (
 				<DeviceFormList list={list} onBack={() => setList(undefined)} />
 			) : (

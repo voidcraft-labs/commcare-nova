@@ -24,7 +24,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
-import { requireSession } from "@/lib/auth-utils";
+import {
+	assertAndroidPreviewProject,
+	requirePreviewApiSession,
+} from "@/lib/auth/androidPreviewSession";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import {
 	deleteUnsubmittedFormAttachment,
@@ -48,8 +51,9 @@ export async function POST(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 
 		return NextResponse.json(
 			await confirmFormAttachmentUpload(
@@ -77,8 +81,9 @@ export async function PATCH(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 		const body = await readJsonBody(req, RETARGET_METADATA_MAX_BYTES);
 		if (body === null) throw new ApiError("Invalid JSON body", 400);
 		const parsed = retargetBodySchema.safeParse(body);
@@ -116,8 +121,9 @@ export async function DELETE(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId, attachmentId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const { projectId } = await resolveAppScope(appId, session.user.id, "edit");
+		assertAndroidPreviewProject(session, projectId);
 		const deleted = await deleteUnsubmittedFormAttachment({
 			attachmentId,
 			actorUserId: session.user.id,

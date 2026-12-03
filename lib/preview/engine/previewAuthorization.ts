@@ -1,5 +1,9 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
 import "server-only";
+import {
+	assertAndroidPreviewProject,
+	getPreviewSession,
+} from "@/lib/auth/androidPreviewSession";
 import { type AppCapability, roleAllowsApp } from "@/lib/auth/projectRoles";
 import { getSession } from "@/lib/auth-utils";
 import { type CaseStore, withProjectContext } from "@/lib/case-store";
@@ -133,10 +137,14 @@ export async function resolveAuthorizedPreviewContext(args: {
 	/** The device Preview runs on, client input parsed by
 	 *  `previewDeviceInput`; a supplied device implies a blueprint load. */
 	readonly device?: unknown;
+	/** Only a worker-facing Preview action can authorize the app-bound host cookie. */
+	readonly workerSession?: true;
 }): Promise<AuthorizedPreviewContext> {
 	const suppliedDevice =
 		args.device === undefined ? undefined : previewDeviceInput(args.device);
-	const session = await getSession();
+	const session = await (args.workerSession
+		? getPreviewSession(args.appId)
+		: getSession());
 	const memberIdentity = previewAsMe(session?.user);
 	if (!session || memberIdentity === null) return { kind: "unauthenticated" };
 
@@ -162,6 +170,7 @@ export async function resolveAuthorizedPreviewContext(args: {
 			memberIdentity.actorUserId,
 			args.required,
 		));
+	assertAndroidPreviewProject(session, access.projectId);
 	const blueprint = snapshot?.app.blueprint;
 	if (needsBlueprint && blueprint === undefined) {
 		throw new Error("The app changed while Preview was loading it.");

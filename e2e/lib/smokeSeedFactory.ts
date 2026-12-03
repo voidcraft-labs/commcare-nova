@@ -1869,7 +1869,34 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			return { androidDeviceLookup: { appId, caseId } };
+			const automaticAppId = await seedRuntimeApp(
+				`${seed.appName} Automatic`,
+				(id) => buildAndroidDeviceLookupBlueprint(id, true),
+			);
+			const workerCases = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				seed.worker.uuid,
+			);
+			await workerCases.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: seed.reachedName,
+					status: "open",
+					properties: {},
+				},
+			});
+			await workerCases.insert({
+				appId: automaticAppId,
+				row: {
+					case_type: seed.caseType,
+					case_name: "Unmatched visit",
+					status: "open",
+					properties: {},
+				},
+			});
+			return { androidDeviceLookup: { appId, caseId, automaticAppId } };
 		},
 		"preview-android-media": async () => {
 			/* One ready AMR row in the seed's Project, written by the production

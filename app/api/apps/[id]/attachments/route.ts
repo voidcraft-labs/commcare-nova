@@ -27,7 +27,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
-import { requireSession } from "@/lib/auth-utils";
+import { requirePreviewApiSession } from "@/lib/auth/androidPreviewSession";
 import { FormAttachmentWriteRejectedError } from "@/lib/db/formAttachments";
 import {
 	ATTACHMENT_METADATA_MAX_BYTES,
@@ -41,7 +41,7 @@ export async function POST(
 ): Promise<NextResponse> {
 	try {
 		const { id: appId } = await params;
-		const session = await requireSession(req);
+		const session = await requirePreviewApiSession(req, appId);
 		const body = await readJsonBody(req, ATTACHMENT_METADATA_MAX_BYTES);
 		if (body === null) throw new ApiError("Invalid JSON body", 400);
 		const parsed = attachmentInitiationSchema.safeParse(body);
@@ -54,6 +54,7 @@ export async function POST(
 				session.user.id,
 				parsed.data,
 				req.signal,
+				session.androidProjectId,
 			),
 		);
 	} catch (err) {

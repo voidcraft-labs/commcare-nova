@@ -1261,6 +1261,7 @@ export function CaseListScreen({
 	 * list on Android; a forward step (a submission landing here, a menu, a
 	 * crumb, Home) starts it afresh on both. */
 	const listShown = current && heldChoices === undefined;
+	const [lookupVisit, setLookupVisit] = useState(0);
 	const [textAtDetails, setTextAtDetails] = useState<string | undefined>(
 		undefined,
 	);
@@ -1292,7 +1293,10 @@ export function CaseListScreen({
 				how,
 				platformRules.caseListReturn,
 			);
-			if (how === "forward") setTextAtDetails(undefined);
+			if (how === "forward") {
+				setTextAtDetails(undefined);
+				setLookupVisit(readBuilderHistoryMove());
+			}
 		}
 		if (next.filter !== filterBox) setFilterBox(next.filter);
 		const scopeNow = {
@@ -1612,9 +1616,10 @@ export function CaseListScreen({
 		lookupFrame &&
 		lookupRun &&
 		identity &&
-		handoff.available &&
+		current &&
+		handoff.hosted &&
 		(step === "browse" || step === "results")
-			? JSON.stringify([lookupRun, lookupFrame, lookup.action])
+			? JSON.stringify([lookupRun, lookupFrame, lookup.action, lookupVisit])
 			: undefined;
 	useEffect(() => {
 		if (

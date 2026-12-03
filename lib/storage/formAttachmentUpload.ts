@@ -108,6 +108,7 @@ export async function initiateFormAttachmentUpload(
 	actorUserId: string,
 	input: z.infer<typeof attachmentInitiationSchema>,
 	signal: AbortSignal,
+	androidProjectId?: string,
 ) {
 	const {
 		entryKey,
@@ -128,6 +129,8 @@ export async function initiateFormAttachmentUpload(
 		actorUserId,
 		"edit",
 	);
+	if (androidProjectId !== undefined && androidProjectId !== snapshot.projectId)
+		throw new ApiError("App not found", 404);
 	const field = snapshot.app.blueprint.fields[fieldUuid];
 	const committedPath = committedCapturePath(snapshot.app.blueprint, fieldUuid);
 	if (field === undefined || !isCaptureFieldKind(field.kind)) {

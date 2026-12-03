@@ -21,6 +21,10 @@
 "use server";
 
 import { z } from "zod";
+import {
+	assertAndroidPreviewProject,
+	getPreviewSession,
+} from "@/lib/auth/androidPreviewSession";
 import { getSession } from "@/lib/auth-utils";
 import {
 	buildCaseTypeMap,
@@ -596,6 +600,7 @@ async function prepareRunningCaseRead(
 			repair: "inputs",
 		};
 	const context = await resolveAuthorizedPreviewContext({
+		workerSession: true,
 		appId: args.appId,
 		personaUuid: args.personaUuid,
 		required: "view",
@@ -1075,6 +1080,7 @@ export async function updatePreviewSelectionAction(
 			.safeParse(args);
 		if (!request.success) return expiredSelection;
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId: request.data.appId,
 			personaUuid: request.data.personaUuid,
 			required: "view",
@@ -1531,6 +1537,7 @@ export async function loadSearchResultsSnapshotAction(
 			args.caseIds === undefined
 		) {
 			const context = await resolveAuthorizedPreviewContext({
+				workerSession: true,
 				appId,
 				personaUuid: args.personaUuid,
 				required: "view",
@@ -2212,6 +2219,7 @@ export async function loadCaseDataAction(
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId,
 			personaUuid,
 			required: "view",
@@ -2424,6 +2432,7 @@ export async function loadCaseDatabaseSnapshotAction(
 ): Promise<LoadCaseDatabaseSnapshotResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId,
 			personaUuid,
 			required: "view",
@@ -3076,7 +3085,7 @@ export async function submitFormAction(
 					"This app changed before the form could submit. Wait for it to finish saving, then try again.",
 			};
 		}
-		const session = await getSession();
+		const session = await getPreviewSession(appId);
 		if (!session) return { kind: "unauthenticated" };
 		const generation = z.uuid().optional().parse(journalGeneration);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
@@ -3105,6 +3114,7 @@ export async function submitFormAction(
 			actorUserId: session.user.id,
 			entryKey: projection.entryKey,
 		});
+		assertAndroidPreviewProject(session, authorized.projectId);
 		if (authorized.kind === "replay") {
 			/* Receipt identity deliberately does not consult today's topology.
 			 * Try the selected persona identity first, then the only fallback a
@@ -3221,6 +3231,7 @@ export async function submitFormAction(
 			identity,
 			"edit",
 		);
+		assertAndroidPreviewProject(session, scope.projectId);
 		const binding = projection.formOpening;
 		const committed = hydratePersistedBlueprint(authorized.app.blueprint);
 		const module = moduleUuidOfForm(committed, projection.formUuid);

@@ -908,6 +908,8 @@ export interface SessionStoreInit {
 	projectId?: string;
 	role?: string;
 	canEdit?: boolean;
+	androidPreviewHost?: boolean;
+	previewPersonaUuid?: string;
 }
 
 /** A new identity for the worker's running Preview session
@@ -1001,7 +1003,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				hasWaitingAccessChanges: false,
 
 				/* Interaction */
-				previewing: false,
+				previewing: init?.androidPreviewHost === true,
 				activeFieldId: undefined,
 				previewCaseTarget: undefined as PreviewCaseTarget | undefined,
 				previewCaseListRegistrationEntry: undefined as
@@ -1025,10 +1027,12 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 					| undefined,
 				previewSearchStates: {} as Readonly<Record<string, PreviewSearchState>>,
 				previewSearchInputs: NO_SEARCH_INPUTS_GIVEN,
-				previewPersonaUuid: undefined as string | undefined,
-				previewPlatform: undefined as Platform | undefined,
+				previewPersonaUuid: init?.previewPersonaUuid,
+				previewPlatform: init?.androidPreviewHost
+					? "android"
+					: (undefined as Platform | undefined),
 				previewInstalledAndroidApps: [] as RequiredAndroidApp[],
-				previewAtDeviceHome: false,
+				previewAtDeviceHome: init?.androidPreviewHost === true,
 				previewDeviceSyncedAt: undefined as number | undefined,
 				...emptyPreviewFormRecords(),
 				previewJournalGeneration: newPreviewSessionId(),

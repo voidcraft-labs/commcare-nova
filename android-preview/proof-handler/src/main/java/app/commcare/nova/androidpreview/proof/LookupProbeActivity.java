@@ -40,6 +40,8 @@ public final class LookupProbeActivity extends Activity {
                     matches.add(new IdentificationMatch(
                             keys.getString(index), new MatchResult(99 - index, MatchStrength.FIVE_STARS)));
                 }
+                if (selected.has("caseId")) matches.add(new IdentificationMatch(
+                        selected.getString("caseId"), new MatchResult(99, MatchStrength.FIVE_STARS)));
                 response = IdentityResponseBuilder.identificationResponse(matches).build();
             }
             setResult(Activity.RESULT_OK, response);

@@ -1,7 +1,10 @@
 "use server";
 
 import { z } from "zod";
-import { getSession } from "@/lib/auth-utils";
+import {
+	assertAndroidPreviewProject,
+	getPreviewSession,
+} from "@/lib/auth/androidPreviewSession";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -44,7 +47,7 @@ export async function loadLookupFixtureDataAction(
 	personaUuid?: string,
 ): Promise<LoadLookupFixtureDataResult> {
 	try {
-		const session = await getSession();
+		const session = await getPreviewSession(appId);
 		if (!session) return { kind: "unauthenticated" };
 		const parsed = argsSchema.safeParse({ appId, tableIds, personaUuid });
 		if (!parsed.success) {
@@ -59,6 +62,7 @@ export async function loadLookupFixtureDataAction(
 			session.user.id,
 			"view",
 		);
+		assertAndroidPreviewProject(session, authorized.projectId);
 		const referenced = new Set(
 			extractLookupReferenceTargets(
 				hydratePersistedBlueprint(authorized.app.blueprint),
