@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { sql } from "kysely";
+import type { Uuid } from "@/lib/domain/uuid";
 import {
 	type AndroidCompanionFrame,
 	type AndroidCompanionLaunch,
@@ -37,15 +38,16 @@ const liveAppAndSession = sql`EXISTS (
 export async function createAndroidPreviewCallout(
 	audience: AndroidCalloutAudience,
 	request: AndroidCompanionLaunch,
+	owner: Uuid,
 ): Promise<{ readonly id: string; readonly claim: string }> {
 	const db = await getAppDb();
 	await reclaimExpiredAndroidPreviewCallouts();
 	const id = randomUUID();
 	const claim = token();
 	await sql`INSERT INTO public.android_preview_callouts
-		(id, app_id, project_id, actor_id, session_id, preview_run, frame, launch_kind, launch_digest, request)
+		(id, app_id, project_id, actor_id, session_id, preview_run, frame, owner_uuid, launch_kind, launch_digest, request)
 	VALUES (${id}::uuid, ${audience.appId}, ${audience.projectId}, ${audience.actorId},
-		${audience.sessionId}, ${audience.previewRun}::uuid, ${audience.frame}, ${request.kind},
+		${audience.sessionId}, ${audience.previewRun}::uuid, ${audience.frame}, ${owner}::uuid, ${request.kind},
 		${digest(claim)}, ${JSON.stringify(request)}::jsonb)`.execute(db);
 	return { id, claim };
 }
@@ -84,7 +86,9 @@ export async function completeAndroidPreviewCallout(
 	const db = await getAppDb();
 	const updated = await sql<{ id: string }>`
 		UPDATE public.android_preview_callouts AS callout
-		SET return_digest = NULL, result = ${JSON.stringify(result)}::jsonb
+		SET return_digest = NULL, result = ${JSON.stringify(result)}::jsonb,
+			expires_at = CASE WHEN ${result.kind} = 'case-list'
+				THEN clock_timestamp() + interval '24 hours' ELSE expires_at END
 		WHERE return_digest = ${digest(reply)} AND expires_at > clock_timestamp()
 			AND (${result.kind} = 'unavailable' OR ${result.kind} = launch_kind)
 			AND ${liveAppAndSession}
@@ -95,6 +99,7 @@ export async function completeAndroidPreviewCallout(
 export async function readAndroidPreviewCallout(
 	audience: AndroidCalloutAudience,
 	id: string,
+	owner?: Uuid,
 ): Promise<
 	| { readonly kind: "pending" }
 	| { readonly kind: "ready"; readonly result: AndroidCompanionResult }
@@ -107,6 +112,7 @@ export async function readAndroidPreviewCallout(
 			AND project_id = ${audience.projectId} AND actor_id = ${audience.actorId}
 			AND session_id = ${audience.sessionId} AND preview_run = ${audience.previewRun}::uuid
 			AND frame = ${audience.frame} AND expires_at > clock_timestamp()
+			AND (${owner ?? null}::uuid IS NULL OR owner_uuid = ${owner ?? null}::uuid)
 			AND ${liveAppAndSession}`.execute(db);
 	const row = result.rows[0];
 	if (!row) return { kind: "expired" };

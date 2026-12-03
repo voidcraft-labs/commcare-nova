@@ -1,4 +1,9 @@
 import { expect, it } from "vitest";
+import type { CaseListDeviceLookup } from "@/lib/domain/modules";
+import {
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "../androidCompanionProtocol";
 import {
 	androidListLookupResult,
 	androidListLookupRows,
@@ -66,4 +71,38 @@ it("selects authorized rows in companion order and counts even unmatched keys", 
 		kind: "matches",
 		values: new Map(),
 	});
+});
+
+it("binds a returned lookup to its exact definition and earlier choices", async () => {
+	const lookup: CaseListDeviceLookup = {
+		action: "org.example.IDENTIFY",
+		label: "Identify",
+		extras: [{ name: "purpose", value: "test" }],
+		responses: ["identifier"],
+	};
+	const longId = "a".repeat(4096);
+	const frame = async (
+		definition: CaseListDeviceLookup,
+		choices: Record<string, string>,
+	) =>
+		androidCompanionListFrame(
+			...androidCompanionListFrameTexts("list", "persona", choices, definition),
+		);
+	const original = await frame(lookup, {
+		parent: longId,
+		ancestor: "household",
+	});
+	expect(original).toMatch(/^list:[a-f0-9]{64}:[a-f0-9]{64}$/);
+	expect(await frame(lookup, { ancestor: "household", parent: longId })).toBe(
+		original,
+	);
+	expect(
+		await frame(lookup, { parent: "different", ancestor: "household" }),
+	).not.toBe(original);
+	expect(
+		await frame(
+			{ ...lookup, action: "org.example.REPLACE" },
+			{ parent: longId, ancestor: "household" },
+		),
+	).not.toBe(original);
 });

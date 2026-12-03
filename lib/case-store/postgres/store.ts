@@ -11,6 +11,7 @@ import {
 	FLAT_CLOSE_SELECTED_RECORDS,
 	FlatClosePayloadTooLargeError,
 } from "../flatCloseBudget";
+import type { AndroidCalloutRecordKey } from "../store";
 import {
 	materializePreviewSelection,
 	type PreviewSelectionAudience,
@@ -165,7 +166,10 @@ import type {
 	SelectedParentCases,
 	SortKey,
 } from "../store";
-import { CasePropertyRenameStorageConflictError } from "../store";
+import {
+	ANDROID_CALLOUT_STRENGTH,
+	CasePropertyRenameStorageConflictError,
+} from "../store";
 import type {
 	ApplySubmissionArgs,
 	SubmissionEnvelopeResult,
@@ -1506,6 +1510,72 @@ export class PostgresCaseStore implements CaseStore {
 
 	async query(args: QueryArgs): Promise<CaseRowWithCalculated[]> {
 		return this.withCaseSelect(args, (built) => this.readCasePage(args, built));
+	}
+
+	/** Core matches the returned keys after loading the eligible list and
+	 * orders its rows by key, keeping each key's original inner list order. */
+	async queryAndroidCalloutMatches(
+		args: QueryArgs,
+		recordKey: AndroidCalloutRecordKey | undefined,
+		values: ReadonlyMap<string, string>,
+	) {
+		if (values.size === 0 || recordKey === undefined)
+			return { rows: [], totalCount: 0, offset: 0 };
+		return this.dataTransaction(
+			async (tx) =>
+				this.withCaseSelect(
+					args,
+					async (built) => {
+						const key =
+							recordKey.kind === "record-id"
+								? sql<string>`${recordKey.prefix ?? ""}::text || c.case_id || ${recordKey.suffix ?? ""}::text`
+								: compileDeviceTextExpression(
+										recordKey.expression,
+										built.exprCtx,
+									);
+						const keys = [...values.keys()];
+						const ordinal = sql`array_position(${keys}::text[], ${key})`;
+						const retained = built.qb.where(
+							sql<boolean>`${key} = any(${keys}::text[])`,
+						);
+						const counted = await retained
+							.clearSelect()
+							.clearOrderBy()
+							.select((eb) => eb.fn.countAll<string>().as("total"))
+							.executeTakeFirst();
+						const totalCount = Number(counted?.total ?? 0);
+						if (!totalCount) return { rows: [], totalCount, offset: 0 };
+						const offset =
+							args.limit === undefined
+								? (args.offset ?? 0)
+								: Math.min(
+										args.offset ?? 0,
+										Math.floor((totalCount - 1) / args.limit) * args.limit,
+									);
+						const alias = "__nova_calc__android_callout_strength";
+						const strengths = JSON.stringify(Object.fromEntries(values));
+						const rows = await this.readCasePage(
+							{ ...args, offset },
+							{
+								...built,
+								qb: retained
+									.clearOrderBy()
+									.orderBy(ordinal)
+									.select(
+										sql<string>`${strengths}::jsonb ->> (${key})`.as(alias),
+									),
+								calcAliases: [
+									...built.calcAliases,
+									{ alias, uuid: ANDROID_CALLOUT_STRENGTH },
+								],
+							},
+						);
+						return { rows, totalCount, offset };
+					},
+					tx,
+				),
+			true,
+		);
 	}
 
 	async createPreviewSelection(

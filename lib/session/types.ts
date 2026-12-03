@@ -97,7 +97,13 @@ export type SidebarState = { open: boolean; stashed: boolean | undefined };
  * blank link and must never auto-select; one and many cases use the same
  * ordered collection. It is cleared on every preview-mode toggle.
  */
+export interface PreviewAndroidLookupReceipt {
+	readonly moduleUuid: Uuid;
+	readonly receipt: Uuid;
+}
+
 export interface PreviewCaseChoice {
+	readonly androidLookup?: PreviewAndroidLookupReceipt;
 	readonly caseId: string;
 	/** The type of the selected row in a menu that offers more than one kind of record. */
 	readonly caseType?: string;
