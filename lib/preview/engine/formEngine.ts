@@ -2068,6 +2068,11 @@ export class FormEngine {
 					captureKind: field.kind,
 					path: target,
 					file: write.capture?.file,
+					staged: write.capture?.staged?.find(
+						(capture) =>
+							capture.fieldUuid === field.uuid &&
+							capture.instancePath === target,
+					)?.attachment,
 					slotKey: `${field.uuid}\u0000${this.androidAppRowKey(target)}`,
 				};
 			const cast =

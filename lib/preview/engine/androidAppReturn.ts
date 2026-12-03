@@ -1,6 +1,9 @@
 import type { AndroidAppAction } from "@/lib/domain/fields/androidApp";
 import type { Uuid } from "@/lib/domain/uuid";
-import type { DeviceIdentityReturn } from "./androidCompanionProtocol";
+import type {
+	AndroidCompanionStagedCapture,
+	DeviceIdentityReturn,
+} from "./androidCompanionProtocol";
 
 type MatchStrength =
 	| "five_stars"
@@ -19,6 +22,7 @@ export interface AndroidAppMatch {
 export interface AndroidAppResultValue {
 	readonly value: string | null;
 	readonly file?: File;
+	readonly staged?: readonly AndroidCompanionStagedCapture[];
 }
 type NamedValues = ReadonlyMap<string, AndroidAppResultValue>;
 
@@ -71,7 +75,7 @@ export interface AndroidAppWrite {
 	readonly question: Uuid;
 	readonly value: string;
 	/** A generic named result targeting a capture copies the chosen file. */
-	readonly capture?: { readonly file?: File };
+	readonly capture?: Pick<AndroidAppResultValue, "file" | "staged">;
 }
 
 export interface AndroidAppWrites {
@@ -241,6 +245,7 @@ export function androidAppWrites(
 		if (
 			named(key, returned.value ?? "", {
 				...(returned.file && { file: returned.file }),
+				...(returned.staged && { staged: returned.staged }),
 			})
 		)
 			mapped = true;

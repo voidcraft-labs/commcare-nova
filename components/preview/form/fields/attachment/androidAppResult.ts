@@ -70,17 +70,19 @@ export async function applyAndroidAppResult(
 					const target = targets.get(write.path);
 					if (!target) return false;
 					const { slotKey } = target;
-					const attachment = write.file
-						? await stageAttachment({
-								appId,
-								entryKey,
-								fieldUuid: write.field,
-								instancePath: write.path,
-								file: write.file,
-								platform,
-								signal: guard,
-							})
-						: undefined;
+					const attachment =
+						write.staged ??
+						(write.file
+							? await stageAttachment({
+									appId,
+									entryKey,
+									fieldUuid: write.field,
+									instancePath: write.path,
+									file: write.file,
+									platform,
+									signal: guard,
+								})
+							: undefined);
 					if (attachment) uploaded.push(attachment);
 					pending.set(write.path, { slotKey, attachment });
 				}
