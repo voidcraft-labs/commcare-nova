@@ -919,6 +919,28 @@ export function isOwnCaseOperation(
 }
 
 /**
+ * A close, rename or owner change routed by a selected or allocated ID needs
+ * the row itself. It neither reads a typed write schema nor changes the type.
+ */
+export function targetsCaseIdWithoutTypeAssertion(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.action !== "own" &&
+		operation.action !== "create" &&
+		(operation.target.kind === "op" || operation.target.kind === "session") &&
+		!operation.writes?.length &&
+		!operation.links?.length &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined &&
+		(operation.action === "close" ||
+			operation.closeAfter === true ||
+			operation.rename !== undefined ||
+			operation.owner !== undefined)
+	);
+}
+
+/**
  * The case type `operation` works on: the module's case type for the own
  * arm (`undefined` when the form's module has none or the form is in no
  * module), else the type it stores.

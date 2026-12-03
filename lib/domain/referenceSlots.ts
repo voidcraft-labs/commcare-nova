@@ -2485,6 +2485,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.index": "config",
 	"caseOperations[].placement.path": "wire-token",
 	"caseOperations[].placement.editorCaseType": "wire-token",
+	"caseOperations[].placement.noImplicitUpdate": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
 	"caseOperations[].placement.retypeIndex": "config",
 	"caseOperations[].placement.createScalars.rawName": "config",

@@ -9,8 +9,12 @@ import {
 	AUTHORED_CASE_ID_VERSION,
 	CASE_LOADING_FORM_TYPES,
 	orderedCaseOperations,
+	targetsCaseIdWithoutTypeAssertion,
 } from "@/lib/domain";
-import { possibleCaseTypeFormulaOutputs } from "@/lib/domain/caseTypeFormula";
+import {
+	possibleCaseOperationWriteTypes,
+	possibleCaseTypeFormulaOutputs,
+} from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
 import { CASE_SCALAR_PROPERTY_NAMES } from "@/lib/domain/standardCaseProperties";
@@ -54,6 +58,8 @@ function ownOperationOf(
 interface TargetTypeState {
 	readonly target: KnownTarget;
 	caseType: string;
+	/** Finite alternatives held by a direct reference to a create. */
+	possibleTypes?: ReadonlySet<string>;
 	/** Type this identity has in the immutable pre-submission casedb snapshot.
 	 * Retypes advance `caseType` only; XForm target selectors must keep filtering
 	 * on this original type because every calculate runs before effects apply. */
@@ -849,13 +855,15 @@ export function caseOperationExpressionSnapshotTypes(
 		.expressionSnapshotTypes;
 }
 
-function analyzeCaseOperationTargetOrder(
+/** Check target order and derive the facts needed by the case executor. */
+export function analyzeCaseOperationTargetOrder(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 ): {
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
+	readonly allocatedTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
 		CaseOperationExpressionSnapshotTypes
@@ -895,6 +903,8 @@ function analyzeCaseOperationTargetOrder(
 		CaseOperationExpressionSnapshotTypes
 	>();
 
+	const allocatedTargetTypes = new Map<Uuid, ReadonlySet<string>>();
+	const allocationGuards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const assertType = (
 		operationUuid: Uuid,
 		slot: CaseOperationTargetTypeOrderViolation["slot"],
@@ -917,7 +927,17 @@ function analyzeCaseOperationTargetOrder(
 				state.push(known);
 			}
 		}
-		if (known !== undefined && known.caseType !== expectedType) {
+		const directAlternatives =
+			slot === "target" && target.kind === "op"
+				? known?.possibleTypes
+				: undefined;
+		if (directAlternatives !== undefined)
+			allocatedTargetTypes.set(operationUuid, directAlternatives);
+		if (
+			known !== undefined &&
+			expectedType !== known.caseType &&
+			!directAlternatives?.has(expectedType)
+		) {
 			violations.push({
 				operationUuid,
 				slot,
@@ -927,7 +947,11 @@ function analyzeCaseOperationTargetOrder(
 				retyped: known.caseType !== known.snapshotCaseType,
 			});
 		} else if (known !== undefined) {
-			for (const guardUuid of known.guardUuids) requiredGuards.add(guardUuid);
+			const needed =
+				target.kind === "op"
+					? (allocationGuards.get(target.opUuid) ?? known.guardUuids)
+					: known.guardUuids;
+			for (const guardUuid of needed) requiredGuards.add(guardUuid);
 		}
 
 		// Two different runtime expressions (or an expression and the session
@@ -972,12 +996,18 @@ function analyzeCaseOperationTargetOrder(
 				kind: "op",
 				opUuid: dependency,
 			});
-			for (const guardUuid of producer?.guardUuids ?? []) {
+			for (const guardUuid of allocationGuards.get(dependency) ??
+				producer?.guardUuids ??
+				[]) {
 				requiredGuards.add(guardUuid);
 			}
 		}
 
-		if (operation.action !== "create" && operation.target.kind !== "new") {
+		if (
+			operation.action !== "create" &&
+			operation.target.kind !== "new" &&
+			!targetsCaseIdWithoutTypeAssertion(operation)
+		) {
 			const known = assertType(
 				operation.uuid,
 				"target",
@@ -991,7 +1021,13 @@ function analyzeCaseOperationTargetOrder(
 		}
 
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
-			if (link.target === null || link.target.kind === "new" || link.keepTargetId) continue;
+			if (
+				link.target === null ||
+				link.target.kind === "new" ||
+				link.target.kind === "op" ||
+				link.keepTargetId
+			)
+				continue;
 			const known = assertType(
 				operation.uuid,
 				`link:${link.identifier}`,
@@ -1036,11 +1072,22 @@ function analyzeCaseOperationTargetOrder(
 					: calculated;
 		if (operation.action === "create") {
 			createsByUuid.set(operation.uuid, operation);
+			allocationGuards.set(operation.uuid, outputGuards);
+			const possibleTypes = possibleCaseOperationWriteTypes(
+				operation,
+				operation.caseType,
+			);
+			const alternatives =
+				possibleTypes !== undefined &&
+				(possibleTypes.size > 1 || !possibleTypes.has(operation.caseType))
+					? possibleTypes
+					: undefined;
 			rememberTargetState(
 				state,
 				{ kind: "op", opUuid: operation.uuid },
 				changedType ?? operation.caseType,
 				outputGuards,
+				alternatives,
 			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
@@ -1064,7 +1111,32 @@ function analyzeCaseOperationTargetOrder(
 					retyped: true,
 				});
 			}
-			rememberTargetState(state, operation.target, changedType, outputGuards);
+			const previous =
+				operation.target.kind === "op"
+					? findTargetState(state, operation.target)
+					: undefined;
+			const before =
+				previous?.possibleTypes ??
+				(previous?.caseType ? new Set([previous.caseType]) : undefined);
+			const result =
+				previous === undefined
+					? undefined
+					: possibleCaseOperationWriteTypes(operation, before);
+			const maybeSkipped =
+				operation.condition !== undefined &&
+				operation.condition.kind !== "match-all";
+			const alternatives = maybeSkipped
+				? before !== undefined && result !== undefined
+					? new Set([...before, ...result])
+					: undefined
+				: result;
+			rememberTargetState(
+				state,
+				operation.target,
+				changedType,
+				outputGuards,
+				alternatives,
+			);
 			rememberTypeChangingTarget(
 				typeChangingTargets,
 				operation.target,
@@ -1115,7 +1187,7 @@ function analyzeCaseOperationTargetOrder(
 			}
 		}
 	}
-	return { violations, guards, expressionSnapshotTypes };
+	return { violations, guards, expressionSnapshotTypes, allocatedTargetTypes };
 }
 
 /**
@@ -1337,6 +1409,7 @@ function rememberTargetState(
 	target: KnownTarget,
 	caseType: string,
 	guardUuids: ReadonlySet<Uuid>,
+	possibleTypes?: ReadonlySet<string>,
 ): void {
 	const existing = findTargetState(state, target);
 	if (existing === undefined) {
@@ -1344,10 +1417,12 @@ function rememberTargetState(
 			target,
 			caseType,
 			snapshotCaseType: caseType,
+			possibleTypes,
 			guardUuids: new Set(guardUuids),
 		});
 	} else {
 		existing.caseType = caseType;
+		existing.possibleTypes = possibleTypes;
 		existing.guardUuids = new Set(guardUuids);
 	}
 }

@@ -112,10 +112,9 @@ import { loadApp } from "@/lib/db/apps";
 import { materializeCaseStoreSchemas } from "@/lib/db/materializeCaseStoreSchemas";
 import type { AppDoc } from "@/lib/db/types";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseEffectLayout,
-	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
-	caseOperationExpressionSnapshotTypes,
 	caseOperationRepeatScopes,
 } from "@/lib/doc/caseOperationOrder";
 import { deepEqual } from "@/lib/doc/deepEqual";
@@ -2812,12 +2811,11 @@ export function buildCaseOperationProgramFromDoc(args: {
 	 * client that sent too few, before any empty binding could blank-write a
 	 * property. */
 
-	const guards = caseOperationConditionalGuardUuids(doc, formUuid, operations);
-	const snapshotTypes = caseOperationExpressionSnapshotTypes(
-		doc,
-		formUuid,
-		operations,
-	);
+	const {
+		guards,
+		expressionSnapshotTypes: snapshotTypes,
+		allocatedTargetTypes,
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
 	const sharedLeaves =
@@ -3068,6 +3066,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					: loadKeys.length > 0 || load.close_condition.type !== "never"
 						? "childless"
 						: "omitted";
+		const targetTypes = allocatedTargetTypes.get(operation.uuid);
 		return {
 			operation,
 			guardConditions,
@@ -3080,6 +3079,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					boundOperation.writes?.some((write) => write.via === undefined)) && {
 					declaresOwnUpdate: true as const,
 				}),
+			...(targetTypes !== undefined && { allocatedTargetTypes: targetTypes }),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),

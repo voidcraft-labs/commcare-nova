@@ -33622,20 +33622,23 @@
 	{
 		"id": "hq-questions/save-to-case-writes-a-fresh-case-as-another-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-whose-case-type-is-not-the-type-of-the-case-it-reaches",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/again"
-		},
+		"entry": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_writes_a_fresh_case_as_another_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/caseType",
+				"value": "household"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/placement/editorCaseType",
+				"value": "visit"
+			}
+		]
 	},
 	{
 		"id": "hq-new-app/save-to-case-close-other-type",
@@ -39451,16 +39454,14 @@
 	{
 		"id": "hq-questions/save-to-case-create-without-text-guard",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-block-outside-nova-s-own-block-shape",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/placement/createScalars/noTextGuard",
+				"value": true
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_create_without_text_guard"
@@ -40154,16 +40155,34 @@
 	{
 		"id": "hq-questions/save-to-case-create-with-other-unchecked-owner",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-update-owner-condition",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/make_household"
-		},
+		"entry": "questions/savetocase-create-case-type-literal-case-name-owner-id-uuid-case",
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate/position",
+				"value": 1
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/nativeUpdate/raw",
+				"value": true
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/kind",
+				"value": "concat"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/value/parts/1/term/value",
+				"value": "x"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/0/ownerAfterCreate/condition/kind",
+				"value": "gt"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "save_to_case_create_with_other_unchecked_owner"
@@ -40474,19 +40493,23 @@
 	{
 		"id": "hq-questions/save-to-case-conditionally-updates-under-earlier-type",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-another-change-of-the-form-may-read-as-its-earlier-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"name": "Survey"
-		},
+		"entry": "questions/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_conditionally_updates_under_earlier_type"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/caseType",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/2/placement/editorCaseType",
+				"value": "patient"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-update-under-earlier-type",

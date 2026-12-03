@@ -12,6 +12,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationDependencyUuids,
 	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolations,
@@ -24,7 +25,11 @@ import {
 	LOOKUP_CONTEXT_UNAVAILABLE,
 	type LookupValidationContext,
 } from "./lookupReferences";
-import { sequenceMovesTo, spliceAfter } from "./mutations/sequence";
+import {
+	sequenceMovesTo,
+	spliceAfter,
+	spliceEntryAfter,
+} from "./mutations/sequence";
 import { caseOperationCatalogMutations } from "./scaffolds";
 import type { Mutation } from "./types";
 import { offeredChoiceRefusal } from "./userFacingErrors";
@@ -1030,11 +1035,20 @@ export function addCaseOperationAfterMutations(
 	const parsed = caseOperationSchema.safeParse(operation);
 	if (!parsed.success) return [];
 	const value = withoutPlacement(parsed.data);
+	const targetTypes =
+		value.target?.kind === "op"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					spliceEntryAfter(orderedCaseOperations(form), value, after),
+				).allocatedTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		{
 			kind: "updateForm",
@@ -1054,10 +1068,11 @@ export function updateCaseOperationMutations(
 	formUuid: Uuid,
 	operation: CaseOperation,
 ): Mutation[] {
-	const existing = doc.forms[formUuid]?.caseOperations?.find(
+	const form = doc.forms[formUuid];
+	const existing = form?.caseOperations?.find(
 		(candidate) => candidate.uuid === operation.uuid,
 	);
-	if (existing === undefined) return [];
+	if (form === undefined || existing === undefined) return [];
 	const value = { ...operation };
 	if (
 		value.action === "create" &&
@@ -1089,11 +1104,22 @@ export function updateCaseOperationMutations(
 		else if (deepEqual(value.typeCalculation, existing.typeCalculation))
 			delete value.typeCalculation;
 	}
+	const targetTypes =
+		value.target?.kind === "op"
+			? analyzeCaseOperationTargetOrder(
+					doc,
+					formUuid,
+					orderedCaseOperations(form).map((candidate) =>
+						candidate.uuid === value.uuid ? value : candidate,
+					),
+				).allocatedTargetTypes.get(value.uuid)
+			: undefined;
 	return [
 		...caseOperationCatalogMutations(
 			doc,
 			value,
 			operationCaseType(doc, formUuid, value),
+			targetTypes,
 		),
 		...caseOperationChangesForUpdate(formUuid, existing, value),
 	];

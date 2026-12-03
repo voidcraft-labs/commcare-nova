@@ -87,7 +87,7 @@ def _observe(
     state, core_runner, app, form, answer, *,
     guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
     closes=False, links=False, expected_id=None, existing_id=False, links_answer=False, literal_retype=False,
-    padded_link=False, padded_target=False, keep_link_label=False,
+    padded_link=False, padded_target=False, keep_link_label=False, later_close=False, later_write=False, later_link=False,
 ):
     from proof.hq.test_case_processing import _case, _submission
 
@@ -139,8 +139,12 @@ def _observe(
     linked_parent = blocks.pop(0).get("case_id") if links else None
     case, *following = blocks
     if links:
-        index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}linked_parent")
+        linking = following[-1] if later_link else case
+        index, = linking.findall(f"{{{CASE}}}index/{{{CASE}}}linked_parent")
+        assert linking.get("case_id") == case.get("case_id")
         assert linked_parent and index.text == linked_parent and index.get("case_type") == "household"
+        if later_link:
+            assert linking.find(f"{{{CASE}}}update") is None
     if guard or retype:
         update, = following
         assert update.get("case_id") == case.get("case_id")
@@ -150,7 +154,16 @@ def _observe(
         else:
             assert written_type == case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type")
     else:
-        assert not following
+        assert len(following) == int(later_close) + int(later_write) + int(later_link)
+        if later_close:
+            close = following[0]
+            assert close.get("case_id") == case.get("case_id")
+            assert close.find(f"{{{CASE}}}close") is not None
+            assert close.find(f"{{{CASE}}}update") is None
+        if later_write:
+            update = following[-1]
+            assert update.get("case_id") == case.get("case_id")
+            assert update.findtext(f"{{{CASE}}}update/{{{CASE}}}visit_total") == "42"
         if inline_retype:
             assert case.findtext(f"{{{CASE}}}create/{{{CASE}}}case_type") == ("household" if literal_retype else f"initial_{answer}")
         type_action = "update" if inline_retype else "create"
@@ -182,7 +195,10 @@ def _observe(
         assert server.case_json["retained_score"] == device.findtext("retained_score") == score
     if closes:
         assert case.find(f"{{{CASE}}}close") is not None
-        assert device.get("status") == "closed"
+    if closes or later_close:
+        assert device.get("status") == "closed" and server.closed
+    if later_write:
+        assert device.findtext("visit_total") == server.case_json["visit_total"] == "42"
     if linked_parent is not None:
         assert {(index.identifier, index.referenced_type, index.referenced_id) for index in server.indices} == {
             ("linked_parent", "household", generated.get(linked_parent, linked_parent)),
@@ -538,7 +554,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
 @pytest.mark.parametrize("mode", [
     "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
     "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
-    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label",
+    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label", "typed-later-close", "typed-later-write", "typed-close-then-write", "typed-later-index",
 ])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
@@ -564,13 +580,16 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         links_answer = mode == "typed-answer-link"
         typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
         closes = mode == "typed-closed"
+        later_close = mode in ("typed-later-close", "typed-close-then-write")
+        later_write = mode in ("typed-later-write", "typed-close-then-write")
         keep_link_label = mode == "typed-linked-saved-label"
-        links = mode == "typed-linked" or keep_link_label
-        typed_branches = typed_branches or keep_link_label
+        later_link = mode == "typed-later-index"
+        links = mode == "typed-linked" or keep_link_label or later_link
+        typed_branches = typed_branches or keep_link_label or later_close or later_write or later_link
         authored_id = mode == "typed-authored-id" or literal_retype
         writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
-        two_types = closes or links or authored_id or writes_status or later_owner or links_answer
+        two_types = closes or later_close or later_write or links or authored_id or writes_status or later_owner or links_answer
         if not two_types or literal_retype:
             named_types["other"] = "facility"
         if typed_branches:
@@ -689,12 +708,56 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 if slot == "@date_modified":
                     bind.set("type", "xsd:dateTime")
             etree.SubElement(model, f"{{{XFORMS}}}setvalue", event="xforms-ready", ref="/data/parent_case/case/@case_id", value="uuid()")
-            index = etree.SubElement(case, f"{{{CASE}}}index")
+            linking = case
+            link_block = "make_case"
+            if later_link:
+                link_block = "link_created"
+                block = etree.SubElement(root, f"{{{etree.QName(root).namespace}}}{link_block}")
+                block.set(f"{{{VELLUM}}}role", "SaveToCase")
+                block.set(f"{{{VELLUM}}}case_type", "household")
+                linking = etree.SubElement(block, f"{{{CASE}}}case", nsmap={None: CASE},
+                                            case_id="", date_modified="", user_id="")
+                for attribute, value in (
+                    ("case_id", "current()/../../../make_case/case/@case_id"),
+                    ("date_modified", "/data/meta/timeEnd"),
+                    ("user_id", "/data/meta/userID"),
+                ):
+                    bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                             nodeset=f"/data/{link_block}/case/@{attribute}", calculate=value)
+                    if attribute == "date_modified":
+                        bind.set("type", "xsd:dateTime")
+            index = etree.SubElement(linking, f"{{{CASE}}}index")
             etree.SubElement(index, f"{{{CASE}}}linked_parent", case_type="household", relationship="child")
-            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/linked_parent",
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{link_block}/case/index/linked_parent",
                              calculate="current()/../../../../parent_case/case/@case_id")
         if closes:
             etree.SubElement(case, f"{{{CASE}}}close")
+        for action, enabled in (("close", later_close), ("write", later_write)):
+            if not enabled:
+                continue
+            root = case.getparent().getparent()
+            block_name = f"{action}_created"
+            block = etree.SubElement(root, f"{{{etree.QName(root).namespace}}}{block_name}")
+            block.set(f"{{{VELLUM}}}role", "SaveToCase")
+            block.set(f"{{{VELLUM}}}case_type", "household" if action == "write" else "")
+            changed = etree.SubElement(block, f"{{{CASE}}}case", nsmap={None: CASE},
+                                        case_id="", date_modified="", user_id="")
+            if action == "close":
+                etree.SubElement(changed, f"{{{CASE}}}close")
+            else:
+                writes = etree.SubElement(changed, f"{{{CASE}}}update")
+                etree.SubElement(writes, f"{{{CASE}}}visit_total")
+                etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                 nodeset=f"/data/{block_name}/case/update/visit_total", calculate="/data/total * 2")
+            for attribute, value in (
+                ("case_id", "current()/../../../make_case/case/@case_id"),
+                ("date_modified", "/data/meta/timeEnd"),
+                ("user_id", "/data/meta/userID"),
+            ):
+                bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                        nodeset=f"/data/{block_name}/case/@{attribute}", calculate=value)
+                if attribute == "date_modified":
+                    bind.set("type", "xsd:dateTime")
         if later_owner:
             update.insert(0, etree.Element(f"{{{CASE}}}owner_id"))
             etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/owner_id",
@@ -728,6 +791,19 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 assert source.xpath("//*[local-name()='linked_parent']/@relationship") == ["child"]
             if authored_id:
                 assert source.xpath("//*[local-name()='setvalue' and @ref='/data/make_case/case/@case_id']/@value") == [id_calculation]
+            if later_close:
+                [closed] = source.xpath("//*[local-name()='close_created']")
+                assert closed.get(f"{{{VELLUM}}}case_type") == ""
+                assert closed.find(f"{{{CASE}}}case/{{{CASE}}}close") is not None
+                assert closed.find(f"{{{CASE}}}case/{{{CASE}}}update") is None
+            if later_write:
+                [changed] = source.xpath("//*[local-name()='write_created']")
+                assert changed.get(f"{{{VELLUM}}}case_type") == "household"
+                calculation = "/data/write_created/case/update/visit_total"
+                assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=calculation) == ["/data/total * 2"]
+            if later_link:
+                [linking] = source.xpath("//*[local-name()='link_created']")
+                assert linking.find(f"{{{CASE}}}case/{{{CASE}}}update") is None
             return saved.stored_source
 
         def worker(stage):
@@ -739,7 +815,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
                         retype=retype, inline_retype=inline_retype, writes_total=typed_branches, writes_status=writes_status,
-                        closes=closes, links=links,
+                        closes=closes, links=links, later_close=later_close, later_write=later_write, later_link=later_link,
                         expected_id=explicit_id if authored_id else None,
                         existing_id=(authored_id and answer == "field") or literal_retype,
                         links_answer=links_answer, literal_retype=literal_retype, keep_link_label=keep_link_label,
@@ -751,7 +827,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                         assert (emitted, device, stored) == (constant[1],) * 3
                     elif typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
-                        assert properties["visit_total"] == "21"
+                        assert properties["visit_total"] == ("42" if later_write else "21")
                         if writes_status:
                             assert properties["status_choice"] == "active"
                     elif conditional and answer == "same":
@@ -760,7 +836,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                         assert (emitted, device, stored) == (answer, answer.strip(), answer)
                     if conditional:
                         assert properties["retype_note"] == "Still saved"
-                    assert name == "Case from calculation" and owner_id and closed == closes
+                    assert name == "Case from calculation" and owner_id and closed == (closes or later_close)
                     if later_owner:
                         assert owner_id == ("outreach-peer" if answer == "field" else "test_uuid")
                     assert properties["source_category"] == f"Category: {answer}"

@@ -10,10 +10,12 @@
  */
 
 import { type Draft, produce } from "immer";
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import {
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
 	caseListColumnTextShows,
+	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
@@ -687,12 +689,13 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				noteType(caseTypes, caseType);
 				const initial =
-					block.typeExpression === undefined && caseType
+					block.allocatedTargetTypes ??
+					(block.typeExpression === undefined && caseType
 						? block.typeChoice === undefined ||
 							block.typeChoice.reapplyPrimaryAtEnd
 							? [caseType]
 							: [caseType, block.typeChoice.otherwise]
-						: [];
+						: []);
 				const destinations =
 					block.retypeExpression !== undefined
 						? block.retypeCondition === undefined
@@ -1210,14 +1213,24 @@ export function catalogAsRead(
 		}
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
-			for (const op of form?.caseOperations ?? []) {
+			if (form === undefined) continue;
+			const operations = orderedCaseOperations(form);
+			const { allocatedTargetTypes } = analyzeCaseOperationTargetOrder(
+				doc,
+				formUuid,
+				operations,
+			);
+			for (const op of operations) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				noteType(caseTypes, caseType);
 				const calculatesType =
 					(op.action === "create" && op.typeExpression !== undefined) ||
 					op.retypeExpression !== undefined;
 				const destinations = [
-					...(possibleCaseOperationWriteTypes(op, caseType) ?? []),
+					...(possibleCaseOperationWriteTypes(
+						op,
+						allocatedTargetTypes.get(op.uuid) ?? caseType,
+					) ?? []),
 				].filter(
 					(type) =>
 						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),

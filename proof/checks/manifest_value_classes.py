@@ -13081,6 +13081,80 @@ def save_to_case_write_with_old_editor_type(use):
     return False
 
 
+def _case_type_results(expression):
+    """Finite literal type results extracted independently from Core's XPath grammar."""
+    match expression:
+        case ("str", name):
+            return {name}
+        case ("call", "if", (_, one, other)):
+            branches = (one, other)
+        case ("call", "cond", args) if len(args) >= 3 and len(args) % 2 == 1:
+            branches = (*args[1:-1:2], args[-1])
+        case ("call", "coalesce", args) if args:
+            branches = args
+        case ("call", "concat", args) if all(arg[0] == "str" for arg in args):
+            return {"".join(arg[1] for arg in args)}
+        case _:
+            return None
+    results = [_case_type_results(branch) for branch in branches]
+    return set().union(*results) if all(result is not None for result in results) else None
+
+
+def a_direct_write_to_an_earlier_create_keeps_its_saved_type_label(use):
+    """Resolve the saved ID and the finite types its preceding case changes can produce."""
+    from proof.checks.xpath_tree import tree
+
+    form, block = _form_element(use)
+    if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or case.find(f"{{{CASE}}}create") is not None:
+        return False
+
+    def target_at(path):
+        site = f"{path}/case/@case_id"
+        bind = form.bind(site)
+        tree = expression_tree(bind.get("calculate") or "") if bind is not None else None
+        if tree is None or tree[0] != "path" or tree[3]:
+            return None
+        if tree[1] == "absolute":
+            return _resolved("/", tree[4])
+        if tree[1] in ("call:current", "relative"):
+            return _resolved(site, tree[4])
+        return None
+
+    target = target_at(form.paths[block])
+    if target is None:
+        return False
+    actual = None
+    created = False
+    for preceding in form.data_root.iter():
+        if preceding is block:
+            break
+        path = form.paths.get(preceding)
+        if path is None or preceding.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        case_path = f"{path}/case"
+        if f"{case_path}/@case_id" == target:
+            create = form.bind(f"{case_path}/create/case_type")
+            if create is not None:
+                actual = _case_type_results(tree(create.get("calculate") or ""))
+                created = True
+        if created and (f"{case_path}/@case_id" == target or target_at(path) == target):
+            update = form.bind(f"{case_path}/update/case_type")
+            if update is not None:
+                placement_guards = [form.bind(key) for key in (path, case_path)]
+                unconditional = not update.get("relevant") and not any(
+                    guard is not None and guard.get("relevant") for guard in placement_guards
+                )
+                changed = _case_type_results(tree(update.get("calculate") or ""))
+                if unconditional:
+                    actual = changed
+                else:
+                    actual = actual | changed if actual is not None and changed is not None else None
+    return created and actual is not None and block.get(f"{{{VELLUM}}}case_type") not in actual
+
+
 # Binds -------------------------------------------------------------------------------
 
 
