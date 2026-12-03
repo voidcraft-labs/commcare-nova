@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { getSession } from "@/lib/auth-utils";
+import { getPreviewSession } from "@/lib/auth/androidPreviewSession";
 import {
 	AppAccessError,
 	resolveAuthorizedAppSnapshot,
@@ -44,7 +44,7 @@ export async function loadLookupFixtureDataAction(
 	personaUuid?: string,
 ): Promise<LoadLookupFixtureDataResult> {
 	try {
-		const session = await getSession();
+		const session = await getPreviewSession(appId);
 		if (!session) return { kind: "unauthenticated" };
 		const parsed = argsSchema.safeParse({ appId, tableIds, personaUuid });
 		if (!parsed.success) {

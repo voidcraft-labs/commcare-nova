@@ -12,11 +12,14 @@ export const ANDROID_DEVICE_LOOKUP = {
 	reachedName: "Zebra Quartz",
 } as const;
 
-export function buildAndroidDeviceLookupBlueprint(appId: string) {
+export function buildAndroidDeviceLookupBlueprint(
+	appId: string,
+	automatic = false,
+) {
 	const seed = ANDROID_DEVICE_LOOKUP;
 	return buildDoc({
 		appId,
-		appName: seed.appName,
+		appName: automatic ? `${seed.appName} Automatic` : seed.appName,
 		appSettings: {
 			showSavedForms: false,
 			showIncompleteForms: false,
@@ -41,6 +44,7 @@ export function buildAndroidDeviceLookupBlueprint(appId: string) {
 					],
 					searchInputs: [],
 					deviceLookup: {
+						...(automatic && { automatic: true as const }),
 						label: seed.button,
 						action: seed.action,
 						resultHeading: "Match strength",

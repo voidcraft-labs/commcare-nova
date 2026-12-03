@@ -19,13 +19,20 @@
  */
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+	createContext,
+	useContext,
+	useMemo,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { useDeploymentProjectSpace } from "@/components/builder/DeploymentTargetProvider";
 import { useAuth } from "@/lib/auth/hooks/useAuth";
 import { useUserCollections } from "@/lib/doc/hooks/useUserCollections";
 import { ownRecordValue } from "@/lib/domain";
 import {
 	heldSelectedPreviewIdentityState,
+	type PreviewSessionUser,
 	previewAsMe,
 	previewAsPersona,
 	type ResolvedPreviewIdentity,
@@ -35,6 +42,10 @@ import { usePreviewPersonaUuid } from "@/lib/session/hooks";
 import { usePreviewSearchConfiguration } from "../searchConfigurationContext";
 
 export type { SelectedPreviewIdentityState };
+
+export const AndroidPreviewMember = createContext<PreviewSessionUser | null>(
+	null,
+);
 
 /**
  * Preserve the difference between an identity that has not hydrated yet and
@@ -50,7 +61,8 @@ export type { SelectedPreviewIdentityState };
 export function useSelectedPreviewIdentityState(
 	options: { readonly useCachedSessionImmediately?: boolean } = {},
 ): SelectedPreviewIdentityState {
-	const { user } = useAuth();
+	const { user: account } = useAuth();
+	const user = useContext(AndroidPreviewMember) ?? account;
 	const personaUuid = usePreviewPersonaUuid();
 	const collections = useUserCollections();
 	/* The project space a deployment put this app on, so `commcare_project`

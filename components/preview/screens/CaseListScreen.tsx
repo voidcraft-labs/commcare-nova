@@ -47,7 +47,14 @@ import tablerRefresh from "@iconify-icons/tabler/refresh";
 import tablerSearch from "@iconify-icons/tabler/search";
 import tablerX from "@iconify-icons/tabler/x";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
@@ -129,7 +136,6 @@ import {
 	orderedColumns,
 	reachableCaseTypes,
 	SEARCH_RUNTIME_VALIDATION_MESSAGES,
-	searchInputGroupLabelUnitId,
 	searchScreenTitleText,
 	visibleSearchInputs,
 } from "@/lib/domain";
@@ -1566,12 +1572,13 @@ export function CaseListScreen({
 			},
 		);
 	};
+	const startAutomaticLookup = useEffectEvent(requestLookup);
 	const automaticLookupKey =
 		lookup?.automatic &&
 		lookupFrame &&
 		lookupRun &&
 		identity &&
-		handoff.available &&
+		handoff.hosted &&
 		(step === "browse" || step === "results")
 			? JSON.stringify([lookupRun, lookupFrame, lookup.action])
 			: undefined;
@@ -1582,8 +1589,8 @@ export function CaseListScreen({
 		)
 			return;
 		lastAutomaticLookup.current = automaticLookupKey;
-		void requestLookup();
-	}, [automaticLookupKey, requestLookup]);
+		void startAutomaticLookup();
+	}, [automaticLookupKey]);
 	// What this worker's device holds is derived from their assignment and the
 	// place tree, and neither is an argument to the read. Sign both into the
 	// request so an assignment edit or a place move re-asks instead of serving
