@@ -630,8 +630,8 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             worker("nova-reopened-zero", row_count=0)
 
 
-@pytest.mark.parametrize("omit_inactive", [False, True], ids=["stored-guard-fallback", "vellum-drops-case-relevance"])
-def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, omit_inactive):
+@pytest.mark.parametrize("guard_shape", ["stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key"])
+def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
 
     from corehq import privileges
@@ -646,6 +646,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import MENU_CASE, _block
 
+    omit_inactive = guard_shape == "vellum-drops-case-relevance"
+    same_form_key = guard_shape == "same-form-key"
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     with hq_check(configuration) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
@@ -654,6 +656,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         def source(name):
             form = XFormBuilder(name)
             form.new_question("decision", "Change the type again?", "string")
+            if same_form_key:
+                form.new_question("seed_key", "Record key", "string")
             return form.tostring(xml_declaration=True).decode("utf-8")
 
         ops.upload_form_source(author, app_id, 0, 1, source, "guarded-type-change")
@@ -667,10 +671,23 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             guard = "nova_guard_try_again_retype"
             target = "current()/../../../try_again/case/@case_id"
             guard_type = "'visit'" if omit_inactive else f"if({decision}, 'visit', 'case')"
+            first = ("first_change", "case", "<update><case_type/></update>", MENU_CASE,
+                     [("update/case_type", "calculate=\"'visit'\"")])
+            update_target = MENU_CASE
+            if same_form_key:
+                key = "current()/../../../seed_key"
+                key_prefix = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:"
+                identifier = (f"if(string-length({key}) &gt; 0 and string-length({key}) &lt;= 205, "
+                              f"concat('{key_prefix}', {key}), '')")
+                first = ("first_change", "case", "<create><case_type/><case_name/><owner_id/></create>", identifier, [
+                    ("create/case_type", "calculate=\"'case'\""),
+                    ("create/case_name", "calculate=\"'New record'\""),
+                    ("create/owner_id", 'calculate="/data/meta/userID"'),
+                ])
+                update_target = "current()/../../../first_change/case/@case_id"
             for name, case_type, inner, identifier, writes in [
-                ("first_change", "case", "<update><case_type/></update>", MENU_CASE,
-                 [("update/case_type", "calculate=\"'visit'\"")]),
-                ("try_again", "case", "<update><case_type/><source_note/></update>", MENU_CASE,
+                first,
+                ("try_again", "case", "<update><case_type/><source_note/></update>", update_target,
                  [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\""),
                   ("update/source_note", "calculate=\"'Kept sibling'\"")]),
                 (guard, "visit", "<update><case_type/></update>",
@@ -687,6 +704,11 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         form = operations.held_app(state, app_id).get_module(0).get_form(1)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors
+        write_evidence(f"guarded-retype-{guard_shape}-vellum-source", saved.stored_source)
+        if same_form_key:
+            node = etree.fromstring(saved.stored_source.encode())
+            [key_bind] = node.xpath("//*[local-name()='bind' and @nodeset='/data/first_change/case/@case_id']")
+            assert 'nova-case-v1:' in (key_bind.get("calculate") or ""), saved.stored_source
         if omit_inactive:
             xml = etree.fromstring(saved.stored_source.encode())
             guard_parent = xml.xpath("//*[local-name()='bind' and @nodeset='/data/nova_guard_try_again_retype/case']")
@@ -700,17 +722,25 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
                 assert application["admitted"], application["problems"]
-                for case_id, decision in [("nova-case-v1:synthetic-keyed:seed", "no"),
-                                          ("native-unkeyed-visit", "yes"),
-                                          ("nova-case-v1:synthetic-keyed:seed", "yes")]:
-                    seed = _case(case_id, _create("case", "Earlier name").replace("u-1", "test_uuid"))
+                cases = [
+                    ("nova-case-v1:synthetic-keyed:seed", "no"),
+                    ("native-unkeyed-visit", "yes"),
+                    ("nova-case-v1:synthetic-keyed:seed", "yes"),
+                ]
+                if same_form_key:
+                    cases = [("native-selected-anchor", decision) for decision in ("no", "yes")]
+                for selected_id, decision in cases:
+                    seed = _case(selected_id, _create("case", "Earlier name").replace("u-1", "test_uuid"))
                     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
                     restore.append(etree.fromstring(seed.encode()))
-                    run = _survey_run(core_runner, application["app"], form, {"/data/decision": decision},
-                                      restore=etree.tostring(restore))
+                    case_id = "nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:one" if same_form_key else selected_id
+                    answers = {"/data/decision": decision}
+                    if same_form_key:
+                        answers["/data/seed_key"] = "one"
+                    run = _survey_run(core_runner, application["app"], form, answers, restore=etree.tostring(restore))
                     keyed = case_id.startswith("nova-case-v1:")
                     identity = "keyed" if keyed else "unkeyed"
-                    write_evidence(f"guard-{stage}-{omit_inactive}-{identity}-{decision}", run)
+                    write_evidence(f"guard-{stage}-{guard_shape}-{identity}-{decision}", run)
                     if decision == "yes" and keyed:
                         assert run["end"] == "submission-refused", run
                         continue
@@ -718,7 +748,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     submission, _ = unmarked_submission(run)
                     before = operations.process_case_blocks(state, _submission(seed))
                     assert before.refusal is None
-                    after = operations.process_case_blocks(state, submission, cases=[before.touched[case_id].case])
+                    after = operations.process_case_blocks(state, submission, cases=[before.touched[selected_id].case])
                     assert after.refusal is None
                     observed = after.touched[case_id].case
                     expected_type = "visit" if omit_inactive or decision == "yes" else "case"
@@ -734,7 +764,6 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             answers = retain.app_reads(author, app_id, credential)
             project, media = retain.project_data_reads(author, app_id, credential)
         reading = retain.reading_input(answers, project, media, CASE_LIST, claims="full")
-        guard_shape = "literal" if omit_inactive else "conditional"
         write_evidence(f"guarded-retype-{guard_shape}-reader-source", reading)
         [held] = retain.run_bundle([{"id": "guarded-retype-fallback", "mode": "first-read", "input": reading,
                                    "holds": [{"key": "app", "pointer": "", "value": None}]}])
@@ -742,10 +771,14 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         doc = held["held"][0]["found"]
         [guarded] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
                      if effect["id"] == "try_again"]
-        assert guarded["placement"]["keepRetypeKeyGuard"] is True
+        if same_form_key:
+            assert guarded["target"]["kind"] == "op"
+            assert "noRetypeKeyGuard" not in guarded["placement"]
+        else:
+            assert guarded["placement"]["keepRetypeKeyGuard"] is True
         if omit_inactive:
             assert guarded["placement"]["fixedRetypeGuardType"] == "visit"
-        else:
+        elif not same_form_key:
             assert guarded["placement"]["skippedRetypeGuardType"] == "case"
         [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
         edited = "Apply the second change?"
