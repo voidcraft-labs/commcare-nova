@@ -4123,11 +4123,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "A tile groups cases by the case type recorded on the named connection",
+		"item": "A tile groups cases by the connected case type or connection kind recorded on a named connection",
 		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
-		"valueClass": "grouping-by-connected-case-type",
+		"valueClass": "grouping-by-connection-attribute",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a group can combine different connected cases of the same type. The form entry receives the connected case type for the selected case.",
+		"dispositionCell": "**HELD**: a group can combine different connections that share the selected attribute. The form entry receives that attribute for the selected case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4141,7 +4141,7 @@
 			}
 		},
 		"emission": {
-			"cell": "`case_tile_group.index_identifier = <connection>/@case_type`",
+			"cell": "`case_tile_group.index_identifier = <connection>/@case_type` or `<connection>/@relationship`",
 			"markers": []
 		},
 		"gates": ["toggle/CASE_LIST_TILE"]

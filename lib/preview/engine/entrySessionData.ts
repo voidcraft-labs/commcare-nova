@@ -676,10 +676,13 @@ function groupedParentIds(
 	for (const index of caseDatabase?.indices ?? []) {
 		if (index.identifier !== grouping.identifier || !chosen.has(index.case_id))
 			continue;
-		targets.set(
-			index.case_id,
-			grouping.key === "case-type" ? index.target_case_type : index.ancestor_id,
-		);
+		const value =
+			grouping.key === "case-type"
+				? index.target_case_type
+				: grouping.key === "relationship"
+					? index.relationship
+					: index.ancestor_id;
+		targets.set(index.case_id, value);
 	}
 	const distinct: string[] = [];
 	for (const row of caseDatabase?.rows ?? []) {

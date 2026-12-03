@@ -16212,17 +16212,22 @@
 	{
 		"id": "hq-case-lists/tile-grouped-by-an-index-relationship",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"entry": "menus-and-case-lists/case-tile-group-by-connected-case-type",
 		"change": {
 			"op": "named",
 			"name": "tile_grouped_by_an_index_relationship"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/tile/grouping",
+				"value": {
+					"identifier": "parent",
+					"key": "relationship",
+					"headerRows": 1
+				}
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/tile-grouped-by-case-type-with-only-a-heading",

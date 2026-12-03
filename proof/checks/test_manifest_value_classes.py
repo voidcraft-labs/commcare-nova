@@ -8590,6 +8590,14 @@ def _held_new():
                 "app", tile("parent/@case_type"),
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
             ),
+            refused(
+                "app", tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent/@unsupported"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+            ),
             accepted(
                 "app", tile("parent"),
                 "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
@@ -8666,9 +8674,14 @@ def _held_new():
         "menus-and-case-lists/case-tile-group-identifier-outside-an-xml-element-name": (
             refused(
                 "app",
-                tile("parent/@relationship"),
+                tile("parent/@unsupported"),
                 "schema:CaseTileGroupConfig.index_identifier",
                 f"{short}/case_tile_group/index_identifier",
+            ),
+            accepted(
+                "app", tile("parent/@relationship"),
+                "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                standing=manifest_usage.HELD,
             ),
             accepted(
                 "app",

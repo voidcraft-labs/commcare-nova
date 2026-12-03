@@ -584,8 +584,8 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	 * storage-side reading of the wire's `string(./index/<id>)`.
 	 */
 	readonly indexIdentifier: string;
-	/** The type recorded on the connection is the group key when selected. */
-	readonly indexGroupKey?: "case-type";
+	/** The recorded connection attribute supplies the group key when selected. */
+	readonly indexGroupKey?: "case-type" | "relationship";
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */

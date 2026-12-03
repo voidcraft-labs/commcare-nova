@@ -84,7 +84,7 @@ from proof.checks.manifest_value_classes import (
     case_search_later_restored_position,
     default_filter_index_fallback,
     direct_host_text_filter,
-    tile_group_by_connected_case_type,
+    tile_group_by_connection_attribute,
     direct_parent_date_prompt_key,
     two_parent_links_date_prompt_key,
     three_parent_links_date_prompt_key,
@@ -1110,7 +1110,7 @@ def _forms_variant_uses(found, held, entries):
 
 
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
-TILE_GROUP_CASE_TYPE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
+TILE_GROUP_CONNECTION_ATTRIBUTE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
 FLAT_CLOSE_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-close"
 AFFIXED_LOOKUP_RESULT_KEY = "menus-and-case-lists/lookup-case-affixed-result-key"
 FLAT_FOLLOWUP_MAXIMUM = "menus-and-case-lists/detail-max-select-value-for-flat-followup"
@@ -1195,12 +1195,12 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=()) -> list[D
                 if use.key == "schema:Detail.lookup_field_template" and lookup_with_affixed_result_key(use, held)
             )
 
-        if TILE_GROUP_CASE_TYPE in entries:
-            entry = _entries_by_id(held)[TILE_GROUP_CASE_TYPE]
+        if TILE_GROUP_CONNECTION_ATTRIBUTE in entries:
+            entry = _entries_by_id(held)[TILE_GROUP_CONNECTION_ATTRIBUTE]
             decided.extend(
                 Decided(use, manifest_usage.HELD, (entry,))
                 for use in found.uses
-                if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connected_case_type(use, held)
+                if use.key == "schema:CaseTileGroupConfig.index_identifier" and tile_group_by_connection_attribute(use, held)
             )
 
         if {FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, OTHER_101_MAXIMUM, OTHER_LARGE_MAXIMUM}.intersection(entries):
@@ -1436,7 +1436,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
     exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         REQUIRED_DATE_RETYPE, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_FRESH_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
-        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CASE_TYPE,
+        UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
