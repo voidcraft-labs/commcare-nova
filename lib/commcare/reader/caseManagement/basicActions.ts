@@ -18,7 +18,7 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
-	isCaseOperationLinkIdentifier,
+	isAdvancedCaseIndexIdentifier,
 	isCaseScalarTextProperty,
 	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
 	ownCaseOperationId,
@@ -478,11 +478,11 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseNamedReference: take(
-		`${F}/basic-subcase-named-index`,
+		`${F}/subcases-reference-id-any-other-value`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
-		`${F}/subcases-reference-id-any-other-value`,
+		`${F}/subcases-reference-id-invalid-name`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseCondition: take(
@@ -2853,7 +2853,7 @@ function readSubcases(
 				);
 		} else if (
 			typeof reference === "string" &&
-			isCaseOperationLinkIdentifier(reference)
+			isAdvancedCaseIndexIdentifier(reference)
 		)
 			consume(
 				S.take(

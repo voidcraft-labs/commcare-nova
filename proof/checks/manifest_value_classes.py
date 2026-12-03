@@ -3334,11 +3334,29 @@ def _subcase_reader(test):
     return reader
 
 
-custom_index_name = _subcase_reader(lambda form, subcase: subcase.get("reference_id") not in (None, "", "parent"))
-custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a child case's
-``reference_id`` other than ``''``, ``null`` or ``parent``."""
+def _named_basic_index(subcase):
+    name = subcase.get("reference_id")
+    return isinstance(name, str) and name not in ("", "parent")
 
-extension = _subcase_reader(lambda form, subcase: subcase.get("relationship") == "extension")
+
+def _portable_basic_index(subcase):
+    name = subcase["reference_id"]
+    return _index_is_xml_name(name) and all(_worker_name_acceptance(name))
+
+
+custom_index_name = _subcase_reader(
+    lambda form, subcase: _named_basic_index(subcase) and _portable_basic_index(subcase)
+)
+custom_index_name.__doc__ = """``forms-and-case-writes/subcases-reference-id-any-other-value``: a basic
+subcase's portable saved index name other than ``parent``."""
+
+invalid_basic_index_name = _subcase_reader(
+    lambda form, subcase: _named_basic_index(subcase) and not _portable_basic_index(subcase)
+)
+
+extension = _subcase_reader(
+    lambda form, subcase: subcase.get("relationship") == "extension" and _condition(subcase) != "never"
+)
 extension.__doc__ = """``forms-and-case-writes/subcases-relationship-extension``: ``relationship: extension``."""
 
 
@@ -16001,8 +16019,7 @@ VALUE_CLASSES = {
     "forms-and-case-writes/form-type-other-than-the-form-s-own-kind": form_type_of_another_kind,
     "forms-and-case-writes/form-requires-referral": referral,
     "forms-and-case-writes/form-requires-none-with-child-cases-but-no-open": child_cases_without_open,
-    "forms-and-case-writes/subcases-condition-never": subcase_never,
-    "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "forms-and-case-writes/subcases-reference-id-invalid-name": invalid_basic_index_name,
     "forms-and-case-writes/subcases-relationship-extension": extension,
     "forms-and-case-writes/subcases-repeat-context-other-than-the-name-question-s-innermost": (
         not_name_question_repeat
@@ -16351,6 +16368,8 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "forms-and-case-writes/subcases-condition-never": subcase_never,
+    "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connected_case_type,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text

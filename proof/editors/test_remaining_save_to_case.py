@@ -50,8 +50,10 @@ def _survey_run(core_runner, app, form, answers, *, restore=None):
 
 
 @pytest.mark.parametrize(("index_name", "same_type"), [
-    ("parent", False), ("household_ref", False), ("parent", True),
-], ids=["original", "named-child-link", "second-allocation-of-same-type"])
+    ("parent", False), ("household_ref", False), ("household.ref", False),
+    ("café", False), ("parent", True),
+], ids=["original", "named-child-link", "dotted-child-link", "unicode-child-link",
+        "second-allocation-of-same-type"])
 def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
     hq, core_runner, editor_driver, tmp_path, index_name, same_type,
 ):
@@ -156,7 +158,10 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             replies = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(replies, data, media, BASE, claims="full")
-        source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+        source["declaration"] = {
+            "runsOnlyOn": None if index_name.isascii() else "android",
+            "splitDatetime": False,
+        }
         write_evidence(f"legacy-extension-reader-source-{index_name}-{same_type}", source)
         request = {"id": "legacy-extension-source", "mode": "first-read", "input": source,
                    "holds": [{"key": "app", "pointer": "", "value": None}]}
