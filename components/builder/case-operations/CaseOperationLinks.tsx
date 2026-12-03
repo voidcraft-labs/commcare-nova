@@ -26,6 +26,10 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { CaseTypePicker } from "@/components/builder/shared/CaseTypePicker";
 import type { ExpressionCardEditor } from "@/components/builder/shared/ExpressionCardEditor";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
+import {
+	formFieldDisambiguator,
+	formFieldDisplayLabel,
+} from "@/components/builder/shared/formFieldPresentation";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
 import { Button } from "@/components/shadcn/button";
 import {
@@ -437,15 +441,16 @@ function LinkRow({
 				<p className="text-[13px] font-medium text-nova-text-secondary">
 					How they are related
 				</p>
-				{link.relationshipQuestion === undefined ? (
-					<RelationshipMenu
-						value={link.relationship}
-						canEdit={canEdit}
-						onChange={(relationship) => onChange({ ...link, relationship })}
-					/>
-				) : (
-					<p className="text-[14px] text-nova-text">
-						From the question that names this case
+				<RelationshipMenu
+					link={link}
+					fields={editorScope.formFields ?? []}
+					canEdit={canEdit}
+					verdict={linkVerdict}
+					onChange={onChange}
+				/>
+				{link.relationshipQuestion !== undefined && (
+					<p className="text-[13px] text-nova-text-muted">
+						The answer uses the value “child” or “extension”.
 					</p>
 				)}
 			</div>
@@ -454,27 +459,65 @@ function LinkRow({
 }
 
 function RelationshipMenu({
-	value,
+	link,
+	fields,
 	canEdit,
+	verdict,
 	onChange,
 }: {
-	readonly value: CaseOperationLink["relationship"];
+	readonly link: CaseOperationLink;
+	readonly fields: NonNullable<LinkEditorScope["formFields"]>;
 	readonly canEdit: boolean;
-	readonly onChange: (next: CaseOperationLink["relationship"]) => void;
+	readonly verdict: (
+		link: CaseOperationLink,
+	) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+	readonly onChange: (next: CaseOperationLink) => void;
 }) {
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const [open, setOpen] = useState(false);
+	const { relationshipQuestion, ...base } = link;
+	const caption =
+		relationshipQuestion === undefined
+			? RELATIONSHIP_LABEL[link.relationship]
+			: (formFieldDisplayLabel(relationshipQuestion, fields) ??
+				"From a question");
+	const questions = open
+		? fields.filter(
+				(field) =>
+					field.dataType === "text" || field.dataType === "single_select",
+			)
+		: [];
+	const choices = [
+		...(["child", "extension"] as const).map((relationship) => ({
+			key: relationship,
+			label: RELATIONSHIP_LABEL[relationship],
+			detail: RELATIONSHIP_DETAIL[relationship],
+			link: { ...base, relationship },
+		})),
+		...questions.map((field) => ({
+			key: field.uuid,
+			label: formFieldDisplayLabel(field.uuid, fields) ?? field.id,
+			detail: formFieldDisambiguator(field, questions),
+			link: {
+				...base,
+				relationship: "child" as const,
+				relationshipQuestion: field.uuid,
+			},
+		})),
+	];
+	const chosen = relationshipQuestion ?? link.relationship;
 	return (
-		<DropdownMenu>
+		<DropdownMenu onOpenChange={setOpen}>
 			<DropdownMenuTrigger
 				ref={triggerRef}
 				disabled={!canEdit}
-				aria-label={`How they are related: ${RELATIONSHIP_LABEL[value]}`}
+				aria-label={`How they are related: ${caption}`}
 				render={
 					<Button type="button" variant="field" className="group w-full" />
 				}
 			>
 				<span className="min-w-0 flex-1 break-words text-left text-nova-violet-bright">
-					{RELATIONSHIP_LABEL[value]}
+					{caption}
 				</span>
 				<Icon
 					icon={tablerChevronDown}
@@ -492,26 +535,30 @@ function RelationshipMenu({
 					style={{ minWidth: "var(--anchor-width)" }}
 				>
 					<DropdownMenuPopup className="min-w-0">
-						{(["child", "extension"] as const).map((relationship) => (
-							<DropdownMenuItem
-								key={relationship}
-								onClick={() => onChange(relationship)}
-								className={
-									relationship === value
-										? "bg-nova-violet/10 text-nova-violet-bright"
-										: ""
-								}
-							>
-								<span className="min-w-0 flex-1 text-left">
-									<span className="block break-words">
-										{RELATIONSHIP_LABEL[relationship]}
+						{choices.map((choice) => {
+							const admitted = open
+								? verdict(choice.link)
+								: ({ ok: true } as const);
+							return (
+								<DropdownMenuItem
+									key={choice.key}
+									disabled={!admitted.ok}
+									onClick={() => onChange(choice.link)}
+									className={
+										choice.key === chosen
+											? "bg-nova-violet/10 text-nova-violet-bright"
+											: ""
+									}
+								>
+									<span className="min-w-0 flex-1 text-left">
+										<span className="block break-words">{choice.label}</span>
+										<span className="block break-words text-xs text-nova-text-muted">
+											{admitted.ok ? choice.detail : admitted.reason}
+										</span>
 									</span>
-									<span className="block break-words text-xs text-nova-text-muted">
-										{RELATIONSHIP_DETAIL[relationship]}
-									</span>
-								</span>
-							</DropdownMenuItem>
-						))}
+								</DropdownMenuItem>
+							);
+						})}
 					</DropdownMenuPopup>
 				</DropdownMenuPositioner>
 			</DropdownMenuPortal>

@@ -3467,14 +3467,6 @@
 		"id": "hq-advanced/open-relationship-by-question",
 		"base": "hq-advanced",
 		"entry": "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/1/forms/0/actions/open_cases",
@@ -3515,7 +3507,19 @@
 					"doc_type": "AdvancedOpenCaseAction"
 				}
 			]
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "parent"
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/open-relationship-by-constrained-question",
@@ -3536,19 +3540,23 @@
 	{
 		"id": "hq-advanced/open-relationship-by-a-question-with-a-different-constraint",
 		"base": "hq-advanced",
-		"entry": "forms-and-case-writes/caseindex-relationship-question-relationship-question-the-index-naming-a",
-		"standing": "not-yet",
-		"place": {
-			"kind": "form",
-			"menu": 1,
-			"form": 0,
-			"menuName": "Member visits",
-			"name": "Untitled Form"
-		},
+		"entry": "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer",
 		"change": {
 			"op": "named",
 			"name": "open_relationship_from_text_constrained_to_one_answer"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"form",
+					{
+						"$xmlns": [1, 0]
+					}
+				],
+				"pointer": "/caseOperations/2/links/0/identifier",
+				"value": "parent"
+			}
+		]
 	},
 	{
 		"id": "hq-advanced/open-relationship-by-optional-constrained-question",

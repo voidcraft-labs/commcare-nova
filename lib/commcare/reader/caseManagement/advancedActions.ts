@@ -667,9 +667,21 @@ export const ADVANCED_CLAIMS = defineClaims("caseManagement.advancedActions", {
 		`${F}/an-advanced-open-action-s-parent-index-against-a-menu-s-parent-selection`,
 		"schema:AdvancedOpenCaseAction.case_indices",
 	),
-	questionToLoadFromFreeText: refuse(
+	questionToLoadFromFreeText: take(
 		`${F}/advanced-open-relationship-from-unrestricted-text`,
 		"schema:CaseIndex.relationship",
+	),
+	questionPathFromFreeText: take(
+		`${F}/advanced-open-relationship-from-unrestricted-text`,
+		"schema:CaseIndex.relationship_question",
+	),
+	questionFromAnswer: take(
+		`${F}/advanced-open-relationship-from-text-or-choice-answer`,
+		"schema:CaseIndex.relationship",
+	),
+	questionPathFromAnswer: take(
+		`${F}/advanced-open-relationship-from-text-or-choice-answer`,
+		"schema:CaseIndex.relationship_question",
 	),
 	constrainedQuestionToLoad: take(
 		`${F}/advanced-open-relationship-from-constrained-text`,
@@ -2756,50 +2768,53 @@ function readOrdinaryAdvancedActions(
 					return;
 				}
 				let relationshipQuestion: DraftField | undefined;
+				let constrainedRelationship = false;
+				let unrestrictedRootText = false;
 				if (index.relationship === "question") {
 					const question =
 						typeof index.relationship_question === "string"
 							? index.relationship_question
 							: "";
 					const field = question === "" ? undefined : fieldAt(form, question);
-					const sourceLogic =
-						field === undefined
-							? undefined
-							: form.xform?.binds.get(field.node)?.logic;
-					// The form reader has folded out Nova's generated case-name check.
-					const validation = field?.expressions.find(
-						(slot) => slot.slot === "validate",
-					)?.text;
 					if (
-						field?.kind === "text" &&
-						field === name?.field &&
-						field.parent === null &&
-						field.dataParent === null &&
-						// HQ's Advanced build already requires the case name even
-						// when the stored question has no required bind.
-						(sourceLogic?.required === undefined ||
-							sameXPathText(sourceLogic.required, "true()")) &&
-						sourceLogic?.relevant === undefined &&
-						validation !== undefined &&
-						sameXPathText(validation, ". = 'child' or . = 'extension'") &&
-						!field.expressions.some((slot) => slot.slot === "default_value") &&
+						(field?.kind === "text" || field?.kind === "single_select") &&
+						!field.standIn &&
+						repeatOfField(field) === undefined &&
+						!namesOpen &&
+						!earlierOpenIndex &&
 						!own &&
 						context === "" &&
-						indices.length === 1 &&
-						identifier === "parent" &&
-						loadIndex === 0 &&
+						loadIndex !== undefined &&
 						loadUuids.has(loadIndex) &&
 						conditionType(openStored) === "always" &&
 						!closes &&
 						properties.owner === undefined &&
 						properties.ownerNode === undefined &&
 						!ctx.input.source.raw.case_sharing
-					)
+					) {
 						relationshipQuestion = field;
-					const freeText =
-						field?.kind === "text" &&
-						field.node.path.length === 1 &&
-						!form.xform?.binds.get(field.node)?.logic.constraint?.trim();
+						const validation = field.expressions.find(
+							(slot) => slot.slot === "validate",
+						)?.text;
+						const source = form.xform?.binds.get(field.node)?.logic;
+						unrestrictedRootText =
+							field.kind === "text" &&
+							field.node.path.length === 1 &&
+							!source?.constraint?.trim();
+						constrainedRelationship =
+							field.kind === "text" &&
+							field === name?.field &&
+							field.parent === null &&
+							field.dataParent === null &&
+							identifier === "parent" &&
+							loadIndex === 0 &&
+							(source?.required === undefined ||
+								sameXPathText(source.required, "true()")) &&
+							source?.relevant === undefined &&
+							!field.expressions.some(({ slot }) => slot === "default_value") &&
+							validation !== undefined &&
+							sameXPathText(validation, ". = 'child' or . = 'extension'");
+					}
 					const claim =
 						question === ""
 							? ADVANCED_CLAIMS.openIndexQuestion
@@ -2810,9 +2825,7 @@ function readOrdinaryAdvancedActions(
 									: loadIndex !== undefined && earlierOpenIndex
 										? ADVANCED_CLAIMS.questionAfterOpenIndex
 										: loadIndex !== undefined && loadUuids.has(loadIndex)
-											? freeText
-												? ADVANCED_CLAIMS.questionToLoadFromFreeText
-												: ADVANCED_CLAIMS.questionToLoad
+											? ADVANCED_CLAIMS.questionToLoad
 											: undefined;
 					if (claim !== undefined && relationshipQuestion === undefined) {
 						I.refuseWhole(claim);
@@ -2918,7 +2931,11 @@ function readOrdinaryAdvancedActions(
 							"relationship",
 							relationshipQuestion === undefined
 								? ADVANCED_CLAIMS.openIndices
-								: ADVANCED_CLAIMS.constrainedQuestionToLoad,
+								: constrainedRelationship
+									? ADVANCED_CLAIMS.constrainedQuestionToLoad
+									: unrestrictedRootText
+										? ADVANCED_CLAIMS.questionToLoadFromFreeText
+										: ADVANCED_CLAIMS.questionFromAnswer,
 							(value) => value,
 						),
 					);
@@ -2926,7 +2943,11 @@ function readOrdinaryAdvancedActions(
 					consume(
 						I.take(
 							"relationship_question",
-							ADVANCED_CLAIMS.constrainedQuestionPath,
+							constrainedRelationship
+								? ADVANCED_CLAIMS.constrainedQuestionPath
+								: unrestrictedRootText
+									? ADVANCED_CLAIMS.questionPathFromFreeText
+									: ADVANCED_CLAIMS.questionPathFromAnswer,
 							(value) => value,
 						),
 					);

@@ -3852,6 +3852,27 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
 open_relationship_from_unrestricted_text = _advanced_reader(_open_relationship_from_unrestricted_text)
 
 
+def _open_relationship_from_text_or_choice_answer(at, form, loads, opens, action, index):
+    if _is_load(action, loads):
+        return False
+    xform = at.app.xform(form)
+    if xform is None:
+        return None
+    choices = {load.get("case_tag") for load in loads if not _auto_selected(load)}
+    indices = [index] if index is not None else _indices(action, loads)
+    for link in indices:
+        path = link.get("relationship_question")
+        if link.get("tag") not in choices or link.get("relationship") != "question" or not path or xform.in_repeat(path):
+            continue
+        controls = xform.question_controls(path)
+        if len(controls) == 1 and _local(controls[0]) in ("input", "select1"):
+            return True
+    return False
+
+
+open_relationship_from_text_or_choice_answer = _advanced_reader(_open_relationship_from_text_or_choice_answer)
+
+
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
     if _is_load(action, loads) or not loads or _auto_selected(loads[0]) or _from_fixture(loads[0]):
         return False
@@ -16635,6 +16656,7 @@ VALUE_CLASSES = {
         shadow_parent_tag_not_repeated
     ),
     "forms-and-case-writes/shadow-parent-form-id-naming-a-basic-form-or-another-shadowform": basic_or_shadow_parent,
+    "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer": open_relationship_from_text_or_choice_answer,
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": (
         open_relationship_from_unrestricted_text
     ),

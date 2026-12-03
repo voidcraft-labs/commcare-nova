@@ -292,6 +292,11 @@ const linkInputSchema = z.strictObject({
 	targetType: caseTypeInputSchema,
 	target: existingTargetInputSchema.nullable(),
 	relationship: z.enum(["child", "extension"]),
+	relationshipQuestion: uuidSchema
+		.optional()
+		.describe(
+			"For an eligible Advanced create, use an answer from a Text or Single choice question outside repeats. The value is child or extension. Use child in the relationship field when this question decides the relationship.",
+		),
 });
 
 /** Each write saves to its key, its property on the case its `via` walks

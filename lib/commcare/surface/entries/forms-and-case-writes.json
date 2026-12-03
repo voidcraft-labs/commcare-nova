@@ -7387,31 +7387,61 @@
 		"id": "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text",
 		"area": "forms-and-case-writes",
 		"section": "Advanced form actions",
-		"item": "An advanced case creation takes the relationship to a selected case from an unrestricted root Text answer",
 		"surfaceKeys": [
 			"schema:AdvancedOpenCaseAction.case_indices",
 			"schema:CaseIndex.relationship",
 			"schema:CaseIndex.relationship_question"
 		],
-		"valueClass": "open-relationship-from-unrestricted-text",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: HQ submits the Text answer verbatim and rejects any relationship other than child or extension",
-		"subject": "advanced-forms",
+		"disposition": "HELD",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "question",
 			"markers": []
 		},
 		"gates": [],
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ forwards the answer verbatim and case processing rejects values other than child or extension"
+		"item": "An Advanced case creation reads an unrestricted root Text answer for the relationship to a selected case",
+		"valueClass": "open-relationship-from-unrestricted-text",
+		"dispositionCell": "**HELD**: a worker can enter child or extension. HQ preserves that link and applies the corresponding owner. An answer outside these values fails case processing."
+	},
+	{
+		"id": "forms-and-case-writes/advanced-open-relationship-from-text-or-choice-answer",
+		"area": "forms-and-case-writes",
+		"section": "Advanced form actions",
+		"surfaceKeys": [
+			"schema:AdvancedOpenCaseAction.case_indices",
+			"schema:CaseIndex.relationship",
+			"schema:CaseIndex.relationship_question"
+		],
+		"disposition": "HELD",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "runs"
 			}
-		]
+		},
+		"emission": {
+			"cell": "question",
+			"markers": []
+		},
+		"gates": [],
+		"item": "An Advanced case creation reads a constrained Text or Single choice answer outside repeats for its relationship to a selected case",
+		"valueClass": "open-relationship-from-text-or-choice-answer",
+		"dispositionCell": "**HELD**: selected cases keep their named link and the relationship uses the answer's value. The last question-driven link supplies the initial owner."
 	},
 	{
 		"id": "forms-and-case-writes/advanced-open-relationship-from-constrained-text",
