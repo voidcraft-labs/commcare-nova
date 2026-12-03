@@ -3867,6 +3867,20 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
 open_relationship_from_unrestricted_text = _advanced_reader(_open_relationship_from_unrestricted_text)
 
 
+def _limits_relationship_values(tree, paths):
+    if not tree or tree[0] != "binary":
+        return False
+    _, op, left, right = tree
+    if op == "and":
+        return _limits_relationship_values(left, paths) or _limits_relationship_values(right, paths)
+    if op == "or":
+        return _limits_relationship_values(left, paths) and _limits_relationship_values(right, paths)
+    return op == "=" and (
+        (left in paths and right in (["text", "child"], ["text", "extension"]))
+        or (right in paths and left in (["text", "child"], ["text", "extension"]))
+    )
+
+
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
     if _is_load(action, loads) or not loads or _auto_selected(loads[0]) or _from_fixture(loads[0]):
         return False
@@ -3880,7 +3894,6 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
         link.get("relationship") != "question"
         or link.get("reference_id") != "parent"
         or link.get("tag") != loads[0].get("case_tag")
-        or name.get("question_path") != path
         or not path.startswith("/data/")
         or path.count("/") != 2
         or action.get("repeat_context")
@@ -3896,16 +3909,21 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
     bind = xform.bind(path)
     node = xform.node(path)
     controls = xform.question_controls(path)
-    return (
-        bind is not None
-        and node is not None and not (node.text or "").strip()
-        and not bind.get("relevant")
-        and (bind.get("required") is None or expression_tree(bind.get("required")) == expression_tree("true()"))
-        and expression_tree(bind.get("constraint") or "") == expression_tree(". = 'child' or . = 'extension'")
-        and _vellum_type(bind.get("type") or "string") == "string"
-        and len(controls) == 1 and _local(controls[0]) == "input"
+    if bind is None or node is None or bind.get("relevant") or len(controls) != 1:
+        return False
+    if name.get("question_path") != path and expression_tree(bind.get("required") or "") != expression_tree("true()"):
+        return False
+    if _vellum_type(bind.get("type") or "string") != "string":
+        return False
+    control = controls[0]
+    if _local(control) == "select1":
+        items = control.xpath("./*[local-name()='item']/*[local-name()='value']")
+        return bool(items) and not control.xpath("./*[local-name()='itemset']") and all(
+            (item.text or "") in ("child", "extension") for item in items
+        )
+    return _local(control) == "input" and _limits_relationship_values(
+        expression_tree(bind.get("constraint") or ""), (expression_tree("."), expression_tree(path)),
     )
-
 
 open_relationship_from_constrained_text = _advanced_reader(_open_relationship_from_constrained_text)
 

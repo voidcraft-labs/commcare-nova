@@ -60,13 +60,15 @@ def _inactive_subcase_export_paths(form):
 
 
 @pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name", "blank_case_name"), [
-    ("parent", False, False, False, False), ("household_ref", False, False, False, False),
-    ("household.ref", False, False, False, False), ("café", False, False, False, False),
-    ("parent", True, False, False, False), ("child_ref", True, True, False, False),
-    ("parent", False, False, True, False), ("parent", False, False, False, True),
+    ("parent", False, False, False, None), ("household_ref", False, False, False, None),
+    ("household.ref", False, False, False, None), ("café", False, False, False, None),
+    ("parent", True, False, False, None), ("child_ref", True, True, False, None),
+    ("parent", False, False, True, None), ("parent", False, False, False, "  "),
+    ("parent", False, False, False, ""),
 ], ids=["original", "named-child-link", "dotted-child-link", "unicode-child-link",
         "second-allocation-of-same-type", "two-creates-sharing-an-allocation",
-        "keep-required-on-an-external-id-question", "length-only-on-an-existing-case-name"])
+        "keep-required-on-an-external-id-question", "length-only-on-an-existing-case-name",
+        "optional-visible-question-for-a-required-hidden-case-name"])
 def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
     hq, core_runner, editor_driver, tmp_path, index_name, same_type, shared_id, external_name, blank_case_name,
 ):
@@ -112,7 +114,7 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
         name_bind.set("required", required)
         name_bind.set(f"{VELLUM}requiredCondition", required)
         source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
-    if blank_case_name:
+    if blank_case_name is not None:
         registration = source["modules"][0]["forms"][0]
         attachment = f"{registration['unique_id']}.xml"
         xml = etree.fromstring(source["_attachments"][attachment].encode())
@@ -120,6 +122,9 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
         length_check = r"string-length(replace(., '^[\x00-\x20]+|[\x00-\x20]+$', '')) <= 255"
         assert length_check in name_bind.get("constraint")
         name_bind.set("constraint", f"{length_check} and . != 'blocked'")
+        if blank_case_name == "":
+            name_bind.attrib.pop("required", None)
+            name_bind.attrib.pop(f"{VELLUM}requiredCondition", None)
         source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
         with state.operation("adopt-old-extension-source", b"retained-extension"):
@@ -176,8 +181,8 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
                     ["patient_name", "episode_name", "contact_name"], ["enrolled_name", "enrolled_episode"],
                 ), strict=True):
                     answers = {f"/data/{path}": f"Kept {path}" for path in answer_paths}
-                    if blank_case_name and "patient_name" in answer_paths:
-                        answers["/data/patient_name"] = "  "
+                    if blank_case_name is not None and "patient_name" in answer_paths:
+                        answers["/data/patient_name"] = blank_case_name
                     run = _survey_run(core_runner, opened["app"], form, answers)
                     write_evidence(f"legacy-extension-{stage}-{form.unique_id}", run)
                     assert run["end"] == "submitted", run
@@ -199,8 +204,11 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
                     assert result.refusal is None, result.refusal
                     if external_name and "contact_name" in answer_paths:
                         assert result.touched[parent_id].case.external_id == "Kept episode_name"
-                    if blank_case_name and "patient_name" in answer_paths:
+                    if blank_case_name is not None and "patient_name" in answer_paths:
                         assert result.touched[parent_id].case.name == ""
+                        [visible_name] = [event for event in form_step(run)["events"]
+                                          if event.get("dataPath") == "/data/patient_name"]
+                        assert visible_name["required"] is (blank_case_name != ""), visible_name
                         [created_name] = xml.xpath(
                             f"//*[@case_id='{parent_id}']/*[local-name()='create']/*[local-name()='case_name']"
                         )
