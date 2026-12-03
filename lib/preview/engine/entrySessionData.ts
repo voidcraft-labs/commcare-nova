@@ -90,6 +90,7 @@ export interface EntrySessionInput {
 	/** What the worker typed into the case list's filter before choosing the
 	 *  case: Core writes `session/data/stringquery` for a step that carries a
 	 *  non-empty last query (`SessionInstanceBuilder.addUserQueryData`). */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly caseListSearchText?: string;
 }
 
@@ -126,6 +127,7 @@ export interface EntrySessionData {
 	readonly selectedCases: Readonly<Record<string, readonly string[]>>;
 	/** What the entry's search returned, which its form and its links read
 	 *  as `results:inline`. */
+	readonly caseListLookupCounts?: readonly number[];
 	readonly searchResults?: SearchResultsSnapshot;
 	readonly searches?: readonly CompletedFormSearch[];
 }
@@ -305,6 +307,7 @@ export function entrySessionData(
 				data,
 				casedb,
 				lookupData: args.lookupData,
+				lookupCounts: args.caseListLookupCounts,
 			};
 			for (const assertion of datum.assertions ?? []) {
 				const test = serializeWire(assertion.test, { target: "preview" }).text;
@@ -371,7 +374,13 @@ export function entrySessionData(
 						)
 					: evaluateDatumFunction(
 							serializeWire(datum.function, { target: "preview" }).text,
-							{ session: args.session, data, casedb },
+							{
+								session: args.session,
+								data,
+								casedb,
+								lookupData: args.lookupData,
+								lookupCounts: args.caseListLookupCounts,
+							},
 						);
 			if (ref.kind === "worker-record") {
 				if (supply) reached.set(supply.selection, value);
@@ -420,6 +429,9 @@ export function entrySessionData(
 		...(Object.keys(resolvedEntryValues).length && { resolvedEntryValues }),
 		selectedCases,
 		...(newCaseId === undefined ? {} : { newCaseId }),
+		...(args.caseListLookupCounts && {
+			caseListLookupCounts: args.caseListLookupCounts,
+		}),
 		...(args.searches === undefined ? {} : { searches: args.searches }),
 		...(args.searchResults === undefined
 			? {}
@@ -614,6 +626,7 @@ interface EntryExpressionWorld {
 	readonly data: Readonly<Record<string, string>>;
 	readonly casedb: XPathInstance;
 	readonly lookupData?: PreviewLookupData | null;
+	readonly lookupCounts?: readonly number[];
 }
 function evaluateDatumFunction(
 	source: string,
@@ -628,7 +641,11 @@ function evaluateSessionExpression(
 	const instances = new Map<string, XPathInstance>([
 		[
 			"commcaresession",
-			commcareSessionXPathInstance(world.session, { ...world.data }),
+			commcareSessionXPathInstance(
+				world.session,
+				{ ...world.data },
+				world.lookupCounts,
+			),
 		],
 		["casedb", world.casedb],
 		...lookupXPathInstances(world.lookupData ?? null, {

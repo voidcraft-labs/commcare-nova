@@ -20,6 +20,11 @@
 
 "use server";
 
+import { androidCompanionListFrame } from "./androidCompanionProtocol";
+import {
+	androidCalloutRecordKey,
+	androidListLookupResult,
+} from "./androidListLookup";
 import { z } from "zod";
 import { getSession } from "@/lib/auth-utils";
 import {
@@ -49,6 +54,7 @@ import {
 } from "@/lib/case-store/searchRequest";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	FormAttachmentWriteRejectedError,
@@ -468,6 +474,7 @@ function readsSearchPopulation(
  * worker it reads as and what that worker searched. */
 type RunningCaseReadArgs = {
 	appId: string;
+	androidLookupReceipt?: string;
 	caseType: string;
 	/** Exact selected identities for a bounded, authoritative validation read. */
 	caseIds?: readonly string[];
@@ -1076,6 +1083,65 @@ export async function loadCasesAction(
 		const doc = prepared.environment?.doc;
 		const module =
 			moduleUuid === undefined ? undefined : doc?.modules[moduleUuid];
+		if (args.androidLookupReceipt !== undefined) {
+			const id = uuidSchema.safeParse(args.androidLookupReceipt).data;
+			const run = uuidSchema.safeParse(args.previewRun).data;
+			const lookupOwner = uuidSchema.safeParse(moduleUuid).data;
+			const lookup = module?.caseListConfig?.deviceLookup;
+			const { context } = prepared;
+			if (
+				!id ||
+				!run ||
+				!lookupOwner ||
+				!lookup ||
+				!context.sessionId ||
+				context.device.platform !== "android"
+			)
+				return {
+					kind: "error",
+					message: "This Android lookup has expired. You can open it again.",
+				};
+			const returned = await readAndroidPreviewCallout(
+				{
+					appId,
+					projectId: context.scope.projectId,
+					actorId: context.identity.actorUserId,
+					sessionId: context.sessionId,
+					previewRun: run,
+					frame: androidCompanionListFrame(
+						lookupOwner,
+						context.identity.personaUuid,
+						args.chosenCaseIds,
+					),
+				},
+				id,
+				lookupOwner,
+			);
+			if (returned.kind !== "ready" || returned.result.kind !== "case-list")
+				return {
+					kind: "error",
+					message: "This Android lookup has expired. You can open it again.",
+				};
+			const projected = androidListLookupResult(
+				{
+					...returned.result,
+					extras: new Map(returned.result.extras),
+				},
+				lookup.responses,
+			);
+			if (projected.kind !== "matches")
+				return {
+					kind: "error",
+					message: "This Android reply did not return matching case keys.",
+				};
+			return await readCases(prepared.store, {
+				...prepared.read,
+				androidMatches: {
+					recordKey: androidCalloutRecordKey(caseType, lookup),
+					values: projected.values,
+				},
+			});
+		}
 		const resultColumns =
 			doc &&
 			module &&

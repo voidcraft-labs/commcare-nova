@@ -35,6 +35,17 @@
 
 "use client";
 
+import { ANDROID_CALLOUT_STRENGTH } from "@/lib/case-store/store";
+import { uuidSchema } from "@/lib/domain/uuid";
+import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+} from "@/lib/preview/engine/androidCompanionProtocol";
+import {
+	androidListLookupExtraValues,
+	androidListLookupResult,
+} from "@/lib/preview/engine/androidListLookup";
+import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import { Icon } from "@iconify/react/offline";
 import tablerArrowRight from "@iconify-icons/tabler/arrow-right";
 import tablerChevronLeft from "@iconify-icons/tabler/chevron-left";
@@ -1435,6 +1446,106 @@ export function CaseListScreen({
 	}, [routeCaseReplaced, moduleUuid, navigate, setPreviewSelectedCase]);
 
 	const previewPersonaUuid = usePreviewPersonaUuid();
+	const lookup = config?.deviceLookup;
+	const lookupRun = uuidSchema.safeParse(previewSessionId).data;
+	const lookupFrame =
+		moduleUuid &&
+		androidCompanionListFrame(
+			moduleUuid,
+			previewPersonaUuid,
+			stepSession.chosenCaseIds,
+		);
+	const [lookupMatch, setLookupMatch] = useState<{
+		frame: string;
+		run: string;
+		receipt: Uuid;
+	}>();
+	const [lookupUsesText, setLookupUsesText] = useState<{
+		frame: string;
+		run: string;
+	}>();
+	const handoff = useAndroidCompanion(
+		platformRules.caseListDeviceLookup &&
+			accessPhase === "authorized" &&
+			lookup &&
+			appId &&
+			lookupRun &&
+			lookupFrame &&
+			(step === "browse" || step === "results")
+			? { appId, previewRun: lookupRun, frame: lookupFrame }
+			: undefined,
+	);
+	const lookupMatchesHere =
+		lookupMatch?.frame === lookupFrame && lookupMatch?.run === lookupRun
+			? lookupMatch
+			: undefined;
+	const lookupTextHere =
+		lookupUsesText?.frame === lookupFrame && lookupUsesText?.run === lookupRun;
+	const activeLookup = lookupTextHere ? undefined : lookupMatchesHere;
+	const lastAutomaticLookup = useRef<string | undefined>(undefined);
+	const requestLookup = async () => {
+		if (
+			!lookup ||
+			!moduleUuid ||
+			!lookupFrame ||
+			!lookupRun ||
+			!identity ||
+			handoff.pending
+		)
+			return;
+		await handoff.start(
+			moduleUuid,
+			{
+				protocol: ANDROID_COMPANION_VERSION,
+				kind: "case-list",
+				action: lookup.action,
+				extras: androidListLookupExtraValues(lookup, searchSession.context),
+				responseKeys: lookup.responses,
+			},
+			async (result, signal, receipt) => {
+				if (result.kind === "unavailable") {
+					if (result.reason === "cancelled") return;
+					throw new Error(
+						result.reason === "not-installed"
+							? "The lookup app is not installed on this Android device."
+							: "The lookup app did not return a result Preview could use.",
+					);
+				}
+				if (result.kind !== "case-list") return;
+				const projected = androidListLookupResult(
+					{ ...result, extras: new Map(result.extras) },
+					lookup.responses,
+				);
+				if (signal.aborted || projected.kind === "unchanged") return;
+				if (projected.kind === "text") {
+					setLookupUsesText({ frame: lookupFrame, run: lookupRun });
+					setFilterBox({ text: projected.text, edited: true });
+					return;
+				}
+				setLookupUsesText(undefined);
+				setLookupMatch({ frame: lookupFrame, run: lookupRun, receipt });
+				return true; // Keep the verified receipt with the list's selection step.
+			},
+		);
+	};
+	const automaticLookupKey =
+		lookup?.automatic &&
+		lookupFrame &&
+		lookupRun &&
+		identity &&
+		handoff.available &&
+		(step === "browse" || step === "results")
+			? JSON.stringify([lookupRun, lookupFrame, lookup.action])
+			: undefined;
+	useEffect(() => {
+		if (
+			!automaticLookupKey ||
+			lastAutomaticLookup.current === automaticLookupKey
+		)
+			return;
+		lastAutomaticLookup.current = automaticLookupKey;
+		void requestLookup();
+	}, [automaticLookupKey, requestLookup]);
 	// What this worker's device holds is derived from their assignment and the
 	// place tree, and neither is an argument to the read. Sign both into the
 	// request so an assignment edit or a place move re-asks instead of serving
@@ -1704,6 +1815,10 @@ export function CaseListScreen({
 	 * the step the choice was made on (`step`) meanwhile. */
 	const choiceOf = (row: FormMenuCase): PreviewCaseChoice => ({
 		...previewCaseChoiceOf(row),
+		...(lookupMatchesHere &&
+			moduleUuid && {
+				androidLookup: { moduleUuid, receipt: lookupMatchesHere.receipt },
+			}),
 		...(row.searchSource
 			? { searchSource: row.searchSource }
 			: moduleUuid &&
@@ -1795,6 +1910,10 @@ export function CaseListScreen({
 		reload: reloadCases,
 	} = useCases({
 		appId,
+		...(activeLookup && {
+			androidLookupReceipt: activeLookup.receipt,
+			previewRun: previewSessionId,
+		}),
 		/* No results query runs where the list does not exist yet: on the
 		 * Search step until the worker's search completes, while the step
 		 * waits for the Search action's condition, on Results before the
@@ -2407,36 +2526,37 @@ export function CaseListScreen({
 			groupedResult === undefined ? undefined : groupedPageRows(groupedResult),
 		[groupedResult],
 	);
-	const matchedRows = useMemo(
-		() =>
-			rowsMatchingFilterText(
-				visibleColumns,
-				groupedRows?.rows ?? loadedRows,
-				filterText,
-				resultsDisplayContext,
-				orderPlan,
-				{
-					fuzzy: fuzzyListSearch,
-					rules: platformRules.listFilter,
-					edited: filterBox.edited,
-					imageReference,
-					sortChoice,
-				},
-			),
-		[
-			fuzzyListSearch,
-			imageReference,
-			sortChoice,
-			groupedRows,
-			loadedRows,
+	const matchedRows = useMemo(() => {
+		const rows = groupedRows?.rows ?? loadedRows;
+		if (activeLookup) return rows;
+		return rowsMatchingFilterText(
 			visibleColumns,
+			rows,
 			filterText,
-			filterBox.edited,
 			resultsDisplayContext,
 			orderPlan,
-			platformRules.listFilter,
-		],
-	);
+			{
+				fuzzy: fuzzyListSearch,
+				rules: platformRules.listFilter,
+				edited: filterBox.edited,
+				imageReference,
+				sortChoice,
+			},
+		);
+	}, [
+		activeLookup,
+		fuzzyListSearch,
+		imageReference,
+		sortChoice,
+		groupedRows,
+		loadedRows,
+		visibleColumns,
+		filterText,
+		filterBox.edited,
+		resultsDisplayContext,
+		orderPlan,
+		platformRules.listFilter,
+	]);
 	const matchingGroups = useMemo(
 		() =>
 			groupedRows === undefined
@@ -2521,7 +2641,8 @@ export function CaseListScreen({
 					moduleUuid ?? "missing",
 					"search-subtitle",
 				),
-			) as string | undefined) ?? searchConfig?.searchScreenSubtitle,
+			) as string | undefined) ??
+			searchConfig?.searchScreenSubtitle,
 	});
 	const localizedSearchValidationMessages = useMemo(
 		() =>
@@ -4110,25 +4231,51 @@ export function CaseListScreen({
 				accessPhase === "authorized" &&
 				config?.deviceLookup && (
 					<div className="mb-4 space-y-1">
-						<Button type="button" variant="outline" disabled>
-							{config.deviceLookup.icon !== undefined && (
-								<ProjectMediaImage
-									assetId={config.deviceLookup.icon}
-									alt=""
-									className="size-5 shrink-0 object-contain"
-								/>
-							)}
-							{config.deviceLookup.label}
-						</Button>
-						<p className="text-sm text-nova-text-muted">
-							Open this case list on an Android device with its companion app to
-							use this lookup.
-						</p>
-						{config.deviceLookup.resultHeading !== undefined && (
-							<dl className="flex flex-wrap gap-x-2 text-sm">
-								<dt className="text-nova-text-muted">Lookup results heading</dt>
-								<dd>{config.deviceLookup.resultHeading}</dd>
-							</dl>
+						{handoff.link ? (
+							<a
+								href={handoff.link}
+								target="_blank"
+								rel="noreferrer"
+								className="text-nova-violet underline"
+							>
+								{config.deviceLookup.label}
+							</a>
+						) : (
+							<Button
+								type="button"
+								variant="outline"
+								disabled={!handoff.available || handoff.pending}
+								onClick={requestLookup}
+							>
+								{config.deviceLookup.icon !== undefined && (
+									<ProjectMediaImage
+										assetId={config.deviceLookup.icon}
+										alt=""
+										className="size-5 shrink-0 object-contain"
+									/>
+								)}
+								{config.deviceLookup.label}
+							</Button>
+						)}
+						{!handoff.available && (
+							<p className="text-sm text-nova-text-muted">
+								Open Preview on an Android device with the Nova companion to use
+								this lookup.
+							</p>
+						)}
+						{handoff.error && <p role="alert">{handoff.error}</p>}
+						{activeLookup && (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => {
+									setLookupMatch(undefined);
+									setLookupUsesText(undefined);
+									setFilterBox(UNEDITED_FILTER_BOX);
+								}}
+							>
+								{message("clearFilter")}
+							</Button>
 						)}
 					</div>
 				)}
@@ -4254,6 +4401,8 @@ export function CaseListScreen({
 					<ListFilterBox
 						value={filterText}
 						onChange={(text) => {
+							if (lookupFrame && lookupRun)
+								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
@@ -4342,6 +4491,7 @@ export function CaseListScreen({
 				filterActive={filterActive}
 				pageLocalFilter={pageLocalFilter}
 				visibleColumns={visibleColumns}
+				lookupHeading={activeLookup ? lookup?.resultHeading : undefined}
 				tile={resultsTileLayout}
 				caseProperties={caseType.properties}
 				columnDisplayContext={resultsDisplayContext}
@@ -4657,6 +4807,7 @@ function ResultsContent({
 	filterActive,
 	pageLocalFilter,
 	visibleColumns,
+	lookupHeading,
 	tile,
 	caseProperties,
 	columnDisplayContext,
@@ -4690,6 +4841,7 @@ function ResultsContent({
 	readonly filterActive: boolean;
 	readonly pageLocalFilter: boolean;
 	readonly visibleColumns: CaseListConfig["columns"];
+	readonly lookupHeading: string | undefined;
 	/** Present when the case list is laid out as a tile; absent keeps rows. */
 	readonly tile: ResultsTileLayout | undefined;
 	readonly caseProperties: readonly CaseProperty[];
@@ -4895,6 +5047,7 @@ function ResultsContent({
 				<ResultsTable
 					rows={rows}
 					visibleColumns={visibleColumns}
+					lookupHeading={lookupHeading}
 					caseProperties={caseProperties}
 					columnDisplayContext={columnDisplayContext}
 					rowAction={rowAction}
@@ -5321,6 +5474,7 @@ function resultsLayoutClasses(columnCount: number): ResultsLayoutClasses {
 function ResultsTable({
 	rows,
 	visibleColumns,
+	lookupHeading,
 	caseProperties,
 	columnDisplayContext,
 	rowAction,
@@ -5330,6 +5484,7 @@ function ResultsTable({
 }: {
 	readonly rows: readonly CaseRowWithCalculated[];
 	readonly visibleColumns: CaseListConfig["columns"];
+	readonly lookupHeading: string | undefined;
 	readonly caseProperties: readonly CaseProperty[];
 	readonly columnDisplayContext: ColumnDisplayContext;
 	readonly rowAction: "detail" | "form" | "none";
@@ -5342,8 +5497,16 @@ function ResultsTable({
 }) {
 	const clickable = rowAction !== "none";
 	const message = useWorkerMessage();
-	const layout = resultsLayoutClasses(visibleColumns.length);
-	const gridTemplateColumns = `${visibleColumns.map((column) => (column.kind === "overdue-marker" ? "11%" : "minmax(0, 1fr)")).join(" ")} 36px`;
+	const layout = resultsLayoutClasses(
+		visibleColumns.length + Number(lookupHeading !== undefined),
+	);
+	const widths = visibleColumns.map((column) =>
+		column.kind === "overdue-marker" ? "11%" : "minmax(0, 1fr)",
+	);
+	if (lookupHeading !== undefined) widths.push("minmax(0, 1fr)");
+	const gridTemplateColumns = [...widths, "36px"].join(" ");
+	const cellClasses = `relative z-10 grid min-w-0 grid-cols-[minmax(84px,0.38fr)_minmax(0,1fr)] items-start gap-3 px-3.5 py-2 text-[14px] ${clickable ? INTERACTIVE_RESULT_CELL_CLASSES : ""} ${layout.cell}`;
+	const labelClasses = `text-xs font-medium text-nova-text-muted ${layout.label}`;
 	return (
 		<div
 			data-case-results="responsive"
@@ -5371,6 +5534,11 @@ function ResultsTable({
 						)}
 					</div>
 				))}
+				{lookupHeading !== undefined && (
+					<div className="min-w-0 break-words px-3.5 py-2.5 text-[13px] font-semibold text-nova-text">
+						{lookupHeading}
+					</div>
+				)}
 				<div aria-hidden="true" />
 			</div>
 			<ul className="m-0 list-none p-0" aria-label={message("cases")}>
@@ -5388,11 +5556,9 @@ function ResultsTable({
 								<span
 									key={col.uuid}
 									data-case-result-field={col.uuid}
-									className={`relative z-10 grid min-w-0 grid-cols-[minmax(84px,0.38fr)_minmax(0,1fr)] items-start gap-3 px-3.5 py-2 text-[14px] ${clickable ? INTERACTIVE_RESULT_CELL_CLASSES : ""} ${layout.cell}`}
+									className={cellClasses}
 								>
-									<span
-										className={`text-xs font-medium text-nova-text-muted ${layout.label}`}
-									>
+									<span className={labelClasses}>
 										{caseColumnLabel(
 											col,
 											caseProperties,
@@ -5407,6 +5573,14 @@ function ResultsTable({
 									</span>
 								</span>
 							))}
+							{lookupHeading !== undefined && (
+								<span className={cellClasses} data-android-lookup-strength>
+									<span className={labelClasses}>{lookupHeading}</span>
+									<span className="min-w-0 break-words text-nova-text-secondary">
+										{row.calculated[ANDROID_CALLOUT_STRENGTH]}
+									</span>
+								</span>
+							)}
 							<span
 								aria-hidden="true"
 								className={`pointer-events-none absolute top-3 ${selection === undefined ? "right-3" : "right-12"} z-10 grid place-items-center text-nova-text-muted ${layout.arrow}`}

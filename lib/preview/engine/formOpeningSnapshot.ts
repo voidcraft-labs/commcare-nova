@@ -1,3 +1,4 @@
+import { walkExpression } from "@/lib/domain/expression/walk";
 import { z } from "zod";
 import {
 	restoreRetainedCaseClocks,
@@ -161,6 +162,7 @@ export interface FormOpeningProjection {
 	readonly datums: Readonly<Record<string, string>>;
 	readonly resolvedEntries: Readonly<Record<string, string>>;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly caseListLookupCounts?: readonly number[];
 	/** Case IDs set by the form's root ready actions at its first opening. */
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
 	readonly complete: boolean;
@@ -226,9 +228,19 @@ export function formNeedsOpeningEvidence(
 	];
 	return (
 		owners.some((owner) =>
-			expressionSlotValues(doc, owner).some(({ expression }) =>
-				expressionReadsCaseDatabase(expression, doc),
-			),
+			expressionSlotValues(doc, owner).some(({ expression }) => {
+				if (expressionReadsCaseDatabase(expression, doc)) return true;
+				let observed = false;
+				walkExpression(expression, {
+					visitExpression(node) {
+						const kind: string = node.kind;
+						observed ||=
+							kind === "case-list-lookup-count" ||
+							kind === "case-list-lookup-counts";
+					},
+				});
+				return observed;
+			}),
 		) ||
 		collectConfigLookupTableIds(
 			undefined,

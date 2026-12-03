@@ -88,3 +88,15 @@ export const androidCompanionFrame = z.strictObject({
 export type AndroidCompanionLaunch = z.infer<typeof androidCompanionLaunch>;
 export type AndroidCompanionResult = z.infer<typeof androidCompanionResult>;
 export type AndroidCompanionFrame = z.infer<typeof androidCompanionFrame>;
+
+/** A new persona, menu or chain of earlier case choices gets a new list frame. */
+export function androidCompanionListFrame(
+	moduleUuid: string,
+	personaUuid: string | undefined,
+	chosenCaseIds: Readonly<Record<string, string>> | undefined,
+): string {
+	const choices = Object.entries(chosenCaseIds ?? {}).sort(([left], [right]) =>
+		left < right ? -1 : left > right ? 1 : 0,
+	);
+	return JSON.stringify(["list", moduleUuid, personaUuid ?? null, choices]);
+}
