@@ -2641,6 +2641,7 @@ describe("readCaseData", () => {
 		const flaky: CaseStore = {
 			query: (a) => store.query(a),
 			holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+			readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 			readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 			readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
 			readSearchResultInstance: (a) => store.readSearchResultInstance(a),

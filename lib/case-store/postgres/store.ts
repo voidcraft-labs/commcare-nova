@@ -1561,6 +1561,7 @@ export class PostgresCaseStore implements CaseStore {
 					caseType: args.caseType,
 					restoreScope: args.restoreScope,
 					automaticMaximum: maximum,
+					deviceCasePatch: args.deviceCasePatch,
 				});
 				if (!patch)
 					throw new CaptureSubmissionRejectedError(
@@ -1654,31 +1655,47 @@ export class PostgresCaseStore implements CaseStore {
 		readonly caseIds: readonly string[];
 	}): Promise<boolean> {
 		if (!args.caseIds.length) return true;
-		const projectId = this.requireProjectId();
 		return this.dataTransaction(async (trx) => {
-			const scope = buildRestoreScope(trx, {
-				appId: args.appId,
-				projectId,
-				ownerIds: args.restoreScope.ownerIds,
-			});
-			const result = await scope.liveRows
+			const result = await this.heldDeviceCaseQuery(trx, args)
 				.select((eb) => eb.fn.countAll<string>().as("held"))
-				.where(
-					sql<boolean>`live.case_id = ANY(${sql.val(args.caseIds)}::text[])`,
-				)
-				.where(({ not, exists, selectFrom }) =>
-					not(
-						exists(
-							selectFrom("parked_case_values as parked")
-								.select("parked.id")
-								.whereRef("parked.case_id", "=", "live.case_id")
-								.where("parked.dismissed_at", "is", null),
-						),
-					),
-				)
 				.executeTakeFirstOrThrow();
 			return Number(result.held) === args.caseIds.length;
 		}, true);
+	}
+
+	async readHeldDeviceCaseIds(
+		args: Parameters<CaseStore["readHeldDeviceCaseIds"]>[0],
+	): Promise<ReadonlySet<string>> {
+		if (!args.caseIds.length) return new Set();
+		return this.dataTransaction(async (trx) => {
+			const rows = await this.heldDeviceCaseQuery(trx, args)
+				.select("live.case_id")
+				.execute();
+			return new Set(rows.map((row) => row.case_id));
+		}, true);
+	}
+
+	private heldDeviceCaseQuery(
+		trx: Transaction<Database>,
+		args: Parameters<CaseStore["holdsDeviceCases"]>[0],
+	) {
+		const scope = buildRestoreScope(trx, {
+			appId: args.appId,
+			projectId: this.requireProjectId(),
+			ownerIds: args.restoreScope.ownerIds,
+		});
+		return scope.liveRows
+			.where(sql<boolean>`live.case_id = ANY(${sql.val(args.caseIds)}::text[])`)
+			.where(({ not, exists, selectFrom }) =>
+				not(
+					exists(
+						selectFrom("parked_case_values as parked")
+							.select("parked.id")
+							.whereRef("parked.case_id", "=", "live.case_id")
+							.where("parked.dismissed_at", "is", null),
+					),
+				),
+			);
 	}
 
 	async readDeviceCaseDatabase(args: {
@@ -1797,6 +1814,7 @@ export class PostgresCaseStore implements CaseStore {
 		readonly caseType: string;
 		readonly restoreScope: RestoreScope;
 		readonly automaticMaximum?: number;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 	}): Promise<DeviceCaseDatabase | undefined> {
 		return this.dataTransaction(
 			(tx) => this.readFlatCloseSelectionInTransaction(tx, args),
@@ -1812,6 +1830,7 @@ export class PostgresCaseStore implements CaseStore {
 			readonly caseType: string;
 			readonly restoreScope: RestoreScope;
 			readonly automaticMaximum?: number;
+			readonly deviceCasePatch?: DeviceCaseDatabase;
 		},
 	): Promise<DeviceCaseDatabase | undefined> {
 		const { appId, caseIds, caseType, restoreScope, automaticMaximum } = args;
@@ -1823,6 +1842,14 @@ export class PostgresCaseStore implements CaseStore {
 		)
 			return undefined;
 
+		const db = args.deviceCasePatch
+			? await withSubmittedDeviceCases(
+					trx,
+					appId,
+					this.requireProjectId(),
+					args.deviceCasePatch,
+				)
+			: trx;
 		const eligible = this.buildCaseSelect(
 			{
 				appId,
@@ -1830,7 +1857,7 @@ export class PostgresCaseStore implements CaseStore {
 				restoreScope,
 				reading: { filter: "casedb", columns: "casedb" },
 			},
-			tx,
+			db,
 		)
 			.qb.clearSelect()
 			.select("c.case_id")
@@ -1858,20 +1885,27 @@ export class PostgresCaseStore implements CaseStore {
 				.execute();
 			if (available.length !== caseIds.length) return undefined;
 		}
-		const patch = await this.readCaseDatabasePatchInTransaction(tx, {
+		const patch = await this.readCaseDatabasePatchInTransaction(db, {
 			appId,
 			projectId: this.requireProjectId(),
 			caseIds,
 			boundedFlatClose: true,
 		});
 		if (patch.rows.length !== caseIds.length) return undefined;
+		const deviceRows = new Map(
+			args.deviceCasePatch?.rows.map((row) => [row.case_id, row]),
+		);
+		const selection = {
+			...patch,
+			rows: patch.rows.map((row) => deviceRows.get(row.case_id) ?? row),
+		};
 		// A plain close changes only status and the two lifecycle timestamps.
 		// Test the exact public payload both as read and as it can land.
-		assertFlatCloseCaseBytes(patch);
+		assertFlatCloseCaseBytes(selection);
 		const stamp = new Date();
 		assertFlatCloseCaseBytes({
-			...patch,
-			rows: patch.rows.map((row) => ({
+			...selection,
+			rows: selection.rows.map((row) => ({
 				...row,
 				status: "closed",
 				closed_on: row.closed_on ?? stamp,
@@ -1880,7 +1914,7 @@ export class PostgresCaseStore implements CaseStore {
 					row.closed_on === null ? this.requireOwnerId() : row.modified_by,
 			})),
 		});
-		return patch;
+		return selection;
 	}
 
 	private async checkFlatCloseSelection(
@@ -1890,6 +1924,7 @@ export class PostgresCaseStore implements CaseStore {
 			caseIds: readonly string[];
 			caseType: string;
 			ownerIds: readonly string[];
+			deviceCasePatch?: DeviceCaseDatabase;
 		},
 	): Promise<void> {
 		const selected = await this.readFlatCloseSelectionInTransaction(tx, {
@@ -1903,7 +1938,7 @@ export class PostgresCaseStore implements CaseStore {
 	}
 
 	private async readCaseDatabasePatchInTransaction(
-		trx: Transaction<Database>,
+		trx: Kysely<Database>,
 		args: {
 			readonly appId: string;
 			readonly projectId: string;

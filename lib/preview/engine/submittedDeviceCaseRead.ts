@@ -52,24 +52,23 @@ export async function submittedDeviceCaseRead(
 	)
 		return;
 
+	const unchangedIds = (patch: DeviceCaseDatabase) =>
+		patch.unchangedCaseIds === "all"
+			? patch.rows.map((row) => row.case_id)
+			: (patch.unchangedCaseIds ?? []);
+	const stillHeld = await store.readHeldDeviceCaseIds({
+		appId,
+		restoreScope: context.restoreScope,
+		caseIds: [...new Set(patches.flatMap(unchangedIds))],
+	});
 	let combined: DeviceCaseDatabase = { rows: [], indices: [] };
 	for (const patch of patches) {
-		const unchanged =
-			patch.unchangedCaseIds === "all"
-				? patch.rows.map((row) => row.case_id)
-				: (patch.unchangedCaseIds ?? []);
-		const excluded =
-			unchanged.length > 0 &&
-			!(await store.holdsDeviceCases({
-				appId,
-				restoreScope: context.restoreScope,
-				caseIds: unchanged,
-			}))
-				? new Set(unchanged)
-				: undefined;
+		const excluded = new Set(
+			unchangedIds(patch).filter((id) => !stillHeld.has(id)),
+		);
 		combined = overlayCaseDatabasePatch(
 			combined,
-			excluded === undefined
+			excluded.size === 0
 				? patch
 				: {
 						...patch,

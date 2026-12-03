@@ -3646,6 +3646,7 @@ export function schemaHealingCaseStore(
 		// compile typed properties, or write. It therefore cannot raise the
 		// missing/stale-schema signals the wrapper remedies.
 		holdsDeviceCases: (a) => store.holdsDeviceCases(a),
+		readHeldDeviceCaseIds: (a) => store.readHeldDeviceCaseIds(a),
 		readDeviceCaseDatabase: (a) => store.readDeviceCaseDatabase(a),
 		readCaseDatabasePatch: (a) => store.readCaseDatabasePatch(a),
 		readSearchResultInstance: (a) =>

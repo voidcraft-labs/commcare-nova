@@ -227,7 +227,7 @@ export interface SubmissionEnvelopeHost {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
-			/** The casing retained by this device before HQ received another ID for it. */
+			/** The type of the row held by the submitting device before its next restore. */
 			submittedCaseType?: string;
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
@@ -242,6 +242,7 @@ export interface SubmissionEnvelopeHost {
 			caseIds: readonly string[];
 			caseType: string;
 			ownerIds: readonly string[];
+			deviceCasePatch?: DeviceCaseDatabase;
 		},
 	): Promise<void>;
 	/** The canonical lifecycle close (idempotent, repairs status). */
@@ -1619,7 +1620,6 @@ function flatCloseSelectionOf(
 		ordinary.additionalCaseTypes?.length ||
 		!opening ||
 		!opening.currentOwnerIds.length ||
-		opening.submittedCaseIds?.length ||
 		!program ||
 		program.ownCase?.formType !== ordinary.kind ||
 		program.ownCase.caseType !== ordinary.caseType ||
@@ -1663,11 +1663,17 @@ function flatCloseSelectionOf(
 		throw new CaptureSubmissionRejectedError(
 			"The selected records changed. Reopen the form to choose them again.",
 		);
+	const deviceRows = opening.cases.rows.filter(
+		(row) => row.deviceReceivedCaseId !== undefined,
+	);
 	return {
 		appId: args.appId,
 		caseIds,
 		caseType: ordinary.caseType,
 		ownerIds: opening.currentOwnerIds,
+		...(deviceRows.length > 0 && {
+			deviceCasePatch: { rows: deviceRows, indices: [] },
+		}),
 		withoutEffects: ordinary.kind === "followup",
 	};
 }
@@ -2025,7 +2031,10 @@ function receivedSubmissionIdentities(
 	const submitted = new Set(submittedCaseIds);
 	const ids = new Map<string, string>();
 	for (const row of openedRows) {
-		if (row.deviceReceivedCaseId !== undefined && submitted.has(row.case_id)) {
+		if (
+			row.deviceReceivedCaseId !== undefined &&
+			(row.deviceReceivedCaseId === row.case_id || submitted.has(row.case_id))
+		) {
 			ids.set(row.case_id, row.deviceReceivedCaseId);
 		}
 	}
@@ -2049,7 +2058,7 @@ function receiveOperationIdentities(
 	return {
 		...entry,
 		caseId,
-		...(caseId !== entry.caseId && {
+		...(identities.has(entry.caseId) && {
 			submittedCaseType: normalizeCaseScalarTextValue(
 				entry.snapshotCaseType ?? entry.instance.envelope.operation.caseType,
 			),
@@ -2157,8 +2166,8 @@ function projectReceivedCaseIdentities(
 		const { caseId } = entry;
 		const operation = entry.instance.envelope.operation;
 		if (operation.action === "create") sawOnDevice.add(caseId);
-		const received = identities.get(caseId);
 		if (projectsIndependently(caseId) && entry.deviceCaseAction) {
+			const received = identities.get(caseId) ?? caseId;
 			const original = cases.get(caseId);
 			const resultType =
 				entry.deviceCaseType ??
@@ -2186,7 +2195,7 @@ function projectReceivedCaseIdentities(
 			const preparedName = entry.preparedRename ?? entry.preparedName;
 			save({
 				...base,
-				...(received !== undefined && { deviceReceivedCaseId: received }),
+				deviceReceivedCaseId: received,
 				case_type: entry.retypeFromGuard ?? resultType,
 				...(preparedName !== undefined && {
 					case_name: normalizeCaseScalarTextValue(preparedName),
@@ -2253,7 +2262,13 @@ function projectReceivedCaseIdentities(
 		({ case_id }) => usedIds.has(case_id) && !changed.has(case_id),
 	);
 	return {
-		rows: [...rows, ...unchanged],
+		rows: [
+			...rows,
+			...unchanged.map((row) => ({
+				...row,
+				deviceReceivedCaseId: identities.get(row.case_id) ?? row.case_id,
+			})),
+		],
 		indices: [...indices.values()],
 		unsynced: [...usedIds].filter((id) => !sawOnDevice.has(id)),
 		unchanged: unchanged.map(({ case_id }) => case_id),
@@ -2931,6 +2946,8 @@ async function resolveOperationProgram(
 		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	const hiddenReceivedIds = new Set(opening?.cases.unsyncedReceivedCaseIds);
+	const knownDeviceRow = (id: string) =>
+		id === "" || hiddenReceivedIds.has(id) ? undefined : knownRows.get(id);
 	const heldIds = new Set(opening?.submittedCaseIds);
 	const receivedFromThisDevice = new Set(
 		opening?.cases.rows.flatMap(({ case_id, deviceReceivedCaseId }) =>
@@ -3197,16 +3214,14 @@ async function resolveOperationProgram(
 							mergesExisting: false,
 						};
 					}
-					const missingOnDevice =
-						hiddenReceivedIds.has(evaluated) &&
-						!caseTypesAfterEffects.has(evaluated);
+					const selected = knownDeviceRow(evaluated);
 					const verdict = validateCaseOperationTargetDescriptor(
 						{ caseId: evaluated },
-						row === undefined || missingOnDevice
+						selected === undefined
 							? undefined
 							: {
-									caseId: row.caseId,
-									caseType: row.caseType,
+									caseId: selected.caseId,
+									caseType: selected.caseType,
 									projectId: host.projectId,
 								},
 						{
@@ -3431,7 +3446,7 @@ async function resolveOperationProgram(
 				const expectedSnapshotType =
 					instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
 					link.targetType;
-				const row = evaluated === "" ? undefined : knownRows.get(evaluated);
+				const row = knownDeviceRow(evaluated);
 				const verdict = validateCaseOperationTargetDescriptor(
 					{ caseId: evaluated },
 					row === undefined
@@ -4295,7 +4310,8 @@ async function loadTargetRows(
 
 	const aliases = new Map(
 		openedRows.flatMap((row) =>
-			row.deviceReceivedCaseId !== undefined && submitted.has(row.case_id)
+			row.deviceReceivedCaseId !== undefined &&
+			(row.deviceReceivedCaseId === row.case_id || submitted.has(row.case_id))
 				? [[row.case_id, row] as const]
 				: [],
 		),
@@ -4614,7 +4630,7 @@ async function applyOperationEffects(
 				await host.updateCase(trx, {
 					appId,
 					caseId,
-					...(caseId !== localTargetId && {
+					...(receivedIds.has(localTargetId) && {
 						submittedCaseType: writes[0].submittedCaseType,
 					}),
 					preserveExistingProperties: writes.some(
@@ -5359,6 +5375,15 @@ async function lockLinkedRecord(
 		current.caseType !== destination.case_type
 	)
 		return reject("case-type-mismatch");
+	// A receipt can prove that the origin still has its own device row while
+	// HQ has combined it with another spelling. The physical index is then
+	// shared by distinct device rows. Core sends a separate update naming the
+	// device's linked case. Both records above still need current authority.
+	if (
+		start.deviceReceivedCaseId !== undefined &&
+		rows.get(origin)?.receivedCaseId === start.deviceReceivedCaseId
+	)
+		return current;
 	const live = await trx
 		.selectFrom("case_indices")
 		.select(["ancestor_id", "relationship", "target_case_type"])

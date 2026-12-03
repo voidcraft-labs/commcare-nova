@@ -1204,6 +1204,12 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly restoreScope: RestoreScope;
 		readonly caseIds: readonly string[];
 	}): Promise<boolean>;
+	/** Which of the supplied IDs still belong to this worker's unparked restore. */
+	readHeldDeviceCaseIds(args: {
+		readonly appId: string;
+		readonly restoreScope: RestoreScope;
+		readonly caseIds: readonly string[];
+	}): Promise<ReadonlySet<string>>;
 	/** Read the complete bound worker restore without partitioning through the
 	 * active Blueprint catalog. The restore closure and tenant predicates live
 	 * in SQL. A worker's search claims are case rows the closure reaches as it
@@ -1272,6 +1278,7 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly caseType: string;
 		readonly restoreScope: RestoreScope;
 		readonly automaticMaximum?: number;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 	}): Promise<DeviceCaseDatabase | undefined>;
 
 	/** An automatic device selection returns its complete set in datum order,

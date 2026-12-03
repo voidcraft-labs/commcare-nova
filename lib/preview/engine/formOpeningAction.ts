@@ -68,6 +68,7 @@ import {
 	signReceiptRunTransition,
 	verifyFormOpening,
 } from "./signedFormOpening";
+import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
 import {
 	evaluateFormOpeningActions,
 	InvalidWebActivityWindowError,
@@ -218,9 +219,11 @@ async function readOpening(
 				args.choice ||
 				args.carried?.length ||
 				Object.keys(args.parentChoices ?? {}).length ||
-				args.afterSubmission?.length ||
 				(previous &&
-					(!previous.boundedFlatClose || !args.restore || args.bound)) ||
+					(!previous.boundedFlatClose ||
+						!args.restore ||
+						args.bound ||
+						args.afterSubmission?.length)) ||
 				(!previous && (args.restore || args.resumeInto))
 			)
 				return reopen;
@@ -246,19 +249,35 @@ async function readOpening(
 				expiresAt <= Date.now()
 			)
 				return unavailable;
+			const entries = previous?.submittedEntryKeys ?? args.afterSubmission;
+			const deviceCasePatch = entries?.length
+				? await submittedDeviceCaseRead(args.app, context, {
+						run: args.run,
+						entries,
+					})
+				: undefined;
 			const cases = await context.store.readFlatCloseSelection({
 				appId: args.app,
 				caseIds,
 				caseType: profile.caseType,
 				restoreScope: context.restoreScope,
+				deviceCasePatch,
 				...(!previous &&
 					profile.selection.autoSelect && {
 						automaticMaximum: profile.previewMaximum,
 					}),
 			});
 			if (!cases) return unavailable;
+			const submittedCaseIds = cases.rows.flatMap((row) =>
+				row.deviceReceivedCaseId !== undefined &&
+				(row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn)
+					? [row.case_id]
+					: [],
+			);
 			const projection: FormOpeningProjection = previous ?? {
 				cases: openingCaseData(cases),
+				...(entries?.length && { submittedEntryKeys: entries }),
+				...(submittedCaseIds.length > 0 && { submittedCaseIds }),
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 				choices: [],
 				primaryCaseIds: caseIds,

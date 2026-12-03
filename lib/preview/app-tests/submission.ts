@@ -110,8 +110,12 @@ export async function submitAppTest(
 		screen.moduleUuid,
 		screen.formUuid,
 	);
+	const receivedRows = formContext.cases.rows.filter(
+		(row) => row.deviceReceivedCaseId !== undefined,
+	);
 	const retainsOpening =
 		boundedFlatClose ||
+		receivedRows.length > 0 ||
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
@@ -145,6 +149,11 @@ export async function submitAppTest(
 					cases: formContext.cases,
 					locations: formContext.cases.locations,
 					currentOwnerIds: context.restoreScope.ownerIds,
+					submittedCaseIds: receivedRows.flatMap((row) =>
+						row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn
+							? [row.case_id]
+							: [],
+					),
 				},
 			},
 		}),

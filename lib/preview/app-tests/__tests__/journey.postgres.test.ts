@@ -172,7 +172,13 @@ it("keeps written case identities in App Test lists and Details until sync", {
 					{
 						name: "Follow up",
 						type: "followup",
-						fields: [f({ kind: "text", id: "note" })],
+						fields: [
+							f({
+								kind: "text",
+								id: "note",
+								caseWrite: { caseType: "person", property: "followed_note" },
+							}),
+						],
 					},
 				],
 			},
@@ -180,6 +186,7 @@ it("keeps written case identities in App Test lists and Details until sync", {
 	});
 	const [visits, people] = doc.moduleOrder;
 	const [form] = doc.formOrder[visits];
+	const [followup] = doc.formOrder[people];
 	doc.forms[form].caseOperations = [
 		{
 			uuid: testUuid("clock-id-from-local"),
@@ -244,6 +251,31 @@ it("keeps written case identities in App Test lists and Details until sync", {
 		record: { case_id: local, case_name: "Local clock" },
 		canContinue: true,
 	});
+	await step({ kind: "continue" });
+	await step({ kind: "form", formUuid: followup });
+	await step({
+		kind: "answer",
+		answers: [{ path: "note", value: "Local follow-up" }],
+	});
+	expect(await step({ kind: "submit" })).toMatchObject({
+		savedInTest: true,
+		effects: {
+			caseDatabasePatch: {
+				rows: expect.arrayContaining([
+					expect.objectContaining({
+						case_id: local,
+						properties: { followed_note: "Local follow-up" },
+					}),
+				]),
+			},
+		},
+	});
+	const server = await sql`
+		SELECT case_id, properties->>'followed_note' AS note
+		FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+		WHERE case_id = ${received}
+	`.execute(h.db());
+	expect(server.rows).toEqual([{ case_id: received, note: "Local follow-up" }]);
 	await step({ kind: "home" });
 	await step({ kind: "sync" });
 	expect(await step({ kind: "menu", moduleUuid: people })).toMatchObject({

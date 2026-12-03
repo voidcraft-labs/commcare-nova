@@ -424,6 +424,7 @@ function actionStore(overrides: Partial<CaseStore> = {}): CaseStore {
 		querySearchResults: vi.fn(),
 		readSearchResultInstance: vi.fn(),
 		holdsDeviceCases: vi.fn(async () => true),
+		readHeldDeviceCaseIds: vi.fn(async ({ caseIds }) => new Set(caseIds)),
 		readDeviceCaseDatabase: vi.fn(async () => ({ rows: [], indices: [] })),
 		readCaseDatabasePatch: vi.fn(async () => ({ rows: [], indices: [] })),
 		readSubmittedCaseDatabasePatch: vi.fn(async () => undefined),
