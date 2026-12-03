@@ -356,6 +356,7 @@ export function compileExpression(
 		case "selected-cases":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
 		case "call": {
 			if (expr.kind === "call" && expr.fn === "string") {
 				const answer = submittedAnswerOperand(expr);
@@ -1009,17 +1010,31 @@ function compileArith(
 	// int8 range on admitted integral literals and intermediate expressions.
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
-	// A restored candidate witnesses its own type count. The planner can
-	// still reach the expression before filtering out unrestored candidates.
-	const divisor =
-		op === "div" &&
-		ctx.reading === "casedb" &&
-		countsOwnRestoredType(right, ctx.currentCaseType)
-			? eb.fn("nullif", [rightExpr, eb.lit(0)])
-			: rightExpr;
 	const opToken = ARITH_OP_TO_SQL[op];
-	const result = eb.parens(eb(leftExpr, opToken, divisor));
-	return op === "quotient" ? eb.fn("trunc", [result]) : result;
+	if (ctx.reading === "casedb" && (op === "div" || op === "mod")) {
+		// PostgreSQL raises on a zero divisor. Core represents a nonzero
+		// divided by zero as infinity, and zero divided by zero or a
+		// remainder by zero as NaN. Null carries unordered NaN in SQL.
+		const result = eb(
+			leftExpr,
+			opToken,
+			eb.fn("nullif", [rightExpr, eb.lit(0)]),
+		);
+		const number = sql`nullif(${result}, 'NaN'::numeric)`;
+		if (op === "mod") return number;
+		return sql`case when ${rightExpr} = 0 then
+			case when ${leftExpr} > 0 then 'Infinity'::numeric
+				when ${leftExpr} < 0 then '-Infinity'::numeric end
+			else ${number} end`;
+	}
+	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
+	if (op === "quotient") return eb.fn("trunc", [result]);
+	if (
+		ctx.reading === "casedb" &&
+		(readsRestoredCaseCount(left) || readsRestoredCaseCount(right))
+	)
+		return sql`nullif(${result}, 'NaN'::numeric)`;
+	return result;
 }
 
 /**

@@ -1,6 +1,5 @@
 """The first chosen case's declared parent receives the visit update."""
 
-import json
 from datetime import date
 
 import pytest
@@ -87,40 +86,71 @@ def test_first_advanced_load_updates_the_declared_district(hq, core_runner, edit
         assert OTHER not in applied.touched
 
 
-def republish_linked_form(authoring, base, app_id, menu, form, variant):
+def republish_linked_form(authoring, base, app_id, menu, form, question, journey):
     from corehq import privileges
-    from django.core.files.uploadedfile import SimpleUploadedFile
-    from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
-
+    from proof.editors import vellum
     from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
     from proof.hq.seams import also_granted, api_rate_limits
     from proof.matrix import retain
 
     unit = authoring.state
+
+    def identities():
+        return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                for module in operations.held_app(unit, app_id).modules]
+
+    original = identities()
+    form_id = original[menu][1][form][0]
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
         with authoring.step("linked-write-reader"):
             credential = operations.seed_api_user(unit, "linked-write-reader@example.com", edit_locations=True)
-        def first_read():
+
+    def read(stage, **extra):
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(authoring, app_id, credential)
             project, media = retain.project_data_reads(authoring, app_id, credential)
-            return retain.reading_input(answers, project, media, base, claims="full")
-
-        [read] = retain.run_bundle([{
-            "id": variant.id, "mode": "first-read", "input": first_read(),
-            "emitApplication": {"appId": app_id, "domain": unit.domain},
+        source = retain.reading_input(answers, project, media, base, claims="full")
+        [result] = retain.run_bundle([{
+            "id": f"linked-case-{journey}-{stage}", "mode": "first-read", "input": source,
+            "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
         }])
-        assert read["kind"] == "read", read
-        application = read["application"]
-        upload = operations.Upload(encode_multipart(BOUNDARY, {
-            "app_id": app_id, "app_name": application["name"],
-            "app_file": SimpleUploadedFile("app.json", json.dumps(application).encode(), "application/json"),
-        }), MULTIPART_CONTENT)
-        with authoring.step("linked-write-first-publish"):
-            result = operations.apply_upload(unit, upload)
-        assert result.status == 200 and result.response["success"], result
-        ops.builder_save(authoring, app_id, menu, form)
-        [again] = retain.run_bundle([{"id": variant.id, "mode": "first-read", "input": first_read()}])
-        assert again["kind"] == "read", again
+        assert result["kind"] == "read", result.get("findings")
+        return result["held"][0]["found"], result
+
+    source, _ = read("source")
+    visit = source["formOrder"][source["moduleOrder"][menu]][form]
+    [field_id] = [field for field in source["fieldOrder"][visit]
+                  if source["fields"][field]["id"] == question.rsplit("/", 1)[-1]]
+    edit = "Record the visit for the linked case"
+    _, edited = read("nova-edit", emitApplication={
+        "appId": app_id, "domain": unit.domain, "mutations": [{
+            "kind": "updateField", "uuid": field_id, "targetKind": source["fields"][field_id]["kind"],
+            "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+        }],
+    })
+    application = edited["application"]
+    with authoring.step("linked-write-first-publish"):
+        result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+    assert result.status == 200 and result.response["success"], result
+    assert edit in ops.builder_save(authoring, app_id, menu, form).stored_source
+    assert identities() == original
+    published, _ = read("published")
+
+    def later_review():
+        title = "Record the scheduled visit for the linked case"
+        later = vellum.fresh_open_and_save(authoring.driver, unit, app_id, form_id, edit={
+            "way": "builder-model", "path": question, "label": title,
+        })
+        assert later.loaded and later.saved and not later.page_errors
+        _, reviewed = read("later-HQ-edit", expected=published, reviewChanges=True)
+        assert reviewed["review"]["kind"] == "changes", reviewed["review"]
+        assert reviewed["review"]["target"]["fields"][field_id]["label"] == {
+            "parts": [{"kind": "text", "text": title}],
+        }
+        assert identities() == original
+
+    return later_review
 
 
 @pytest.mark.parametrize(
@@ -159,7 +189,7 @@ def republish_linked_form(authoring, base, app_id, menu, form, variant):
     ],
 )
 def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
-    hq, core_runner, editor_driver, tmp_path, base, variant_name, menu, form_index,
+    hq, core_runner, editor_driver, tmp_path, request, base, variant_name, menu, form_index,
     origin_type, index, property_name, question, answer,
 ):
     """The saved action names the index. The restored case determines its destination."""
@@ -213,9 +243,11 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         page = pages.ADVANCED_CASE_MANAGEMENT if base == BASE else pages.CASE_MANAGEMENT
         saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
         assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
+        later_review = None
+        journey = request.node.callspec.id
         for phase in ("source", "published"):
             if phase == "published":
-                republish_linked_form(authoring, base, app_id, menu, form_index, variant)
+                later_review = republish_linked_form(authoring, base, app_id, menu, form_index, question, journey)
                 saved = pages.fresh_section_save(editor_driver, unit, page, app_id, form_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused and not saved.run["pageErrors"], saved
             visit = operations.held_app(unit, app_id).get_module(menu).get_form(form_index)
@@ -264,8 +296,9 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
                         assert case.case_json[property_name] == answer
                     assert unrelated_id not in applied.touched
             from proof.editors.conftest import write_evidence
-            write_evidence(f"linked-case-update-{variant_name}-{phase}", {
+            write_evidence(f"linked-case-update-{journey}-{phase}", {
                 "appId": app_id, "formId": visit.unique_id, "xmlns": visit.xmlns, "index": index,
                 "answer": answer, "property": property_name, "targetTypes": ["district", "outreach"],
                 "missingLink": "submission-refused",
             })
+        later_review()

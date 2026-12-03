@@ -12,7 +12,6 @@ android {
         targetSdk 36
         versionCode 1
         versionName '1.0.0'
-        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         def origin = providers.gradleProperty('novaPreviewOrigin').getOrElse('https://commcare.app')
         def uri = new URI(origin)
         if (uri.host == null || !uri.path.isEmpty() || uri.userInfo || uri.query || uri.fragment) {
@@ -53,6 +52,4 @@ dependencies {
     implementation 'com.simprints:libsimprints:2024.2.2'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.16.1'
-    androidTestImplementation 'androidx.test:runner:1.6.2'
-    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
