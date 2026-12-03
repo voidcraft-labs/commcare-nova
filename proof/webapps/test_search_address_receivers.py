@@ -136,10 +136,14 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         assert run.page_errors == []
 
 
-@pytest.mark.parametrize("matched", [True, False], ids=["matched", "unmatched"])
+@pytest.mark.parametrize(("matched", "excluded"), [
+    (True, True), (False, True), (True, False),
+], ids=["matched-excluded", "unmatched-excluded", "matched-direct-filter"])
 def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, matched,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, matched, excluded,
 ):
+    from dataclasses import replace
+
     from corehq.apps.app_manager.models import CaseSearchProperty
 
     document = webapps_documents["hq-search"]
@@ -153,7 +157,7 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
         next(field for field in fields if field["name"] == "home")["default_value"] = picker_start
         supplier = next(field for field in fields if field["name"] == "village")
         receiver = ("home" if matched else "other") + "-region"
-        supplier.update(hidden=True, exclude=True, receiver_expression=receiver, default_value="'Opening value'",
+        supplier.update(hidden=True, exclude=excluded, receiver_expression=receiver, default_value="'Opening value'",
                         allow_blank_value=True)
         menu.search_config.properties = [CaseSearchProperty.wrap(field) for field in fields]
         app.cloudcare_enabled = True
@@ -164,7 +168,7 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu.unique_id)
             assert next(p for p in held.search_config.properties if p.name == "home").default_value == picker_start
             actual = next(p for p in held.search_config.properties if p.name == "village")
-            assert actual.hidden and actual.exclude and actual.allow_blank_value and actual.receiver_expression == receiver
+            assert actual.hidden and actual.exclude == excluded and actual.allow_blank_value and actual.receiver_expression == receiver
         assert rebuild_reviewed_receivers(project, {"village": receiver}) == {"village": receiver}
         saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
@@ -172,8 +176,14 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
         picker = next(p for p in final.search_config.properties if p.name == "home")
         assert picker.default_value == picker_start and picker.exclude
         field = next(p for p in final.search_config.properties if p.name == "village")
-        assert field.hidden and field.exclude and field.allow_blank_value and field.receiver_expression == receiver
-        with project.released(formplayer_runner, database=casedata.document_case_database(document)) as release:
+        assert field.hidden and field.exclude == excluded and field.allow_blank_value and field.receiver_expression == receiver
+        database = casedata.document_case_database(document)
+        if not excluded:
+            fixture = next(case for case in database.cases if case.case_type == "client")
+            examples = tuple(replace(fixture, case_id=case_id, name=case_id, properties=(("village", village),))
+                             for case_id, village in (("match-village", "Upper valley"), ("other-village", "Plain")))
+            database = replace(database, cases=(*database.cases, *examples))
+        with project.released(formplayer_runner, database=database) as release:
             run = Session(release, editor_driver).run([
                 {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
                 *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
@@ -185,6 +195,10 @@ def test_hidden_address_receiver_survives_editor_save_and_supplies_the_search(
             evidence("hidden-address-receiver", {"requests": requests, "screens": run.screens})
             assert run.page_errors == [] and run.dialogs == [], (run.page_errors, run.dialogs)
             assert requests == [{"village": "Upper valley" if matched else "Opening value"}], requests
+
+            if not excluded:
+                case_ids = [row["id"] for row in run.screens[-1]["list"]["rows"]]
+                assert case_ids == ["row-match-village"], case_ids
 
 
 def test_automatic_search_reads_the_address_start_and_manual_search_uses_its_receiver(
@@ -242,3 +256,75 @@ def test_automatic_search_reads_the_address_start_and_manual_search_uses_its_rec
             assert manual == [{"village": "Upper valley"}], manual
             assert len(searches) == 2 and "case_name = 'Amina'" in searches[0]["_xpath_query"], searches
             assert "match-all()" in searches[1]["_xpath_query"] and all("home" not in q for q in searches), searches
+
+
+@pytest.mark.parametrize(("topic", "value_after"), [
+    ("1st_home", None), ("café", "Upper valley"), ("home-area", "Typed by worker"),
+])
+def test_the_address_receives_only_the_topic_web_apps_subscribes_to(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, topic, value_after,
+):
+    from proof.matrix.retain import run_bundle
+    from proof.matrix.search_address_publication import saved_receiver_source
+    from proof.observe.search_address import save_search_prompts
+
+    def configure(app):
+        _geocoder_fields(app, "text")
+        fields = app["modules"][0]["search_config"]["properties"]
+        address = next(field for field in fields if field["name"] == "home")
+        address["name"] = topic
+        next(field for field in fields if field["name"] == "village")["receiver_expression"] = f"{topic}-region"
+
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, configure)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+        held = operations.held_app(project.unit, project.app_id).get_module_by_unique_id(menu_id)
+        assert any(field.name == topic and field.appearance == "address" for field in held.search_config.properties)
+        assert next(field for field in held.search_config.properties if field.name == "village").receiver_expression == f"{topic}-region"
+
+        database = casedata.document_case_database(document)
+        opening = [
+            {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+            *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+            *steps.fill('input.query-field[id="Village"]', "Typed by worker"),
+        ]
+        if value_after is None:
+            # HQ builds the saved prompt, but the unescaped CSS ID is not
+            # a valid selector for the Mapbox widget.
+            state = {"eval": """() => ({
+                target: !!document.getElementById('1st_home_mapbox'),
+                picker: !!document.querySelector('[id$=_mapbox] input.mapboxgl-ctrl-geocoder--input'),
+            })"""}
+            with project.released(formplayer_runner, database=database) as release:
+                run = Session(release, editor_driver).run([*opening, state])
+            observed = run.value(len(opening))
+            evidence("address-topic-key-unavailable", {"topic": topic, "widget": observed})
+            assert observed == {"target": True, "picker": False}
+            with saved_receiver_source(project) as (_author, _credential, source):
+                [read] = run_bundle([{
+                    "id": "unavailable-address-picker", "mode": "first-read", "input": source,
+                }])
+            assert read["kind"] == "account", read
+            assert {finding["code"] for finding in read["findings"]} == {
+                "case-search/address-picker-name-begins-with-a-digit"
+            }
+            return
+        receivers = rebuild_reviewed_receivers(project, {"village": f"{topic}-region"}, evidence=evidence)
+        assert receivers == {"village": f"{topic}-region"}
+        reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        opening.extend([
+            TYPE_ADDRESS,
+            {"until": "webapps/choose_address",
+             "arg": {"name": PLACE["place_name"], "scope": f'[id="{topic}_mapbox"]'}, "within": 8000},
+            steps.SETTLE,
+        ])
+        read = {"eval": """() => document.querySelector('input.query-field[id="Village"]').value"""}
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([*opening, read])
+        observed = run.value(len(opening))
+        evidence("address-topic-key", {"topic": topic, "receiver": observed, "pageErrors": run.page_errors})
+        assert run.page_errors == []
+        assert observed == value_after
