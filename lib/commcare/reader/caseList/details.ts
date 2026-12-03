@@ -69,6 +69,7 @@ import {
 import { emptyShortListColumns } from "../../hqJson/caseList";
 import { hqXPath, hqXPathText } from "../../hqJson/xpath";
 import {
+	isLegacyLookupProject,
 	lookupCaseKeyWire,
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
@@ -577,38 +578,49 @@ function lastLookupExtraByName(
 	return last;
 }
 
+function lookupSendsPlainText(
+	ctx: ReadContext,
+	extras: readonly unknown[],
+): boolean {
+	if (!isLegacyLookupProject(ctx.input.target.domain)) return false;
+	const index = lastLookupExtraByName(extras).get(
+		lookupEvaluateExtrasControl.key,
+	);
+	const control = index === undefined ? undefined : extras[index];
+	return (
+		!isJsonObject(control) ||
+		control.value !== lookupEvaluateExtrasControl.value
+	);
+}
+
 /** Android evaluates the extra when it creates the list's click listener.
  * A relative child path needs a main instance, which the list session
  * has not got. Keep more complex expressions under the general refusal. */
 function lookupHasPlainRelativeExtra(extras: unknown[]): boolean {
 	const last = lastLookupExtraByName(extras);
-	return (
-		!extras.some(
-			(extra) => isJsonObject(extra) && extra.key === "force_xpath_parsing",
-		) &&
-		extras.some((extra, index) => {
-			if (
-				!isJsonObject(extra) ||
-				typeof extra.key !== "string" ||
-				last.get(extra.key) !== index ||
-				typeof extra.value !== "string"
-			)
-				return false;
-			const parsed = sharedFormSyntax(extra.value);
-			if (!parsed.ok || parsed.node === undefined) return false;
-			const node = parsed.node;
-			if (node.kind === "name") return !node.wildcard;
-			return (
-				node.kind === "child" &&
-				!node.descendant &&
-				node.left?.kind === "name" &&
-				!node.left.wildcard &&
-				node.step.kind === "name" &&
-				!node.step.wildcard &&
-				extra.value.trim() === `${node.left.name}/${node.step.name}`
-			);
-		})
-	);
+	return extras.some((extra, index) => {
+		if (
+			!isJsonObject(extra) ||
+			typeof extra.key !== "string" ||
+			extra.key === lookupEvaluateExtrasControl.key ||
+			last.get(extra.key) !== index ||
+			typeof extra.value !== "string"
+		)
+			return false;
+		const parsed = sharedFormSyntax(extra.value);
+		if (!parsed.ok || parsed.node === undefined) return false;
+		const node = parsed.node;
+		if (node.kind === "name") return !node.wildcard;
+		return (
+			node.kind === "child" &&
+			!node.descendant &&
+			node.left?.kind === "name" &&
+			!node.left.wildcard &&
+			node.step.kind === "name" &&
+			!node.step.wildcard &&
+			extra.value.trim() === `${node.left.name}/${node.step.name}`
+		);
+	});
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -820,7 +832,9 @@ function textDeviceLookup(
 		!Array.isArray(rawResponses)
 	)
 		return undefined;
-	if (lookupHasPlainRelativeExtra(rawExtras)) return undefined;
+	const sendsPlainText = lookupSendsPlainText(ctx, rawExtras);
+	if (!sendsPlainText && lookupHasPlainRelativeExtra(rawExtras))
+		return undefined;
 	const extras: DeviceLookupExtra[] = [];
 	const extraFormulas: LookupRead["extraFormulas"] = [];
 	const extraCounts = new Map<string, number>();
@@ -897,6 +911,10 @@ function textDeviceLookup(
 		}
 		if (!parsed.ok || parsed.node === undefined) {
 			extras.push({ name: entry.key, legacyText: source });
+			continue;
+		}
+		if (sendsPlainText) {
+			extras.push({ name: entry.key, legacyText: source, legacyLiteral: true });
 			continue;
 		}
 		const uuid = ctx.accounting.identity(
@@ -2018,6 +2036,7 @@ function readDetailKeys(
 				!unready &&
 				typeof detail.peek("lookup_action") === "string" &&
 				typeof detail.peek("lookup_name") === "string" &&
+				!lookupSendsPlainText(ctx, extras) &&
 				lookupHasPlainRelativeExtra(extras);
 			let cause: Claim<"refuse">;
 			if (unready) {

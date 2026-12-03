@@ -66,6 +66,7 @@ const ORIGIN = COMMCARE_SERVERS[LANE_TARGET.server].baseUrl;
 type Answers = Pick<
 	LaneReadInput,
 	| "source"
+	| "sourceDomain"
 	| "application"
 	| "currentVersion"
 	| "projectSpaces"
@@ -151,7 +152,7 @@ function answerFor(
 	| undefined {
 	const url = new URL(path, ORIGIN);
 	const at = url.pathname;
-	const space = `/a/${LANE_TARGET.domain}`;
+	const space = `/a/${answers.sourceDomain ?? LANE_TARGET.domain}`;
 	const appId = applicationId(answers);
 	const extra = answers.sourceFactoryReads;
 	const held = extra && Object.hasOwn(extra, path) ? extra[path] : undefined;
