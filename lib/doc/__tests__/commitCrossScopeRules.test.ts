@@ -11,6 +11,7 @@ import {
 	type Field,
 	fieldCaseWriteViews,
 } from "@/lib/domain";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedDoc } from "./admittedDoc";
 
@@ -210,15 +211,23 @@ describe("commit dependencies beyond the edited field or form", () => {
 			{ caseType: "patient", property: "village" },
 		]);
 	});
-	it("refuses a type conversion that disagrees with another form's writer", () => {
+	it("preserves text storage when a form adds a clock writer beside a date writer", () => {
 		const doc = richDoc();
 		const uuid = doc.fieldOrder[formUuidAt(doc, 0, 1)].find(
 			(uuid) => doc.fields[uuid].id === "dob",
 		);
 		if (!uuid) throw new Error("missing date writer");
+		const result = commit(doc, [
+			{ kind: "convertField", uuid, toKind: "time" },
+		]);
+		if (!result.ok) throw new Error(JSON.stringify(result.findings));
+		expect(result.nextDoc.fields[uuid]?.kind).toBe("time");
 		expect(
-			codes(commit(doc, [{ kind: "convertField", uuid, toKind: "time" }])),
-		).toContain("FIELD_KIND_WRITERS_DISAGREE");
+			effectiveCaseTypes(result.nextDoc).find(({ name }) => name === "patient")
+				?.properties,
+		).toContainEqual(
+			expect.objectContaining({ name: "dob", data_type: "text" }),
+		);
 	});
 	it("refuses moving a primary case writer into a repeat, where its answer has one value per row", () => {
 		const doc = richDoc();
