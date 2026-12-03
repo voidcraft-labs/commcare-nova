@@ -5815,7 +5815,7 @@ def additional_record_type_without_menu(use, manifest):
 
 
 def search_group_layout_unreadable(use, manifest):
-    """A group's header and member runs must let the Case List editor name an ordered section."""
+    """A malformed saved heading or field key, independent of group membership."""
     at = _json(use)
     if at is None:
         return None
@@ -5823,22 +5823,32 @@ def search_group_layout_unreadable(use, manifest):
     prompt = at.nearest("CaseSearchProperty")
     if search is None or prompt is None:
         return None
-    properties = [row for row in search.get("properties") or [] if isinstance(row, dict)]
-    has_fields = any(row.get("is_group") is not True for row in properties)
-    seen = set()
-    heading = None
-    for row in properties:
-        key = row.get("group_key")
-        if row.get("is_group") is True:
-            valid = isinstance(key, str) and bool(key) and row.get("name") == key and key not in seen and has_fields
-            if row is prompt:
-                return not valid
-            heading = key if valid else None
-            if valid:
-                seen.add(key)
-        elif row is prompt:
-            return bool(key) and key != heading
-    return None
+    key = prompt.get("group_key")
+    if prompt.get("is_group") is True:
+        name = prompt.get("name")
+        return not (
+            isinstance(name, str) and _search_label_key(name)
+            and isinstance(key, str) and _search_group_membership_key(key)
+        )
+    return bool(key) and not (isinstance(key, str) and _search_group_membership_key(key))
+
+
+def nonempty_unmatched_search_heading(use, manifest):
+    at = _json(use)
+    if at is None:
+        return None
+    search = at.nearest("CaseSearch")
+    prompt = at.nearest("CaseSearchProperty")
+    if search is None or prompt is None or prompt.get("is_group") is True:
+        return False
+    key = prompt.get("group_key")
+    if not isinstance(key, str) or not _search_group_membership_key(key):
+        return False
+    headings = [
+        row.get("group_key") for row in search.get("properties") or []
+        if isinstance(row, dict) and row.get("is_group") is True
+    ]
+    return bool(headings) and key not in headings
 
 
 def search_group_heading_unreadable(use, manifest):
@@ -14819,6 +14829,22 @@ PROMPT_REQUEST_KEYS = frozenset(
 )
 # A Search field's name (``lib/domain/modules.ts::SEARCH_INPUT_NAME_PATTERN``), matched whole.
 SEARCH_INPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+_SEARCH_KEY_EDGE_SPACE = " \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def _search_label_key(name):
+    return (
+        bool(name) and name[-1] not in _SEARCH_KEY_EDGE_SPACE
+        and not re.search(r"(?<!\\)#", name)
+        and not any(char in "=\ufffe\uffff" or unicodedata.category(char) in ("Cc", "Cs") for char in name)
+    )
+
+
+def _search_group_membership_key(name):
+    return bool(name) and not any(char in "\ufffe\uffff" or unicodedata.category(char) in ("Cc", "Cs") for char in name)
+
 # The case attributes a prompt can be named for, and the case's name, which HQ's search matches by its own rule: a
 # prompt without ``exclude`` named for one is another class's (``prompts.ts::ATTRIBUTE_PROMPT_NAMES``).
 ATTRIBUTE_PROMPT_NAMES = frozenset({"case_id", "owner_id", "status", "name"})
@@ -16333,6 +16359,7 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "case-search/field-key-without-a-search-heading": nonempty_unmatched_search_heading,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,

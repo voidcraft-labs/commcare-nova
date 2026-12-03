@@ -639,7 +639,7 @@ it("projects the last wording to separated headings sharing a key", async () => 
 	const { doc } = result.draft;
 	const [module] = doc.moduleOrder;
 	const groups = doc.modules[module].caseListConfig?.searchInputGroups;
-	if (!groups || groups.length !== 3) throw Error("Search headings were lost");
+	if (groups?.length !== 3) throw Error("Search headings were lost");
 	expect(groups[0].sharedHeadingKey).toBe(groups[2].sharedHeadingKey);
 	expect(groups[1].sharedHeadingKey).toBeUndefined();
 	expect(groups[0].uuid).not.toBe(groups[2].uuid);
@@ -651,6 +651,73 @@ it("projects the last wording to separated headings sharing a key", async () => 
 			.modules[0].search_config.properties.filter((row) => row.is_group)
 			.map((row) => row.group_key),
 	).toEqual([key, rows[2].group_key, key]);
+});
+
+it("keeps a saved heading's physical placement separate from field membership", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const rows = menus[0].search_config.properties;
+	rows[1].group_key = rows[2].group_key;
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+	const [first, second] = list?.searchInputGroups ?? [];
+	expect(list?.searchInputs.map((input) => input.group)).toEqual([
+		second.uuid,
+		second.uuid,
+	]);
+	expect(first.afterInput).toBeNull();
+	expect(second.afterInput).toBe(list?.searchInputs[0].uuid);
+	expect(
+		expandDoc(doc).modules[0].search_config.properties.map(
+			({ name, group_key }) => [name, group_key],
+		),
+	).toEqual(rows.map(({ name, group_key }) => [name, group_key]));
+});
+
+it("keeps a Search heading's custom wording under its separate lookup key", async () => {
+	const body = exportedBody(searchEmissionFixture("grouped-prompts"));
+	const menus = body.modules as ReturnType<typeof expandDoc>["modules"];
+	const heading = menus[0].search_config.properties[0];
+	const key = `search_property.m0.${heading.group_key}`;
+	heading.name = "saved_caption";
+	const translations = body.translations as Record<
+		string,
+		Record<string, string>
+	>;
+	translations.en[key] = "Heading from app translations";
+	const result = readHqApp(
+		await inputFor(body, { appStrings: (doc) => localAppStringTable(doc, []) }),
+		{ claims: "full" },
+	);
+	if (result.kind !== "read") throw Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const module = doc.moduleOrder[0];
+	const saved = doc.modules[module].caseListConfig?.searchInputGroups?.[0];
+	expect(saved).toMatchObject({
+		savedLabelKey: heading.name,
+		savedGroupKey: heading.group_key,
+	});
+	expect(saved?.label).toBe(heading.label.en);
+	expect(
+		projectWorkerModule(doc, "eng", module)?.caseListConfig
+			?.searchInputGroups?.[0].label,
+	).toBe("Heading from app translations");
+	expect(expandDoc(doc).translations?.en?.[key]).toBe(
+		"Heading from app translations",
+	);
+	expect(
+		[...result.claims.records()].find(
+			(claim) => claim.at === `/translations/en/${key}`,
+		),
+	).toMatchObject({
+		entry: "application-and-settings/translations-generated-wording",
+		standing: "held",
+	});
 });
 
 it("uses a later Search heading's own hint for the field sharing its key", async () => {

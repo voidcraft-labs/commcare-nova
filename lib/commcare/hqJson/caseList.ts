@@ -1079,7 +1079,7 @@ function projectSearchProperties(
 		}
 		const { group } = row;
 		return {
-			name: group.key,
+			name: group.labelKey,
 			is_group: true,
 			group_key: group.key,
 			label: localization.searchGroupTextMap(group, "label"),

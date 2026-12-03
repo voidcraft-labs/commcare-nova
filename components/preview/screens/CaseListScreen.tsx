@@ -3654,17 +3654,7 @@ export function CaseListScreen({
 							landmarkLabel={title ?? undefined}
 							scopeKey={moduleUuid}
 							searchInputs={config?.searchInputs ?? []}
-							searchInputGroups={config?.searchInputGroups?.map((group) => ({
-								...group,
-								label:
-									(localizedValues.get(
-										generatedWordingId(group.uuid, "searchGroupHeading"),
-									) as string | undefined) ??
-									(localizedValues.get(
-										searchInputGroupLabelUnitId(group.uuid),
-									) as string | undefined) ??
-									group.label,
-							}))}
+							searchInputGroups={config?.searchInputGroups}
 							filter={config?.filter}
 							caseType={caseType}
 							session={searchSession}

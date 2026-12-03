@@ -1,5 +1,10 @@
 import type { Mutation } from "@/lib/doc/types";
-import type { CaseListConfig, SearchInputGroup, Uuid } from "@/lib/domain";
+import {
+	type CaseListConfig,
+	type SearchInputGroup,
+	searchInputGroupsWithMembers,
+	type Uuid,
+} from "@/lib/domain";
 import { sequenceMovesTo } from "./mutations/sequence";
 
 export type SearchGroupLayout = Pick<SearchInputGroup, "uuid" | "label"> & {
@@ -15,28 +20,50 @@ export function planSearchInputGroups(
 	sections: readonly SearchGroupLayout[],
 ): { mutations: Mutation[] } | { error: string } {
 	const before = config.searchInputs.map((input) => input.uuid);
-	if (sections.length && !before.length)
-		return { error: "Add a Search field before adding headings." };
 	const sectionsByField = new Map(
 		sections.flatMap((section) =>
 			section.inputs.map((input) => [input, section.uuid] as const),
 		),
 	);
-	const order = sections.length
-		? sections.flatMap((section) => section.inputs)
-		: before;
+	const groupedOrder = sections.flatMap((section) => section.inputs);
+	const keptWithoutHeading = config.searchInputs.filter(
+		({ uuid, savedGroupKey }) =>
+			savedGroupKey !== undefined && !sectionsByField.has(uuid),
+	);
+	const existing = searchInputGroupsWithMembers(config);
+	const keepPlacement =
+		existing.some((group) => group.afterInput !== undefined) &&
+		existing.length === sections.length &&
+		existing.every((group, index) => {
+			const section = sections[index];
+			return (
+				group.uuid === section.uuid &&
+				group.inputs.length === section.inputs.length &&
+				group.inputs.every(
+					(input, position) => input.uuid === section.inputs[position],
+				)
+			);
+		});
+	const order =
+		sections.length && !keepPlacement
+			? [...keptWithoutHeading.map((input) => input.uuid), ...groupedOrder]
+			: before;
 	if (
 		sections.length &&
-		(order.length !== before.length ||
-			sectionsByField.size !== before.length ||
-			before.some((id) => !sectionsByField.has(id)))
+		(groupedOrder.length !== sectionsByField.size ||
+			sectionsByField.size + keptWithoutHeading.length !== before.length ||
+			config.searchInputs.some(
+				(input) =>
+					input.savedGroupKey === undefined && !sectionsByField.has(input.uuid),
+			))
 	) {
 		return { error: "Put every Search field under one heading." };
 	}
 
 	const searchGroupAssignments = config.searchInputs.flatMap((input) => {
 		const group = sectionsByField.get(input.uuid);
-		return input.group === group
+		return input.group === group &&
+			(sections.length > 0 || input.savedGroupKey === undefined)
 			? []
 			: [{ input: input.uuid, group: group ?? null }];
 	});
@@ -61,6 +88,18 @@ export function planSearchInputGroups(
 								...(shared === undefined &&
 									previous?.sharedHeadingKey !== undefined && {
 										sharedHeadingKey: previous.sharedHeadingKey,
+									}),
+								...(sharedLabelWith === undefined &&
+									previous?.savedGroupKey !== undefined && {
+										savedGroupKey: previous.savedGroupKey,
+									}),
+								...(sharedLabelWith === undefined &&
+									previous?.savedLabelKey !== undefined && {
+										savedLabelKey: previous.savedLabelKey,
+									}),
+								...(keepPlacement &&
+									previous?.afterInput !== undefined && {
+										afterInput: previous.afterInput,
 									}),
 								...(previous?.hint !== undefined && { hint: previous.hint }),
 								...(previous?.hintFallbacks !== undefined && {
