@@ -4167,6 +4167,29 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-by-wildcard-or-position",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile group considers all direct connections or selects a connection by position before or after filtering",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-wildcard-or-position",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the group reads the ordered connection selection and keeps the requested case ID, type or kind. A case with two selected connections stops the Web Apps list with CommCare's cardinality error.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": {
+			"cell": "The connection step with ordered predicates",
+			"markers": []
+		},
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

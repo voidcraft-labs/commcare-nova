@@ -8620,6 +8620,15 @@ def _held_new():
             accepted("app", tile("parent[../case_name = 'Test']"),
                      "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
         ),
+        "menus-and-case-lists/case-tile-group-by-wildcard-or-position": (
+            refused("app", tile("*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("*[@relationship = 'child'][1.9]/@case_type"),
+                    "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            refused("app", tile("parent[1]"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+            accepted("app", tile("parent/*"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier",
+                     standing=manifest_usage.REFUSED),
+            accepted("app", tile("*[@not_supported = 'child']"), "schema:CaseTileGroupConfig.index_identifier", f"{short}/case_tile_group/index_identifier"),
+        ),
         "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": (
             refused(
                 "app",

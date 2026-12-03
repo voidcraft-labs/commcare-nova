@@ -60,7 +60,10 @@ import {
 	tileGroupHeaderRowChoices,
 	type Uuid,
 } from "@/lib/domain";
-import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import { useMissingConnectionCount } from "@/lib/preview/hooks/useCaseDataBinding";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
 import { TileConnectionTest } from "./TileConnectionTest";
@@ -108,6 +111,9 @@ export function TileGroupingSection({
 	const choices = tileGroupHeaderRowChoices(cells, androidOnlyCells);
 	const groupingKeyId = useId();
 	const reopenNotice = groupingReopenNotice(grouping, platforms);
+	const predicateOccurrences = new Map<string, number>();
+	const connection =
+		grouping?.identifier === "*" ? "matching" : grouping?.identifier;
 
 	if (choices.length === 0 && grouping === undefined) {
 		return (
@@ -157,10 +163,8 @@ export function TileGroupingSection({
 								)
 									return;
 								onGroupingChange({
-									identifier: grouping.identifier,
-									headerRows: grouping.headerRows,
-									...(grouping.test && { test: grouping.test }),
-									...(key !== "case" && { key }),
+									...grouping,
+									key: key === "case" ? undefined : key,
 								});
 							}}
 						>
@@ -184,10 +188,58 @@ export function TileGroupingSection({
 							</SelectContent>
 						</Select>
 					</Field>
+					{grouping.predicates?.map((predicate, index) => {
+						const signature = JSON.stringify(predicate);
+						const occurrence = (predicateOccurrences.get(signature) ?? 0) + 1;
+						predicateOccurrences.set(signature, occurrence);
+						const key = `${signature}:${occurrence}`;
+						const predicates = grouping.predicates ?? [];
+						const replace = (next: CaseTileConnectionPredicate | undefined) => {
+							const updated = predicates.toSpliced(
+								index,
+								1,
+								...(next === undefined ? [] : [next]),
+							);
+							onGroupingChange({
+								...grouping,
+								predicates: updated.length ? updated : undefined,
+							});
+						};
+						return predicate.kind === "position" ? (
+							<TileConnectionPosition
+								key={key}
+								position={predicate.position}
+								onChange={replace}
+							/>
+						) : (
+							<TileConnectionTest
+								key={key}
+								value={predicate}
+								onChange={replace}
+							/>
+						);
+					})}
 					<TileConnectionTest
 						value={grouping.test}
 						onChange={(test) => onGroupingChange({ ...grouping, test })}
 					/>
+					<button
+						type="button"
+						className="text-sm text-nova-text underline"
+						onClick={() =>
+							onGroupingChange({
+								...grouping,
+								predicates: [
+									...(grouping.predicates ?? []),
+									...(grouping.test ? [grouping.test] : []),
+									{ kind: "position", position: 1 },
+								],
+								test: undefined,
+							})
+						}
+					>
+						Choose by position
+					</button>
 					<HeadingDepthField
 						value={grouping.headerRows}
 						choices={choices}
@@ -201,14 +253,17 @@ export function TileGroupingSection({
 					</p>
 					<div className="text-[13px] leading-relaxed text-nova-text-muted">
 						<p>
-							Cases with no {grouping.test ? "matching " : ""}
-							{grouping.identifier} connection appear together in one group.
+							Cases with no{" "}
+							{grouping.test || grouping.predicates ? "matching " : ""}
+							{grouping.identifier === "*" ? "" : `${connection} `}connection
+							appear together in one group.
 						</p>
 						<MissingConnectionCount
 							appId={appId}
 							caseType={caseType?.name}
 							identifier={grouping.identifier}
 							test={grouping.test}
+							predicates={grouping.predicates}
 						/>
 					</div>
 					<PlatformNoteRow features={noteFeatures} />
@@ -220,6 +275,44 @@ export function TileGroupingSection({
 				</div>
 			)}
 		</div>
+	);
+}
+
+function TileConnectionPosition({
+	position,
+	onChange,
+}: {
+	readonly position: number;
+	readonly onChange: (
+		predicate: CaseTileConnectionPredicate | undefined,
+	) => void;
+}) {
+	const id = useId();
+	return (
+		<Field>
+			<FieldLabel htmlFor={id}>Position among matching connections</FieldLabel>
+			<Input
+				id={id}
+				type="number"
+				defaultValue={position}
+				onBlur={(event) => {
+					const value = event.currentTarget.valueAsNumber;
+					if (Number.isFinite(value) && value !== position)
+						onChange({ kind: "position", position: value || 0 });
+					else event.currentTarget.value = String(position);
+				}}
+			/>
+			<FieldDescription>
+				Connections start at 1. This choice applies after the filters above it.
+			</FieldDescription>
+			<button
+				type="button"
+				className="text-sm text-nova-text underline"
+				onClick={() => onChange(undefined)}
+			>
+				Remove position
+			</button>
+		</Field>
 	);
 }
 
@@ -244,7 +337,9 @@ function ConnectionNameField({
 	const [draft, setDraft] = useState(value);
 	const skipNextBlurCommit = useRef(false);
 	const normalized = draft.trim();
-	const valid = caseTileGroupingIdentifierSchema.safeParse(normalized).success;
+	const valid =
+		normalized === "*" ||
+		caseTileGroupingIdentifierSchema.safeParse(normalized).success;
 	const guidanceId = `${id}-guidance`;
 	const errorId = `${id}-error`;
 	const commit = () => {
@@ -292,8 +387,8 @@ function ConnectionNameField({
 			/>
 			<FieldDescription id={guidanceId}>
 				{parentType === undefined
-					? "Use the saved name that distinguishes this connection, such as parent or host"
-					: `Use the saved name that distinguishes this connection. These cases are connected to ${parentType} through parent.`}
+					? "Use a saved connection name such as parent or host, or * to consider all connections."
+					: `These cases are connected to ${parentType} through parent. Enter * to consider all connections.`}
 			</FieldDescription>
 			{!valid && (
 				<p id={errorId} role="alert" className="text-sm text-nova-rose">
@@ -372,19 +467,27 @@ function MissingConnectionCount({
 	caseType,
 	identifier,
 	test,
+	predicates,
 }: {
 	readonly appId: string;
 	readonly caseType: string | undefined;
 	readonly identifier: string;
 	readonly test?: CaseTileConnectionTest;
+	readonly predicates?: readonly CaseTileConnectionPredicate[];
 }) {
 	const { state } = useMissingConnectionCount({
 		appId,
 		caseType,
 		identifier,
 		test,
+		predicates,
 	});
-	const connection = test ? `matching ${identifier}` : identifier;
+	const connection =
+		identifier === "*"
+			? "matching"
+			: test || predicates
+				? `matching ${identifier}`
+				: identifier;
 	if (state.kind === "count") {
 		return (
 			<p className="mt-1">
