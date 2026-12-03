@@ -2882,6 +2882,11 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             menu.case_details.long.instance_name = "casedb"
             if scenario == "inline-custom-name":
                 menu.search_config.instance_name = query_name
+            for configured in menu.search_config.default_properties:
+                if configured.defaultValue:
+                    configured.defaultValue = configured.defaultValue.replace(
+                        "instance('search-input:results')", f"instance('search-input:{result_id}')",
+                    )
         [details] = [item for item in menu.case_details.long.columns if item.header.get("en") == "Submitted village"]
         details.field = formula
         if scenario == "formatted":
@@ -2990,9 +2995,9 @@ def test_search_calculation_distinguishes_input_and_record_sources(
                                  or_skip_to="search-journey-finish"),
                     {"until": "webapps/detail", "arg": {"selections": ["0", None]}, "within": steps.WITHIN_MS,
                      "orSkipTo": "search-journey-finish"}, steps.SCREEN,
-                    *([*steps.choose_language("fr", steps.arrive(any_screen=True)), steps.SCREEN]
+                    *([*steps.choose_language("fr", [steps.SETTLE]), steps.SCREEN]
                       if scenario == "translated" else []),
-                    {"label": "search-journey-finish", "settle": True},
+                    {"label": "search-journey-finish"},
                 ])
                 observed = {"screens": run.screens, "requests": _menu_requests(run), "errors": run.page_errors,
                             "dialogs": run.dialogs,
