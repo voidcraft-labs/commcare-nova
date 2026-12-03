@@ -80,6 +80,7 @@ const typeFormulaCases: {
 	storedType: string;
 	note?: string;
 	total?: number;
+	savedTotal?: number | string;
 	closed?: true;
 	linked?: true;
 	linkedCaseType?: string;
@@ -253,6 +254,20 @@ const typeFormulaCases: {
 		linked: true,
 		linkedCaseType: "outreach",
 	},
+	{
+		fixture: "open-case-typed-later-write",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+		savedTotal: 42,
+	},
+	{
+		fixture: "open-case-typed-later-write",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		savedTotal: 42,
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -265,6 +280,7 @@ it.each(typeFormulaCases)(
 		storedType,
 		note,
 		total,
+		savedTotal,
 		closed,
 		linked,
 		linkedCaseType = "household",
@@ -506,7 +522,7 @@ it.each(typeFormulaCases)(
 				case_name: "Case from calculation",
 				category: `Category: ${answer}`,
 				note: note ?? null,
-				total: total ?? null,
+				total: savedTotal ?? total ?? null,
 				closed: closed ?? false,
 			});
 			if (linked) {

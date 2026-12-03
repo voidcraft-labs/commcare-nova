@@ -302,6 +302,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 		`${Q}/a-root-update-with-a-case-type-label-from-before-retype`,
 		MUG,
 	),
+	earlierCreateEditorLabel: take(
+		`${Q}/a-direct-write-to-an-earlier-create-keeps-its-saved-type-label`,
+		MUG,
+	),
 	dateRetype: take(`${Q}/a-savetocase-retype-that-keeps-a-date-as-text`, MUG),
 	requiredDateRetype: take(
 		`${Q}/a-fresh-case-retype-that-overwrites-text-with-a-required-date`,
@@ -711,6 +715,39 @@ function readFixedCaseType(
 		: { kind: "concat", parts: [first, second, ...rest] };
 }
 
+/** A finite set of literal results a Save to Case calculation may choose.
+ * Conditions remain dynamic. This only establishes the types of the results. */
+function finiteCaseTypeResults(
+	node: FormSyntax | undefined,
+): readonly string[] | undefined {
+	if (node?.kind === "group") return finiteCaseTypeResults(node.value);
+	if (node?.kind === "string") return [node.value];
+	if (node?.kind !== "call") return undefined;
+	if (node.name === "concat") {
+		const parts = node.args.map(finiteCaseTypeResults);
+		return parts.every((part) => part?.length === 1)
+			? [parts.map((part) => part?.[0]).join("")]
+			: undefined;
+	}
+	const branches =
+		node.name === "if" && node.args.length === 3
+			? node.args.slice(1)
+			: node.name === "coalesce"
+				? node.args
+				: node.name === "cond" &&
+						node.args.length >= 3 &&
+						node.args.length % 2 === 1
+					? node.args.filter(
+							(_, i) => i === node.args.length - 1 || i % 2 === 1,
+						)
+					: undefined;
+	if (!branches?.length) return undefined;
+	const results = branches.map(finiteCaseTypeResults);
+	return results.some((result) => result === undefined)
+		? undefined
+		: [...new Set(results.flatMap((result) => result ?? []))];
+}
+
 function isCall(text: string | undefined, name: string): boolean {
 	let node = parse(text);
 	while (node?.kind === "group") node = node.value;
@@ -836,6 +873,8 @@ export interface ProposedBlock {
 	readonly action: "own" | "create" | "update" | "close";
 	readonly caseType: string;
 	readonly editorCaseType?: string;
+	readonly allocatedTargetTypes?: readonly string[];
+	readonly noImplicitUpdate?: true;
 	readonly noRetypeKeyGuard?: true;
 	readonly retypeIndex?: number;
 	readonly createScalars?: import("@/lib/domain/placements").SaveToCasePlacement["createScalars"];
@@ -1795,7 +1834,7 @@ function readBlock(
 	const caseType = choiceType?.type ?? fixedType ?? declaredType;
 	if (
 		caseType === undefined ||
-		(caseType === "" && typeExpression === undefined)
+		(creates && caseType === "" && typeExpression === undefined)
 	)
 		return { ok: false };
 	// The worker's record is a case a block only updates: a create, a close or
@@ -1811,6 +1850,7 @@ function readBlock(
 	// row's and a link's.
 	if (
 		typeExpression === undefined &&
+		caseType !== "" &&
 		caseOperationCaseTypeNameProblem(caseType) !== undefined
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
@@ -2130,6 +2170,8 @@ function readBlock(
 				if (
 					literal !== caseType ||
 					creates ||
+					target.kind === "op" ||
+					targetsSelectedCase(target) ||
 					rows.length > 1 ||
 					retypeCondition !== undefined
 				)
@@ -2569,6 +2611,11 @@ function readBlock(
 			...(typeCalculation !== undefined && { typeCalculation }),
 			...(typeExpression !== undefined && { typeExpression }),
 			...(choiceType !== undefined && { typeChoice: choiceType }),
+			...(!creates &&
+				update === undefined &&
+				(closes || links.length > 0) && {
+					noImplicitUpdate: true as const,
+				}),
 			writes,
 			links,
 			...(condition !== undefined && { condition }),
@@ -2826,17 +2873,33 @@ function guardKindsBeside(
 	block: ReadSaveToCaseBlock,
 	guards: readonly ReadSaveToCaseBlock[],
 ): GuardKind[] {
-	const parent = block.path.slice(0, -1).join("/");
-	const name = block.path[block.path.length - 1] as string;
+	const path = block.path;
+	const name = path.at(-1) as string;
+	const parent = path.slice(0, -1).join("/");
+	const keyedParent =
+		path.length > 1 &&
+		isAllocatedName(path.at(-2) as string, generatedBaseName("keyed", name))
+			? path.slice(0, -2).join("/")
+			: undefined;
 	return GUARD_KINDS.filter((kind) =>
-		guards.some(
-			(guard) =>
-				guard.path.slice(0, -1).join("/") === parent &&
-				isAllocatedName(
-					guard.path[guard.path.length - 1] as string,
+		guards.some((guard) => {
+			if (
+				!isAllocatedName(
+					guard.path.at(-1) as string,
 					generatedBaseName("guard", name, kind),
-				),
-		),
+				)
+			)
+				return false;
+			const heldParent = guard.path.slice(0, -1).join("/");
+			if (heldParent === parent || heldParent === keyedParent) return true;
+			const wrapper = guard.path.at(-2);
+			const outer = guard.path.slice(0, -2).join("/");
+			return (
+				wrapper !== undefined &&
+				isAllocatedName(wrapper, generatedBaseName("condition", name)) &&
+				(outer === parent || outer === keyedParent)
+			);
+		}),
 	);
 }
 
@@ -3012,73 +3075,118 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
-/** The type known for an earlier create by the time this block runs. A
- * conditional or calculated transition can leave more than one possibility. */
-function createdTargetType(
+/** Follow a create's physical ID through the operations that write its type.
+ * A root create is visible inside a repeat. A fixed unconditional later
+ * write establishes the type even when an earlier calculation was open. */
+function createdTargetTypes(
 	root: string,
 	path: string,
 	block: ReadSaveToCaseBlock,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
-): string | undefined {
-	const sameRepeat = (one: NonNullable<BlockRead["proposal"]>) =>
-		one.block.repeat?.uuid === block.repeat?.uuid;
+): readonly string[] {
+	const appliesInScope = (one: NonNullable<BlockRead["proposal"]>) =>
+		one.block.repeat === null || one.block.repeat.uuid === block.repeat?.uuid;
 	const made = earlier.find(
 		({ read: one }) =>
 			one.kind === "create" &&
 			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` === path,
 	)?.read;
-	if (
-		made === undefined ||
-		!sameRepeat(made) ||
-		made.caseType === "" ||
-		made.typeChoice !== undefined ||
-		made.retypeCondition !== undefined ||
-		made.retypeExpression !== undefined
-	)
-		return undefined;
+	if (made === undefined || !appliesInScope(made)) return [];
 
-	let actual = made.retype ?? made.caseType;
-	for (const { read: change } of earlier) {
+	const changes = earlier
+		.map(({ read }) => read)
+		.filter(
+			(change) => change.target.kind === "op" && change.target.path === path,
+		);
+	const types =
+		made.typeExpression !== undefined
+			? namedCaseTypesOf(made.typeExpression.text)
+			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
+				? [made.caseType, made.typeChoice.otherwise]
+				: made.caseType === ""
+					? []
+					: [made.caseType];
+	return caseTypesAfterChanges(types, block, [made, ...changes]);
+}
+
+function namedCaseTypesOf(text: string): readonly string[] {
+	const result = finiteCaseTypeResults(parse(text));
+	return result?.every(
+		(name) =>
+			caseOperationCaseTypeNameProblem(name) === undefined &&
+			!RESERVED_CASE_OPERATION_TYPES.has(name),
+	)
+		? result
+		: [];
+}
+
+/** Keep every type a direct ID can hold when a prior block or its type
+ * leaf may be absent. An empty set means the possible types are open. */
+function caseTypesAfterChanges(
+	initial: readonly string[],
+	block: ReadSaveToCaseBlock,
+	changes: readonly NonNullable<BlockRead["proposal"]>[],
+): readonly string[] {
+	let actual = initial;
+	for (const change of changes) {
+		const result =
+			change.retypeExpression !== undefined
+				? namedCaseTypesOf(change.retypeExpression.text)
+				: change.retype === undefined
+					? undefined
+					: [change.retype];
 		if (
-			change.target.kind !== "op" ||
-			change.target.path !== path ||
-			(change.retype === undefined && change.retypeExpression === undefined)
+			result === undefined ||
+			isCall(change.condition?.text, "false") ||
+			isCall(change.retypeCondition?.text, "false")
 		)
 			continue;
-		if (
-			!sameRepeat(change) ||
-			change.condition !== undefined ||
-			change.retypeCondition !== undefined ||
-			change.retype === undefined
-		)
-			return undefined;
-		actual = change.retype;
+		const inScope =
+			change.block.repeat === null ||
+			change.block.repeat.uuid === block.repeat?.uuid;
+		const alwaysRetypes =
+			inScope &&
+			(change.kind === "create" ||
+				change.condition === undefined ||
+				isCall(change.condition.text, "true")) &&
+			(change.retypeCondition === undefined ||
+				isCall(change.retypeCondition.text, "true"));
+		actual = alwaysRetypes
+			? result
+			: actual.length > 0 && result.length > 0
+				? [...new Set([...actual, ...result])]
+				: [];
 	}
 	return actual;
 }
 
-/** The producer's ID tells Core and HQ which case to change. Saved type
- * labels belong to the editor and the index respectively. */
-function withCreatedTargetTypes(
+function targetsSelectedCase(target: ProposedTarget): boolean {
+	return (
+		target.kind === "session" &&
+		sameXPathText(target.text, serializeForm(sessionDataRef("case_id")), {
+			ruleSet: "form",
+		})
+	);
+}
+
+/** A subsequent operation's editor label is separate from the type of a
+ * case already created by the form. */
+function withCreatedTargetType(
 	root: string,
 	proposal: NonNullable<BlockRead["proposal"]>,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
 ): NonNullable<BlockRead["proposal"]> {
-	const links = proposal.links.map((link) =>
-		link.target?.kind === "op" &&
-		createdTargetType(root, link.target.path, proposal.block, earlier) !==
-			link.targetType
-			? { ...link, keepTargetId: true as const }
-			: link,
-	);
 	const target = proposal.target;
-	const actual =
+	const types =
 		target.kind === "op" && proposal.kind !== "create"
-			? createdTargetType(root, target.path, proposal.block, earlier)
-			: undefined;
+			? createdTargetTypes(root, target.path, proposal.block, earlier)
+			: [];
+	const actual = types.includes(proposal.caseType)
+		? proposal.caseType
+		: types[0];
 	return {
 		...proposal,
-		links,
+		...(types.length > 1 && { allocatedTargetTypes: types }),
 		...(actual !== undefined &&
 			actual !== proposal.caseType && {
 				caseType: actual,
@@ -3186,45 +3294,40 @@ export function readSaveToCaseBlocks(
 		// Vellum's type label remains in the editor. The operation uses the
 		// type of the case chosen by the basic entry.
 		const selectedType = module.module.caseType;
-		const directEffect =
-			(proposal.kind === "update" &&
-				!proposal.closes &&
-				proposal.writes.length > 0) ||
-			(proposal.kind === "close" && proposal.writes.length === 0);
-		const selectedDirectEffect =
+		const addressesSelectedCase =
 			selectedType !== undefined &&
-			selectedType !== proposal.caseType &&
 			!RESERVED_CASE_OPERATION_TYPES.has(selectedType) &&
 			!RESERVED_CASE_OPERATION_TYPES.has(proposal.caseType) &&
 			module.json.peek("doc_type") === "Module" &&
-			form.form.type === "followup" &&
+			(form.form.type === "followup" || form.form.type === "close") &&
 			!isMultiSelectMenu({
 				case_details: module.json.peek("case_details"),
 				search_config: module.json.peek("search_config"),
 			}) &&
-			directEffect &&
-			proposal.target.kind === "session" &&
-			sameXPathText(
-				proposal.target.text,
-				serializeForm(sessionDataRef("case_id")),
-				{ ruleSet: "form" },
-			) &&
-			block.repeat === null &&
-			block.authoredScopeLength === undefined &&
-			proposal.condition === undefined &&
-			proposal.retype === undefined &&
-			proposal.retypeExpression === undefined &&
-			proposal.owner === undefined &&
-			proposal.rename === undefined &&
-			proposal.links.length === 0;
+			proposal.kind !== "create" &&
+			targetsSelectedCase(proposal.target);
+		const selectedTypes =
+			addressesSelectedCase && selectedType !== undefined
+				? caseTypesAfterChanges(
+						[selectedType],
+						proposal.block,
+						proposed
+							.map(({ read }) => read)
+							.filter((earlier) => targetsSelectedCase(earlier.target)),
+					)
+				: [];
+		const actualType = selectedTypes.includes(proposal.caseType)
+			? proposal.caseType
+			: selectedTypes[0];
 		proposed.push({
-			read: selectedDirectEffect
-				? {
-						...proposal,
-						caseType: selectedType,
-						editorCaseType: proposal.caseType,
-					}
-				: withCreatedTargetTypes(root, proposal, proposed),
+			read:
+				actualType !== undefined && actualType !== proposal.caseType
+					? {
+							...proposal,
+							caseType: actualType,
+							editorCaseType: proposal.caseType,
+						}
+					: withCreatedTargetType(root, proposal, proposed),
 		});
 	}
 	for (const candidate of proposed) {
@@ -4540,6 +4643,9 @@ function operationOf(
 		...(one.editorCaseType !== undefined && {
 			editorCaseType: one.editorCaseType,
 		}),
+		...(one.noImplicitUpdate !== undefined && {
+			noImplicitUpdate: true as const,
+		}),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
 		}),
@@ -5509,12 +5615,42 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 				operation.target.kind === "op" &&
 				operation.placement?.kind === "save-to-case" &&
 				operation.placement.editorCaseType !== undefined
-			)
+			) {
+				const editorType = operation.placement.editorCaseType;
+				const producer = operation.target.opUuid;
+				const precedingRetype = operations
+					.slice(0, index)
+					.find(
+						(previous) =>
+							previous.action === "update" &&
+							previous.target.kind === "op" &&
+							previous.target.opUuid === producer &&
+							previous.caseType === editorType &&
+							previous.retype === operation.caseType &&
+							previous.condition === undefined &&
+							previous.retypeCondition === undefined,
+					);
+				const plainRootWrite =
+					precedingRetype !== undefined &&
+					operation.action === "update" &&
+					operation.forEach === undefined &&
+					operation.condition === undefined &&
+					operation.retype === undefined &&
+					operation.retypeExpression === undefined &&
+					operation.rename === undefined &&
+					operation.owner === undefined &&
+					operation.closeAfter !== true &&
+					!operation.links?.length &&
+					operation.writes?.length === 1 &&
+					operation.writes[0].condition === undefined;
 				xform.cursor.within(
 					{ element: block.element },
-					SAVE_TO_CASE_CLAIMS.retypedEditorLabel,
+					plainRootWrite
+						? SAVE_TO_CASE_CLAIMS.retypedEditorLabel
+						: SAVE_TO_CASE_CLAIMS.earlierCreateEditorLabel,
 					[MUG],
 				);
+			}
 			if (operation.retype === undefined) continue;
 			const plan = planCaseRetype(
 				settled,
