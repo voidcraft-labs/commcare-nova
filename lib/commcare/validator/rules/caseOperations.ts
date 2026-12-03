@@ -25,10 +25,10 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationConditionalGuardUuids,
 	caseOperationDependencyUuids,
 	caseOperationsInSubmissionOrder,
-	caseOperationTargetTypeOrderViolations,
 	caseOperationWireOrderViolationDetails,
 	sameCaseOperationTargetIdentity,
 } from "@/lib/doc/caseOperationOrder";
@@ -51,6 +51,7 @@ import {
 	caseSelectionCardinality,
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
+	closesCaseById,
 	concreteCasePropertyWriterTypes,
 	effectiveCaseTypes,
 	type Form,
@@ -560,11 +561,12 @@ export function validateCaseOperations(
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations, overlap));
 	errors.push(...workerRecordFindings(ctx, operations));
-	for (const violation of caseOperationTargetTypeOrderViolations(
+	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
-	)) {
+	);
+	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
 		);
@@ -675,6 +677,22 @@ export function validateCaseOperations(
 		}
 		seenIds.add(operation.id);
 		validateOperation(ctx, operation, priorCreates, errors);
+		const possibleTypes = targetOrder.allocatedTargetTypes.get(operation.uuid);
+		if (
+			possibleTypes !== undefined &&
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined &&
+			!writesFitCaseTypes(ctx, operation, possibleTypes)
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+					"A property written through this case ID must have the same meaning in every case type this change can reach.",
+					{ reason: "type-change" satisfies TargetTypeMismatchReason },
+				),
+			);
 		if (
 			operation.action === "create" ||
 			(operation.action === "own" && form.type === "registration")
@@ -695,18 +713,12 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
-	const directEffect =
-		(operation.action === "update" &&
-			operation.closeAfter !== true &&
-			operation.writes?.length &&
-			operation.writes.every((write) => write.via === undefined)) ||
-		(operation.action === "close" && !operation.writes?.length);
 	const directlySelected =
-		editorCaseType !== undefined &&
-		ctx.form.type === "followup" &&
+		(operation.action === "update" || operation.action === "close") &&
+		(ctx.form.type === "followup" || ctx.form.type === "close") &&
 		caseSelectionCardinality(ctx.module) === "single" &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		operation.target?.kind === "session" &&
+		operation.target.kind === "session" &&
 		operation.caseType === ctx.module.caseType;
 	const directlyCreated =
 		(operation.action === "update" || operation.action === "close") &&
@@ -714,7 +726,7 @@ function validateOperation(
 		priorCreates.has(operation.target.opUuid);
 	if (
 		editorCaseType !== undefined &&
-		(!(directlyCreated || (directlySelected && directEffect)) ||
+		(!(directlyCreated || directlySelected) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)
@@ -758,7 +770,10 @@ function validateOperation(
 			},
 			errors,
 		);
-	} else if (!workerRecord || operation.caseType !== USERCASE_CASE_TYPE)
+	} else if (
+		(!workerRecord || operation.caseType !== USERCASE_CASE_TYPE) &&
+		!(closesCaseById(operation) && operation.caseType === "")
+	)
 		validateCaseType(ctx, operation, operation.caseType, errors);
 	if (
 		operation.action === "create" &&
@@ -2165,21 +2180,18 @@ function closeBesideEmptyBasicFollowup(
 	ctx: OperationRuleContext,
 	own: Extract<CaseOperation, { action: "own" }>,
 	operation: CaseOperation,
-	count: number,
 ): boolean {
+	const basicOwn =
+		(own.placement?.kind === "basic" && own.placement.slot === "own") ||
+		(own.placement === undefined &&
+			!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid));
 	return (
 		ctx.form.type === "followup" &&
-		count === 2 &&
-		own.placement?.kind === "basic" &&
-		own.placement.slot === "own" &&
+		basicOwn &&
 		!ownCaseOperationHasEffects(own) &&
-		operation.action === "close" &&
+		(operation.action === "update" || operation.action === "close") &&
 		operation.target.kind === "session" &&
-		operation.placement?.kind === "save-to-case" &&
-		operation.closeCondition !== undefined &&
-		operation.condition === undefined &&
-		operation.forEach === undefined &&
-		!operation.writes?.length
+		operation.placement?.kind === "save-to-case"
 	);
 }
 
@@ -2221,7 +2233,7 @@ function ownCaseIndependenceFindings(
 		if (!targetsOwnCase(ctx, operation.target, own.uuid)) continue;
 		if (
 			(operation.action === "close" || operation.closeAfter === true) &&
-			!closeBesideEmptyBasicFollowup(ctx, own, operation, operations.length)
+			!closeBesideEmptyBasicFollowup(ctx, own, operation)
 		) {
 			errors.push(
 				opError(
@@ -2481,38 +2493,34 @@ function validateCreateTypeChoice(
 		operationSlot(ctx, operation, "case_operation_type_condition"),
 		errors,
 	);
-	const primary = ctx.caseTypesByName.get(operation.caseType);
-	const alternate = ctx.caseTypesByName.get(choice.otherwise);
-	const compatibleWrites = (operation.writes ?? []).every((write) => {
-		if (
-			write.via !== undefined ||
-			(write.value.kind === "term" && write.value.term.kind === "capture-link")
-		)
-			return false;
-		if (
-			choice.reapplyPrimaryAtEnd ||
-			Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property)
-		)
-			return true;
-		const from = primary?.properties.find(
-			(property) => property.name === write.property,
-		);
-		const to = alternate?.properties.find(
-			(property) => property.name === write.property,
-		);
-		return (
-			from !== undefined &&
-			to !== undefined &&
-			from.data_type === to.data_type &&
-			from.data_type !== "single_select" &&
-			from.data_type !== "multi_select" &&
-			(from.options?.length ?? 0) === 0 &&
-			(to.options?.length ?? 0) === 0
-		);
+	const compatibleWrites = choice.reapplyPrimaryAtEnd
+		? (operation.writes ?? []).every(
+				(write) =>
+					write.via === undefined &&
+					!(
+						write.value.kind === "term" &&
+						write.value.term.kind === "capture-link"
+					),
+			)
+		: writesFitCaseTypes(
+				ctx,
+				operation,
+				new Set([operation.caseType, choice.otherwise]),
+			);
+	// The reference itself consumes the allocated ID, independent of the
+	// type that supplies the downstream write's property schema.
+	const consumers = (ctx.form.caseOperations ?? []).some((other) => {
+		const consumer =
+			other.action !== "own" &&
+			(closesCaseById(other) ||
+				(other.target.kind === "op" && other.target.opUuid === operation.uuid))
+				? { ...other, target: { kind: "session" } as const }
+				: other;
+		return caseOperationDependencyUuids({
+			...consumer,
+			links: consumer.links?.filter((link) => link.target?.kind !== "op"),
+		}).has(operation.uuid);
 	});
-	const consumers = (ctx.form.caseOperations ?? []).some((other) =>
-		caseOperationDependencyUuids(other).has(operation.uuid),
-	);
 	const suppliesCaseList = Object.values(ctx.doc.modules).some((menu) => {
 		const action = menu.caseListRegistrationForm;
 		return (
@@ -2568,6 +2576,38 @@ function validateCreateTypeChoice(
 				"A create that chooses between case types needs a new case, compatible saved properties, and no connected case changes.",
 			),
 		);
+}
+
+/** The same direct write must have the same storage contract on every
+ * possible case type. Labels and the order of the same choice codes have
+ * no effect on the saved value. */
+function writesFitCaseTypes(
+	ctx: OperationRuleContext,
+	operation: CaseOperation,
+	caseTypes: ReadonlySet<string>,
+): boolean {
+	return (operation.writes ?? []).every((write) => {
+		if (
+			write.via !== undefined ||
+			(write.value.kind === "term" && write.value.term.kind === "capture-link")
+		)
+			return false;
+		if (Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property))
+			return true;
+		const signature = (caseType: string) => {
+			const property = ctx.caseTypesByName
+				.get(caseType)
+				?.properties.find((property) => property.name === write.property);
+			return property === undefined
+				? undefined
+				: JSON.stringify([
+						property.data_type ?? "text",
+						(property.options ?? []).map(({ value }) => value).sort(),
+					]);
+		};
+		const signatures = new Set(Array.from(caseTypes, signature));
+		return signatures.size === 1 && !signatures.has(undefined);
+	});
 }
 
 function validateCaseType(
