@@ -967,7 +967,13 @@ also copies into the case's external id, applied after the block's own
 `external_id` as HQ applies its known keys first; the submitting device keeps
 its own external id until its next sync (`CaseXmlParser.updateCase` keeps the
 key as a property alone), which the submission's device patch holds
-(`postgres/submissionEnvelope.ts::DeviceExternalIds`). The worker's record
+(`postgres/submissionEnvelope.ts::DeviceExternalIds`). A retained Save to Case
+leaf keeps its own calculation and any original column guard. HQ can retain
+the original text while the worker’s case sees Core’s trimmed text until sync.
+An unguarded native write to a fixed text column can follow a repeated keyed
+create when it leaves the create’s type, name, owner, and other written
+properties alone. An `hq_user_id` write overlaps an `external_id` write on HQ
+because of the copy above. The worker's record
 keeps `hq_user_id` in step with the worker, so no form writes it there
 (`USERCASE_BUILT_IN_KEYS`); a worker detail named `location_id` is the
 record's location column, as HQ's user-case sync leaves it
@@ -1855,6 +1861,23 @@ past `int` range in a form its number comparator refuses
 key. Preview and Nova's case store write the same text
 (`lib/domain/temporalValues.ts::caseDatetimeValue`), and a list ordered by the
 property orders by the moment whichever spelling a row holds.
+
+HQ also normalizes datetime-shaped case IDs and relationship targets at receipt.
+Core uses the written ID in the worker's case database. Two IDs that express the
+same moment can name two cases on the device and one case in HQ, even when the
+device cases have different types. Nova applies the receipt's writes to the ID
+HQ would store. Its signed Preview session keeps the written rows and links for
+subsequent screens and forms. A fresh case restore reads the received identities
+from Postgres. The signed scope includes the Project, app, worker, account
+session and Preview run. A case that the device has yet to see cannot be
+updated merely by guessing its received ID.
+
+The date-shaped ID census uses `scripts/scan-case-id-storage.ts --received-datetime`.
+The scan reports aggregate counts, including overlaps between earlier stored IDs
+and their received forms. Existing IDs and links must be recovered together.
+When two rows would collapse to one received ID, only the original submission
+order and content can establish what HQ would have kept. A bulk text rewrite
+cannot recover that history.
 
 #### Register when nothing matches
 

@@ -2,6 +2,29 @@ import { USERCASE_CASE_TYPE } from "@/lib/domain";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
+/** Project the rows whose identity or links differ between the test device
+ * and its database. Ordinary test rows can still be queried directly. */
+export function deviceCaseIdentityPatch(
+	snapshot: CaseDatabaseSnapshot,
+): CaseDatabaseSnapshot | undefined {
+	const identities = new Set(snapshot.unsyncedReceivedCaseIds);
+	for (const row of snapshot.rows) {
+		if (row.deviceReceivedCaseId === undefined) continue;
+		identities.add(row.case_id);
+		identities.add(row.deviceReceivedCaseId);
+	}
+	if (identities.size === 0) return undefined;
+	const affected = new Set(identities);
+	for (const edge of snapshot.indices) {
+		if (identities.has(edge.ancestor_id)) affected.add(edge.case_id);
+	}
+	return {
+		rows: snapshot.rows.filter((row) => affected.has(row.case_id)),
+		indices: snapshot.indices.filter((edge) => affected.has(edge.case_id)),
+		unsyncedReceivedCaseIds: snapshot.unsyncedReceivedCaseIds,
+	};
+}
+
 /** A submission changes the local device database before the next sync.
  * Keep just-closed or reassigned rows for form links, and replace all edges
  * from affected cases with the transaction's exact post-write edges. */

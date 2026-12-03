@@ -19,11 +19,13 @@ import {
 	closeCaseStoreDatabase,
 	getCaseStoreDatabase,
 } from "../lib/case-store/postgres/connection";
+import { receivedCaseDatetimeText } from "../lib/case-store/receivedDatetime";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
 
 interface ScanOptions {
 	prod?: boolean;
+	receivedDatetime?: boolean;
 }
 
 const program = new Command();
@@ -35,6 +37,10 @@ program
 	.option(
 		"--prod",
 		"scan production Cloud SQL through your read-only gcloud IAM identity",
+	)
+	.option(
+		"--received-datetime",
+		"count existing case IDs whose spelling CommCare HQ would normalize",
 	)
 	.addHelpText(
 		"after",
@@ -60,9 +66,54 @@ interface ColumnState {
 	nonUuidValues: number | null;
 }
 
+async function scanReceivedIds(
+	db: Awaited<ReturnType<typeof getCaseStoreDatabase>>,
+): Promise<void> {
+	let alternateSpellings = 0;
+	const receivedIds = new Map<string, number>();
+	const apps = new Set<string>();
+	let overlapsWithReceivedId = 0;
+	const exact = new Set<string>();
+	// Limit the census to the parser's necessary four leading digits. IDs
+	// and app identities stay out of the report.
+	for await (const { app_id: app, case_id: id } of db
+		.selectFrom("cases as c")
+		.select(["c.app_id", "c.case_id"])
+		.where(sql<boolean>`c.case_id ~ '^[0-9]{4}'`)
+		.stream(256)) {
+		const received = receivedCaseDatetimeText(id);
+		const key = JSON.stringify([app, received]);
+		if (received === id) {
+			if (id.endsWith("Z")) exact.add(key);
+			continue;
+		}
+		apps.add(app);
+		alternateSpellings++;
+		receivedIds.set(key, (receivedIds.get(key) ?? 0) + 1);
+	}
+	let multipleSpellings = 0;
+	for (const [key, aliases] of receivedIds) {
+		if (aliases > 1) multipleSpellings++;
+		if (exact.has(key)) overlapsWithReceivedId++;
+	}
+	console.log(
+		JSON.stringify({
+			apps: apps.size,
+			alternateSpellings,
+			normalizedIds: receivedIds.size,
+			multipleSpellings,
+			overlapsWithReceivedId,
+		}),
+	);
+}
+
 async function main(): Promise<void> {
 	const db = await getCaseStoreDatabase();
 	try {
+		if (opts.receivedDatetime === true) {
+			await scanReceivedIds(db);
+			return;
+		}
 		const schemaRow = await sql<{ cases_schema: string | null }>`
 			SELECT n.nspname AS cases_schema
 			  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

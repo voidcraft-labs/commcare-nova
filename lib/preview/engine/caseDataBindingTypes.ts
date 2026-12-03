@@ -23,12 +23,12 @@ import type {
 import type {
 	CalculatedValue,
 	CaseGroup,
-	CaseIndexRow,
 	CasePropertyFailure,
 	CaseRow,
 	CaseRowWithCalculated,
 	ConversionImpact,
 	CreatedChildCaseReceipt,
+	DeviceCaseDatabase,
 	JsonObject,
 	JsonValue,
 	ParkedValueEntry,
@@ -592,13 +592,7 @@ export type SubmissionResult =
 			 * authored-child/parent mapping cannot be reconstructed safely. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "followup";
@@ -613,13 +607,7 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "close";
@@ -634,26 +622,14 @@ export type SubmissionResult =
 			/** Absent only for a historical flat child-id receipt. */
 			createdChildren?: ReadonlyArray<CreatedChildCaseReceipt>;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| {
 			kind: "survey";
 			receiptOutsideRun?: true;
 			submissionLocation?: DeviceLocation | null;
 			activities?: readonly ActivityFact[];
-			caseDatabasePatch?: {
-				readonly rows: readonly CaseRow[];
-				readonly indices: readonly CaseIndexRow[];
-				readonly propertyTypes?: Readonly<
-					Record<string, Readonly<Record<string, CasePropertyDataType>>>
-				>;
-			};
+			caseDatabasePatch?: DeviceCaseDatabase;
 	  }
 	| PreviewUnavailableResult
 	| { kind: "unauthenticated" }

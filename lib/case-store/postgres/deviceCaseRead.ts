@@ -10,16 +10,27 @@ export async function withSubmittedDeviceCases(
 	projectId: string,
 	patch: DeviceCaseDatabase,
 ): Promise<Kysely<Database>> {
-	// The case table lives in public on a local database and in the runtime
-	// schema after production privilege convergence. Resolve before shadowing.
-	const table = await db
-		.selectNoFrom(
-			sql<string>`(SELECT n.nspname FROM pg_class AS c
-				JOIN pg_namespace AS n ON n.oid = c.relnamespace
-				WHERE c.oid = to_regclass('cases'))`.as("schema"),
-		)
-		.executeTakeFirstOrThrow();
-	const physical = sql.table(`${table.schema}.cases`);
+	// Resolve the active tables before shadowing them. Cases may be in the
+	// runtime schema and App Test gives all three tables its own namespace.
+	const relations = ["cases", "case_indices", "parked_case_values"] as const;
+	const namespaces = await sql<{
+		name: (typeof relations)[number];
+		schema: string;
+	}>`
+		SELECT relation.name, n.nspname AS schema
+		FROM unnest(${relations}::text[]) AS relation(name)
+		JOIN pg_class AS c ON c.oid = to_regclass(relation.name)
+		JOIN pg_namespace AS n ON n.oid = c.relnamespace
+	`.execute(db);
+	const physicalTable = (name: (typeof relations)[number]) => {
+		const match = namespaces.rows.find((row) => row.name === name);
+		if (match === undefined)
+			throw new Error(`The case store cannot resolve ${name}.`);
+		return sql.id(match.schema, name);
+	};
+	const physical = physicalTable("cases");
+	const indices = physicalTable("case_indices");
+	const parked = physicalTable("parked_case_values");
 	const rows = patch.rows.map((row) => ({
 		...row,
 		project_id: projectId,
@@ -50,8 +61,9 @@ export async function withSubmittedDeviceCases(
 			SELECT local.* FROM jsonb_populate_recordset(NULL::${physical}, ${JSON.stringify(rows)}::jsonb) AS local
 			WHERE local.app_id = ${appId} AND local.project_id = ${projectId}
 				AND NOT EXISTS (
-					SELECT 1 FROM public.parked_case_values AS held
+					SELECT 1 FROM ${parked} AS held
 					WHERE held.case_id = (${JSON.stringify(receivedAliases)}::jsonb ->> local.case_id)
+						AND held.app_id = ${appId}
 						AND held.dismissed_at IS NULL
 				)
 		)`,
@@ -59,12 +71,12 @@ export async function withSubmittedDeviceCases(
 		.with(
 			"case_indices",
 			() => sql<Selectable<CaseIndicesTable>>`(
-			SELECT base.* FROM public.case_indices AS base
+			SELECT base.* FROM ${indices} AS base
 			JOIN cases AS source ON source.case_id = base.case_id
 			WHERE base.case_id <> ALL(${patchedIds}::text[])
 			UNION ALL
 			SELECT local.* FROM jsonb_populate_recordset(
-				NULL::public.case_indices, ${JSON.stringify(patch.indices)}::jsonb
+				NULL::${indices}, ${JSON.stringify(patch.indices)}::jsonb
 			) AS local
 			WHERE local.case_id = ANY(${patchedIds}::text[])
 		)`,
