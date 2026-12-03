@@ -1769,12 +1769,13 @@ export const SEARCH_LABEL_KEY_PATTERN =
 export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
 	/^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]+(?![\s\S])/u;
 
-/** A Search field's name: the key CommCare sends its answer under. */
-export const SEARCH_INPUT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** Core places each Search answer key inside single quotes when it opens the prompt. */
+export const SEARCH_INPUT_NAME_PATTERN =
+	/^(?![\s\S]*(?<!\\)#)[^='\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^='\p{White_Space}\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
 export const SEARCH_INPUT_NAME_REJECTION =
-	"A Search field's name starts with a letter or an underscore, then holds only letters, digits, underscores and hyphens. CommCare sends the field's answer under this name, and a rule reads it back by it.";
+	"Use a Search field name with text and no space at the end. CommCare uses the name for the answer and its translations. Leave out apostrophes, unescaped number signs, equals signs, line breaks, and control characters.";
 
 /** The sentence `name` is refused with as a Search field's name, or `undefined` where it is one. */
 export function searchInputNameRefusal(name: string): string | undefined {

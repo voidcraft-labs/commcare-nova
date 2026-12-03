@@ -187,6 +187,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}prompt-key-outside-nova-s-name-grammar`,
 		"schema:CaseSearchProperty.name",
 	),
+	nameContainsApostrophe: refuse(
+		`${S}prompt-key-containing-an-apostrophe`,
+		"schema:CaseSearchProperty.name",
+	),
 	relatedDateRange: refuse(
 		`${S}date-range-matching-a-related-case-property`,
 		"schema:CaseSearchProperty.name",
@@ -1513,6 +1517,8 @@ function readPrompt(
 		refuseWith("name", P.nameReserved);
 	else if (!projectService && !exclude && prompt.peek("input_") === "daterange" && relatedPromptKey(name))
 		refuseWith("name", P.relatedDateRange);
+	else if (parentBinding === undefined && name.includes("'"))
+		refuseWith("name", P.nameContainsApostrophe);
 	else if (parentBinding === undefined && !SEARCH_INPUT_NAME_PATTERN.test(name))
 		refuseWith("name", P.nameOutside);
 	else if (defaultFilterNames.has(name)) {

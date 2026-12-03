@@ -1054,3 +1054,38 @@ def test_android_shows_a_linked_search_receiver_as_an_ordinary_field(android_doc
     for observed in observations.values():
         assert observed["prompts"] == ["first_name"]
         assert "Name" in observed["display"] and "Find an address" not in observed["display"]
+
+
+@pytest.mark.parametrize("name", ['worker "zone"', "worker's zone"], ids=["double-quote", "apostrophe"])
+def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(android_documents, hq, android_walk_evidence, name):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-key-quotes", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"key": name, "walk": walk})
+            if "'" in name:
+                assert not any("query" in step for step in walk.get("steps", [])), walk
+                raised = walk["raised"]
+                assert raised["class"] == "java.lang.NullPointerException", raised
+                assert 'Cannot invoke "Object.getClass()"' in raised["message"], raised
+            else:
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and list(query["prompts"]) == [name], query
