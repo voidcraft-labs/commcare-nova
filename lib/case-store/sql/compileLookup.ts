@@ -31,6 +31,7 @@ import type {
 	Expression as DomainExpression,
 	TableColumnTerm,
 } from "@/lib/domain/expression/types";
+import type { LookupTableId } from "@/lib/domain/lookupIds";
 import {
 	type LookupRead,
 	lookupReadType,
@@ -207,7 +208,7 @@ export function compileLookupRowCount(
 
 function projectLookupRows(
 	ctx: ExpressionCompileContext,
-	tableId: string,
+	tableId: LookupTableId,
 	rowAlias: string,
 ): DynamicLookupRowsQuery {
 	const projection = ctx.lookupTableSchemas?.projection;
