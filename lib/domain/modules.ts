@@ -1760,12 +1760,21 @@ export const searchInputModeSchema = z.union([
 export type SearchInputMode = z.infer<typeof searchInputModeSchema>;
 export type ScalarSearchInputMode = z.infer<typeof scalarSearchInputModeSchema>;
 
-/** A Search field's name: the key CommCare sends its answer under. */
-export const SEARCH_INPUT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** Keys in the app's Search wording and grouping tables. */
+export const SEARCH_LABEL_KEY_PATTERN =
+	/^(?![\s\S]*(?<!\\)#)[^=\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^=\s\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
+
+/** An assignment is an XML attribute and can differ from its wording key. */
+export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
+	/^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]+(?![\s\S])/u;
+
+/** Core places each Search answer key inside single quotes when it opens the prompt. */
+export const SEARCH_INPUT_NAME_PATTERN =
+	/^(?![\s\S]*(?<!\\)#)[^='\p{Cc}\p{Cs}\uFFFE\uFFFF]*[^='\s\p{Cc}\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
 export const SEARCH_INPUT_NAME_REJECTION =
-	"A Search field's name starts with a letter or an underscore, then holds only letters, digits, underscores and hyphens. CommCare sends the field's answer under this name, and a rule reads it back by it.";
+	"Use a Search field name with text and no space at the end. CommCare uses the name for the answer and its translations. Leave out apostrophes, unescaped number signs, equals signs, line breaks, and control characters.";
 
 /** The sentence `name` is refused with as a Search field's name, or `undefined` where it is one. */
 export function searchInputNameRefusal(name: string): string | undefined {
@@ -1792,10 +1801,20 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
+/** Web Apps puts the whole name in an unescaped CSS ID selector. */
+export function isSearchAddressFieldName(name: string): boolean {
+	return (
+		SEARCH_INPUT_NAME_PATTERN.test(name) &&
+		/^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+			name,
+		)
+	);
+}
+
 /** A saved Web Apps subscription to one event name with no component separator.
  * An address picker on the same screen must not publish to this name. */
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
+	/^[A-Za-z0-9_\u0080-\u{10FFFF}]+(?:\|\|[A-Za-z0-9_\u0080-\u{10FFFF}]+)*$/u;
 
 // Web Apps splits at hyphens and at pairs of vertical bars. Inside the
 // quoted attribute selector it treats spaces, accents and punctuation as text.
@@ -1833,7 +1852,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
-		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		topic: z.string().regex(/^[A-Za-z0-9_\u0080-\u{10FFFF}]+$/u),
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 		fields: z.string().regex(ADDRESS_FIELDS),
 	}),
@@ -1848,10 +1867,10 @@ export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
 //
 // `name` is written as an attribute value (`<prompt key="X">`), a string
 // literal (`instance('search-input:results')/input/field[@name='X']`),
-// the last segment of a locale id (`search_property.m<N>.X`) and a
-// hashtag segment (`#search/X`), each of which takes a hyphen, so a name
-// can equal any case property's name. CommCare HQ checks no grammar on a
-// search property's name (`views/modules.py::_update_search_properties`).
+// and a locale key (`search_property.m<N>.X`). A key can hold interior
+// spaces, punctuation or non-ASCII text. Its case-matching path is separate.
+// HQ's Search editor preserves the literal key
+// (`views/modules.py::_update_search_properties`).
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
@@ -1859,6 +1878,11 @@ const searchInputBase = z.strictObject({
 		.regex(SEARCH_INPUT_NAME_PATTERN, SEARCH_INPUT_NAME_REJECTION),
 	label: z.string(),
 	group: uuidSchema.optional(),
+	/** A saved group key where HQ has no corresponding heading. */
+	savedGroupKey: z
+		.string()
+		.regex(SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN)
+		.optional(),
 });
 
 /**
@@ -1873,6 +1897,14 @@ export const searchInputGroupSchema = z.strictObject({
 	sharedLabelWith: uuidSchema.optional(),
 	/** Identity shared by imported headings that use the same saved key without a field. */
 	sharedHeadingKey: uuidSchema.optional(),
+	/** Legacy rows can name the grouping key and the label entry separately. */
+	savedGroupKey: z
+		.string()
+		.regex(SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN)
+		.optional(),
+	savedLabelKey: z.string().regex(SEARCH_LABEL_KEY_PATTERN).optional(),
+	/** Saved placement when HQ puts a heading somewhere other than before its own fields. */
+	afterInput: uuidSchema.nullable().optional(),
 	/** Imported headings can leave a language absent or explicitly blank.
 	 * Both resolve through the installation's language order. */
 	labelFallbacks: z
@@ -2245,9 +2277,9 @@ export type SavedSearchAddressDefault = z.infer<
 export const addressSearchInputSchema = searchInputBase.extend({
 	name: z
 		.string()
-		.regex(
-			/^[A-Za-z_][A-Za-z0-9_]*$/,
-			"Use letters, numbers or underscores in an address field name.",
+		.refine(
+			isSearchAddressFieldName,
+			"Use a name that Web Apps can read as the address field's ID. A name like home_address works.",
 		),
 	kind: z.literal("address"),
 	type: z.literal("address"),
@@ -2261,7 +2293,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
@@ -3850,9 +3884,9 @@ export function menuOffersRecordType(
 
 /** A case list can open a companion on Android and use its returned text to search. */
 const deviceLookupName = z.string().trim().min(1);
-const deviceLookupExtraName = deviceLookupName.refine(
-	(name) => name !== "force_xpath_parsing",
-);
+const deviceLookupExtraName = z
+	.string()
+	.refine((name) => name !== "force_xpath_parsing");
 export const CASE_LIST_LOOKUP_WORKER_FIELDS = ["username", "userid"] as const;
 export type CaseListLookupWorkerField =
 	(typeof CASE_LIST_LOOKUP_WORKER_FIELDS)[number];
@@ -3864,9 +3898,21 @@ const deviceLookupSumOperand = z.strictObject({
 	}),
 });
 const deviceLookupExtraSchema = z.union([
-	z.strictObject({ name: deviceLookupExtraName, value: z.string() }),
+	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
 	z.strictObject({
 		name: deviceLookupExtraName,
+		value: z.string(),
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		uuid: uuidSchema,
+		formula: valueSchema,
+		savedSpelling: z.string().optional(),
+	}),
+	z.strictObject({
+		name: deviceLookupExtraName,
+		savedSpelling: z.string().optional(),
 		expression: z.strictObject({
 			kind: z.literal("term"),
 			term: z.strictObject({
@@ -3878,6 +3924,7 @@ const deviceLookupExtraSchema = z.union([
 	z.strictObject({
 		name: deviceLookupExtraName,
 		compactSum: z.literal(true).optional(),
+		savedSpelling: z.string().optional(),
 		expression: z
 			.strictObject({
 				kind: z.literal("arith"),
@@ -3930,15 +3977,33 @@ export const caseListDeviceLookupSchema = z
 		icon: mediaAssetIdSchema.optional(),
 		resultHeading: caseListWordingSchema.optional(),
 		resultProperty: caseListLookupResultPropertySchema.optional(),
+		resultFormula: valueSchema.optional(),
 		resultKeyAffixes: lookupResultKeyAffixesSchema.optional(),
 		automatic: z.literal(true).optional(),
 		evaluateExtras: z.literal(true).optional(),
-		extras: z.array(deviceLookupExtraSchema).min(1),
-		responses: z.array(deviceLookupName).min(1),
+		evaluationControls: z
+			.array(
+				z.strictObject({
+					before: z.number().int().nonnegative(),
+					value: z.string(),
+				}),
+			)
+			.min(1)
+			.optional(),
+		extras: z.array(deviceLookupExtraSchema),
+		responses: z.array(z.string().min(1)).min(1),
 	})
 	.superRefine(
 		(
-			{ extras, responses, resultHeading, resultProperty, resultKeyAffixes },
+			{
+				extras,
+				resultHeading,
+				resultProperty,
+				resultKeyAffixes,
+				resultFormula,
+				evaluateExtras,
+				evaluationControls,
+			},
 			ctx,
 		) => {
 			if (resultKeyAffixes !== undefined && resultHeading === undefined)
@@ -3955,18 +4020,49 @@ export const caseListDeviceLookupSchema = z
 					message:
 						"Show match confidence to choose a property for the returned key.",
 				});
-			const names = extras.map(({ name }) => name);
-			if (new Set(names).size !== names.length)
+			if (
+				resultFormula !== undefined &&
+				(resultHeading === undefined ||
+					resultProperty !== undefined ||
+					resultKeyAffixes !== undefined)
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["resultFormula"],
+					message:
+						"Show match confidence and choose one way to find the returned record.",
+				});
+			const last = new Map(extras.map(({ name }, index) => [name, index]));
+			extras.forEach((extra, index) => {
+				if ("shadowedText" in extra && last.get(extra.name) === index)
+					ctx.addIssue({
+						code: "custom",
+						path: ["extras", index, "shadowedText"],
+						message:
+							"This value becomes active when the later row is removed. You can choose a source for it or remove this row too.",
+					});
+			});
+			if (!extras.length && !evaluateExtras && !evaluationControls?.length)
 				ctx.addIssue({
 					code: "custom",
 					path: ["extras"],
-					message: "Give each value sent to the app a different name.",
+					message: "Add a value to send to the companion.",
 				});
-			if (new Set(responses).size !== responses.length)
+			if (
+				evaluationControls &&
+				(evaluateExtras ||
+					evaluationControls.some(
+						(control, index) =>
+							control.before > extras.length ||
+							(index > 0 &&
+								control.before < evaluationControls[index - 1].before),
+					))
+			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["responses"],
-					message: "Use each response name once.",
+					path: ["evaluationControls"],
+					message:
+						"Keep the saved Android evaluation settings in their lookup order.",
 				});
 		},
 	);
@@ -4096,12 +4192,6 @@ export const caseListConfigSchema = z
 					message: SEARCH_ADDRESS_RECEIVER_MESSAGES[problem],
 				});
 		}
-		if (config.searchInputGroups && !config.searchInputs.length)
-			ctx.addIssue({
-				code: "custom",
-				path: ["searchInputGroups"],
-				message: "Add a Search field before adding headings.",
-			});
 		const groupOrder = new Map<Uuid, number>();
 		const searchFieldIds = new Set(config.searchInputs.map(({ uuid }) => uuid));
 		for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
@@ -4113,6 +4203,16 @@ export const caseListConfigSchema = z
 				});
 			}
 			groupOrder.set(group.uuid, index);
+			if (
+				group.savedLabelKey !== undefined &&
+				group.savedGroupKey === undefined
+			)
+				ctx.addIssue({
+					code: "custom",
+					path: ["searchInputGroups", index, "savedLabelKey"],
+					message:
+						"Keep the saved grouping key with this heading's separate wording key.",
+				});
 			const shared = group.sharedLabelWith;
 			if (shared === undefined) continue;
 			if (!searchFieldIds.has(shared) || group.sharedHeadingKey !== undefined)
@@ -4123,12 +4223,42 @@ export const caseListConfigSchema = z
 						"Share the heading's worker label with one field in this Search.",
 				});
 		}
+		const savedHeadingPlacement =
+			config.searchInputGroups?.some(
+				(group) => group.afterInput !== undefined,
+			) ?? false;
+		if (savedHeadingPlacement)
+			for (const [index, group] of (config.searchInputGroups ?? []).entries()) {
+				const after = group.afterInput;
+				if (
+					after === undefined ||
+					(after !== null && !searchFieldIds.has(after))
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["searchInputGroups", index, "afterInput"],
+						message:
+							"Place each heading before the first field or after a field in this Search.",
+					});
+			}
 		let lastGroup = -1;
 		for (const [index, input] of config.searchInputs.entries()) {
+			if (input.savedGroupKey !== undefined) {
+				if (input.group !== undefined)
+					ctx.addIssue({
+						code: "custom",
+						path: ["searchInputs", index, "group"],
+						message: "Choose one heading for this Search field.",
+					});
+				continue;
+			}
 			if (!groupOrder.size && input.group === undefined) continue;
 			const position =
 				input.group === undefined ? undefined : groupOrder.get(input.group);
-			if (position === undefined || position < lastGroup) {
+			if (
+				position === undefined ||
+				(!savedHeadingPlacement && position < lastGroup)
+			) {
 				ctx.addIssue({
 					code: "custom",
 					path: ["searchInputs", index, "group"],
@@ -4141,15 +4271,6 @@ export const caseListConfigSchema = z
 				lastGroup = position;
 			}
 		}
-		if (
-			config.deviceLookup?.resultHeading !== undefined &&
-			config.tile !== undefined
-		)
-			ctx.addIssue({
-				code: "custom",
-				path: ["deviceLookup", "resultHeading"],
-				message: "Show lookup confidence in a case list with rows.",
-			});
 		if (config.deviceLookup && config.tile?.namedSlots)
 			ctx.addIssue({
 				code: "custom",
@@ -4337,8 +4458,48 @@ export function searchInputGroupsWithMembers(config: {
 }
 
 /** A heading and any other rows that share its worker key. */
-export function searchInputGroupKeyIdentity(group: SearchInputGroup): Uuid {
-	return group.sharedLabelWith ?? group.sharedHeadingKey ?? group.uuid;
+export function searchInputGroupKeyIdentity(group: SearchInputGroup): string {
+	return group.savedGroupKey === undefined
+		? (group.sharedLabelWith ?? group.sharedHeadingKey ?? group.uuid)
+		: `group:${group.savedGroupKey}`;
+}
+
+/** A saved heading can look up wording under a key that no Search row writes.
+ * An app translation can supply it. The first heading using a missing key
+ * owns that one string, even when the key appears on several heading rows. */
+export function searchHeadingWordingKeys(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}): ReadonlyMap<string, SearchInputGroup> {
+	const supplied = new Set<string>();
+	for (const input of config.searchInputs) {
+		const name = searchInputRequestKey(input);
+		supplied.add(name);
+		supplied.add(`${name}.hint`);
+		if (input.kind === "hidden") continue;
+		if (input.required !== undefined) supplied.add(`${name}.required.text`);
+		if (input.validation?.message !== undefined)
+			supplied.add(`${name}.validation.0.text`);
+	}
+	for (const group of config.searchInputGroups ?? []) {
+		const labelKey = group.savedLabelKey ?? group.savedGroupKey;
+		if (labelKey !== undefined) {
+			supplied.add(labelKey);
+			supplied.add(`${labelKey}.hint`);
+		}
+	}
+	const missing = new Map<string, SearchInputGroup>();
+	for (const group of config.searchInputGroups ?? []) {
+		const key = group.savedGroupKey;
+		if (
+			key !== undefined &&
+			SEARCH_LABEL_KEY_PATTERN.test(key) &&
+			!supplied.has(key) &&
+			!missing.has(key)
+		)
+			missing.set(key, group);
+	}
+	return missing;
 }
 
 /** Canonicalize shared keys independently of heading order. A key with one
@@ -4368,33 +4529,64 @@ export function normalizeSharedSearchHeadingKeys(
 	});
 }
 
+/** Physical Search rows as the editor saves them. Membership is separate
+ * from placement whenever a saved field names a different heading. */
+export function searchInputRowsInSavedOrder(config: {
+	searchInputGroups?: readonly SearchInputGroup[];
+	searchInputs: readonly SearchInputDef[];
+}) {
+	const groups = searchInputGroupsWithMembers(config);
+	const heading = (group: (typeof groups)[number]) => ({
+		kind: "heading" as const,
+		group,
+	});
+	const field = (input: SearchInputDef) => ({ kind: "field" as const, input });
+	if (groups.length === 0) return config.searchInputs.map(field);
+	if (
+		groups.every((group) => group.afterInput === undefined) &&
+		config.searchInputs.every((field) => field.savedGroupKey === undefined)
+	)
+		return groups.flatMap((group) => [
+			heading(group),
+			...group.inputs.map(field),
+		]);
+	const after = new Map<Uuid | null, ReturnType<typeof heading>[]>();
+	for (const group of groups) {
+		const anchor = group.afterInput ?? null;
+		const held = after.get(anchor);
+		if (held === undefined) after.set(anchor, [heading(group)]);
+		else held.push(heading(group));
+	}
+	return [
+		...(after.get(null) ?? []),
+		...config.searchInputs.flatMap((input) => [
+			field(input),
+			...(after.get(input.uuid) ?? []),
+		]),
+	];
+}
+
 /** HQ generates one label per key in physical row order. */
 export function searchGroupLabelShares(config: {
 	searchInputGroups?: readonly SearchInputGroup[];
 	searchInputs: readonly SearchInputDef[];
 }) {
-	const groups = searchInputGroupsWithMembers(config);
-	const fields = new Map(
-		groups.flatMap((group, position) =>
-			group.inputs.map((field) => [field.uuid, { field, position }] as const),
-		),
-	);
+	const rows = searchInputRowsInSavedOrder(config);
+	const fields = new Map<Uuid, { field: SearchInputDef; position: number }>();
 	const lastHeadingByField = new Map<Uuid, { group: Uuid; position: number }>();
-	for (const [position, group] of groups.entries())
-		if (group.sharedLabelWith !== undefined)
-			lastHeadingByField.set(group.sharedLabelWith, {
-				group: group.uuid,
+	for (const [position, row] of rows.entries()) {
+		if (row.kind === "field")
+			fields.set(row.input.uuid, { field: row.input, position });
+		else if (row.group.sharedLabelWith !== undefined)
+			lastHeadingByField.set(row.group.sharedLabelWith, {
+				group: row.group.uuid,
 				position,
 			});
-	return groups.flatMap((group) => {
-		const match =
-			group.sharedLabelWith === undefined
-				? undefined
-				: fields.get(group.sharedLabelWith);
-		const heading =
-			group.sharedLabelWith === undefined
-				? undefined
-				: lastHeadingByField.get(group.sharedLabelWith);
+	}
+	return (config.searchInputGroups ?? []).flatMap((group) => {
+		if (group.sharedLabelWith === undefined) return [];
+		const match = fields.get(group.sharedLabelWith);
+		const heading = lastHeadingByField.get(group.sharedLabelWith);
 		return match === undefined || heading === undefined
 			? []
 			: [
