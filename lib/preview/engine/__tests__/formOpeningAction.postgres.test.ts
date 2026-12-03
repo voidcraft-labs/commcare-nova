@@ -1424,6 +1424,123 @@ it("keeps the opening value in the companion result slot during signed Preview",
 	}
 });
 
+it("keeps a mixed standalone Search separate from typed Advanced case choices", async () => {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed mixed results proof");
+	const input = JSON.parse(
+		readFileSync(
+			"proof/hq-reads/worker-choice-journeys/mixed-search-advanced-visit.json",
+			"utf8",
+		),
+	) as LaneReadInput;
+	const reading = await readForLane({ ...input, claims: "counts" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const app = "signed-mixed-search-advanced";
+	const doc = { ...reading.doc, appId: app };
+	const [households, visits] = doc.moduleOrder;
+	const form = doc.formOrder[visits][0];
+	const lookup = doc.modules[households].caseListConfig?.deviceLookup;
+	expect(lookup?.resultProperty).toBe("scan_id");
+	expect(doc.modules[households].caseListConfig?.additionalCaseTypes).toEqual([
+		"member",
+	]);
+	await h.seedProjectMember(member.id, project, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'cedar','household','Cedar','open',$3,'{"scan_id":"007"}'),
+		 ($1,$2,'juniper','member','Juniper','open',$3,'{"scan_id":"007"}'),
+		 ($1,$2,'maple','household','Maple','open',$3,'{"scan_id":"7"}')`,
+		[app, project, member.id],
+	);
+	await pool.query(
+		`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		 VALUES ('juniper','cedar','household','parent','child',1)`,
+	);
+	const device = androidDevice();
+	const auth = await resolveAuthorizedPreviewContext({
+		appId: app,
+		required: "view",
+		loadBlueprint: true,
+		device,
+	});
+	if (auth.kind !== "ready" || !auth.blueprint)
+		throw new Error("Expected the committed Advanced app.");
+	const saved = hydratePersistedBlueprint(auth.blueprint);
+	const request = {
+		app,
+		module: visits,
+		form,
+		run: testUuid("mixed-search-advanced-run"),
+		entry: testUuid("mixed-search-advanced-entry"),
+		blueprintDigest: await blueprintRevisionDigest(saved),
+	};
+	if (saved.forms[form].caseSelections === undefined) {
+		expect(saved.modules[visits].parentCaseModuleUuid).toBe(households);
+		const open = (parentId: string, memberId: string) =>
+			readFormOpeningAction(
+				{
+					...request,
+					parentChoices: { [households]: [parentId] },
+					bound: [memberId],
+				},
+				device,
+			);
+		expect(await open("juniper", "juniper")).toMatchObject({ kind: "reopen" });
+		expect(await open("cedar", "maple")).toMatchObject({
+			kind: "record-unavailable",
+		});
+		expect(await open("cedar", "juniper")).toMatchObject({
+			kind: "opening",
+			projection: { complete: true, primaryCaseIds: ["juniper"] },
+		});
+		return;
+	}
+	const first = await readFormOpeningAction(request, device);
+	if (first.kind !== "opening" || !first.next)
+		throw new Error(
+			`Expected the household choice, got ${JSON.stringify(first)}`,
+		);
+	const choose = (previous: typeof first, caseId: string) => {
+		if (!previous.next) throw new Error("The form has no next choice");
+		return readFormOpeningAction(
+			{
+				...request,
+				previous: previous.evidence,
+				choice: { selection: previous.next.selectionUuid, caseId },
+			},
+			device,
+		);
+	};
+	expect(await choose(first, "juniper")).toMatchObject({ kind: "reopen" });
+	const second = await choose(first, "cedar");
+	if (second.kind !== "opening" || !second.next)
+		throw new Error(
+			`Expected the member choice, got ${JSON.stringify(second)}`,
+		);
+	expect(await choose(second, "maple")).toMatchObject({ kind: "reopen" });
+	expect(await choose(second, "juniper")).toMatchObject({
+		kind: "opening",
+		projection: {
+			complete: true,
+			primaryCaseIds: ["juniper"],
+			choices: [
+				{ selection: first.next.selectionUuid, caseId: "cedar" },
+				{ selection: second.next.selectionUuid, caseId: "juniper" },
+			],
+		},
+	});
+});
+
 async function openPracticeForm(
 	count: number,
 	configure?: (
