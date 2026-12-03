@@ -1287,10 +1287,21 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 	"case-names-checked": {
 		touchesWorkers: true,
 		scope: "reading",
-		applies: generatedAdds("case-names-checked"),
+		applies: (facts) =>
+			generatedAdds("case-names-checked")(facts) ||
+			facts.generatedByForm.some(
+				({ form }) => form.retargetedCaseNames?.length,
+			),
 		at: {
 			kinds: ["form-node", "form-part", "form", "case"],
 			places: (facts) => [
+				...facts.generatedByForm.flatMap(({ form, position }) =>
+					position === null
+						? []
+						: (form.retargetedCaseNames ?? []).map((path) =>
+								nodePlace(position, path),
+							),
+				),
 				...generatedPlaces(
 					facts,
 					(purpose) => GENERATED_NODE_CHANGE[purpose] === "case-names-checked",
@@ -2647,8 +2658,15 @@ function caseWriterSubjects(
 	const byPosition = new Map(
 		[...facts.formPositions].map(([id, position]) => [position, id]),
 	);
-	for (const { position, difference } of facts.generatedByForm) {
+	for (const {
+		position,
+		difference,
+		form: original,
+	} of facts.generatedByForm) {
 		if (position === null) continue;
+		const retargeted = new Set(
+			names ? original.retargetedCaseNames : undefined,
+		);
 		const trimmed = new Set(
 			names
 				? difference.added
@@ -2658,7 +2676,7 @@ function caseWriterSubjects(
 		);
 		const datetime = earlierDates.get(position);
 		const form = byPosition.get(position);
-		if ((!trimmed.size && !datetime) || !form) continue;
+		if ((!trimmed.size && !retargeted.size && !datetime) || !form) continue;
 		const locations = collectFieldLocations(facts.doc, form);
 		const operations = new Map(
 			(facts.doc.forms[form]?.caseOperations ?? []).map((op) => [op.uuid, op]),
@@ -2666,7 +2684,11 @@ function caseWriterSubjects(
 		const reads = readsTrimmedSibling(facts.doc, form);
 		for (const [uuid, views] of formCaseWriteViews(facts.doc, form)) {
 			const field = locations.get(uuid)?.path.toXPath();
-			if (!field || (!trimmed.has(field) && !datetime?.has(field))) continue;
+			if (
+				!field ||
+				(!trimmed.has(field) && !retargeted.has(field) && !datetime?.has(field))
+			)
+				continue;
 			const place = nodePlace(position, field);
 			for (const view of views) {
 				const op = operations.get(view.operationUuid);
@@ -2684,7 +2706,8 @@ function caseWriterSubjects(
 				]);
 				if (datetime?.has(field)) dates?.set(key, place);
 				if (
-					trimmed.has(field) &&
+					(trimmed.has(field) ||
+						(retargeted.has(field) && view.property === "case_name")) &&
 					!view.link &&
 					view.destination !== "worker-record" &&
 					isCaseScalarTextProperty(view.property) &&

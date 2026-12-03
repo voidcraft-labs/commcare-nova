@@ -51,7 +51,10 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
-import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
+import {
+	caseNameUsesSavedRequired,
+	caseNameUsesSavedValidation,
+} from "@/lib/domain/caseScalarTextGuard";
 import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
@@ -3236,19 +3239,47 @@ export function buildCaseOperationProgramFromDoc(args: {
 						? "childless"
 						: "omitted";
 		const targetTypes = directTargetTypes.get(operation.uuid);
-		const nameFieldUuid = operation.name && bareRead(operation.name);
-		const nameField =
-			nameFieldUuid === undefined ? undefined : doc.fields[nameFieldUuid];
+		const usesSavedNameRules = (value: Expression | undefined) => {
+			if (value === undefined || authoredCaseChanges.has(operation.uuid))
+				return false;
+			const fieldUuid = bareRead(value);
+			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
+			return (
+				field !== undefined &&
+				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
+			);
+		};
+		const creates =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		const rename =
+			operation.action === "own" && form.type !== "registration"
+				? operation.name
+				: operation.action === "create" || operation.action === "update"
+					? operation.rename
+					: undefined;
+		const blankNameWrites = new Set(
+			operation.writes?.flatMap(({ property, value, via }, index) =>
+				property === "case_name" &&
+				via !== undefined &&
+				usesSavedNameRules(value)
+					? [index]
+					: [],
+			),
+		);
 		return {
 			operation,
 			guardConditions,
-			...((operation.action === "create" ||
-				(operation.action === "own" && form.type === "registration")) &&
-				nameField !== undefined &&
-				!authoredCaseChanges.has(operation.uuid) &&
-				caseNameUsesSavedValidation(nameField) && {
+			...(blankNameWrites.size > 0 && {
+				allowBlankNameWrites: blankNameWrites,
+			}),
+			...(creates &&
+				usesSavedNameRules(operation.name) && {
 					allowBlankCreateName: true as const,
 				}),
+			...(usesSavedNameRules(rename) && {
+				allowBlankRename: true as const,
+			}),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&

@@ -657,6 +657,8 @@ const CASE_SETTINGS_RESPELLED = "case-settings-respelled";
 export interface ProposedValue {
 	readonly field: DraftField;
 	readonly link: boolean;
+	/** The saved action names the generated trimmed answer. */
+	readonly trimmed?: true;
 	/** A date-and-time question's answer saved as it is, which CommCare keeps
 	 *  as its day: the property it writes is a `date` one. */
 	readonly day?: true;
@@ -1009,7 +1011,11 @@ export function questionValue(
 				ctx.writeDraft(() => xform.settle(node, "generated"));
 			return {
 				kind: "value",
-				value: { field: owner, link: role.purpose === "url" },
+				value: {
+					field: owner,
+					link: role.purpose === "url",
+					...(role.purpose === "trimmed" && { trimmed: true }),
+				},
 				datetimeSibling: role.purpose === "datetime",
 			};
 		}

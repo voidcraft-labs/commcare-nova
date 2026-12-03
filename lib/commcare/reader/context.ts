@@ -102,6 +102,8 @@ export interface DraftForm {
 	/** Each create block's `@case_id` path, absolute from the data root, to the UUID of the
 	 *  operation read from it. Empty until the case management stage sets it. */
 	operationIdPaths: ReadonlyMap<string, Uuid>;
+	/** Raw case-name action paths that first publish changes to already-saved trimmed siblings. */
+	retargetedCaseNames?: readonly string[];
 }
 
 /** What the accounting's close gives. */
