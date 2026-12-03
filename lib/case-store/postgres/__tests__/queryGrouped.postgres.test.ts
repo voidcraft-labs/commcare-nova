@@ -27,10 +27,12 @@
 import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CaseType } from "@/lib/domain";
+import type { CaseTileConnectionPredicate } from "@/lib/domain/caseTileConnectionTest";
 import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
 import { proseText } from "@/lib/domain/prose";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
+import { TileGroupingAmbiguityError } from "../../errors";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
 import type { Database } from "../../sql/database";
@@ -319,6 +321,83 @@ describe("PostgresCaseStore.queryGrouped", () => {
 				missingIndexTest: test,
 			}),
 		).toBe(3);
+	});
+
+	it("picks a wildcard connection in order after its filters and reports unqualified ambiguity", async () => {
+		const store = makeStore();
+		const { south } = await seed(store);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const ada = await db
+			.selectFrom("cases")
+			.select("case_id")
+			.where("app_id", "=", APP_ID)
+			.where("case_name", "=", "Ada")
+			.executeTakeFirstOrThrow();
+		await db
+			.insertInto("case_indices")
+			.values({
+				case_id: ada.case_id,
+				ancestor_id: south,
+				identifier: "a.extension",
+				relationship: "extension",
+				target_case_type: "household",
+				depth: 1,
+			})
+			.execute();
+		const read = (
+			indexPredicates: CaseTileConnectionPredicate[] | undefined,
+			groupOffset = 0,
+		) =>
+			store.queryGrouped({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "visit",
+				caseTypeSchemas: schemas(),
+				indexIdentifier: "*",
+				indexGroupKey: "relationship",
+				indexPredicates,
+				sort: byName,
+				groupOffset,
+				groupLimit: 10,
+			});
+		const names = async (indexPredicates: CaseTileConnectionPredicate[]) =>
+			(await read(indexPredicates)).groups.map(({ key, rows }) => [
+				key,
+				rows.map(({ case_name }) => case_name),
+			]);
+		const first = { kind: "position", position: 1.9 } as const;
+		const child = {
+			kind: "is",
+			field: "relationship",
+			value: "child",
+		} as const;
+		await expect(read(undefined)).rejects.toBeInstanceOf(
+			TileGroupingAmbiguityError,
+		);
+		await expect(read(undefined, 100)).rejects.toBeInstanceOf(
+			TileGroupingAmbiguityError,
+		);
+		expect(await names([first])).toEqual([
+			["extension", ["Ada"]],
+			["child", ["Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		]);
+		expect(await names([child, first])).toEqual([
+			["child", ["Ada", "Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		]);
+		expect(await names([first, child])).toEqual([
+			["", ["Ada", "Eve"]],
+			["child", ["Ben", "Cal", "Dot"]],
+		]);
+		expect(
+			await store.count({
+				appId: APP_ID,
+				caseType: "visit",
+				missingIndexIdentifier: "*",
+				missingIndexPredicates: [first, child],
+			}),
+		).toBe(2);
 	});
 
 	it("pages by group, and a returned group is whole", async () => {

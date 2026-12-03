@@ -28,6 +28,9 @@ import {
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionCardinality,
 	caseSelectionMaximum,
+	canSubscribeToSearchAddress,
+	isSearchAddressFieldName,
+	searchAddressReceiverProblem,
 	columnSchema,
 	columnSort,
 	columnSortSchema,
@@ -949,6 +952,45 @@ describe("multi-select search answer delimiter", () => {
 		expect(splitMultiSelectSearchAnswer("")).toEqual([]);
 		expect(splitMultiSelectSearchAnswer("#,#north#,#")).toEqual(["north"]);
 		expect(joinMultiSelectSearchAnswer([])).toBe("");
+	});
+});
+
+describe("address picker names and receiver topics", () => {
+	it.each([
+		["home", true, true],
+		["café", true, true],
+		["home-area", true, false],
+		["-", true, false],
+		["1home", false, false],
+		["home.area", false, false],
+	])("reads %s as a picker and receiver topic", (name, picker, topic) => {
+		expect(isSearchAddressFieldName(name)).toBe(picker);
+		expect(canSubscribeToSearchAddress(name)).toBe(topic);
+		if (!picker) return;
+		const source = {
+			kind: "address" as const,
+			type: "address" as const,
+			name,
+			uuid: u(5),
+			label: "Home",
+		};
+		const target = simpleSearchInputDef(
+			u(1),
+			"district",
+			"District",
+			"text",
+			"district",
+			{
+				addressReceiver: {
+					kind: "address",
+					source: source.uuid,
+					parts: ["region"],
+				},
+			},
+		);
+		expect(searchAddressReceiverProblem(target, [source, target])).toBe(
+			topic ? undefined : "source-topic",
+		);
 	});
 });
 

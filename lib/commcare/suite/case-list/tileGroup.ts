@@ -40,7 +40,10 @@ import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import type { CaseTileGrouping } from "@/lib/domain";
 import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
 
-type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key" | "test">;
+type GroupingKey = Pick<
+	CaseTileGrouping,
+	"identifier" | "key" | "test" | "predicates"
+>;
 
 const INDEX_ATTRIBUTES = {
 	"case-type": "case_type",
@@ -73,12 +76,15 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 
 /** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
+	const tests = (grouping.predicates ?? []).map((step) =>
+		step.kind === "position" ? w.num(step.position) : conditionWire(step),
+	);
+	if (grouping.test !== undefined) tests.push(conditionWire(grouping.test));
 	return [
 		w.step("index"),
-		w.step(
-			grouping.identifier,
-			grouping.test === undefined ? [] : [conditionWire(grouping.test)],
-		),
+		grouping.identifier === "*"
+			? w.wildcard(tests)
+			: w.step(grouping.identifier, tests),
 		...(grouping.key === undefined
 			? []
 			: [w.attr(INDEX_ATTRIBUTES[grouping.key])]),

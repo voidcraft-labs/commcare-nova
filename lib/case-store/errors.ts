@@ -26,6 +26,16 @@
 
 const INDENT = "    ";
 
+/** CommCare expects the selected tile connection to yield one value. */
+export class TileGroupingAmbiguityError extends Error {
+	readonly name = "TileGroupingAmbiguityError";
+	constructor() {
+		super(
+			"A case in this list has more than one connection matching its tile grouping. Refine the connection selection so each case has at most one match.",
+		);
+	}
+}
+
 /**
  * Thrown by an automation-scoped `CaseStore.count` when its target population
  * contains an open case with more than one distinct extension host. CommCare
@@ -482,19 +492,22 @@ export const CLAIM_CASE_ID_MAX_LENGTH = 255;
  */
 export class ClaimCasesInputError extends Error {
 	readonly name = "ClaimCasesInputError";
-	constructor() {
+	constructor(maximum = CLAIM_CASE_IDS_LIMIT) {
 		super(
-			"A claim names 1 to 1,000 distinct case ids, each 1 to 255 characters. Check the caller that collects the chosen cases.",
+			`A claim names 1 to ${maximum.toLocaleString("en-US")} distinct case ids, each 1 to 255 characters. Check the caller that collects the chosen cases.`,
 		);
 	}
 }
 
 /** Refuse a claim's `caseIds` outside the bounds {@link ClaimCasesInputError}
  *  names. */
-export function requireClaimCaseIds(caseIds: readonly string[]): void {
+export function requireClaimCaseIds(
+	caseIds: readonly string[],
+	maximum = CLAIM_CASE_IDS_LIMIT,
+): void {
 	if (
 		caseIds.length === 0 ||
-		caseIds.length > CLAIM_CASE_IDS_LIMIT ||
+		caseIds.length > maximum ||
 		caseIds.some(
 			(id) =>
 				typeof id !== "string" ||
@@ -503,7 +516,7 @@ export function requireClaimCaseIds(caseIds: readonly string[]): void {
 		) ||
 		new Set(caseIds).size !== caseIds.length
 	) {
-		throw new ClaimCasesInputError();
+		throw new ClaimCasesInputError(maximum);
 	}
 }
 
