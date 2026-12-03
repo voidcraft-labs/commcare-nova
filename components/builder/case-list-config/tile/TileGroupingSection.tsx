@@ -27,11 +27,6 @@
 //      said only where the app runs on Android. That Android shows every
 //      case as its own tile is the `tile-grouping` platform note.
 //
-// The heading depth offers only depths that cut the tile cleanly —
-// `tileGroupHeaderRowChoices`, the same arithmetic the validator refuses
-// on — so an author never reaches a rejected commit to discover a depth
-// was unavailable.
-
 "use client";
 
 import { useId, useRef, useState } from "react";
@@ -57,7 +52,6 @@ import {
 	orderedColumns,
 	type TileCell,
 	tileCellFor,
-	tileCellOnlyOnAndroid,
 	tileGroupHeaderRowChoices,
 	type Uuid,
 } from "@/lib/domain";
@@ -100,16 +94,12 @@ export function TileGroupingSection({
 	// keeps a stored cell but is not on the tile, so it must not widen
 	// this arithmetic either.
 	const cells: TileCell[] = [];
-	const androidOnlyCells: TileCell[] = [];
-	const webApps = platforms.includes("web-apps");
 	for (const column of orderedColumns(config, "list")) {
 		const cell = tileCellFor(column, tile);
 		if (cell === undefined) continue;
 		cells.push(cell);
-		if (webApps && tileCellOnlyOnAndroid(column, cell))
-			androidOnlyCells.push(cell);
 	}
-	const choices = tileGroupHeaderRowChoices(cells, androidOnlyCells);
+	const choices = tileGroupHeaderRowChoices(cells);
 	const groupingKeyId = useId();
 	const reopenNotice = groupingReopenNotice(grouping, platforms);
 	const predicateOccurrences = new Map<string, number>();

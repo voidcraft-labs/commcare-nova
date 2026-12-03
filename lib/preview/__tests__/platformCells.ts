@@ -168,6 +168,24 @@ export const PLATFORM_CELLS: Readonly<
 		structural("android-app-question"),
 	"questions/intent-id-on-any-input-other-than-an-intent-typed-one-where-id@web-apps":
 		stated("android-app-answer"),
+	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body@web-apps":
+		stated("raw-grouped-tile-body-field"),
+	"menus-and-case-lists/case-tile-group-by-wildcard-or-position@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/case-tile-group-header-covers-all-cells@android":
+		stated("tile-grouping"),
+	"menus-and-case-lists/standalone-search-result-calculation@android":
+		structural("search-result-detail-text"),
+	"case-search/field-key-without-a-search-heading@web-apps": structural(
+		"search-unmatched-heading",
+	),
+	"case-search/search-heading-key-without-wording@web-apps": structural(
+		"search-missing-heading-wording",
+	),
 	// ── Refused, structural ────────────────────────────────────────────
 	"questions/date-and-time-xsd-datetime@web-apps":
 		structural("datetime-question"),
@@ -193,8 +211,6 @@ export const PLATFORM_CELLS: Readonly<
 		structural("forms-read-search"),
 	"case-search/inline-search-default-search-on-a-module-with-visible-inputs@android":
 		structural("forms-read-search"),
-	"menus-and-case-lists/android-only-value-in-a-grouped-tile-body@web-apps":
-		structural("raw-grouped-tile-body-field"),
 	"case-search/list-first-where-web-apps-is-declared@web-apps":
 		structural("list-first"),
 	"case-search/list-first-with-a-search-that-skips-to-results@web-apps":
