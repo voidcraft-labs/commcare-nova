@@ -618,7 +618,12 @@ async function readOpening(
 			if (
 				!list?.caseType ||
 				!validSelectionIds(ids, explicit ? 1 : caseSelectionMaximum(list)) ||
-				ids.some((id) => !menuOffersRecordType(list, restoredTypeOf(id) ?? ""))
+				ids.some((id) => {
+					const type = restoredTypeOf(id);
+					return explicit
+						? type !== list.caseType
+						: !menuOffersRecordType(list, type ?? "");
+				})
 			)
 				return false;
 			const carried = boundAfterSubmit

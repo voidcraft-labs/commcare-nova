@@ -47,7 +47,14 @@ import tablerRefresh from "@iconify-icons/tabler/refresh";
 import tablerSearch from "@iconify-icons/tabler/search";
 import tablerX from "@iconify-icons/tabler/x";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
@@ -1128,6 +1135,14 @@ export function CaseListScreen({
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
 		registeredCaseIds !== undefined || activeSearchInputValues !== undefined;
+	const readDoc = useMemo(
+		() =>
+			readsSearchResults
+				? listDoc
+				: workerListDocument(menuSource.doc, moduleUuid, listPurpose, false),
+		[readsSearchResults, listDoc, menuSource.doc, moduleUuid, listPurpose],
+	);
+	const readConfig = readDoc.modules[moduleUuid]?.caseListConfig;
 	/* Assigned-case exclusions constrain the Results population itself. They
 	 * therefore apply on the first load, with or without a visible Search
 	 * screen, and remain active when a worker clears or removes Search fields.
@@ -1591,6 +1606,7 @@ export function CaseListScreen({
 			},
 		);
 	};
+	const startAutomaticLookup = useEffectEvent(requestLookup);
 	const automaticLookupKey =
 		lookup?.automatic &&
 		lookupFrame &&
@@ -1607,8 +1623,8 @@ export function CaseListScreen({
 		)
 			return;
 		lastAutomaticLookup.current = automaticLookupKey;
-		void requestLookup();
-	}, [automaticLookupKey, requestLookup]);
+		void startAutomaticLookup();
+	}, [automaticLookupKey]);
 	// What this worker's device holds is derived from their assignment and the
 	// place tree, and neither is an argument to the read. Sign both into the
 	// request so an assignment edit or a place move re-asks instead of serving
@@ -2019,8 +2035,8 @@ export function CaseListScreen({
 				? undefined
 				: caseType?.name,
 		...(registeredCaseIds === undefined ? {} : { caseIds: registeredCaseIds }),
-		caseListConfig: canonicalConfig,
-		blueprint: listDoc,
+		caseListConfig: readConfig,
+		blueprint: readDoc,
 		...(moduleUuid === undefined ? {} : { moduleUuid }),
 		language: language.language,
 		/* The registered case is the whole population (the wire's frame keys
@@ -2175,8 +2191,8 @@ export function CaseListScreen({
 		parentCase: parentCaseConstraint,
 		ancestorDepth: 0,
 		moduleUuid,
-		caseListConfig: canonicalConfig,
-		blueprint: listDoc,
+		caseListConfig: readConfig,
+		blueprint: readDoc,
 		caseTypes,
 		// A canonical Details URL loads its case by identity rather than off
 		// the page, so this is the one read that could otherwise open a case
@@ -3655,8 +3671,8 @@ export function CaseListScreen({
 		const request = {
 			...scope,
 			caseType: caseType.name,
-			caseListConfig: canonicalConfig,
-			blueprint: toRscSerializableDoc(listDoc),
+			caseListConfig: readConfig,
+			blueprint: toRscSerializableDoc(readDoc),
 			language: language.language,
 			parentCase: parentCaseConstraint,
 			search: readsSearchResults,
@@ -4290,95 +4306,103 @@ export function CaseListScreen({
 				projectProse,
 			}),
 		}));
-	const formMenuPane = displayedFormMenuCase !== null && (
-		<div className="max-w-lg min-w-0 flex-1">
-			{/* Back is a step back: it leaves the menu's history entries for
-			 *  the list's, letting the case go, as CommCare's step back pops the
-			 *  case (`CommCareSession.stepBack`). The case's details the choice
-			 *  went through are no step of the session, and the menu's entry
-			 *  replaced them (`holdFormMenu`). */}
-			<Button
-				ref={formMenuBackRef}
-				type="button"
-				variant="ghost"
-				onClick={() => stepBackOffPreviewHeldMenu(previewSessionId)}
-				className="-ml-2 mb-3 gap-1.5 rounded-md px-2 py-1.5 text-[14px] text-nova-violet-bright not-disabled:hover:bg-nova-violet/[0.08] not-disabled:hover:text-nova-violet-bright"
-			>
-				<Icon icon={tablerChevronLeft} width="15" height="15" />
-				<WorkerText message="backToResults" />
-			</Button>
-			<h1
-				data-form-menu-case-title
-				className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]"
-			>
-				{displayedFormMenuCase.case_name || message("case")}
-			</h1>
-			{formMenuRead.kind === "refused" ? (
-				<PreviewDataRefusalPanel
-					surface="menu"
-					reason={formMenuRead.refusal.reason}
-				/>
-			) : (
-				<p className="mb-4 text-[13px] text-nova-text-muted">
-					{message("chooseCaseTask")}
-				</p>
-			)}
-			<PreviewMenuChoices
-				doc={menuSource.doc}
-				screen={{ kind: "menu", moduleUuid }}
-			>
-				{formMenuDecided.map(({ form, visibility, badge }) => {
-					const localizedFormName =
-						(localizedValues.get(generatedWordingId(form.uuid, "formTitle")) as
-							| string
-							| undefined) ?? form.name;
-					if (visibility === "hidden") return null;
-					if (visibility === "pending") {
+	const heldFormMenuChoice = stateBelongsToModule
+		? heldChoices?.[0]
+		: undefined;
+	const formMenuPane = displayedFormMenuCase !== null &&
+		heldFormMenuChoice !== undefined && (
+			<div className="max-w-lg min-w-0 flex-1">
+				{/* Back is a step back: it leaves the menu's history entries for
+				 *  the list's, letting the case go, as CommCare's step back pops the
+				 *  case (`CommCareSession.stepBack`). The case's details the choice
+				 *  went through are no step of the session, and the menu's entry
+				 *  replaced them (`holdFormMenu`). */}
+				<Button
+					ref={formMenuBackRef}
+					type="button"
+					variant="ghost"
+					onClick={() => stepBackOffPreviewHeldMenu(previewSessionId)}
+					className="-ml-2 mb-3 gap-1.5 rounded-md px-2 py-1.5 text-[14px] text-nova-violet-bright not-disabled:hover:bg-nova-violet/[0.08] not-disabled:hover:text-nova-violet-bright"
+				>
+					<Icon icon={tablerChevronLeft} width="15" height="15" />
+					<WorkerText message="backToResults" />
+				</Button>
+				<h1
+					data-form-menu-case-title
+					className="mb-1 min-w-0 font-display font-bold text-xl whitespace-normal break-words tracking-tighter text-nova-text [overflow-wrap:anywhere]"
+				>
+					{displayedFormMenuCase.case_name || message("case")}
+				</h1>
+				{formMenuRead.kind === "refused" ? (
+					<PreviewDataRefusalPanel
+						surface="menu"
+						reason={formMenuRead.refusal.reason}
+					/>
+				) : (
+					<p className="mb-4 text-[13px] text-nova-text-muted">
+						{message("chooseCaseTask")}
+					</p>
+				)}
+				<PreviewMenuChoices
+					doc={menuSource.doc}
+					screen={{ kind: "menu", moduleUuid }}
+				>
+					{formMenuDecided.map(({ form, visibility, badge }) => {
+						const localizedFormName =
+							(localizedValues.get(
+								generatedWordingId(form.uuid, "formTitle"),
+							) as string | undefined) ?? form.name;
+						if (visibility === "hidden") return null;
+						if (visibility === "pending") {
+							return (
+								<Skeleton
+									key={form.uuid}
+									className="h-[58px] w-full rounded-lg"
+								/>
+							);
+						}
 						return (
-							<Skeleton
+							<PreviewMenuChoice
 								key={form.uuid}
-								className="h-[58px] w-full rounded-lg"
-							/>
-						);
-					}
-					return (
-						<PreviewMenuChoice
-							key={form.uuid}
-							audioLabel={menuSource.forms[form.uuid]?.audioLabel}
-							label={localizedFormName}
-						>
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() =>
-									void openFormWithCase(form.uuid, displayedFormMenuCase, true)
-								}
-								className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
+								audioLabel={menuSource.forms[form.uuid]?.audioLabel}
+								label={localizedFormName}
 							>
-								<PreviewFormChoiceIcon
-									form={menuSource.forms[form.uuid] ?? form}
-								/>
-								<span
-									data-form-menu-choice-label
-									className="min-w-0 flex-1 whitespace-normal break-words text-sm font-medium text-nova-text [overflow-wrap:anywhere]"
+								<Button
+									type="button"
+									variant="outline"
+									onClick={() =>
+										void openFormWithCases(
+											form.uuid,
+											[heldFormMenuChoice],
+											true,
+										)
+									}
+									className="group h-auto min-h-11 w-full justify-start gap-3 whitespace-normal rounded-lg border-pv-input-border bg-pv-surface p-3 text-left duration-200 not-disabled:hover:border-pv-input-focus not-disabled:hover:bg-pv-surface not-disabled:hover:text-foreground"
 								>
-									{localizedFormName}
-								</span>
-								{badge && <Badge variant="muted">{badge}</Badge>}
-								<Icon
-									icon={tablerArrowRight}
-									width="15"
-									height="15"
-									className="text-nova-text-muted shrink-0"
-								/>
-							</Button>
-						</PreviewMenuChoice>
-					);
-				})}
-			</PreviewMenuChoices>
-			<HiddenItemsReveal items={formMenuHidden} />
-		</div>
-	);
+									<PreviewFormChoiceIcon
+										form={menuSource.forms[form.uuid] ?? form}
+									/>
+									<span
+										data-form-menu-choice-label
+										className="min-w-0 flex-1 whitespace-normal break-words text-sm font-medium text-nova-text [overflow-wrap:anywhere]"
+									>
+										{localizedFormName}
+									</span>
+									{badge && <Badge variant="muted">{badge}</Badge>}
+									<Icon
+										icon={tablerArrowRight}
+										width="15"
+										height="15"
+										className="text-nova-text-muted shrink-0"
+									/>
+								</Button>
+							</PreviewMenuChoice>
+						);
+					})}
+				</PreviewMenuChoices>
+				<HiddenItemsReveal items={formMenuHidden} />
+			</div>
+		);
 	const multiFormMenuRead = readPreviewScreen(() =>
 		multiFormMenuChoices !== undefined ? decideMultiCaseLoadingForms() : [],
 	);

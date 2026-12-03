@@ -28,6 +28,7 @@ import {
 	projectWorkerModule,
 	type WorkerListPurpose,
 	workerListFor,
+	workerListReadConfig,
 } from "../workerModule";
 import type { readCases } from "./caseDataBindingHelpers";
 import { previewCaseStoreOrder } from "./caseListOrder";
@@ -281,7 +282,11 @@ export async function serverRecordsRead(
 							: [registeredCaseId]
 						: undefined,
 					caseTypeSchemas: world.caseTypeSchemas,
-					caseListConfig: mod.caseListConfig,
+					caseListConfig: workerListReadConfig(
+						mod.caseListConfig,
+						listPurpose,
+						searched,
+					),
 					...(mod.caseListConfig !== undefined && {
 						order: previewCaseStoreOrder(
 							{ ...mod, caseType },

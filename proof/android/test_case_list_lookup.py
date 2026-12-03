@@ -366,6 +366,11 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                 command = "search_command.m0"
                 [query] = suite.xpath(".//remote-request[command/@id=$command]/session/query", command=command)
                 storage = query.get("storage-instance")
+                [advanced_parent, advanced_child] = suite.xpath(
+                    ".//entry[command/@id='m1-f0']/session/datum[@detail-select]/@nodeset"
+                )
+                assert "@case_type = 'household'" in advanced_parent and "'member'" not in advanced_parent
+                assert "@case_type = 'member'" in advanced_child
                 [search_detail] = suite.xpath(
                     ".//remote-request[command/@id=$command]/session/datum[@detail-select]/@detail-select",
                     command=command,
@@ -404,6 +409,7 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                        "holds": [{"key": "app", "pointer": "", "value": None}]}
             write_evidence("case-lookup-mixed-result-types-source", source)
             [read] = retain.run_bundle([{"id": "case-lookup-mixed-result-types-read", **options}])
+            write_evidence("case-lookup-mixed-result-types-nova", read.get("findings", []))
             assert read["kind"] == "read", read.get("findings")
             doc = read["held"][0]["found"]
             menu_uuid = doc["moduleOrder"][0]

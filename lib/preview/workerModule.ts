@@ -314,6 +314,19 @@ export function workerListExcludedOwners(
 		: module?.caseSearchConfig?.excludedOwnerIds;
 }
 
+/** An advanced browse datum selects its declared type. Its independent
+ * remote Search keeps every configured result type. */
+export function workerListReadConfig(
+	config: CaseListConfig | undefined,
+	purpose: WorkerListPurpose | undefined,
+	searchResults: boolean,
+): CaseListConfig | undefined {
+	if (!purpose || searchResults || !config?.additionalCaseTypes?.length)
+		return config;
+	const { additionalCaseTypes: _remoteTypes, ...browse } = config;
+	return browse;
+}
+
 /** The list read validates its configuration against its owning module.
  * Carry its real physical datum's configuration on both sides of that
  * check, including filters that a standalone menu item does not apply. */
@@ -321,12 +334,20 @@ export function workerListDocument(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	purpose?: WorkerListPurpose,
+	searchResults = true,
 ): BlueprintDoc {
 	if (!purpose) return doc;
 	const module = workerListFor(doc.modules[moduleUuid], purpose);
-	return module
-		? { ...doc, modules: { ...doc.modules, [moduleUuid]: module } }
-		: doc;
+	if (!module) return doc;
+	const caseListConfig = workerListReadConfig(
+		module.caseListConfig,
+		purpose,
+		searchResults,
+	);
+	return {
+		...doc,
+		modules: { ...doc.modules, [moduleUuid]: { ...module, caseListConfig } },
+	};
 }
 
 /** The case and Search details can give one tab independent wording. */
