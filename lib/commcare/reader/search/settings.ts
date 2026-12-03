@@ -16,7 +16,6 @@ import {
 	emptyCaseListConfig,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
-	type SearchInputDef,
 	searchResultsNameSchema,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -1488,9 +1487,17 @@ function promptDifference(
 	}
 	// Group keys change with row placement in the Case List editor. The
 	// first pass already proved every field belongs to its preceding heading.
-
+	const redundantAddressInput =
+		stored.appearance === "address" &&
+		stored.input_ === "address" &&
+		ours.appearance === "address" &&
+		BLANK(ours.input_);
 	for (const key of PROMPT_PLAIN_KEYS)
-		if (!(BLANK(stored[key]) && BLANK(ours[key])) && stored[key] !== ours[key])
+		if (
+			!(key === "input_" && redundantAddressInput) &&
+			!(BLANK(stored[key]) && BLANK(ours[key])) &&
+			stored[key] !== ours[key]
+		)
 			return `schema:CaseSearchProperty.${key}`;
 	if (
 		(stored.appearance === "barcode_scan") !==
@@ -1681,72 +1688,6 @@ function heldSearchLevels(ctx: ReadContext, mod: Module): SearchConfigRewrites {
 	};
 }
 
-function callArgs(
-	node: FormSyntax,
-	name: string,
-	count: number,
-): readonly FormSyntax[] | undefined {
-	const expression = core(node);
-	return expression.kind === "call" &&
-		expression.name === name &&
-		expression.args.length === count
-		? expression.args
-		: undefined;
-}
-
-/** Core checks only a nonempty answer. A lowercase ASCII rule on this same
- * input already rejects an answer containing either quote. Accept only the
- * exact direct-input guard we generate after that rule. A computed value,
- * another field's answer, or any additional requirement needs its own proof.
- */
-function redundantQuoteCheck(
-	field: SearchInputDef,
-	stored: unknown,
-	printed: unknown,
-): boolean {
-	if (field.kind === "hidden" || field.validation?.message !== undefined)
-		return false;
-	const rule = field.validation?.rule;
-	if (
-		rule?.kind !== "matches-pattern" ||
-		rule.pattern !== "^[a-z]+$" ||
-		rule.left.kind !== "term" ||
-		rule.left.term.kind !== "input" ||
-		rule.left.term.searchInputUuid !== field.uuid ||
-		typeof stored !== "string" ||
-		typeof printed !== "string"
-	)
-		return false;
-	const before = readFormSyntax(stored);
-	const after = readFormSyntax(printed);
-	if (!before.ok || !before.node || !after.ok || !after.node) return false;
-	const merged = core(after.node);
-	if (
-		merged.kind !== "binary" ||
-		merged.op !== "and" ||
-		!sameSyntax(merged.left, before.node)
-	)
-		return false;
-	const [text] = callArgs(merged.left, "regex", 2) ?? [];
-	// Core reads the input via its node-set-to-value conversion, as printed
-	// by the expression emitter. The typed rule above already binds its UUID.
-	const answer = text && (callArgs(text, "if", 3)?.[1] ?? text);
-	const [rejection] = callArgs(merged.right, "not", 1) ?? [];
-	if (!answer || !rejection) return false;
-	const parts = clauses(rejection, "and");
-	if (parts.length !== 3) return false;
-	const [present] = callArgs(parts[0], "count", 1) ?? [];
-	if (!present || !sameSyntax(present, answer)) return false;
-	const quotes = parts.slice(1).map((part) => {
-		const [value, quote] = callArgs(part, "contains", 2) ?? [];
-		const literal = quote && core(quote);
-		return value && sameSyntax(value, answer) && literal?.kind === "string"
-			? literal.value
-			: undefined;
-	});
-	return quotes.includes("'") && quotes.includes('"');
-}
-
 /** The surface key of the first difference between the stored search and the projection's,
  *  `default_properties` aside (the rows are held by `rows.ts`). Each expression slot prints at
  *  the level the reading held it (`heldSearchLevels`), so a slot held with a rewrite withheld is
@@ -1763,6 +1704,7 @@ function searchDifference(
 	mod: Module,
 	stored: JsonCursor,
 	prompts: readonly PromptReading[],
+	runtimeGuards: ReadonlyMap<string, RuntimeGuardAssertion>,
 	fields?: Map<string, string | undefined>,
 	addedGuards?: Set<string>,
 ): string | undefined {
@@ -1889,19 +1831,40 @@ function searchDifference(
 				}
 			}
 		}
+		const guard = runtimeGuards.get(prompt.pointer);
+		const before = stored[0];
+		const after = ours[0];
 		if (
 			field &&
+			field.kind !== "hidden" &&
+			field.validation !== undefined &&
+			field.validation.message === undefined &&
+			guard !== undefined &&
 			stored.length === 1 &&
 			ours.length === 1 &&
-			stored[0] &&
-			ours[0] &&
-			redundantQuoteCheck(field, stored[0].test, ours[0].test)
+			typeof before?.test === "string" &&
+			typeof after?.test === "string"
 		) {
-			addedGuards?.add(prompt.pointer);
-			projected = {
-				...projected,
-				validations: [{ ...ours[0], test: stored[0].test }],
-			};
+			const original = guardEnding(before.test, guard.test);
+			const emitted = guardEnding(after.test, guard.test);
+			const alreadyGuarded =
+				(original?.whole === true && emitted?.whole === true) ||
+				(original?.rule !== undefined &&
+					emitted?.rule !== undefined &&
+					sameXPathValue(original.rule, emitted.rule, true));
+			const addedGuard =
+				original === undefined &&
+				((emitted?.whole === true &&
+					sameXPathValue(before.test, "true()", true)) ||
+					(emitted?.rule !== undefined &&
+						sameXPathValue(emitted.rule, before.test, true)));
+			if (alreadyGuarded || addedGuard) {
+				if (addedGuard) addedGuards?.add(prompt.pointer);
+				projected = {
+					...projected,
+					validations: [{ ...after, test: before.test }],
+				};
+			}
 		}
 		const savedReceiver = savedReceivers.get(prompt.pointer);
 		const key =
@@ -1933,11 +1896,10 @@ function searchDifference(
  * ends with it as its last top-level conjuncts, the field's own rule before it: the guard is the
  * one the projection joins to the field's check (`searchPrompts.ts::buildValidation`), printed by
  * the production projection of `mod` with the fields holding no check of their own, compared
- * conjunct by conjunct as parsed trees. `rule` is the source's text of the conjuncts before the
- * guard, where one node of the stored test holds them all (`a and b and G`, `(a or b) and G`); it
- * is absent where the guard is the whole test, or where the guard's conjuncts and the rule's share
- * a group (`a and (b and G)`), whose rule no text of the source spells alone. Undefined where the
- * test does not end with the guard. A field's check prints into its own property alone, so the
+ * conjunct by conjunct as parsed trees. `rule` is the conjunction before
+ * the guard, present whenever the guard isn't the whole test. The clause
+ * order stays the same even when the saved grouping straddles that boundary.
+ * A field's check prints into its own property alone, so the
  * menu is printed once for every field asked, with all of their checks taken off. The guard reads
  * the menu's rows, so it is asked once they are placed.
  */
@@ -1964,21 +1926,46 @@ export function runtimeGuardEndings(
 		  }
 		| undefined
 	>();
-	const asked = prompts.flatMap((prompt) => {
+	const guards = projectedRuntimeGuards(ctx, doc, mod, prompts);
+	for (const prompt of prompts) {
 		const validations = prompt.cursor.peek("validations");
 		const first = Array.isArray(validations) ? validations[0] : undefined;
 		const stored = isJsonObject(first) ? first.test : undefined;
-		return typeof stored === "string" ? [{ prompt, stored }] : [];
+		const guard = guards.get(prompt.cursor.pointer);
+		if (typeof stored !== "string" || guard === undefined) continue;
+		const ending = guardEnding(stored, guard.test);
+		if (ending) endings.set(prompt, { ...ending, message: guard.message });
+	}
+	return endings;
+}
+
+interface RuntimeGuardAssertion {
+	readonly test: string;
+	readonly message: SearchRuntimeValidationMessage;
+}
+
+/** Ask the production projection for just the generated check on each field. */
+function projectedRuntimeGuards(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	mod: Module,
+	prompts: readonly PromptReading[],
+): ReadonlyMap<string, RuntimeGuardAssertion> {
+	const guards = new Map<string, RuntimeGuardAssertion>();
+	const asked = prompts.filter((prompt) => {
+		const validations = prompt.cursor.peek("validations");
+		const first = Array.isArray(validations) ? validations[0] : undefined;
+		return isJsonObject(first) && typeof first.test === "string";
 	});
-	if (asked.length === 0) return endings;
-	const uuids = new Set(asked.map(({ prompt }) => prompt.uuid));
+	if (asked.length === 0) return guards;
+	const uuids = new Set(asked.map((prompt) => prompt.uuid));
 	const unchecked = withCandidate(doc, (draft) => {
 		for (const one of draft.modules[mod.uuid]?.caseListConfig?.searchInputs ??
 			[])
 			if (uuids.has(one.uuid) && one.kind !== "hidden") delete one.validation;
 	});
 	const without = unchecked.modules[mod.uuid];
-	if (without === undefined) return endings;
+	if (without === undefined) return guards;
 	const inputs = readProjectionInputs(ctx);
 	let properties: readonly unknown[];
 	try {
@@ -1993,11 +1980,12 @@ export function runtimeGuardEndings(
 		properties = Array.isArray(ours.properties) ? ours.properties : [];
 	} catch (error) {
 		rethrowWorkStop(error);
-		return endings;
+		return guards;
 	}
-	for (const { prompt, stored } of asked) {
+	for (const prompt of asked) {
 		const property = properties.find(
-			(one) => isJsonObject(one) && one.name === prompt.name,
+			(one) =>
+				isJsonObject(one) && one.is_group !== true && one.name === prompt.name,
 		);
 		const printedChecks = isJsonObject(property)
 			? property.validations
@@ -2009,11 +1997,10 @@ export function runtimeGuardEndings(
 		const message = SEARCH_RUNTIME_VALIDATION_MESSAGES.find(
 			(one) => one.message === texts?.en,
 		);
-		const ending =
-			typeof guard === "string" ? guardEnding(stored, guard) : undefined;
-		if (ending && message) endings.set(prompt, { ...ending, message });
+		if (typeof guard === "string" && message)
+			guards.set(prompt.cursor.pointer, { test: guard, message });
 	}
-	return endings;
+	return guards;
 }
 
 /** Where `stored` ends with `guard` as its last top-level conjuncts, the rule before it (see
@@ -2043,9 +2030,14 @@ function guardEnding(
 	if (!ends) return undefined;
 	if (offset === 0) return { whole: true };
 	const rule = leadingClauses(storedSyntax.node, guardClauses.length);
-	return rule === undefined
-		? { whole: false }
-		: { whole: false, rule: stored.slice(rule.from, rule.to) };
+	const text =
+		rule !== undefined
+			? stored.slice(rule.from, rule.to)
+			: storedClauses
+					.slice(0, offset)
+					.map(({ from, to }) => `(${stored.slice(from, to)})`)
+					.join(" and ");
+	return { whole: false, rule: text };
 }
 
 /** The node of `node`'s `and` chain that holds every conjunct but the last `count`, where one
@@ -2172,6 +2164,12 @@ export function settleSearchSettings(
 			}
 		});
 	};
+	const runtimeGuards = projectedRuntimeGuards(
+		ctx,
+		start,
+		start.modules[module.uuid] as Module,
+		ruled.map(({ prompt }) => prompt),
+	);
 	const compared = (
 		doc: BlueprintDoc,
 		fields?: Map<string, string | undefined>,
@@ -2184,6 +2182,7 @@ export function settleSearchSettings(
 				doc.modules[module.uuid] as Module,
 				cursor,
 				prompts,
+				runtimeGuards,
 				fields,
 				addedGuards,
 			);

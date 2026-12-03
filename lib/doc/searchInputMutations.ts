@@ -332,6 +332,11 @@ export function searchInputUpdateMutation(
 	const { uuid: _uuid, ...searchInput } = {
 		...structuredClone(replacement),
 		...(retainedDefault !== undefined && { savedDefault: retainedDefault }),
+		...(source === "editor" &&
+			replacement.group === undefined &&
+			current.savedGroupKey !== undefined && {
+				savedGroupKey: current.savedGroupKey,
+			}),
 		uuid: current.uuid,
 	};
 	return {

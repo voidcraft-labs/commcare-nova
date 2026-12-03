@@ -1,4 +1,5 @@
 // Core's DateRangeUtils, called once per starting value before the screen opens.
+
 import type { SearchInputDef, Uuid } from "@/lib/domain";
 import { javaZoneOffsetMs } from "@/lib/domain/javaZoneOffset";
 import { ianaZoneOffsetMs } from "@/lib/domain/temporalValues";
@@ -9,6 +10,7 @@ import {
 	javaRangeDefaultDay,
 } from "../xpath/coreDays";
 import { isValidCalendarDate } from "./dateRangeInputValidation";
+import { searchDraftKey } from "./searchDraftKeys";
 
 type RangeAnswer =
 	| { readonly kind: "pair"; readonly from: string; readonly to: string }
@@ -127,12 +129,13 @@ export function setStartingRangeValues(
 ): void {
 	const range = startingSearchRange(value, epoch, zone);
 	if (range.kind === "unparsed") {
-		values.set(`${name}:starting`, range.text);
+		values.set(searchDraftKey(name, "starting"), range.text);
 		return;
 	}
-	values.set(`${name}:from`, range.from);
-	values.set(`${name}:to`, range.to);
-	if (range.from > range.to) values.set(`${name}:starting`, value);
+	values.set(searchDraftKey(name, "from"), range.from);
+	values.set(searchDraftKey(name, "to"), range.to);
+	if (range.from > range.to)
+		values.set(searchDraftKey(name, "starting"), value);
 }
 
 /** HQ's Web Apps query view decodes defaults with its M/D/YYYY date input
@@ -205,13 +208,14 @@ export function webSearchRangeDraft(
 	const labels = new Map<string, string>();
 	for (const input of inputs) {
 		if (input.kind === "hidden" || input.type !== "date-range") continue;
-		const text = starting.get(`${input.name}:starting`);
-		if (text === undefined || starting.has(`${input.name}:from`)) continue;
+		const text = starting.get(searchDraftKey(input.name, "starting"));
+		if (text === undefined || starting.has(searchDraftKey(input.name, "from")))
+			continue;
 		draft ??= new Map(starting);
-		draft.delete(`${input.name}:starting`);
+		draft.delete(searchDraftKey(input.name, "starting"));
 		const values = text.split("#,#").filter(Boolean);
 		if (values.length !== 1) {
-			draft.delete(input.name + ":opening");
+			draft.delete(searchDraftKey(input.name, "opening"));
 			continue;
 		}
 		const pieces = values[0]
@@ -234,7 +238,10 @@ export function webSearchRangeDraft(
 		if (dates.length !== 2 || dates[0] > dates[1]) {
 			// The Web Apps text field displays every readable date. Submitting
 			// without editing encodes them all, even when HQ rejects that criterion.
-			draft.set(`${input.name}:starting`, `__range__${dates.join("__")}`);
+			draft.set(
+				searchDraftKey(input.name, "starting"),
+				`__range__${dates.join("__")}`,
+			);
 			const display = dates.map((day) => {
 				const year = day.slice(0, -6);
 				const month = day.slice(-5, -3);
@@ -243,9 +250,9 @@ export function webSearchRangeDraft(
 			});
 			labels.set(input.name, display.join(" to "));
 		} else {
-			draft.delete(input.name + ":opening");
-			draft.set(`${input.name}:from`, dates[0]);
-			draft.set(`${input.name}:to`, dates[1]);
+			draft.delete(searchDraftKey(input.name, "opening"));
+			draft.set(searchDraftKey(input.name, "from"), dates[0]);
+			draft.set(searchDraftKey(input.name, "to"), dates[1]);
 		}
 	}
 	return { draft: draft ?? starting, labels };

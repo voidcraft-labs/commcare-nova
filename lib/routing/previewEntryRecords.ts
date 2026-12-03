@@ -38,6 +38,7 @@ export const PREVIEW_ENTRY_STATE_KEY = "__novaEntry";
 export interface PreviewEntryHeldMenu {
 	readonly moduleUuid: Uuid;
 	readonly recordSelection?: import("@/lib/preview/engine/formOpeningSnapshot").SealedPreviewSelection;
+	readonly recordSelectionCount?: number;
 	readonly cases: readonly PreviewCaseChoice[];
 	readonly afterList?: true;
 }

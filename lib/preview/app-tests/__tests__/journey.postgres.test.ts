@@ -36,6 +36,7 @@ import { readAppTestSteps } from "@/lib/db/appTests";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
+	advancedSearchInputDef,
 	calculatedColumn,
 	collectTranslationUnits,
 	columnSort,
@@ -47,7 +48,7 @@ import {
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, input, literal, term } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseText } from "@/lib/domain/prose";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
@@ -2289,6 +2290,215 @@ it("shows the exact submitted optional Search answer on the chosen result's Deta
 		});
 	}
 });
+
+it.each([
+	{ literalKey: false, formRead: false },
+	{ literalKey: true, formRead: false },
+	{ literalKey: false, formRead: true },
+	{ literalKey: true, formRead: true },
+])(
+	"restores range and field answers independently (literal key $literalKey, form read $formRead)",
+	async ({ literalKey, formRead }) => {
+		const rangeUuid = testUuid("app-test-saved-visit-range");
+		const otherUuid = testUuid("app-test-saved-range-looking-field");
+		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const columnUuid = testUuid("app-test-saved-visit-range-detail");
+		const secondColumnUuid = testUuid("app-test-saved-literal-key-detail");
+		const columns = [
+			{
+				uuid: columnUuid,
+				inputUuid: rangeUuid,
+				label: "Submitted visit range",
+			},
+			...(literalKey
+				? [
+						{
+							uuid: secondColumnUuid,
+							inputUuid: otherUuid,
+							label: "Submitted reference",
+						},
+					]
+				: []),
+		];
+		const mod = {
+			name: "People",
+			caseType: "person",
+			caseListConfig: {
+				...list,
+				columns: [
+					...list.columns,
+					...(formRead
+						? []
+						: columns.map(({ uuid, label, inputUuid }) => ({
+								...calculatedColumn(uuid, label, term(literal("Local")), {
+									notOnList: true,
+									visibleInList: false,
+								}),
+								searchResultDetail: { inputUuid, prefix: "[", suffix: "]" },
+							}))),
+				],
+				listColumnOrder: formRead
+					? list.listColumnOrder
+					: [...list.listColumnOrder, ...columns.map(({ uuid }) => uuid)],
+				detailColumnOrder: formRead
+					? list.detailColumnOrder
+					: [...list.detailColumnOrder, ...columns.map(({ uuid }) => uuid)],
+				searchInputs: [
+					simpleSearchInputDef(
+						rangeUuid,
+						"visit_date",
+						"Visit dates",
+						"date-range",
+						"visit_date",
+					),
+					...(literalKey
+						? [
+								advancedSearchInputDef(
+									otherUuid,
+									"visit_date:from",
+									"Reference",
+									"text",
+									{ kind: "match-all" },
+								),
+							]
+						: []),
+				],
+			},
+			...(formRead && { caseSearchConfig: { formsReadSearch: true as const } }),
+			forms: [
+				{
+					name: "Visit",
+					type: "followup" as const,
+					fields: [
+						f({
+							id: "range_entered",
+							kind: "text",
+							...(formRead && { default_value: term(input(rangeUuid)) }),
+						}),
+						...(formRead && literalKey
+							? [
+									f({
+										id: "reference",
+										kind: "text",
+										default_value: term(input(otherUuid)),
+									}),
+								]
+							: []),
+					],
+				},
+			],
+		};
+		const doc = buildDoc({
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [
+				{
+					name: "person",
+					properties: [
+						{
+							name: "visit_date",
+							data_type: "date",
+							label: proseText("Visit date"),
+						},
+					],
+				},
+			],
+			modules: [mod],
+		});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "visit-range",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Read the submitted visit range and reference",
+				scenario: {
+					records: [
+						{
+							id: "maya-person",
+							caseType: "person",
+							name: "Maya",
+							properties: { visit_date: "2025-03-12" },
+						},
+						{
+							id: "nia-person",
+							caseType: "person",
+							name: "Nia",
+							properties: { visit_date: "2025-04-12" },
+						},
+					],
+				},
+			},
+		});
+		const act = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		expect(
+			await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] }),
+		).toMatchObject({ screen: "search" });
+		expect(
+			await act({
+				kind: "search",
+				answers: [
+					{
+						name: literalKey ? "=from:visit_date" : "visit_date:from",
+						value: "2025-03-01",
+					},
+					{ name: "visit_date:to", value: "2025-03-31" },
+					...(literalKey
+						? [{ name: "visit_date:from", value: "Field reference" }]
+						: []),
+				],
+			}),
+		).toMatchObject({
+			screen: "results",
+			results: { rows: [expect.objectContaining({ case_id: "maya-person" })] },
+		});
+		const details = await act({ kind: "select", caseIds: ["maya-person"] });
+		expect(details).toMatchObject({ screen: "details" });
+		const range = "__range__2025-03-01__2025-03-31";
+		if (formRead) {
+			expect(await act({ kind: "continue" })).toMatchObject({ screen: "menu" });
+			expect(
+				await act({
+					kind: "form",
+					formUuid: doc.formOrder[doc.moduleOrder[0]][0],
+				}),
+			).toMatchObject({
+				screen: "form",
+				questions: expect.arrayContaining([
+					expect.objectContaining({ path: "range_entered", value: range }),
+					...(literalKey
+						? [
+								expect.objectContaining({
+									path: "reference",
+									value: "Field reference",
+								}),
+							]
+						: []),
+				]),
+			});
+		} else {
+			expect(details).toMatchObject({
+				record: {
+					calculated: {
+						[columnUuid]: `[${range}]`,
+						...(literalKey && { [secondColumnUuid]: "[Field reference]" }),
+					},
+				},
+			});
+		}
+	},
+);
 
 it("creates a place-owned record from empty entry using the worker reading advertised to authors", async () => {
 	const author = await makeDurableAuthoringHarness(h);
@@ -6013,15 +6223,47 @@ it("automatically opens and atomically closes the whole ordered case datum", {
 });
 
 it.each([
-	{ type: "close", automatic: false, maximum: 101, count: 101 },
-	{ type: "close", automatic: true, maximum: 101, count: 101 },
-	{ type: "followup", automatic: true, maximum: 501, count: 2 },
-] as const)(
-	"opens a bounded $type App Test with automatic selection $automatic and an authored limit of $maximum",
 	{
-		timeout: 30_000,
+		type: "close",
+		automatic: false,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
 	},
-	async ({ type, automatic, maximum, count }) => {
+	{
+		type: "close",
+		automatic: true,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 2,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 101,
+		writesNote: true,
+	},
+	{
+		type: "followup",
+		automatic: false,
+		maximum: 501,
+		count: 501,
+		writesNote: true,
+	},
+] as const)(
+	"opens a bounded $type App Test with automatic selection $automatic, a limit of $maximum and writes $writesNote",
+	{
+		timeout: 60_000,
+	},
+	async ({ type, automatic, maximum, count, writesNote }) => {
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -6029,7 +6271,14 @@ it.each([
 		);
 		const doc = buildDoc({
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-			caseTypes: [{ name: "person", properties: [] }],
+			caseTypes: [
+				{
+					name: "person",
+					properties: writesNote
+						? [{ name: "visit_note", label: "Visit note" }]
+						: [],
+				},
+			],
 			modules: [
 				{
 					name: "Close records",
@@ -6050,7 +6299,16 @@ it.each([
 							name: "Close these records",
 							type,
 							postSubmit: "app_home",
-							fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
+							fields: [
+								f({
+									kind: "hidden",
+									id: "done",
+									calculate: "'yes'",
+									...(writesNote && {
+										caseWrite: { caseType: "person", property: "visit_note" },
+									}),
+								}),
+							],
 						},
 					],
 				},
@@ -6064,7 +6322,8 @@ it.each([
 			name: `Name ${count - index}`,
 		}));
 		const caseIds = records.map(({ id }) => id);
-		const ordered = automatic ? caseIds : caseIds.toReversed();
+		const staged = !automatic && count > 200;
+		let ordered = automatic ? caseIds : caseIds.toReversed();
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -6076,7 +6335,7 @@ it.each([
 			expectedBlueprintSeq: 0,
 			input: {
 				purpose: "Submit the form for all chosen records together",
-				scenario: { records },
+				...(!staged && { scenario: { records } }),
 			},
 		});
 		let request = 0;
@@ -6090,14 +6349,50 @@ it.each([
 			return current.observation;
 		};
 		try {
+			if (staged) {
+				// The normal seed input is limited to 200 rows. Only this isolated
+				// namespace supplies the larger worker population for the test.
+				const cases = sql.id(appTestNamespace(current.testId), "cases");
+				await sql`INSERT INTO ${cases}
+					(app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+					SELECT ${scope.appId}, ${scope.projectId}, record.id, 'person', record.name,
+						'open', ${scope.actorUserId}, '{}'::jsonb
+					FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS record(id text, name text)
+				`.execute(h.db());
+				await step({ kind: "sync" });
+			}
 			expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
 				screen: automatic ? "menu" : "browse",
 			});
-			if (!automatic)
+			if (staged) {
+				ordered = [];
+				for (let offset = 0; offset < count; offset += 50) {
+					const page = await step({ kind: "page", offset });
+					const rendered = page.renderedResults as {
+						rows: readonly { recordId: string }[];
+					};
+					const displayed = rendered.rows.map(({ recordId }) => recordId);
+					const checked = displayed.toReversed();
+					ordered.push(...checked);
+					expect(
+						await step({
+							kind: "checkRecords",
+							caseIds: checked,
+							checked: true,
+						}),
+					).toMatchObject({ checkedCount: ordered.length });
+				}
+				expect(new Set(ordered).size).toBe(count);
+				expect(await step({ kind: "continueSelection" })).toMatchObject({
+					screen: "menu",
+					selectedCount: count,
+				});
+			} else if (!automatic) {
 				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
 					screen: "menu",
 					selected: ordered.map((id) => expect.objectContaining({ id })),
 				});
+			}
 			expect(await step({ kind: "form", formUuid })).toMatchObject({
 				screen: "form",
 			});
@@ -6112,6 +6407,14 @@ it.each([
 			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
 				type === "close" ? caseIds : [],
 			);
+			if (writesNote) {
+				const noted = await sql<{ case_id: string }>`
+					SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+					WHERE case_type = 'person' AND properties->>'visit_note' = 'yes'
+					ORDER BY case_id
+				`.execute(h.db());
+				expect(noted.rows.map(({ case_id }) => case_id)).toEqual(caseIds);
+			}
 		} finally {
 			await step({ kind: "finish" });
 		}

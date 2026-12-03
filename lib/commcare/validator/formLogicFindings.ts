@@ -33,6 +33,11 @@ import { FIELD_REFERENCE_SLOTS } from "@/lib/domain/referenceSlots";
 import type { Uuid } from "@/lib/domain/uuid";
 import { valueKindPhrase } from "@/lib/domain/valueKindPhrases";
 import {
+	CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+	companionOpeningCanHaveResults,
+	SHARED_COMPANION_VALUES_MESSAGE,
+} from "../sessionContext";
+import {
 	type ValidationError,
 	type ValidationErrorCode,
 	validationError,
@@ -692,6 +697,9 @@ export function formLogicFinding(
 						: {}),
 				};
 				message = selectedCasesMessage(owner.slotSubject, "its menu");
+			} else if (error.reason === "lookup-counts") {
+				details = { reason: "lookup-counts" };
+				message = error.message;
 			} else {
 				const repeat = repeatCrossed(error, ctx);
 				details = {
@@ -747,12 +755,47 @@ export function formLogicFinding(
 export function formLogicFindings(
 	expression: Expression,
 	ctx: ExpressionContext,
+	doc?: BlueprintDoc,
 ): readonly FormLogicFinding[] {
+	const sharedLookup: FormLogicFinding[] = [];
+	const form = ctx.form;
+	const opening =
+		form &&
+		doc?.forms[form.formUuid]?.computedDatums?.find(
+			(datum) => datum.key === CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+		);
+	if (
+		doc &&
+		form &&
+		opening &&
+		companionOpeningCanHaveResults(doc, form.moduleUuid, form.formUuid)
+	) {
+		walkExpression(expression, {
+			visitExpression: (node, path) => {
+				if (
+					node.kind === "case-list-lookup-count" ||
+					(node.kind === "case-list-lookup-counts" &&
+						!node.includesOpeningValue) ||
+					(node.kind === "term" &&
+						node.term.kind === "session-datum" &&
+						node.term.datum.kind === "entry-value" &&
+						node.term.datum.datum === opening.uuid)
+				)
+					sharedLookup.push({
+						code: "SESSION_DATUM_NOT_SUPPLIED",
+						message: SHARED_COMPANION_VALUES_MESSAGE,
+						slot: ctx.slot,
+						path,
+					});
+			},
+		});
+	}
 	return [
 		...semanticCheckErrors(checkExpression(expression, ctx)).map((error) =>
 			formLogicFinding(error, ctx, expression),
 		),
 		...locationsReadNeedsOrganization(expression, ctx),
+		...sharedLookup,
 	];
 }
 export function presentFormLogicFinding(
@@ -876,7 +919,7 @@ export function checkFormLogicSlot(
 				message: "This expression has no valid owning slot.",
 			}),
 		];
-	return formLogicFindings(expression, ctx).map((error) =>
+	return formLogicFindings(expression, ctx, doc).map((error) =>
 		presentFormLogicFinding(doc, slot, error),
 	);
 }

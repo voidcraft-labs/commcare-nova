@@ -649,7 +649,7 @@ const CASES: readonly Case[] = [
 		}),
 	),
 	{
-		title: "a name outside Nova's name grammar",
+		title: "a bare Search key that cannot name a stored property",
 		edit: (body) => renameFirst(body, "1st"),
 		findings: [[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "1st"]],
 	},
@@ -832,7 +832,7 @@ const CASES: readonly Case[] = [
 		},
 		findings: [
 			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+				`${S}legacy-address-input-without-address-appearance`,
 				"search",
 				"case_name",
 			],
@@ -853,22 +853,6 @@ const CASES: readonly Case[] = [
 				`${S}appearance-address-with-required-or-validations`,
 				"search",
 				"status",
-			],
-		],
-	},
-	{
-		title: "an address input type beside an address appearance",
-		edit: (body) => {
-			const prompt = first(body);
-			delete prompt.required;
-			prompt.appearance = "address";
-			prompt.input_ = "address";
-		},
-		findings: [
-			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-				"search",
-				"case_name",
 			],
 		],
 	},
@@ -893,6 +877,37 @@ async function documentOf(edit: (body: JsonObject) => void) {
 		),
 	};
 }
+
+it("uses the exact saved Search keys for excluded worker fields", async () => {
+	const keys = [
+		"1st_zone",
+		"region.name",
+		"region:name",
+		"region name",
+		"region/name",
+		"région",
+	];
+	const { doc } = await documentOf((body) => {
+		for (const [index, key] of keys.entries())
+			promptsOf(body).push({
+				doc_type: "CaseSearchProperty",
+				name: key,
+				label: { en: `Field ${index + 1}` },
+				exclude: true,
+			});
+	});
+	const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+	expect(inputs?.slice(-keys.length).map(({ name }) => name)).toEqual(keys);
+	expect(promptsOf(exportedBody(doc)).slice(-keys.length)).toEqual(
+		keys.map((name, index) =>
+			expect.objectContaining({
+				name,
+				exclude: true,
+				label: expect.objectContaining({ en: `Field ${index + 1}` }),
+			}),
+		),
+	);
+});
 
 it("keeps a worker case type field when a sibling condition reads its answer", async () => {
 	const { doc } = await documentOf((body) => renameFirst(body, "case_type"));
@@ -1266,20 +1281,66 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		expect(printed).toEqual({ test: source, text: {} });
 	});
 
+	it("keeps the native message when an always-true check gains a guard", async () => {
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [{ test: "true()", text: {} }];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringContaining(`contains(${answer("status")}`),
+			text: {},
+		});
+		expect(rewrites).toContainEqual(
+			expect.objectContaining({ id: "search-value-guards" }),
+		);
+	});
+
+	it("keeps the authored clauses when a saved group spans the transport guard", async () => {
+		const upper = typedRule("status", "^[A-Z].*$");
+		const length = `string-length(${answer("status")}) < 20`;
+		const guard = `not(count(${answer("status")}) and contains(${answer("status")}, "'") and contains(${answer("status")}, '"'))`;
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [
+				{
+					test: `${upper} and (${length} and ${guard})`,
+					text: {},
+				},
+			];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published.test).toContain(upper);
+		expect(published.test).toContain(
+			`string-length(if(count(instance('search-input:results')/input/field) > 0, ${answer("status")}, '')) < 20`,
+		);
+		expect(rewrites.map(({ id }) => id)).toContain("empty-rows-guard");
+		expect(published.test).toContain(guard);
+		expect(rewrites.filter((row) => row.id === "search-value-guards")).toEqual(
+			[],
+		);
+	});
+
 	it.each([
 		["a different field's lowercase check", typedRule("case_name", "^[a-z]+$")],
 		["a rule allowing both quote kinds", typedRule("status", "^.+$")],
-	])("keeps the refusal for %s", async (_, test) => {
-		const found = await account((body) => {
+		[
+			"several authored conditions",
+			`(${typedRule("status", "^.+$")} or ${typedRule("case_name", "^[a-z]+$")}) and ${typedRule("status", "^.{1,20}$")}`,
+		],
+	])("keeps %s and reports the added transport guard", async (_, test) => {
+		const { doc, rewrites } = await documentOf((body) => {
 			third(body).validations = [{ test, text: {} }];
 		});
-		expect(found).toEqual([
-			[
-				`${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
-				"search",
-				"status",
-			],
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringContaining(`contains(${answer("status")}`),
+			text: {},
+		});
+		expect(rewrites.filter((one) => one.id === "search-value-guards")).toEqual([
+			expect.objectContaining({
+				pointer: "/modules/0/search_config/properties/2/validations",
+			}),
 		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 });
 
@@ -1473,6 +1534,45 @@ describe("a plain native parent Search field", () => {
 	);
 });
 
+it("emits the original Search context in the saved Android check", async () => {
+	const body = exportedBody({
+		...PROMPTS,
+		appSettings: { ...PROMPTS.appSettings, runsOnlyOn: "android" },
+	});
+	const test = "string-length(current()) <= 20";
+	first(body).validations = [
+		{ test, text: { en: "Use up to twenty characters" } },
+	];
+	const reading = readHqApp(await inputFor(body), { claims: "full" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const doc = reading.draft.doc;
+	expect(unavailableUses(doc, ["web-apps"])).toContainEqual(
+		expect.objectContaining({ feature: "search-original-validation-context" }),
+	);
+	expect(unavailableUses(doc, ["android"])).not.toContainEqual(
+		expect.objectContaining({ feature: "search-original-validation-context" }),
+	);
+	expect(first(exportedBody(doc)).validations).toMatchObject([{ test }]);
+});
+
+it("keeps an address appearance when an old input spells the same widget", async () => {
+	const { doc, respelled } = await documentOf((body) => {
+		sharedAddress(body);
+		first(body).input_ = "address";
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0].kind,
+	).toBe("address");
+	const published = first(exportedBody(doc));
+	expect(published.appearance).toBe("address");
+	expect(published.input_).toBeFalsy();
+	expect(respelled).toContainEqual([
+		`${S}address-picker-redundant-input`,
+		"/modules/0/search_config/properties/0/input_",
+		"list-settings-respelled",
+	]);
+});
+
 describe("a Search field Nova cannot hold", () => {
 	it("is no finding where nothing was edited", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(PROMPTS)));
@@ -1536,6 +1636,7 @@ describe("a Search field Nova cannot hold", () => {
 					label: { en: "Find an address" },
 					appearance: "address",
 					exclude: true,
+					allow_blank_value: true,
 					group_key: "g",
 				},
 			);
@@ -1545,6 +1646,13 @@ describe("a Search field Nova cannot hold", () => {
 		expect(address).toMatchObject({
 			kind: "address",
 			group: config?.searchInputGroups?.[0].uuid,
+			allowBlank: true,
+		});
+		expect(
+			promptsOf(exportedBody(doc)).find((prompt) => prompt.name === "home"),
+		).toMatchObject({
+			appearance: "address",
+			allow_blank_value: true,
 		});
 		expect(receiver).toMatchObject({
 			group: address?.group,

@@ -19,7 +19,7 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -1038,7 +1038,7 @@ export function classifyField(field: string): FieldClass {
 	// `case_id`, which no case holds (Core holds the id as the attribute alone,
 	// `CaseChildElement`): the column is blank for every case.
 	if (renamed === "case_id") return { kind: "finding", claim: C.caseIdElement };
-	if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(renamed))
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(renamed))
 		return { kind: "finding", claim: C.hashProperty };
 	return { kind: "property", name: renamed };
 }

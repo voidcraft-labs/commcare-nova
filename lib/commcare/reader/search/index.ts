@@ -77,6 +77,7 @@ import {
 	applyExpressionCircumstance,
 	applyExpressionClaim,
 	provisionalDocument,
+	recordExpressionRewrite,
 	refusalDeferred,
 	replaceDeferredRefusal,
 	settleDeferredRefusal,
@@ -1860,11 +1861,21 @@ function settleUntoldChecks(
 					[{ ...own, text: rule }],
 					expressionEnvOf(ctx),
 				);
-				if (!result.bound[0]) kept = false;
+				const expression = result.bound[0];
+				if (expression === undefined) kept = false;
 				else {
 					ctx.doc = result.doc;
-					for (const claim of result.claims)
-						if (claim.source === 0) applyExpressionClaim(ctx, claim, point);
+					const claims = result.claims.filter((claim) => claim.source === 0);
+					const level = result.levels.get(0);
+					ctx.pending.replaceOutcome(index, {
+						expression,
+						claims,
+						claim: claims.find((claim) => claim.key === own.key),
+						...(level === undefined ? {} : { level }),
+					});
+					for (const claim of claims) applyExpressionClaim(ctx, claim, point);
+					for (const { source, ...rewrite } of result.rewrites)
+						if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
 				}
 			}
 			if (!kept) {
