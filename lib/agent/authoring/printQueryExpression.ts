@@ -158,8 +158,15 @@ export function queryPrinter(context: QueryPrintContext) {
 		);
 	}
 	function term(value: Term): string {
-		if (value.kind === "input" && value.relativeToAnswer)
-			return call("search", quote(value.searchInputUuid), quote("current"));
+		if (
+			value.kind === "input" &&
+			(value.relativeToAnswer || value.originalSearchContext)
+		)
+			return call(
+				"search",
+				quote(value.searchInputUuid),
+				quote(value.originalSearchContext ? "original" : "current"),
+			);
 		if (
 			value.kind === "prop" &&
 			!value.caseType &&
@@ -302,7 +309,11 @@ export function queryPrinter(context: QueryPrintContext) {
 								: predicate(arg),
 						),
 					);
-				if (value.fn === "position" || value.fn === "string-length")
+				if (
+					value.fn === "position" ||
+					value.fn === "string-length" ||
+					value.fn === "string"
+				)
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));

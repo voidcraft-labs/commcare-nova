@@ -80,12 +80,17 @@ import {
 import { detailBindings } from "../../suite/case-list/detailBindings";
 import { detailTabConditionWire } from "../../suite/case-list/detailTabCondition";
 import { detailRowExpressionWire } from "../../suite/case-list/detailTabRows";
+import {
+	deviceLookupExtraFormulaWire,
+	deviceLookupResultFormulaWire,
+} from "../../suite/case-list/deviceLookup";
 import { mappingCondition } from "../../suite/case-list/mappingCondition";
 import { emitNormalizedExcludedOwnerIdsExpression } from "../../suite/case-list/nodesetFilter";
 import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../../suite/case-list/orderPlanOptions";
+import { resultCalculationExpressionWire } from "../../suite/case-list/resultDetailText";
 import { emitSearchFilterValue } from "../../suite/case-search/nativeFilters";
 import { projectSearchValue } from "../../suite/case-search/projectSearch";
 import { searchPromptWire } from "../../suite/case-search/searchPrompts";
@@ -165,7 +170,7 @@ import {
 } from "../syntaxRead";
 import type { ReadSourceNames, SourceNodeRef } from "../xform";
 import type { SlotPrint } from "./canonical";
-import { visitSyntax } from "./findings";
+import { bareLookupCountCalculate, visitSyntax } from "./findings";
 import {
 	core,
 	EXPRESSION_FOLDS,
@@ -612,12 +617,12 @@ function reachedSlot(
 	const module = doc.modules[ref.uuid];
 	if (module === undefined || effectiveCaseSearchConfig(module) !== undefined)
 		return undefined;
-	if (ref.slot === "case_list_column_expression") return "column";
+	if (ref.slot === "case_list_column_expression") return true;
 	return ref.slot === "case_list_filter" &&
 		ordinaryDeviceCaseList(doc, ref.uuid) &&
 		mode.target === "hq-json" &&
 		mode.interpolation === "case"
-		? "host-filter"
+		? true
 		: undefined;
 }
 
@@ -1318,6 +1323,25 @@ function printSlotWith(
 						caseListStepDatumId(doc, ref.uuid),
 					),
 				);
+			case "device_lookup_extra_value":
+				return text(
+					deviceLookupExtraFormulaWire(
+						expression,
+						ref.member.extraUuid,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
+			case "device_lookup_result_key":
+				return text(
+					deviceLookupResultFormulaWire(
+						expression,
+						expressions,
+						"hq-json",
+						naming,
+					),
+				);
 			case "case_list_column_expression": {
 				const column = mod.caseListConfig?.columns.find(
 					(candidate) => candidate.uuid === ref.member.columnUuid,
@@ -1326,8 +1350,23 @@ function printSlotWith(
 					throw new Error(
 						`The column ${ref.member.columnUuid} is no calculated column of its menu.`,
 					);
+				if (ref.member.branch === "search-result")
+					return text(
+						resultCalculationExpressionWire(expression, {
+							columnUuid: column.uuid,
+							menu: mod,
+							expressions,
+							bindings: {
+								...detailBindings(doc, mod),
+								lookup: { naming, instanceScope: "suite" },
+							},
+							target: "hq-json",
+							branch: "search-result",
+							rewrites,
+						}),
+					);
 				const wire = hqExpressionField(
-					{ ...column, expression },
+					{ ...column, expression, searchResultCalculation: undefined },
 					mod,
 					doc,
 					"details",
@@ -1718,6 +1757,8 @@ export function compareOptionsFor(
 	env: ExpressionReadEnv,
 	ruleSet: RuleSet,
 ): CompareOptions {
+	if (pending.ref.slot === "search_input_validation_rule")
+		return { ruleSet, searchAnswerContext: true };
 	const form = slotForm(doc, pending.ref);
 	const xform = slotReadMode(doc, pending.ref).target === "xform";
 	if (form === undefined || !xform) return { ruleSet };
@@ -2141,6 +2182,34 @@ export function bindSlot(
 				comparisonSource: fallback,
 				foldSites: [],
 				spans: new Map(),
+			},
+		};
+	const form = slotForm(doc, pending.ref);
+	if (
+		form !== undefined &&
+		form === env.directFormWithoutSessionSupplier &&
+		bareLookupCountCalculate(
+			doc,
+			pending,
+			{
+				directEntryWithoutSupplier: true,
+				instanceSources: instanceSourcesOf(doc, pending, env) ?? new Map(),
+			},
+			prepared.syntax,
+		)
+	)
+		return {
+			kind: "refused",
+			cause: {
+				kind: "parse",
+				issues: [
+					{
+						code: "unknown-datum",
+						message: "This direct form opens without a companion lookup count.",
+						from: prepared.syntax.from,
+						to: prepared.syntax.to,
+					},
+				],
 			},
 		};
 	const sites: FoldSites = {

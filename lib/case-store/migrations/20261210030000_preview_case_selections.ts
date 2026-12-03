@@ -18,7 +18,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 		offered_count integer NOT NULL DEFAULT 0 CHECK (offered_count >= 0),
 		selected_count integer NOT NULL DEFAULT 0 CHECK (selected_count >= 0 AND selected_count <= maximum),
 		next_selection_ordinal bigint NOT NULL DEFAULT 1,
-		sealed_revision uuid
+		edit_revision uuid NOT NULL DEFAULT pg_catalog.uuidv7(),
+		sealed_revision uuid,
+		snapshot_of uuid REFERENCES public.preview_case_selections(id) ON DELETE CASCADE,
+		snapshot_edit_revision uuid,
+		CONSTRAINT preview_case_selections_one_snapshot_per_edit UNIQUE (snapshot_of, snapshot_edit_revision),
+		CHECK ((snapshot_of IS NULL) = (snapshot_edit_revision IS NULL))
 	)`.execute(db);
 	await sql`CREATE INDEX preview_case_selections_expiry ON public.preview_case_selections (expires_at, id)`.execute(
 		db,
