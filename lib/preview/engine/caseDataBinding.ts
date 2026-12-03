@@ -87,6 +87,10 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
+	caseTileConnectionTestSchema,
+	type CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
+import {
 	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
@@ -1442,7 +1446,11 @@ export async function loadMissingConnectionCountAction(args: {
 	appId: string;
 	caseType: string;
 	identifier: string;
+	test?: CaseTileConnectionTest;
 }): Promise<LoadCaseCountResult> {
+	const test = caseTileConnectionTestSchema.optional().safeParse(args.test);
+	if (!test.success)
+		return { kind: "error", message: "Check the connection filter." };
 	if (!isAdvancedCaseIndexIdentifier(args.identifier)) {
 		return {
 			kind: "error",
@@ -1458,6 +1466,7 @@ export async function loadMissingConnectionCountAction(args: {
 			appId: args.appId,
 			caseType: args.caseType,
 			missingIndexIdentifier: args.identifier,
+			missingIndexTest: test.data,
 		});
 		return { kind: "count", count };
 	} catch (err) {

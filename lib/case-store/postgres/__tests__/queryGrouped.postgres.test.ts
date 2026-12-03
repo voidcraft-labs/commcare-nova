@@ -278,6 +278,49 @@ describe("PostgresCaseStore.queryGrouped", () => {
 		]);
 	});
 
+	it("shares the empty group and missing count when a connection does not pass its condition", async () => {
+		const store = makeStore();
+		await seed(store, "extension");
+		const test = {
+			kind: "all",
+			tests: [
+				{ kind: "is", field: "case-type", value: "household" },
+				{ kind: "is-not", field: "relationship", value: "extension" },
+			],
+		} satisfies NonNullable<
+			Parameters<PostgresCaseStore["queryGrouped"]>[0]["indexTest"]
+		>;
+		const page = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "parent",
+			indexGroupKey: "relationship",
+			indexTest: test,
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			page.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["child", ["Ada", "Cal"]],
+			["", ["Ben", "Dot", "Eve"]],
+		]);
+		expect(
+			await store.count({
+				appId: APP_ID,
+				caseType: "visit",
+				missingIndexIdentifier: "parent",
+				missingIndexTest: test,
+			}),
+		).toBe(3);
+	});
+
 	it("pages by group, and a returned group is whole", async () => {
 		const store = makeStore();
 		const { north, south } = await seed(store);

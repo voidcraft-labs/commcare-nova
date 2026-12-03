@@ -1,0 +1,100 @@
+import {
+	type CaseTileGrouping,
+	caseTileGroupingIdentifierSchema,
+} from "@/lib/domain";
+import type {
+	CaseTileConnectionField,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
+import type { FormSyntax } from "../../xpath/formSyntax";
+import { sharedFormSyntax } from "../syntaxRead";
+import { literalText } from "./literalText";
+
+function connectionField(
+	node: FormSyntax,
+): CaseTileConnectionField | undefined {
+	if (node.kind === "group") return connectionField(node.value);
+	if (node.kind === "self") return "connected-case";
+	if (
+		node.kind !== "axis" ||
+		node.axis !== "attribute" ||
+		node.value.kind !== "name"
+	)
+		return;
+	if (node.value.name === "case_type") return "case-type";
+	if (node.value.name === "relationship") return "relationship";
+}
+
+function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
+	if (node.kind === "group") return connectionTest(node.value);
+	if (node.kind === "call") {
+		if (
+			node.args.length === 0 &&
+			(node.name === "true" || node.name === "false")
+		)
+			return { kind: "constant", matches: node.name === "true" };
+		if (node.name !== "not" || node.args.length !== 1) return;
+		const test = connectionTest(node.args[0]);
+		return test && { kind: "not", test };
+	}
+	if (node.kind !== "binary") return;
+	if (node.op === "and" || node.op === "or") {
+		const left = connectionTest(node.left);
+		const right = connectionTest(node.right);
+		const kind = node.op === "and" ? "all" : "any";
+		return left && right && combineTests(kind, [left, right]);
+	}
+	if (node.op !== "=" && node.op !== "!=") return;
+	const field = connectionField(node.left) ?? connectionField(node.right);
+	const value = literalText(node.right, true) ?? literalText(node.left, true);
+	if (field !== undefined && value !== undefined)
+		return { kind: node.op === "=" ? "is" : "is-not", field, value };
+}
+
+function combineTests(
+	kind: "all" | "any",
+	tests: CaseTileConnectionTest[],
+): CaseTileConnectionTest {
+	return {
+		kind,
+		tests: tests.flatMap((test) => (test.kind === kind ? test.tests : [test])),
+	};
+}
+
+/** Parse the path stored by HQ's Case List editor. A named index denotes
+ *  at most one connection, so its successive tests can be conjoined. */
+export function parseTileGroupSourceIdentifier(
+	value: unknown,
+): Pick<CaseTileGrouping, "identifier" | "key" | "test"> | undefined {
+	if (typeof value !== "string") return;
+	const read = sharedFormSyntax(value);
+	if (!read.ok || !read.node) return;
+	let selection = read.node;
+	let key: CaseTileGrouping["key"];
+	if (selection.kind === "child") {
+		if (!selection.left || selection.descendant) return;
+		const attribute = connectionField(selection.step);
+		if (attribute !== "case-type" && attribute !== "relationship") return;
+		key = attribute;
+		selection = selection.left;
+	}
+	const tests: CaseTileConnectionTest[] = [];
+	while (selection.kind === "filter") {
+		const test = connectionTest(selection.where);
+		if (test === undefined) return;
+		tests.unshift(test);
+		selection = selection.base;
+	}
+	if (
+		selection.kind !== "name" ||
+		!caseTileGroupingIdentifierSchema.safeParse(selection.name).success
+	)
+		return;
+	return {
+		identifier: selection.name,
+		...(key && { key }),
+		...(tests.length > 0 && {
+			test: tests.length === 1 ? tests[0] : combineTests("all", tests),
+		}),
+	};
+}

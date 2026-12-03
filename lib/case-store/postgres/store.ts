@@ -184,6 +184,7 @@ import {
 	prepareSubmissionReceipt,
 } from "./submissionReceipt";
 import { ajvErrorToCaseFailure } from "./validationFailure";
+import { tileConnectionTest } from "./tileConnectionTest";
 
 /**
  * Construction arguments. Production callers go through
@@ -1362,7 +1363,10 @@ export class PostgresCaseStore implements CaseStore {
 	 * predicate and transport page must see that very same set of hits. */
 	async querySearchResults(
 		args: QueryArgs,
-		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
+		grouping?: Pick<
+			GroupedQueryArgs,
+			"indexIdentifier" | "indexGroupKey" | "indexTest"
+		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
 		return this.withCaseSelect(args, async (built, tx, response) => {
@@ -2286,7 +2290,10 @@ export class PostgresCaseStore implements CaseStore {
 					? "grouping_index.relationship"
 					: "grouping_index.ancestor_id",
 		);
-		const groupKey = sql<string>`coalesce((select ${indexGroupKey} from case_indices as grouping_index where grouping_index.case_id = c.case_id and grouping_index.identifier = ${args.indexIdentifier} and grouping_index.depth = 1 order by grouping_index.ancestor_id limit 1), '')`;
+		const condition = args.indexTest
+			? sql`and ${tileConnectionTest(args.indexTest)}`
+			: sql``;
+		const groupKey = sql<string>`coalesce((select ${indexGroupKey} from case_indices as grouping_index where grouping_index.case_id = c.case_id and grouping_index.identifier = ${args.indexIdentifier} and grouping_index.depth = 1 ${condition} order by grouping_index.ancestor_id limit 1), '')`;
 
 		// The user's sort, as a window ORDER BY. `row_number()` is
 		// evaluated after WHERE, so this ordinal is the position the row
@@ -2422,6 +2429,8 @@ export class PostgresCaseStore implements CaseStore {
 			// answers a question about the stored data an author governs, not
 			// about what the running app can currently reach.
 			const identifier = args.missingIndexIdentifier;
+			const condition =
+				args.missingIndexTest && tileConnectionTest(args.missingIndexTest);
 			const missing = await this.db
 				.selectFrom("cases as c")
 				.select((eb) => eb.fn.countAll<string>().as("total"))
@@ -2435,7 +2444,10 @@ export class PostgresCaseStore implements CaseStore {
 								.select("grouping_index.ancestor_id")
 								.whereRef("grouping_index.case_id", "=", "c.case_id")
 								.where("grouping_index.identifier", "=", identifier)
-								.where("grouping_index.depth", "=", 1),
+								.where("grouping_index.depth", "=", 1)
+								.$if(condition !== undefined, (query) =>
+									query.where(condition ?? sql<boolean>`true`),
+								),
 						),
 					),
 				)

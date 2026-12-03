@@ -2654,6 +2654,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	// `caseOperations[].links[].identifier` is a wire token.
 	"caseListConfig.tile.grouping.identifier": "wire-token",
 	"caseListConfig.tile.grouping.key": "config",
+	"caseListConfig.tile.grouping.test": "config",
 	"caseListConfig.tile.grouping.headerRows": "config",
 	"caseListConfig.columns[].tile.x": "config",
 	"caseListConfig.columns[].tile.y": "config",
