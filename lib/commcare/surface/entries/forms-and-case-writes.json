@@ -4873,24 +4873,21 @@
 			"schema:Form.actions",
 			"schema:FormActions.subcases",
 			"schema:OpenSubCaseAction.condition",
+			"schema:OpenSubCaseAction.relationship",
 			"schema:FormActionCondition.type"
 		],
 		"valueClass": "subcase-never",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it",
-		"subject": "child-cases",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "CommCare HQ's build writes the child case with a create whose condition is `false()`, so it never opens; removing the child case on the form's Case Management page removes it"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: HQ keeps the inactive action and any root case ID it supplies. No worker submits its inactive transaction.",
+		"slotChanges": [],
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
 		},
 		"emission": {
-			"cell": "—",
+			"cell": "A retained Basic subcase with a relevance of false keeps its original action slot.",
 			"markers": []
 		},
 		"gates": []
@@ -4974,6 +4971,28 @@
 		},
 		"emission": {
 			"cell": "`null`, as HQ's editor writes it (`HQOpenSubCaseAction`)",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "forms-and-case-writes/basic-subcase-named-index",
+		"area": "forms-and-case-writes",
+		"section": "Basic form actions",
+		"item": "A saved name for a basic subcase link",
+		"surfaceKeys": ["schema:OpenSubCaseAction.reference_id"],
+		"valueClass": "named-xml-index",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Case Management keeps the saved name, and the worker submits the child link under that name.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / RUNS",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "A basic subcase's link identifier writes `reference_id`, which names its index element in a build.",
 			"markers": []
 		},
 		"gates": []
