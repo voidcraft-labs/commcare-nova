@@ -115,6 +115,7 @@ import {
 } from "./preloads";
 import {
 	readSaveToCaseBlocks,
+	readSharedKeyedCaseScopes,
 	SAVE_TO_CASE_CLAIMS,
 	saveToCaseBlockPlace,
 	saveToCaseReading,
@@ -148,6 +149,7 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
  *  operations and conditions, written into its draft; each advanced menu's
  *  parent selection from its forms' loads; and the app's case catalog. */
 export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
+	const sharedKeys = readSharedKeyedCaseScopes(ctx);
 	for (const module of app.modules)
 		for (const form of module.forms) {
 			writeBasicOperations(
@@ -158,7 +160,7 @@ export function writeCaseOperations(ctx: ReadContext, app: DraftApp): void {
 				),
 			);
 			writeAdvancedOperations(ctx, form);
-			writeSaveToCaseOperations(ctx, form);
+			writeSaveToCaseOperations(ctx, form, sharedKeys);
 			holdWireScopeOrder(ctx, form);
 		}
 	writeAdvancedChains(ctx);

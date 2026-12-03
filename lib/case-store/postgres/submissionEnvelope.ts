@@ -55,6 +55,7 @@ import { expressionBuilder, sql } from "kysely";
 import { v7 as uuidv7 } from "uuid";
 import { caseOperationDependencyUuids } from "@/lib/doc/caseOperationOrder";
 import {
+	authoredCaseIdPrefix,
 	type CasePropertyDataType,
 	type CaseType,
 	type CaseWriteVia,
@@ -71,6 +72,7 @@ import {
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
+	sharedCaseIdOriginPrefix,
 	skippedRetypeGuardType,
 	type TargetedCaseOperation,
 	targetsCaseIdWithoutTypeAssertion,
@@ -557,6 +559,9 @@ interface CreateAllocation {
 	/** The id the entry's session minted for this case (`entryCaseKeys`):
 	 * a row already holding it refuses the submission, never merges. */
 	readonly entryNamed?: boolean;
+	/** Identical keys previously saved separately by each imported operation. */
+	readonly earlierCaseIds?: readonly string[];
+	readonly conflictingKey?: true;
 	/** Held key failure — thrown only if the instance turns out to
 	 * execute, mirroring the wire where an irrelevant block's
 	 * calculate never runs. */
@@ -631,19 +636,33 @@ function allocateCreateIdentities(
 				: usesWholeNumber
 					? wholeNumberCaseKey(rawKey)
 					: rawKey;
+		const origin =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement.keyedCaseOrigin
+				: undefined;
+		const retainedPrefix = sharedCaseIdOriginPrefix(origin, operation.caseType);
 		const derived = deriveAuthoredCaseId(
 			{
 				appId,
 				formUuid: program.formUuid,
 				operationUuid: operation.uuid,
 				caseType: operation.caseType,
+				retainedPrefix,
 			},
 			key,
 		);
 		allocations.set(
 			index,
 			derived.ok
-				? { caseId: derived.caseId, identity: "derived" }
+				? {
+						caseId: derived.caseId,
+						identity: "derived",
+						...(retainedPrefix !== undefined && {
+							earlierCaseIds: origin?.legacyScopes?.map(
+								(scope) => authoredCaseIdPrefix({ appId, ...scope }) + key,
+							),
+						}),
+					}
 				: {
 						caseId: "",
 						identity: "derived",
@@ -655,6 +674,41 @@ function allocateCreateIdentities(
 		);
 	}
 	return allocations;
+}
+
+/** Continue with the existing Preview ID when there's exactly one case
+ * under the shared key. Two distinct saved records require data recovery. */
+async function reuseSavedKeyedCaseIds(
+	trx: Transaction<Database>,
+	projectId: string,
+	appId: string,
+	allocations: Map<number, CreateAllocation>,
+): Promise<void> {
+	const candidates = new Set<string>();
+	for (const { caseId, earlierCaseIds } of allocations.values()) {
+		if (!earlierCaseIds?.length) continue;
+		candidates.add(caseId);
+		for (const earlier of earlierCaseIds) candidates.add(earlier);
+	}
+	if (candidates.size === 0) return;
+	const saved = await trx
+		.selectFrom("cases")
+		.select("case_id")
+		.where("project_id", "=", projectId)
+		.where("app_id", "=", appId)
+		.where(sql<boolean>`case_id = any(${[...candidates]}::text[])`)
+		.execute();
+	const savedIds = new Set(saved.map(({ case_id }) => case_id));
+	for (const [index, allocation] of allocations) {
+		if (!allocation.earlierCaseIds?.length) continue;
+		const matches = [
+			...new Set([allocation.caseId, ...allocation.earlierCaseIds]),
+		].filter((id) => savedIds.has(id));
+		if (matches.length > 1)
+			allocations.set(index, { ...allocation, conflictingKey: true });
+		else if (matches.length === 1)
+			allocations.set(index, { ...allocation, caseId: matches[0] });
+	}
 }
 
 /** Batch repeated calculate expressions whose earlier case IDs are already
@@ -1363,8 +1417,10 @@ interface ResolvedInstance {
 	readonly deviceCaseType?: string;
 	/** The emitted guard repeats the declared type after a skipped type leaf. */
 	readonly retypeFromGuard?: string;
-	/** A create with the id the entry's session minted for it. */
+	/** A create with the exact id it calculated. */
 	readonly exactCreateId?: boolean;
+	/** A deterministic create's block assigns its type on every submission. */
+	readonly keyedCreateId?: true;
 	readonly entryNamed?: boolean;
 	readonly preparedName?: string;
 	readonly preparedRename?: string;
@@ -2005,6 +2061,7 @@ async function resolveOperationProgram(
 		program,
 		instances,
 	);
+	await reuseSavedKeyedCaseIds(trx, host.projectId, appId, allocations);
 	let registeredCaseId: string | undefined;
 	for (const [index, allocation] of allocations) {
 		if (instances[index]?.envelope.own) registeredCaseId = allocation.caseId;
@@ -2187,9 +2244,16 @@ async function resolveOperationProgram(
 	// An executing authored-key create with a held key failure aborts
 	// now — before any DML anywhere in the envelope.
 	for (const [index, allocation] of allocations) {
-		if (!executing[index] || allocation.keyFailure === undefined) continue;
+		if (!executing[index]) continue;
 		const instance = instances[index];
 		if (instance === undefined) continue;
+		if (allocation.conflictingKey)
+			throw new SubmissionRejectedError({
+				kind: "authored-key-conflict",
+				reason: "multiple-saved-cases",
+				operationUuid: instance.envelope.operation.uuid,
+			});
+		if (allocation.keyFailure === undefined) continue;
 		throw new SubmissionRejectedError({
 			kind: "authored-key",
 			operationUuid: instance.envelope.operation.uuid,
@@ -3676,6 +3740,9 @@ async function resolveOperationProgram(
 			...(allocations.get(index)?.identity === "exact" && {
 				exactCreateId: true,
 			}),
+			...(allocations.get(index)?.identity === "derived" && {
+				keyedCreateId: true,
+			}),
 			...(allocations.get(index)?.entryNamed === true
 				? { entryNamed: true }
 				: {}),
@@ -3724,7 +3791,9 @@ async function resolveOperationProgram(
 			},
 			expectedCaseType: operation.caseType,
 			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
-			...(entry.exactCreateId && { createsWithExplicitId: true }),
+			...((entry.exactCreateId || entry.keyedCreateId) && {
+				createsWithExplicitId: true,
+			}),
 			...(caseOperationProtectsAuthoredKey(authored) &&
 				!skippedRetypes.has(entry.index) && {
 					protectsAuthoredKey: true,
@@ -4330,10 +4399,10 @@ async function applyCreateEffect(
 		(operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
-		// A native create with an explicit ID sets the type and merges its
-		// leaves onto the existing row. Nova's derived keys already carry a type.
+		// Core and HQ set the type on a create even when its ID already exists.
 		if (
 			entry.exactCreateId ||
+			entry.keyedCreateId ||
 			(operation.retype !== undefined &&
 				operation.retype !== operation.caseType)
 		) {
@@ -4414,10 +4483,10 @@ async function applyCreateEffect(
 		// read. A row already holding it, in any tenant, refuses the whole
 		// submission inside this transaction rather than merging; an exact
 		// retry of a saved entry replays its receipt before reaching here.
-		...(entry.entryNamed || entry.exactCreateId
+		...(entry.entryNamed || entry.exactCreateId || entry.keyedCreateId
 			? {
 					caseIdTaken: () => {
-						if (entry.exactCreateId)
+						if (entry.exactCreateId || entry.keyedCreateId)
 							throw new SubmissionRejectedError({
 								kind: "target",
 								operationUuid: operation.uuid,

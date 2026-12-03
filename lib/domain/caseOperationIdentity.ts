@@ -31,6 +31,31 @@ export interface AuthoredCaseIdScope {
 	readonly formUuid: Uuid;
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
+	/** Shared by blocks that read the same saved HQ namespace. */
+	readonly retainedPrefix?: string;
+}
+
+export function caseIdOriginPrefix(
+	origin: { readonly caseType: string; readonly prefix: string } | undefined,
+	caseType: string,
+): string | undefined {
+	return origin?.caseType === caseType ? origin.prefix : undefined;
+}
+
+/** A lone block keeps the identity that older Nova apps already computed. */
+export function sharedCaseIdOriginPrefix(
+	origin:
+		| {
+				readonly caseType: string;
+				readonly prefix: string;
+				readonly legacyScopes?: readonly unknown[];
+		  }
+		| undefined,
+	caseType: string,
+): string | undefined {
+	return origin?.legacyScopes
+		? caseIdOriginPrefix(origin, caseType)
+		: undefined;
 }
 
 export type AuthoredCaseIdResult =
@@ -49,6 +74,13 @@ export type AuthoredCaseIdResult =
 export function authoredCaseIdNamespaceName(
 	scope: AuthoredCaseIdScope,
 ): string {
+	if (scope.retainedPrefix !== undefined) {
+		return JSON.stringify([
+			AUTHORED_CASE_ID_VERSION,
+			scope.appId,
+			scope.retainedPrefix,
+		]);
+	}
 	return JSON.stringify([
 		AUTHORED_CASE_ID_VERSION,
 		scope.appId,
