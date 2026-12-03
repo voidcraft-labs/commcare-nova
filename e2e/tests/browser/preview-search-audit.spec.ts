@@ -4,6 +4,33 @@ import { componentPeer } from "../../lib/componentPeer";
 import { expect, test } from "../../lib/fixtures";
 import type {} from "../../lib/preview-search-client";
 
+test("Search headings using one saved key collapse together and keep their answers", async ({
+	page,
+}) => {
+	const peer = await componentPeer("e2e/lib/preview-search-client.tsx");
+	try {
+		await page.goto(`${peer.origin}/?platform=web-apps&repeated-headings`);
+		const headings = page.getByRole("button", { name: "Visit details" });
+		const barcode = page.getByLabel("Barcode", { exact: true });
+		await barcode.fill("90210");
+		await headings.first().click();
+		await expect(barcode).toBeHidden();
+		await expect(page.getByLabel("Registered from")).toBeHidden();
+		await expect(page.getByLabel("Patient name")).toBeVisible();
+		await headings.last().press("Enter");
+		await expect(page.getByLabel("Registered from")).toBeVisible();
+		await expect(barcode).toHaveValue("90210");
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.previewSearchAudit?.dispose());
+		} finally {
+			await page.close();
+			await peer.close();
+		}
+	}
+});
+
 test("Search calendars follow the worker language while authoring defaults and date answers remain intact", async ({
 	page,
 }, testInfo) => {
@@ -49,8 +76,8 @@ test("Search calendars follow the worker language while authoring defaults and d
 			)
 			.toEqual({
 				case_name: "Ada",
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-31",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-31",
 			});
 		await page.getByRole("button", { name: "Español", exact: true }).click();
 		await from.click();
@@ -131,7 +158,7 @@ test("Search date ranges remain usable on a narrow screen and submit the actual 
 		await page.getByRole("button", { name: /January 2nd, 2024/ }).click();
 		await page.getByRole("button", { name: "Search", exact: true }).click();
 		await expect(page.getByLabel("Submitted search")).toHaveText(
-			'{"case_name":"Ada","registered:to":"2024-01-31","registered:from":"2024-01-02"}',
+			'{"case_name":"Ada","=to:registered":"2024-01-31","=from:registered":"2024-01-02"}',
 		);
 		expect(
 			await page.evaluate(
@@ -349,8 +376,8 @@ test("workers can replace a readable three-date starting value on the search scr
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
 			.toEqual({
-				"registered:from": "2024-01-02",
-				"registered:to": "2024-01-15",
+				"=from:registered": "2024-01-02",
+				"=to:registered": "2024-01-15",
 			});
 	} finally {
 		await peer.close();
@@ -374,7 +401,7 @@ test("Web Apps offers a search for blank under a field that allows it, and Andro
 			.poll(async () =>
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
-			.toEqual({ case_name: "Amina", "case_name:blank": "true" });
+			.toEqual({ case_name: "Amina", "=blank:case_name": "true" });
 		await page.goto(`${peer.origin}/?platform=android&blank`);
 		await expect(
 			page.getByLabel("Patient name", { exact: true }),

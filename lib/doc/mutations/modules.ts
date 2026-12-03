@@ -688,9 +688,11 @@ export function applyModuleMutation(
 			const idx = config.searchInputs.findIndex((s) => s.uuid === mut.uuid);
 			if (idx !== -1) {
 				config.searchInputs.splice(idx, 1);
-				if (!config.searchInputs.length) delete config.searchInputGroups;
-				for (const group of config.searchInputGroups ?? [])
+				for (const group of config.searchInputGroups ?? []) {
 					if (group.sharedLabelWith === mut.uuid) delete group.sharedLabelWith;
+					if (group.afterInput === mut.uuid)
+						group.afterInput = config.searchInputs[idx - 1]?.uuid ?? null;
+				}
 			}
 			return;
 		}
@@ -746,8 +748,10 @@ export function applyModuleMutation(
 				);
 				for (const input of config.searchInputs) {
 					const group = assignments.get(input.uuid);
+					if (group === undefined) continue;
+					delete input.savedGroupKey;
 					if (group === null) delete input.group;
-					else if (group !== undefined) input.group = group;
+					else input.group = group;
 				}
 			}
 			if (searchFilterEdit !== undefined) {
