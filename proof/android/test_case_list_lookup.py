@@ -319,7 +319,8 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
     database = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (household, member, other))
     config = replace(base.configuration,
                      flags=base.configuration.flags | CONFIGURATION.flags | {"CASE_SEARCH_ADVANCED"},
-                     privileges=base.configuration.privileges | CONFIGURATION.privileges)
+                     privileges=base.configuration.privileges | CONFIGURATION.privileges,
+                     case_search_enabled=True)
     template = "scan_id"
     with hq_check(config) as (state, _):
         author = Authoring(state, {}, base.id, operation=state.operation, driver=editor_driver)
