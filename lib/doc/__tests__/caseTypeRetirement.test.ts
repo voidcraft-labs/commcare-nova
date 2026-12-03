@@ -196,6 +196,33 @@ describe("case type retirement from admitted workflows", () => {
 			mutations: [{ kind: "retireCaseType", caseType: "visit" }],
 		});
 	});
+	it.each(["fixedRetypeGuardType", "skippedRetypeGuardType"] as const)(
+		"keeps a type referenced by a saved guard (%s)",
+		(guardType) => {
+			const doc = fixture();
+			doc.forms[PATIENT_FORM].caseOperations = [
+				{
+					uuid: testUuid("retire-guarded-type"),
+					id: "guarded_type",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					retype: "patient",
+					retypeCondition: eq(formField(SUMMARY), literal("yes")),
+					placement: {
+						kind: "save-to-case",
+						path: ["guarded_type"],
+						keepRetypeKeyGuard: true,
+						[guardType]: "visit",
+					},
+				},
+			];
+			expect(planCaseTypeRetirementOnRemove(doc, VISIT)).toMatchObject({
+				kind: "blocked",
+				caseType: "visit",
+			});
+		},
+	);
 	it("leaves the record when another module still manages the type", () => {
 		const doc = fixture();
 		const other = testUuid("retire-other-visit");

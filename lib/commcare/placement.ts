@@ -541,6 +541,13 @@ function authoredCasePlacement(
 			...(held.noRetypeKeyGuard !== undefined && {
 				noRetypeKeyGuard: held.noRetypeKeyGuard,
 			}),
+			...(held.keepRetypeKeyGuard && { keepRetypeKeyGuard: true as const }),
+			...(held.fixedRetypeGuardType !== undefined && {
+				fixedRetypeGuardType: held.fixedRetypeGuardType,
+			}),
+			...(held.skippedRetypeGuardType !== undefined && {
+				skippedRetypeGuardType: held.skippedRetypeGuardType,
+			}),
 			...(held.retypeIndex !== undefined && { retypeIndex: held.retypeIndex }),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
