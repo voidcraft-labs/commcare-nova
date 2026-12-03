@@ -560,7 +560,7 @@ export const caseOperationLinkSchema = z.strictObject({
 	relationship: z.enum(["child", "extension"]),
 	/** A required answer chooses the relationship of a held Advanced create. */
 	relationshipQuestion: uuidSchema.optional(),
-	/** A native Save to Case index submits the calculated ID directly. */
+	/** A native Save to Case index submits the target ID independently of its type label. */
 	keepTargetId: z.literal(true).optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;

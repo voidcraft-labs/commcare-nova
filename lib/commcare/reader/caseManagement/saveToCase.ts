@@ -3017,71 +3017,78 @@ function keyedRetypeWithoutGuardTarget(
 	});
 }
 
-/** A plain root write to an earlier fresh case can keep the old editor label
- * after an unconditional retype. Core and HQ address the case by its ID. */
-function afterRootRetype(
+/** The type known for an earlier create by the time this block runs. A
+ * conditional or calculated transition can leave more than one possibility. */
+function createdTargetType(
+	root: string,
+	path: string,
+	block: ReadSaveToCaseBlock,
+	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+): string | undefined {
+	const sameRepeat = (one: NonNullable<BlockRead["proposal"]>) =>
+		one.block.repeat?.uuid === block.repeat?.uuid;
+	const made = earlier.find(
+		({ read: one }) =>
+			one.kind === "create" &&
+			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` === path,
+	)?.read;
+	if (
+		made === undefined ||
+		!sameRepeat(made) ||
+		made.caseType === "" ||
+		made.typeChoice !== undefined ||
+		made.retypeCondition !== undefined ||
+		made.retypeExpression !== undefined
+	)
+		return undefined;
+
+	let actual = made.retype ?? made.caseType;
+	for (const { read: change } of earlier) {
+		if (
+			change.target.kind !== "op" ||
+			change.target.path !== path ||
+			(change.retype === undefined && change.retypeExpression === undefined)
+		)
+			continue;
+		if (
+			!sameRepeat(change) ||
+			change.condition !== undefined ||
+			change.retypeCondition !== undefined ||
+			change.retype === undefined
+		)
+			return undefined;
+		actual = change.retype;
+	}
+	return actual;
+}
+
+/** The producer's ID tells Core and HQ which case to change. Saved type
+ * labels belong to the editor and the index respectively. */
+function withCreatedTargetTypes(
 	root: string,
 	proposal: NonNullable<BlockRead["proposal"]>,
 	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
 ): NonNullable<BlockRead["proposal"]> {
+	const links = proposal.links.map((link) =>
+		link.target?.kind === "op" &&
+		createdTargetType(root, link.target.path, proposal.block, earlier) !==
+			link.targetType
+			? { ...link, keepTargetId: true as const }
+			: link,
+	);
 	const target = proposal.target;
-	const write = proposal.writes[0];
-	const sameRoot = (one: NonNullable<BlockRead["proposal"]>) =>
-		one.block.repeat === null &&
-		one.block.authoredScopeLength === undefined &&
-		one.block.path.slice(0, -1).join("/") ===
-			proposal.block.path.slice(0, -1).join("/");
-	if (
-		target.kind !== "op" ||
-		proposal.kind !== "update" ||
-		!sameRoot(proposal) ||
-		proposal.condition !== undefined ||
-		proposal.retype !== undefined ||
-		proposal.owner !== undefined ||
-		proposal.rename !== undefined ||
-		proposal.closes ||
-		proposal.links.length > 0 ||
-		proposal.writes.length !== 1 ||
-		write.condition !== undefined ||
-		write.value.kind !== "text" ||
-		write.value.readsField?.kind !== "text"
-	)
-		return proposal;
-	const made = earlier.find(
-		({ read: one }) =>
-			one.kind === "create" &&
-			`/${root}/${[...one.block.path, "case", "@case_id"].join("/")}` ===
-				target.path,
-	)?.read;
-	if (
-		made === undefined ||
-		!sameRoot(made) ||
-		made.target.kind !== "new" ||
-		made.target.idFrom !== undefined ||
-		made.target.authoredId !== undefined ||
-		made.typeChoice !== undefined ||
-		made.caseType !== proposal.caseType
-	)
-		return proposal;
-	const transition = earlier.findLast(
-		({ read: one }) =>
-			one.target.kind === "op" &&
-			one.target.path === target.path &&
-			one.retype !== undefined,
-	)?.read;
-	if (
-		transition?.retype === undefined ||
-		transition.retype === proposal.caseType ||
-		!sameRoot(transition) ||
-		transition.condition !== undefined ||
-		transition.closes ||
-		transition.caseType !== proposal.caseType
-	)
-		return proposal;
+	const actual =
+		target.kind === "op" && proposal.kind !== "create"
+			? createdTargetType(root, target.path, proposal.block, earlier)
+			: undefined;
 	return {
 		...proposal,
-		caseType: transition.retype,
-		editorCaseType: proposal.caseType,
+		links,
+		...(actual !== undefined &&
+			actual !== proposal.caseType && {
+				caseType: actual,
+				editorCaseType: proposal.caseType,
+			}),
 	};
 }
 
@@ -3222,7 +3229,7 @@ export function readSaveToCaseBlocks(
 						caseType: selectedType,
 						editorCaseType: proposal.caseType,
 					}
-				: afterRootRetype(root, proposal, proposed),
+				: withCreatedTargetTypes(root, proposal, proposed),
 		});
 	}
 	for (const candidate of proposed) {

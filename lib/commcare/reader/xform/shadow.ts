@@ -195,7 +195,9 @@ export const REQUIRED_CONDITION = defineClaims("xform", {
 /** A `vellum:` attribute of a bind that HQ's form builder writes and never reads: `vellum:required`,
  *  the shadow of a required condition its writer gives every bind attribute
  *  (`util.js::writeHashtags`), while its parser reads `required` alone
- *  (`parser.js::parseBindElement`); and `vellum:vellum__<name>`, the shadow it writes of a `vellum:`
+ *  (`parser.js::parseBindElement`); `vellum:jr__constraintMsg`, whose real JavaRosa
+ *  attribute is read by `lookForNamespaced`; and `vellum:vellum__<name>`, the shadow
+ *  it writes of a `vellum:`
  *  attribute it kept unread as a raw bind attribute, one more `vellum__` on every save. */
 const CARRIED_UNREAD = defineClaims("xform", {
 	"vellum-attributes-a-bind-carries-unread": drop(

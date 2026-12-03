@@ -87,7 +87,7 @@ def _observe(
     state, core_runner, app, form, answer, *,
     guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
     closes=False, links=False, expected_id=None, existing_id=False, links_answer=False, literal_retype=False,
-    padded_link=False, padded_target=False,
+    padded_link=False, padded_target=False, keep_link_label=False,
 ):
     from proof.hq.test_case_processing import _case, _submission
 
@@ -187,7 +187,14 @@ def _observe(
         assert {(index.identifier, index.referenced_type, index.referenced_id) for index in server.indices} == {
             ("linked_parent", "household", generated.get(linked_parent, linked_parent)),
         }
-        assert result.touched[generated.get(linked_parent, linked_parent)].case.name == "Earlier household"
+        parent = result.touched[generated.get(linked_parent, linked_parent)].case
+        assert parent.name == "Earlier household"
+        parent_type = "outreach" if keep_link_label and answer == "field" else "household"
+        assert parent.type == parent_type
+        [device_parent] = etree.fromstring(step["caseDb"].encode()).xpath(
+            "case[@case_id=$id]", id=linked_parent,
+        )
+        assert device_parent.get("case_type") == parent_type
     if links_answer:
         index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}chosen_record")
         assert index.text.strip() == "case_one"
@@ -531,7 +538,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
 @pytest.mark.parametrize("mode", [
     "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
     "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
-    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values",
+    "typed-owner-condition", "typed-answer-link", "literal-retype-keeps-values", "typed-linked-saved-label",
 ])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
@@ -557,7 +564,9 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         links_answer = mode == "typed-answer-link"
         typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
         closes = mode == "typed-closed"
-        links = mode == "typed-linked"
+        keep_link_label = mode == "typed-linked-saved-label"
+        links = mode == "typed-linked" or keep_link_label
+        typed_branches = typed_branches or keep_link_label
         authored_id = mode == "typed-authored-id" or literal_retype
         writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
@@ -665,7 +674,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             root = case.getparent().getparent()
             parent = etree.Element(f"{{{etree.QName(root).namespace}}}parent_case")
             parent.set(f"{{{VELLUM}}}role", "SaveToCase")
-            parent.set(f"{{{VELLUM}}}case_type", "household")
+            parent.set(f"{{{VELLUM}}}case_type", "" if keep_link_label else "household")
             case.getparent().addprevious(parent)
             earlier = etree.SubElement(parent, f"{{{CASE}}}case", nsmap={None: CASE},
                                        case_id="", date_modified="", user_id="")
@@ -673,7 +682,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             for leaf in ("case_type", "case_name", "owner_id"):
                 etree.SubElement(create, f"{{{CASE}}}{leaf}")
             for slot, value in (("@date_modified", "/data/meta/timeEnd"), ("@user_id", "/data/meta/userID"),
-                                ("create/case_type", "'household'"), ("create/case_name", "'Earlier household'"),
+                                ("create/case_type", initial_type if keep_link_label else "'household'"),
+                                ("create/case_name", "'Earlier household'"),
                                 ("create/owner_id", "/data/meta/userID")):
                 bind = etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/parent_case/case/{slot}", calculate=value)
                 if slot == "@date_modified":
@@ -732,7 +742,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                         closes=closes, links=links,
                         expected_id=explicit_id if authored_id else None,
                         existing_id=(authored_id and answer == "field") or literal_retype,
-                        links_answer=links_answer, literal_retype=literal_retype,
+                        links_answer=links_answer, literal_retype=literal_retype, keep_link_label=keep_link_label,
                     )
                     if fixed_retype:
                         assert (emitted, device, stored) == ("facility",) * 3

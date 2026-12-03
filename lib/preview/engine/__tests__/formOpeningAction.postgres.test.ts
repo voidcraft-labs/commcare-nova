@@ -94,6 +94,7 @@ const typeFormulaCases: {
 	total?: number;
 	closed?: true;
 	linked?: true;
+	linkedCaseType?: string;
 	explicitId?: string;
 	existingType?: string;
 	owner?: string;
@@ -248,6 +249,22 @@ const typeFormulaCases: {
 		answerLinkId: "  case_one  ",
 		seedExactLinkId: true,
 	},
+	{
+		fixture: "open-case-typed-linked-saved-label",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+		linked: true,
+		linkedCaseType: "household",
+	},
+	{
+		fixture: "open-case-typed-linked-saved-label",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		linked: true,
+		linkedCaseType: "outreach",
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -262,6 +279,7 @@ it.each(typeFormulaCases)(
 		total,
 		closed,
 		linked,
+		linkedCaseType = "household",
 		explicitId,
 		existingType,
 		owner,
@@ -507,11 +525,11 @@ it.each(typeFormulaCases)(
 				const parent = workerRows.find(
 					(row) => row.case_name === "Earlier household",
 				);
-				expect(parent).toMatchObject({ case_type: "household" });
+				expect(parent).toMatchObject({ case_type: linkedCaseType });
 				expect(
 					stored.find((row) => row.case_id === parent?.case_id),
 				).toMatchObject({
-					case_type: "household",
+					case_type: linkedCaseType,
 					case_name: "Earlier household",
 				});
 				const links = await pool.query(

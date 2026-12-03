@@ -7724,9 +7724,9 @@
 		"section": "Binds, actions, model and head content",
 		"item": "`vellum:required` and `vellum:jr__constraintMsg` on a bind, and each `vellum:vellum__…` attribute: a shadow HQ's form builder writes and never reads, carried from save to save",
 		"surfaceKeys": [],
-		"noSurfaceKey": "HQ's form builder never asks for these attributes (it reads `required` alone, `parser.js::parseBindElement`), and the vellum family records only what the form builder asks of its own markup (`proof/surface/families/vellum.py::markup`), so they have no surface item.",
+		"noSurfaceKey": "HQ's form builder never asks for these attributes (it reads `required` and `jr:constraintMsg` directly, `parser.js::parseBindElement`), and the vellum family records only what the form builder asks of its own markup (`proof/surface/families/vellum.py::markup`), so they have no surface item.",
 		"disposition": "INERT",
-		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` as the shadow of a required condition (`util.js::writeHashtags`), reads a validation message only from `jr:constraintMsg` (`parser.js::lookForNamespaced`), keeps both shadows unread as raw bind attributes (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`) and writes that again on every save with one more `vellum__` (HQ's wash template app carries such chains); HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`)",
+		"dispositionCell": "**INERT**: HQ's form builder writes `vellum:required` and `vellum:jr__constraintMsg` as shadows of a required condition and a validation message expression (`util.js::writeHashtags`). It reads the message from `jr:constraintMsg` (`parser.js::lookForNamespaced`) and keeps the shadows as raw bind attributes, adding one more `vellum__` on each save (`parser.js::parseBindElement`, `mugs/defaultOptions.js::getBindList`). HQ's build strips every `vellum:` attribute (`xform.py::XForm.strip_vellum_ns_attributes`).",
 		"platforms": {
 			"kind": "not-applicable",
 			"cell": "n/a"

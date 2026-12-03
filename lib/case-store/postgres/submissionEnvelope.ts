@@ -2932,9 +2932,10 @@ async function resolveOperationProgram(
 				ownerFromRelationship =
 					answer === "extension" ? UNOWNED_OWNER_ID : host.actingUserId;
 			}
-			const directId = link.keepTargetId
-				? evaluatedText(bag?.links.get(linkIndex))
-				: undefined;
+			const directId =
+				link.keepTargetId && link.target?.kind === "expression"
+					? evaluatedText(bag?.links.get(linkIndex))
+					: undefined;
 			if (link.target === null || directId === "") {
 				links.push({
 					identifier: link.identifier,
@@ -3066,6 +3067,7 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
+				...(link.keepTargetId && { keepTargetId: true }),
 				...(resolvedLink.snapshotCaseType === undefined
 					? {}
 					: { snapshotCaseType: resolvedLink.snapshotCaseType }),
