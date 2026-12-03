@@ -132,6 +132,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
+import { preservesAuthoredCreateType } from "@/lib/domain/forms";
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
@@ -904,7 +905,8 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== producer.caseType
+			operation.retype !== producer.caseType &&
+			!preservesAuthoredCreateType(operation, producer)
 		) {
 			errors.push(
 				opError(

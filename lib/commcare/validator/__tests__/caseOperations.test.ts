@@ -1610,6 +1610,47 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
+	it("keeps the false branch of a conditional guard on a keyed create", () => {
+		const keyed = create({ target: { kind: "new", idFrom: TEXT } });
+		const guarded = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			retype: "client",
+			retypeCondition: eq(formField(TEXT), literal("retype")),
+		});
+		expect(codesFor([keyed, guarded])).toEqual([]);
+		const { doc, formUuid } = fixture();
+		const destination = doc.caseTypes?.find((type) => type.name === "client");
+		if (!destination) throw new Error("The fixture needs a client type.");
+		destination.properties.push({
+			name: "source_id",
+			label: proseText("Source ID"),
+		});
+		const forEach = { repeat: REPEAT_A };
+		doc.forms[formUuid].caseOperations = [
+			...ownArms(doc.forms[formUuid]),
+			{ ...keyed, forEach, target: { kind: "new", idFrom: REPEAT_A_TEXT } },
+			{
+				...guarded,
+				forEach,
+				retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+				writes: [{ property: "source_id", value: term(literal("Kept")) }],
+			},
+		];
+		expect(validateCandidate(doc)).toEqual([]);
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
+			keyed,
+			{
+				...guarded,
+				placement: {
+					kind: "save-to-case",
+					path: ["guarded_change"],
+					skippedRetypeGuardType: "client",
+				},
+			},
+		]);
+	});
+
 	it("rejects ambiguous and cross-repeat create references", () => {
 		expectCode("CASE_OPERATION_AMBIGUOUS_REFERENCE", [
 			create({ forEach: { repeat: REPEAT_A } }),
