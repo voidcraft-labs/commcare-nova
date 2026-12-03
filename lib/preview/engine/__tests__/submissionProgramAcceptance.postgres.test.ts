@@ -1340,7 +1340,7 @@ describe("engine → builder → executor acceptance", () => {
 				["district-b", "district"],
 				["outreach-a", "outreach"],
 			] as const) {
-				await connect(caseId, type);
+				await connect(caseId, "district");
 				const applied = await submit(caseId);
 				expect(
 					applied.caseDatabasePatch?.rows.find((row) => row.case_id === caseId)

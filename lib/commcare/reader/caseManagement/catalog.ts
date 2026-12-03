@@ -507,13 +507,10 @@ export function takeBackWriterTypedDateTimes(
  * type holds it, typed as the earlier type's writers and declaration type it. A device and CommCare HQ's
  * server change only a case's type and keep every property as it is (Core's
  * `CaseXmlParser.updateCase`; HQ's `update_strategy.py::SqlCaseUpdateStrategy.
- * _apply_update_action`), so the later type holds what the earlier one does,
- * and Nova changes a case's type only where it does
- * (`lib/domain/caseRetype.ts::planCaseRetype`, which this answers over the
- * same effective catalog). A property both types type, as two types, stays
- * as it is, the gate's refusal. Chains of changes are carried until nothing
- * moves; `doc` itself where nothing does. A carried property is in no export:
- * no change of the later type writes it and nothing reads it there.
+ * _apply_update_action`). Carry a source declaration where the destination
+ * has no writer or declaration of its own. A destination's own declaration
+ * applies to new writes while held values keep their native spelling.
+ * A carried declaration alone emits no wire leaves.
  */
 export function carryRetypedProperties(doc: BlueprintDoc): BlueprintDoc {
 	const changes: { readonly from: string; readonly to: string }[] = [];
