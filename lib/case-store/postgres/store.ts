@@ -3613,6 +3613,7 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			submittedCaseType?: string;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
@@ -3636,7 +3637,8 @@ export class PostgresCaseStore implements CaseStore {
 		if (discovered === undefined) throw new CaseNotFoundError(args.caseId);
 
 		const schemaType = submitted
-			? normalizeCaseScalarTextValue(discovered.case_type)
+			? (args.submittedCaseType ??
+				normalizeCaseScalarTextValue(discovered.case_type))
 			: discovered.case_type;
 		// Scalar-only updates reach the case by ID and do not read its
 		// property schema. A calculated type may have no declared schema.

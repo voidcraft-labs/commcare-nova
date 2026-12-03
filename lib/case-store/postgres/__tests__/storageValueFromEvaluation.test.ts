@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { castAnswerText } from "@/lib/preview/engine/answerCast";
-import {
-	receivedCaseDatetimeText,
-	storageValueFromEvaluation,
-} from "../submissionEnvelope";
+import { receivedCaseDatetimeText } from "../../receivedDatetime";
+import { storageValueFromEvaluation } from "../submissionEnvelope";
 
 describe("storageValueFromEvaluation", () => {
 	it("recovers a pg date's lexical day from local calendar parts", () => {

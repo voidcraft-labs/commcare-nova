@@ -96,7 +96,6 @@ import {
 	compilerBugMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
-import { literalStoredInstantText } from "@/lib/domain/expression/instantOperand";
 import { numericAnswerText } from "@/lib/domain/expression/numberLiteral";
 import {
 	type Expression as DomainExpression,
@@ -129,6 +128,7 @@ import {
 	FLAT_CLOSE_CASE_EFFECTS,
 	FLAT_CLOSE_SELECTED_RECORDS,
 } from "../flatCloseBudget";
+import { receivedCaseDatetimeText } from "../receivedDatetime";
 import {
 	restoredCasePropertyText,
 	restoredCaseValue,
@@ -227,6 +227,8 @@ export interface SubmissionEnvelopeHost {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			/** The casing retained by this device before HQ received another ID for it. */
+			submittedCaseType?: string;
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
 			keepNameText?: true;
@@ -1286,39 +1288,6 @@ export function storageValueFromEvaluation(
 	}
 }
 
-// HQ first checks RE_DATETIME_MATCH, then uses its pinned iso8601
-// parser. The character sequences accepted by either alone differ.
-const HQ_RECEIVED_DATETIME =
-	/^\d{4}\D?(?:0[1-9]|1[0-2])\D?(?:[12]\d|0[1-9]|3[01])[ T](?:[01]\d|2[0-3])\D?[0-5]\d\D?(?:[0-5]\d)?\D?(?:\d{3,6})?(?:[zZ]|[+-](?:[01]\d|2[0-3])\D?(?:[0-5]\d)?)?$/;
-const HQ_ISO_DATETIME =
-	/^(\d{4})-?(\d{2})-?(\d{2})[ T](\d{2})(?::?(\d{2}))?(?::?(\d{1,2})(?:[.,](\d+))?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/;
-
-/** HQ normalizes datetime text in the received XForm JSON before applying
- * case updates. The device applies the XML's lexical value. */
-export function receivedCaseDatetimeText(value: string): string {
-	if (!HQ_RECEIVED_DATETIME.test(value)) return value;
-	const parsed = HQ_ISO_DATETIME.exec(value);
-	if (!parsed || parsed[1] === "0000") return value;
-	const [
-		,
-		year,
-		month,
-		day,
-		hour,
-		minute = "00",
-		second = "00",
-		fraction,
-		zone = "Z",
-	] = parsed;
-	const date = `${year}-${month}-${day}`;
-	const clock = `${hour}:${minute}:${second.padStart(2, "0")}`;
-	return (
-		literalStoredInstantText(
-			`${date}T${clock}${fraction ? `.${fraction}` : ""}${zone}`,
-		) ?? value
-	);
-}
-
 /**
  * The day a `date` property keeps of a value's text. A date and time (a
  * date-and-time question's answer saved to a day,
@@ -1424,6 +1393,7 @@ interface ResolvedInstance {
 	/** Pre-submission type of an existing target row, absent for a
 	 * fresh create. */
 	readonly snapshotCaseType?: string;
+	readonly submittedCaseType?: string;
 	/** Holds the submitted id for HQ history without changing device state. */
 	readonly childlessBlock?: true;
 	/** The main case block contains a child Core acts on. */
@@ -1468,6 +1438,7 @@ interface ResolvedInstance {
 interface ResolvedViaWrite extends SubmittedCaseProperty {
 	readonly path: string;
 	readonly caseId: string;
+	readonly submittedCaseType?: string;
 	readonly linkedCaseType?: string;
 }
 
@@ -2078,6 +2049,11 @@ function receiveOperationIdentities(
 	return {
 		...entry,
 		caseId,
+		...(caseId !== entry.caseId && {
+			submittedCaseType: normalizeCaseScalarTextValue(
+				entry.snapshotCaseType ?? entry.instance.envelope.operation.caseType,
+			),
+		}),
 		mergesExisting:
 			entry.mergesExisting ||
 			(entry.exactCreateId === true && stored !== undefined),
@@ -4013,6 +3989,9 @@ async function resolveOperationProgram(
 				viaWrites.push({
 					path: write.via.map((step) => step.identifier).join("/"),
 					caseId: destinationCaseId,
+					...(actualType !== undefined && {
+						submittedCaseType: normalizeCaseScalarTextValue(actualType),
+					}),
 					...(write.fromLinkedRecord && { linkedCaseType: actualType }),
 					...submitted,
 				});
@@ -4635,6 +4614,9 @@ async function applyOperationEffects(
 				await host.updateCase(trx, {
 					appId,
 					caseId,
+					...(caseId !== localTargetId && {
+						submittedCaseType: writes[0].submittedCaseType,
+					}),
 					preserveExistingProperties: writes.some(
 						(write) => write.linkedCaseType !== undefined,
 					),
@@ -4954,6 +4936,7 @@ async function applyMutationEffect(
 			await host.updateCase(trx, {
 				appId,
 				caseId: entry.caseId,
+				submittedCaseType: entry.submittedCaseType,
 				...((entry.instance.envelope.basicOwnNameDay ||
 					savedRename?.noRenameGuard) && {
 					allowBlankName: true,
