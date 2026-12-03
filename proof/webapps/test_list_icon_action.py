@@ -71,9 +71,9 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
     first = next(case for case in original.cases if case.case_id == "first-visit")
     group = replace(first, case_id="group-visit", name="Group visit", indices=())
     database = replace(original, cases=(
-        *(replace(case, indices=((*case.indices, ("parent", case.case_type, group.case_id, "child"))))
-          for case in original.cases),
         group,
+        *(replace(case, indices=(*case.indices, ("parent", case.case_type, group.case_id, "child")))
+          for case in original.cases),
     ))
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
@@ -102,8 +102,8 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                     session = Session(release, editor_driver)
                     run = session.run([
                         *steps.open_app("Visit actions"), *steps.choose("Visits"), steps.SCREEN,
-                        *steps.click("#row-group-visit .group-row button.clickable-icon img", visible=True, within=5000),
-                        steps.SCREEN,
+                        *steps.click("#row-first-visit .group-row button.clickable-icon img", visible=True, within=5000),
+                        *steps.arrive(any_screen=True), steps.SCREEN,
                     ], deadline=40)
                     updates = []
                     for submission in session.hq.submissions:
@@ -114,17 +114,20 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
                                     block.get("case_id"),
                                     block.xpath("string(./*[local-name()='update']/*[local-name()='visit_state'])"),
                                 ))
+                    requests = run.answered("get_endpoint")
                     observed[str(header_is_action)] = {
-                        "errors": run.page_errors,
-                        "endpointCalls": len(run.answered("get_endpoint")),
-                        "updates": updates,
+                        "errors": run.page_errors, "cards": run.screens[0]["list"]["rows"],
+                        "requests": [request.request_json() for request in requests],
+                        "responses": [request.json() for request in requests], "updates": updates,
                     }
     evidence("grouped-body-icon", observed)
-    assert observed["False"]["endpointCalls"] == 0
-    assert observed["False"]["updates"] == []
-    assert any("urlTemplate" in str(error) for error in observed["False"]["errors"])
-    assert observed["True"] == {
-        "errors": [],
-        "endpointCalls": 1,
-        "updates": [(group.case_id, "visited")],
-    }
+    ordinary, actionable = observed["False"], observed["True"]
+    for result in (ordinary, actionable):
+        assert any(card["id"] == "row-first-visit" for card in result["cards"]), result
+    assert ordinary["requests"] == [] and ordinary["updates"] == [], ordinary
+    assert any("urlTemplate" in str(error) for error in ordinary["errors"]), ordinary
+    assert actionable["errors"] == [], actionable
+    [request] = actionable["requests"]
+    assert request["endpointId"] == "mark-visit", actionable
+    assert list(request["endpointArgs"].values()) == [group.case_id], actionable
+    assert actionable["updates"] == [(group.case_id, "visited")], actionable
