@@ -1062,23 +1062,27 @@ function navigationMediaOverrides(
 	assets: AssetManifest | undefined,
 ): ReadonlyMap<string, Record<string, string>> {
 	const byLanguage = new Map<string, Record<string, string>>();
-	if (!assets) return byLanguage;
 	const add = (prefix: string, carrier: NavigationMedia | undefined) => {
 		if (!carrier?.mediaByLanguage) return;
 		for (const language of localization.languages) {
-			const { icon, audioLabel } = localization.menuMediaOverride(
+			const { icon, audioLabel, silentAudio } = localization.menuMediaOverride(
 				language,
 				carrier,
 			);
-			if (icon === undefined && audioLabel === undefined) continue;
+			if (
+				silentAudio === undefined &&
+				(!assets || (icon === undefined && audioLabel === undefined))
+			)
+				continue;
 			const values = byLanguage.get(language) ?? {};
-			if (icon !== undefined)
+			if (icon !== undefined && assets)
 				values[`${prefix}.icon`] = requireAssetRef(
 					icon,
 					assets,
 					"navigation icon translation",
 				);
-			if (audioLabel !== undefined)
+			if (silentAudio !== undefined) values[`${prefix}.audio`] = silentAudio;
+			else if (audioLabel !== undefined && assets)
 				values[`${prefix}.audio`] = requireAssetRef(
 					audioLabel,
 					assets,

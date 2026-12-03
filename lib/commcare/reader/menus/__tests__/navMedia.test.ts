@@ -30,8 +30,12 @@ import {
 } from "@/lib/domain/navigationMedia";
 import { manifestFor } from "../../../__tests__/fixtureMediaManifest";
 import { localAppStringTable } from "../../../appStrings";
+import { compileCczParts } from "../../../compiler";
 import { expandDoc } from "../../../expander";
-import type { AssetManifest } from "../../../multimedia/assetWirePath";
+import {
+	type AssetManifest,
+	jrFileRef,
+} from "../../../multimedia/assetWirePath";
 import { missingNavigationLogoCarriers } from "../../../targetLogoRefs";
 import { runValidation } from "../../../validator/runner";
 import {
@@ -1114,6 +1118,71 @@ describe("an override of a generated media key in `translations`", () => {
 			);
 		},
 	);
+
+	it.each([
+		"not-an-installation-file",
+		"http://example.invalid/lookup.mp3",
+		"https://example.invalid/lookup.mp3",
+	])(
+		"keeps a generated navigation audio selection that plays no recording (%s)",
+		async (path) => {
+			const outcome = await readWithMedia(app(), (json) => {
+				json.modules[0].media_audio = { en: FORM_AUDIO, es: FORM_AUDIO };
+				json.translations = { en: { "modules.m0.audio": path } };
+			});
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const languages = effectiveAppLocalization(doc.localization);
+			expect(menu.mediaByLanguage?.eng?.silentAudioOverride).toBe(path);
+			expect(
+				navigationFilesInLanguage(menu, "eng", languages).audioLabel,
+			).toBeUndefined();
+			expect(navigationFilesInLanguage(menu, "spa", languages).audioLabel).toBe(
+				menu.audioLabel,
+			);
+			const assets = new Map(manifestFor(doc));
+			const recording = menu.audioLabel && assets.get(menu.audioLabel);
+			if (!recording) throw Error("The menu's ordinary audio was not adopted.");
+			const wirePath = jrFileRef(recording.wirePath);
+			const emitted = expandDoc(doc, { assets });
+			const key = "modules.m0.audio";
+			expect(emitted.translations?.en?.[key]).toBe(path);
+			expect(emitted.modules[0].media_audio.en).toBe(wirePath);
+			const { tables } = compileCczParts(emitted, doc.appName, doc, {
+				assets,
+				runtimeTarget: {
+					server: "production",
+					domain: "media-proof",
+					appId: doc.appId,
+				},
+			});
+			expect(tables.en.get(key)).toBe(path);
+			expect(tables.default.get(key)).toBe(path);
+			expect(tables.es.get(key)).toBe(wirePath);
+			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
+				path,
+			);
+		},
+	);
+
+	it("keeps a silent locale while its ordinary recording goes through media adoption", async () => {
+		const recording = "jr://file/commcare/audio/unmapped.mp3";
+		const silent = "https://media.example.invalid/unavailable.mp3";
+		const outcome = await readWithMedia(app(), (json) => {
+			json.modules[0].media_audio = { en: recording };
+			json.translations = { en: { "modules.m0.audio": silent } };
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		expect(outcome.draft.facts.pendingMedia).toContainEqual(
+			expect.objectContaining({ path: recording, mediaKind: "audio" }),
+		);
+		expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
+			silent,
+		);
+	});
 
 	it("hands an ordinary referenced path with a missing asset to the media plan", async () => {
 		const path = "jr://file/commcare/image/unmapped.png";

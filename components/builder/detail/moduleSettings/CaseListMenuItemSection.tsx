@@ -195,6 +195,7 @@ export function CaseListMenuItemSection({
 						<SingleAssetSlot
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
+							emptyReading={lens.emptyAudioReading}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`caselist:${moduleUuid}:audioLabel:${lens.language}`}

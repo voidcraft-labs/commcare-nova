@@ -27465,15 +27465,18 @@
 	{
 		"id": "hq-media/translation-overrides-menu-audio-with-a-nonfile-value",
 		"base": "hq-media",
-		"entry": "application-and-settings/translations-generated-navigation-file-not-packaged",
-		"standing": "not-yet",
-		"place": {
-			"kind": "app"
-		},
+		"entry": "application-and-settings/translations-generated-navigation-audio-without-local-reference",
 		"change": {
 			"op": "named",
 			"name": "menu_audio_override_with_a_nonfile_value"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/mediaByLanguage/eng/silentAudioOverride",
+				"value": "not-an-installation-file"
+			}
+		]
 	},
 	{
 		"id": "hq-media/translation-overrides-a-menu-icon-with-only-a-map-entry",

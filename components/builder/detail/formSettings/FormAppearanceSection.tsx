@@ -98,6 +98,7 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 					<SingleAssetSlot
 						value={lens.audioLabel}
 						reading={lens.reading("audioLabel")}
+						emptyReading={lens.emptyAudioReading}
 						removalLabel={lens.removalLabel("audioLabel")}
 						kind="audio"
 						slotKey={`form:${formUuid}:audioLabel:${lens.language}`}
