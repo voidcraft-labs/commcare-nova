@@ -298,14 +298,17 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
     """A lookup in Search results reads the field on the actual case of each type."""
     import json
 
+    from corehq import privileges
     from corehq.apps.app_manager.models import DefaultCaseSearchProperty
 
     from proof.editors import pages
     from proof.editors.test_case_list_lookup_page import LOOKUP
     from proof.editors.test_hq_own_registration_alert import _hq
-    from proof.hq import operations
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
     from proof.matrix.authoring import Authoring
-    from proof.matrix import registry
 
     base = registry.base("hq-advanced")
 
@@ -352,35 +355,81 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
         menu = operations.held_app(state, app_id).get_module(0)
         assert menu.search_config.additional_case_types == ["member"]
         assert menu.case_details.short.lookup_field_template == template
-        with formplayer.serve(state, None, app_id, database=database, label="case-lookup-mixed-result-types") as served:
-            archive = observe.release_archive(served)
-            with ZipFile(BytesIO(archive)) as built:
-                suite = etree.fromstring(built.read("suite.xml"))
-            fields = suite.xpath(".//detail[lookup]/lookup/field/template/text/xpath/@function")
-            assert fields == [template, template], fields
-            command = "search_command.m0"
-            [query] = suite.xpath(".//remote-request[command/@id=$command]/session/query", command=command)
-            storage = query.get("storage-instance")
-            [search_detail] = suite.xpath(
-                ".//remote-request[command/@id=$command]/session/datum[@detail-select]/@detail-select",
-                command=command,
-            )
-            blobs = Blobs()
-            answer = observe.app(
-                served, blobs, archive=archive, label="case-lookup-mixed-result-types",
-                commands=[command], search_answers={storage: {}},
-                case_lookup_returns_by_detail={search_detail: [{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}]},
-            )
-            installed = blobs.get_json(answer["answer"])
-            searches = [exchange for exchange in blobs.get_json(answer["hq"]) if "/phone/search/" in exchange["url"]]
-    walk = installed.get("walks", {}).get(command, {})
-    findings = [step["list"]["lookupReturns"] for step in walk.get("steps", []) if "lookupReturns" in (step.get("list") or {})]
-    write_evidence("case-lookup-mixed-result-types", {"installed": installed, "findings": findings, "searches": searches})
-    assert installed["install"] == "Installed", installed
-    assert searches and all(exchange["status"] == 200 for exchange in searches), searches
-    [(first, second)] = findings
-    assert sorted(first["before"]) == ["Cedar", "Juniper", "Maple"]
-    assert sorted(first["after"]) == ["Cedar", "Juniper"] and second["after"] == ["Maple"]
+
+        def observe_lookup(stage):
+            with formplayer.serve(state, None, app_id, database=database, label=stage) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as built:
+                    suite = etree.fromstring(built.read("suite.xml"))
+                fields = suite.xpath(".//detail[lookup]/lookup/field/template/text/xpath/@function")
+                assert fields == [template, template], fields
+                command = "search_command.m0"
+                [query] = suite.xpath(".//remote-request[command/@id=$command]/session/query", command=command)
+                storage = query.get("storage-instance")
+                [search_detail] = suite.xpath(
+                    ".//remote-request[command/@id=$command]/session/datum[@detail-select]/@detail-select",
+                    command=command,
+                )
+                blobs = Blobs()
+                answer = observe.app(
+                    served, blobs, archive=archive, label=stage,
+                    commands=[command], search_answers={storage: {}},
+                    case_lookup_returns_by_detail={search_detail: [{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}]},
+                )
+                installed = blobs.get_json(answer["answer"])
+                searches = [exchange for exchange in blobs.get_json(answer["hq"]) if "/phone/search/" in exchange["url"]]
+            walk = installed.get("walks", {}).get(command, {})
+            findings = [step["list"]["lookupReturns"] for step in walk.get("steps", []) if "lookupReturns" in (step.get("list") or {})]
+            write_evidence(stage, {"installed": installed, "findings": findings, "searches": searches})
+            assert installed["install"] == "Installed", installed
+            assert searches and all(exchange["status"] == 200 for exchange in searches), searches
+            [(first, second)] = findings
+            assert sorted(first["before"]) == ["Cedar", "Juniper", "Maple"]
+            assert sorted(first["after"]) == ["Cedar", "Juniper"] and second["after"] == ["Maple"]
+
+        def identities():
+            saved = operations.held_app(state, app_id)
+            return [(module.unique_id, [(form.unique_id, form.xmlns) for form in module.forms])
+                    for module in saved.modules]
+
+        before = identities()
+        observe_lookup("case-lookup-mixed-result-types-original")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("mixed-lookup-api"):
+                credential = operations.seed_api_user(state, "mixed-lookup@example.invalid", mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, tables, media, base, claims="full")
+            options = {"mode": "first-read", "input": source,
+                       "holds": [{"key": "app", "pointer": "", "value": None}]}
+            write_evidence("case-lookup-mixed-result-types-source", source)
+            [read] = retain.run_bundle([{"id": "case-lookup-mixed-result-types-read", **options}])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            menu_uuid = doc["moduleOrder"][0]
+            lookup = doc["modules"][menu_uuid]["caseListConfig"]["deviceLookup"]
+            assert lookup["resultProperty"] == template, lookup
+            label = "Match the household or member scan"
+            [changed] = retain.run_bundle([{
+                "id": "case-lookup-mixed-result-types-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": menu_uuid,
+                    "patch": {"deviceLookup": {**lookup, "label": label}},
+                }]},
+            }])
+            assert changed["kind"] == "read", changed.get("findings")
+            application = changed["application"]
+            with author.step("mixed-lookup-publish"):
+                uploaded = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            reopened = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused
+            current = operations.held_app(state, app_id).get_module_by_unique_id(menu_id)
+            assert current.case_details.short.lookup_name == label
+            assert identities() == before
+        observe_lookup("case-lookup-mixed-result-types-republished")
 
 
 def test_case_list_lookup_matches_duplicate_and_missing_case_properties(hq, editor_driver):
