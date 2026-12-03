@@ -570,6 +570,31 @@ test("A chosen address fills Search through its linked field and never sends the
 				JSON.parse(await page.getByLabel("Submitted search").innerText()),
 			)
 			.toEqual({ case_name: "Worker entry", "=blank:region": "true" });
+
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank=text`);
+		const nameBlank = page.locator('[data-search-for-blank="case_name"]');
+		await pickerBlank.check();
+		await expect(nameBlank).not.toBeChecked();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect(
+			page.getByText("Enter a patient name or include blank names."),
+		).toBeVisible();
+		await expect(nameBlank).toBeChecked();
+		await name.fill("Worker entry");
+		await name.blur();
+		await expect(
+			page.getByText("Enter a patient name or include blank names."),
+		).toHaveCount(0);
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({
+				case_name: "Worker entry",
+				"=blank:case_name": "true",
+				"=blank:region": "true",
+			});
 	} finally {
 		try {
 			if (!page.isClosed())
