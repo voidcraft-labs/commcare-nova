@@ -370,7 +370,10 @@ describe("externalIdentityMap's keys", () => {
 		);
 		expectKey(
 			SEARCH_GROUP,
-			externalKey.searchInputGroup(menu, ["patient_name"], 0),
+			externalKey.searchInputGroup(menu, ["patient_name"], 0, {
+				key: "group_header_0",
+				label: "Patient",
+			}),
 		);
 		expectKey(PROJECT_SEARCH, externalKey.projectSearch(17));
 		expectKey(

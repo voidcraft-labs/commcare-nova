@@ -43,6 +43,7 @@ export const EXTERNAL_ENTITY_KINDS = [
 	"caseListColumn",
 	"caseMappingRow",
 	"caseListSort",
+	"deviceLookupExtra",
 	"caseDetailTab",
 	"searchInput",
 	"searchInputGroup",
@@ -194,6 +195,16 @@ export const externalKey = {
 			parts: [moduleUniqueId, expressionKey, ordinal(n)],
 		};
 	},
+	deviceLookupExtra(
+		moduleUniqueId: string,
+		name: string,
+		n: number,
+	): ExternalKey {
+		return {
+			kind: "deviceLookupExtra",
+			parts: [moduleUniqueId, name, ordinal(n)],
+		};
+	},
 	/** HQ has no tab id. The least physical column key in a populated group
 	 * survives renaming, moving the group, and reordering its member fields. */
 	caseDetailTab(
@@ -230,18 +241,24 @@ export const externalKey = {
 	projectSearch(endpointId: number): ExternalKey {
 		return { kind: "projectSearch", parts: [endpointId] };
 	},
-	/** The first physical field follows a heading when the Case List editor renumbers its keys. */
+	/** Physical fields, row order and saved wording distinguish otherwise
+	 * interchangeable heading rows after the Case List editor renumbers them. */
 	searchInputGroup(
 		moduleUniqueId: string,
 		inputNames: readonly string[],
-		emptyPosition: number,
+		position: number,
+		saved?: { readonly key: string; readonly label: string },
 	): ExternalKey {
-		const member = [...inputNames].sort()[0];
+		const member =
+			saved === undefined ? [...inputNames].sort()[0] : inputNames[0];
 		return {
 			kind: "searchInputGroup",
 			parts: [
 				moduleUniqueId,
-				member === undefined ? ["empty", emptyPosition] : ["member", member],
+				member === undefined ? ["empty", position] : ["member", member],
+				...(saved === undefined
+					? []
+					: [["heading-row", position, saved.key, saved.label, inputNames]]),
 			],
 		};
 	},
@@ -310,9 +327,15 @@ export function externalKeyText(key: ExternalKey): string {
 export function mintEntityUuid(appId: string, key: ExternalKey): Uuid {
 	const saved = savedValueRow(key);
 	if (saved !== undefined) return caseMappingRowUuid(saved.owner, saved.row);
+	const parts =
+		key.kind === "searchInputGroup" &&
+		Array.isArray(key.parts[2]) &&
+		key.parts[2][0] === "heading-row"
+			? [...key.parts.slice(0, 2), ...key.parts.slice(3)]
+			: key.parts;
 	return asUuid(
 		uuidv5(
-			JSON.stringify([HQ_ENTITY_KEY_VERSION, appId, key.kind, ...key.parts]),
+			JSON.stringify([HQ_ENTITY_KEY_VERSION, appId, key.kind, ...parts]),
 			HQ_ENTITY_NAMESPACE_UUID,
 		),
 	);
@@ -374,6 +397,7 @@ export type IdentityClaim =
  * (`IdentityClaims`, from `claimsUnder`).
  */
 export interface IdentityResolver {
+	knownUuidOf?(key: ExternalKey): Uuid | undefined;
 	uuidOf(
 		key: ExternalKey,
 		claimed?: ReadonlySet<Uuid>,
@@ -500,7 +524,13 @@ export function matchingResolver(
 	known: readonly IdentityMapEntry[],
 	reserved: ReadonlySet<Uuid> = new Set(),
 ): IdentityResolver {
-	return Object.freeze({ uuidOf: matchingUuidOf(appId, known, reserved) });
+	const knownByKey = new Map(
+		known.map((entry) => [externalKeyText(entry), entry.uuid]),
+	);
+	return Object.freeze({
+		uuidOf: matchingUuidOf(appId, known, reserved),
+		knownUuidOf: (key: ExternalKey) => knownByKey.get(externalKeyText(key)),
+	});
 }
 
 /** A map that names one key or one UUID at two entries, counted from 0. */
@@ -539,9 +569,23 @@ export function matchingUuidOf(
 		placeOfKey.set(text, place);
 		placeOfUuid.set(entry.uuid, place);
 	});
+	const headingMatches = new WeakMap<
+		ReadonlySet<string>,
+		ReadonlyMap<string, Uuid>
+	>();
 	return (key, claimed, siblings) => {
 		const exact = byKey.get(externalKeyText(key));
 		if (exact && !claimed?.has(exact)) return exact;
+		if (key.kind === "searchInputGroup") {
+			const current = siblings ?? new Set([externalKeyText(key)]);
+			let matches = headingMatches.get(current);
+			if (matches === undefined) {
+				matches = matchSearchHeadings(known, current);
+				headingMatches.set(current, matches);
+			}
+			const heading = matches.get(externalKeyText(key));
+			if (heading !== undefined && !claimed?.has(heading)) return heading;
+		}
 		const piece = calculationTextKey(key);
 		if (piece) {
 			// A native key brought in as “greeting” prints as a scoped name
@@ -577,6 +621,129 @@ export function matchingUuidOf(
 				Boolean(claimed?.has(uuid)),
 		);
 	};
+}
+
+interface SavedSearchHeading {
+	readonly module: string;
+	readonly position?: number;
+	readonly key?: string;
+	readonly label?: string;
+	readonly fields: ReadonlySet<string>;
+}
+
+function savedSearchHeading(
+	kind: unknown,
+	parts: readonly unknown[],
+): SavedSearchHeading | undefined {
+	const [module, primary, row] = parts;
+	if (
+		kind !== "searchInputGroup" ||
+		typeof module !== "string" ||
+		!Array.isArray(primary)
+	)
+		return undefined;
+	if (
+		Array.isArray(row) &&
+		row[0] === "heading-row" &&
+		typeof row[1] === "number" &&
+		typeof row[2] === "string" &&
+		typeof row[3] === "string" &&
+		Array.isArray(row[4])
+	)
+		return {
+			module,
+			position: row[1],
+			key: row[2],
+			label: row[3],
+			fields: new Set(row[4].filter((name) => typeof name === "string")),
+		};
+	if (primary[0] === "empty" && typeof primary[1] === "number")
+		return { module, position: primary[1], fields: new Set() };
+	if (primary[0] === "member" && typeof primary[1] === "string")
+		return { module, fields: new Set([primary[1]]) };
+}
+
+function scoreSearchHeading(
+	before: SavedSearchHeading,
+	after: SavedSearchHeading,
+): number {
+	if (before.module !== after.module) return 0;
+	const shared = [...before.fields].filter((field) =>
+		after.fields.has(field),
+	).length;
+	const sameLabel =
+		before.label !== undefined &&
+		before.label !== "" &&
+		before.label === after.label;
+	const sameKey = before.key !== undefined && before.key === after.key;
+	const samePosition =
+		before.position !== undefined && before.position === after.position;
+	if (!shared && !sameLabel && !(sameKey && samePosition)) return 0;
+	return (
+		(sameLabel ? 8 : 0) +
+		shared * 4 +
+		(sameKey ? 2 : 0) +
+		(samePosition ? 1 : 0)
+	);
+}
+
+/** A surviving field, caption or unchanged row key can identify an edited
+ * heading. Match only when the two rows uniquely prefer one another so a
+ * new heading cannot take an unchanged neighbour's identity. */
+function matchSearchHeadings(
+	known: readonly IdentityMapEntry[],
+	siblings: ReadonlySet<string>,
+): ReadonlyMap<string, Uuid> {
+	const exact = new Set(
+		known
+			.filter(({ kind }) => kind === "searchInputGroup")
+			.map(externalKeyText),
+	);
+	const current = [...siblings].flatMap((text) => {
+		if (exact.has(text)) return [];
+		const [kind, ...parts] = JSON.parse(text) as [unknown, ...unknown[]];
+		const heading = savedSearchHeading(kind, parts);
+		return heading === undefined ? [] : [{ text, heading }];
+	});
+	const menus = new Set(current.map(({ heading }) => heading.module));
+	const previous = known.flatMap((entry) => {
+		const heading = savedSearchHeading(entry.kind, entry.parts);
+		return heading === undefined ||
+			!menus.has(heading.module) ||
+			siblings.has(externalKeyText(entry))
+			? []
+			: [{ uuid: entry.uuid, heading }];
+	});
+	const bestPrevious = new Map<
+		string,
+		{ uuid: Uuid; score: number; tied: boolean }
+	>();
+	const bestCurrent = new Map<
+		Uuid,
+		{ text: string; score: number; tied: boolean }
+	>();
+	for (const before of previous) {
+		for (const after of current) {
+			const score = scoreSearchHeading(before.heading, after.heading);
+			if (score === 0) continue;
+			const old = bestPrevious.get(after.text);
+			const next = bestCurrent.get(before.uuid);
+			if (old === undefined || score > old.score)
+				bestPrevious.set(after.text, { uuid: before.uuid, score, tied: false });
+			else if (score === old.score) old.tied = true;
+			if (next === undefined || score > next.score)
+				bestCurrent.set(before.uuid, { text: after.text, score, tied: false });
+			else if (score === next.score) next.tied = true;
+		}
+	}
+	return new Map(
+		[...bestPrevious].flatMap(([text, claim]) => {
+			const mirror = bestCurrent.get(claim.uuid);
+			return !claim.tied && mirror?.text === text && !mirror.tied
+				? [[text, claim.uuid] as const]
+				: [];
+		}),
+	);
 }
 
 function calculationTextKey(key: ExternalKey) {
