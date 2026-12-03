@@ -1041,6 +1041,7 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         pytest.param("family", True, "absolute", id="family-canonical-first"),
         pytest.param("member", True, "absolute", id="member-canonical-first"),
         pytest.param("family", False, "relative", id="leading-relative-link"),
+        pytest.param("family", False, "explicit-axis", id="relative-link-with-explicit-axes"),
         pytest.param("family", False, "detour", id="unsupported-parent-detour"),
     ],
 )
@@ -1065,10 +1066,13 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
     local_ids = ((received_id, "2013-03-09T06:30:09.007+03") if canonical_first
                  else ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z"))
     witness = f"{utc_type}-canonical-first" if canonical_first else utc_type
+    if link_path != "absolute":
+        witness = f"{witness}-{link_path}"
     config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     parent_path = {
         "absolute": "/data/utc_time/case/@case_id",
         "relative": "../../../../utc_time/case/@case_id",
+        "explicit-axis": "parent::node()/../../../child::utc_time/case/attribute::case_id",
         "detour": "/data/full_name/../utc_time/case/@case_id",
     }[link_path]
     with hq_check(config) as (state, record):
@@ -1225,3 +1229,109 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
             "parts": [{"kind": "text", "text": later}],
         }
         inspect("later-hq-edit", later)
+
+
+@pytest.mark.parametrize("target", ["../../../kid/case/@case_id", "parent::node()/../../child::kid/case/@case_id"],
+                         ids=["relative-steps", "explicit-axes"])
+def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_driver, tmp_path, target):
+    """A later block reads the case created in its own row, before and after first publish."""
+    from dataclasses import replace
+
+    from corehq import privileges
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+    from proof.matrix.variants.questions import _block
+
+    group = "/data/members/nova_operations"
+    standard = "current()/../../../../member_name"
+    case_ids = [f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:member-{i}" for i in range(2)]
+    witness = "explicit-axes" if target.startswith("parent::") else "relative-steps"
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
+        app_id, form = _survey_with_case_change(
+            state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row",
+        )
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+        def change(root, _form):
+            def binding(path):
+                [found] = root.xpath("//*[local-name()='bind' and @nodeset=$path]", path=path)
+                return found
+
+            name = "/data/members/member_name"
+            binding(name).set("calculate", "concat('member-', position(..))")
+            [input_control] = root.xpath("//*[local-name()='input' and @ref=$path]", path=name)
+            input_control.getparent().remove(input_control)
+            key = binding(f"{group}/kid/case/@case_id")
+            key.set("calculate", key.get("calculate").replace("/data/age", standard))
+            data, binds = _block("follow", "visit", "<update><saved_note/></update>", target, [
+                ("update/saved_note", 'calculate="current()/../../../../../member_name"'),
+            ], group=group)
+            [container] = root.xpath("//*[local-name()='members']/*[local-name()='nova_operations']")
+            [model] = root.xpath("//*[local-name()='model']")
+            instance_ns = etree.QName(container).namespace
+            xforms_ns = etree.QName(model).namespace
+            container.extend(etree.fromstring(f'<nodes xmlns="{instance_ns}" xmlns:vellum="{VELLUM[1:-1]}">{data}</nodes>'.encode())[:])
+            model.extend(etree.fromstring(f'<nodes xmlns="{xforms_ns}" xmlns:xsd="http://www.w3.org/2001/XMLSchema">{binds}</nodes>'.encode())[:])
+
+        ops.set_form_source(author, app_id, 0, 0, change, what="write to the case created in each repeat row")
+
+        def check(stage, title):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            current = operations.held_app(state, app_id).get_module(0).get_form(0)
+            assert (current.unique_id, current.xmlns, current.name["en"]) == (form.unique_id, form.xmlns, title)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as app:
+                assert app["admitted"], app["problems"]
+                run = _survey_run(core_runner, app["app"], current, {
+                    "/data/full_name": "Case ID witness", "/data/household_size": "2", "/data/age": "30",
+                })
+            assert run["end"] == "submitted", run.get("refusal")
+            raw, _ = unmarked_submission(run)
+            effects = {}
+            for block in etree.fromstring(raw).iter(f"{CASE}case"):
+                if block.find(f"{CASE}update/{CASE}saved_note") is not None:
+                    effects[block.get("case_id")] = block.findtext(f"{CASE}update/{CASE}saved_note")
+            assert effects == dict(zip(case_ids, ["member-0", "member-1"], strict=True)), effects
+            applied = operations.process_case_blocks(state, raw)
+            assert applied.refusal is None, applied.refusal
+            assert {case_id: applied.touched[case_id].case.case_json["saved_note"] for case_id in case_ids} == effects
+            write_evidence(f"repeat-earlier-case-{witness}-{stage}", {
+                "form": saved.stored_source, "submission": raw.decode(), "cases": effects,
+            })
+
+        check("source", form.name["en"])
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "repeat-case-links@example.invalid", edit_locations=True)
+            reads = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(reads, project_data, media, BASE, claims="full")
+        write_evidence(f"repeat-earlier-case-{witness}-hq-source", source)
+        request = {"id": f"repeat-earlier-case-{witness}", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [read] = retain.run_bundle([request])
+        assert read["kind"] == "read", read.get("findings")
+        doc = read["held"][0]["found"]
+        form_uuid = doc["formOrder"][doc["moduleOrder"][0]][0]
+        case_ops = doc["forms"][form_uuid]["caseOperations"]
+        producer = next(op for op in case_ops if op["action"] == "create" and op["caseType"] == "visit")
+        follow = next(op for op in case_ops if any(write["property"] == "saved_note" for write in op.get("writes", [])))
+        assert follow["target"] == {"kind": "op", "opUuid": producer["uuid"]}
+        assert follow["forEach"] == producer["forEach"]
+        title = "Review household visits"
+        [publication] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": state.domain,
+            "mutations": [{"kind": "renameForm", "uuid": form_uuid, "newId": title}],
+        }}])
+        assert publication["kind"] == "read", publication.get("findings")
+        application = publication["application"]
+        result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        check("reopened", title)

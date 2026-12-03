@@ -19,9 +19,9 @@ import {
 	closeCaseStoreDatabase,
 	getCaseStoreDatabase,
 } from "../lib/case-store/postgres/connection";
-import { receivedCaseDatetimeText } from "../lib/case-store/receivedDatetime";
 import { runMain } from "./lib/main";
 import { targetProdDb } from "./lib/prodDb";
+import { scanReceivedCaseIds } from "./lib/receivedCaseIdentityScan";
 
 interface ScanOptions {
 	prod?: boolean;
@@ -66,65 +66,11 @@ interface ColumnState {
 	nonUuidValues: number | null;
 }
 
-async function scanReceivedIds(
-	db: Awaited<ReturnType<typeof getCaseStoreDatabase>>,
-): Promise<void> {
-	let alternateSpellings = 0;
-	const receivedIds = new Map<string, Map<string, number>>();
-	const apps = new Set<string>();
-	let overlapsWithReceivedId = 0;
-	const exact = new Map<string, string>();
-	// Limit the census to the parser's necessary four leading digits. IDs
-	// and app identities stay out of the report.
-	for await (const { app_id: app, case_id: id } of db
-		.selectFrom("cases as c")
-		.select(["c.app_id", "c.case_id"])
-		.where(sql<boolean>`c.case_id ~ '^[0-9]{4}'`)
-		.stream(256)) {
-		const received = receivedCaseDatetimeText(id);
-		if (received === id) {
-			if (id.endsWith("Z")) exact.set(id, app);
-			continue;
-		}
-		apps.add(app);
-		alternateSpellings++;
-		const claimers = receivedIds.get(received) ?? new Map<string, number>();
-		claimers.set(app, (claimers.get(app) ?? 0) + 1);
-		receivedIds.set(received, claimers);
-	}
-	let normalizedIds = 0;
-	let multipleSpellings = 0;
-	let crossAppOverlaps = 0;
-	for (const [received, claimers] of receivedIds) {
-		normalizedIds += claimers.size;
-		for (const aliases of claimers.values())
-			if (aliases > 1) multipleSpellings++;
-		const storedApp = exact.get(received);
-		if (storedApp !== undefined && claimers.has(storedApp))
-			overlapsWithReceivedId++;
-		if (
-			claimers.size > 1 ||
-			(storedApp !== undefined && !claimers.has(storedApp))
-		)
-			crossAppOverlaps++;
-	}
-	console.log(
-		JSON.stringify({
-			apps: apps.size,
-			alternateSpellings,
-			normalizedIds,
-			multipleSpellings,
-			overlapsWithReceivedId,
-			crossAppOverlaps,
-		}),
-	);
-}
-
 async function main(): Promise<void> {
 	const db = await getCaseStoreDatabase();
 	try {
 		if (opts.receivedDatetime === true) {
-			await scanReceivedIds(db);
+			console.log(JSON.stringify(await scanReceivedCaseIds(db)));
 			return;
 		}
 		const schemaRow = await sql<{ cases_schema: string | null }>`

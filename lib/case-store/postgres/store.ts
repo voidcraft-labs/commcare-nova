@@ -1786,6 +1786,42 @@ export class PostgresCaseStore implements CaseStore {
 		);
 	}
 
+	async readPhysicalCaseLinks(args: {
+		readonly appId: string;
+		readonly caseIds: readonly string[];
+	}) {
+		const projectId = this.requireProjectId();
+		if (args.caseIds.length === 0) return [];
+		return this.db
+			.selectFrom("cases as c")
+			.leftJoin("case_indices as ci", (join) =>
+				join
+					.onRef("ci.case_id", "=", "c.case_id")
+					.on("ci.depth", "=", 1)
+					.on((eb) =>
+						eb.exists(
+							eb
+								.selectFrom("cases as ancestor")
+								.select("ancestor.case_id")
+								.whereRef("ancestor.case_id", "=", "ci.ancestor_id")
+								.where("ancestor.app_id", "=", args.appId)
+								.where("ancestor.project_id", "=", projectId),
+						),
+					),
+			)
+			.select([
+				"c.case_id",
+				"ci.ancestor_id",
+				"ci.identifier",
+				"ci.relationship",
+				"ci.target_case_type",
+			])
+			.where("c.app_id", "=", args.appId)
+			.where("c.project_id", "=", projectId)
+			.where("c.case_id", "in", args.caseIds)
+			.execute();
+	}
+
 	async readSubmittedCaseDatabasePatch(args: {
 		readonly appId: string;
 		readonly entryKey: string;
@@ -3087,7 +3123,8 @@ export class PostgresCaseStore implements CaseStore {
 				args,
 				prepared,
 			);
-			const opening = args.operations?.openingReads?.cases;
+			const opening = (args.operations?.openingReads ?? args.selectionOpening)
+				?.cases;
 			const unchanged = new Set(effects.primaryCaseIds);
 			for (const effect of effects.operations)
 				if (effect.childlessBlock || effect.executed)

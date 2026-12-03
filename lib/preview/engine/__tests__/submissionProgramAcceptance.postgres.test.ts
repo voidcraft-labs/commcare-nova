@@ -3988,6 +3988,45 @@ describe("engine → builder → executor acceptance", () => {
 					case_type: "patient",
 					properties: { op_status: "local" },
 				});
+				const entryKey = testUuid("selection-only-datetime-id");
+				const scope = openingCarryScope(audience);
+				await store.applySubmission({
+					appId: APP_ID,
+					ordinary: {
+						kind: "followup",
+						caseIds: [receivedId],
+						caseType: "patient",
+						selection: { kind: "single", maximum: 1 },
+					},
+					selectionOpening: {
+						cases: beforeFollowUp,
+						currentOwnerIds: [ACTOR],
+						submittedCaseIds: registered.rows.map((row) => row.case_id),
+					},
+					submissionReceipt: {
+						entryKey,
+						formUuid,
+						requestDigest: "1".repeat(64),
+						blueprintDigest: audience.blueprintDigest,
+						expectedAppMutationSeq: 0,
+						openingCarryScope: scope,
+					},
+				});
+				const noWrite = await store.readSubmittedCaseDatabasePatch({
+					appId: APP_ID,
+					entryKey,
+					openingCarryScope: scope,
+				});
+				expect(noWrite?.unchangedCaseIds).toBe("all");
+				if (!noWrite) throw new Error("Expected the selection-only receipt");
+				const afterNoWrite = overlayCaseDatabasePatch(beforeFollowUp, noWrite);
+				expect(read(afterNoWrite, receivedId)).toMatchObject({
+					case_type: "patient",
+					properties: { op_status: "local" },
+				});
+				expect(read(afterNoWrite, receivedId)?.properties).not.toHaveProperty(
+					"visit_note",
+				);
 			} else {
 				expect(read(beforeFollowUp, receivedId)).toBeUndefined();
 			}
