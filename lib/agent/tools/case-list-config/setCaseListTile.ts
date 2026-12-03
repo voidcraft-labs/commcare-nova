@@ -61,7 +61,7 @@ import {
 	formContextPatch,
 	presentFormContext,
 } from "@/lib/domain/caseFormContext";
-import { tileCellFor } from "@/lib/domain/modules";
+import { type CaseTileGrouping, tileCellFor } from "@/lib/domain/modules";
 import type { ToolInvocationContext } from "../../workspace/types";
 import {
 	guardedMutate,
@@ -133,10 +133,7 @@ export interface SetCaseListTileSuccess extends MutationSuccess {
 	unplacedColumnUuids: Uuid[];
 	persistOnForms: boolean;
 	contextAboveForm: CaseFormContextChoice | null;
-	grouping?: {
-		identifier: string;
-		key?: "case-type";
-		headerRows: number;
+	grouping?: CaseTileGrouping & {
 		selection: "first-case";
 		unlinkedCases: "one-group";
 	};

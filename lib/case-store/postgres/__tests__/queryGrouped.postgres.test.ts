@@ -84,7 +84,10 @@ const schemas = () =>
  * that sorts by name and then sees whole groups is really testing the
  * clustering.
  */
-async function seed(store: PostgresCaseStore): Promise<{
+async function seed(
+	store: PostgresCaseStore,
+	southRelationship: "child" | "extension" = "child",
+): Promise<{
 	north: string;
 	south: string;
 }> {
@@ -127,6 +130,7 @@ async function seed(store: PostgresCaseStore): Promise<{
 	] as const) {
 		await store.insert({
 			appId: APP_ID,
+			parentRelationship: parent === south ? southRelationship : "child",
 			row: {
 				case_type: "visit",
 				case_name: name,
@@ -246,6 +250,32 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			["", ["Eve"]],
 		]);
 		expect(page.totalGroups).toBe(2);
+	});
+
+	it("groups by the kind of the named connection and keeps the absent group", async () => {
+		const store = makeStore();
+		await seed(store, "extension");
+		const page = await store.queryGrouped({
+			reading: SEARCH_READING,
+			appId: APP_ID,
+			caseType: "visit",
+			caseTypeSchemas: schemas(),
+			indexIdentifier: "parent",
+			indexGroupKey: "relationship",
+			sort: byName,
+			groupOffset: 0,
+			groupLimit: 10,
+		});
+		expect(
+			page.groups.map(({ key, rows }) => [
+				key,
+				rows.map((row) => row.case_name),
+			]),
+		).toEqual([
+			["child", ["Ada", "Cal"]],
+			["extension", ["Ben", "Dot"]],
+			["", ["Eve"]],
+		]);
 	});
 
 	it("pages by group, and a returned group is whole", async () => {
