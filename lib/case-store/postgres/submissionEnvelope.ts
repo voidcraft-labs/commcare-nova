@@ -227,7 +227,7 @@ export interface SubmissionEnvelopeHost {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
-			/** The casing retained by this device before HQ received another ID for it. */
+			/** The type of the row held by the submitting device before its next restore. */
 			submittedCaseType?: string;
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
@@ -2049,7 +2049,7 @@ function receiveOperationIdentities(
 	return {
 		...entry,
 		caseId,
-		...(caseId !== entry.caseId && {
+		...(identities.has(entry.caseId) && {
 			submittedCaseType: normalizeCaseScalarTextValue(
 				entry.snapshotCaseType ?? entry.instance.envelope.operation.caseType,
 			),
@@ -2157,8 +2157,8 @@ function projectReceivedCaseIdentities(
 		const { caseId } = entry;
 		const operation = entry.instance.envelope.operation;
 		if (operation.action === "create") sawOnDevice.add(caseId);
-		const received = identities.get(caseId);
 		if (projectsIndependently(caseId) && entry.deviceCaseAction) {
+			const received = identities.get(caseId) ?? caseId;
 			const original = cases.get(caseId);
 			const resultType =
 				entry.deviceCaseType ??
@@ -2186,7 +2186,7 @@ function projectReceivedCaseIdentities(
 			const preparedName = entry.preparedRename ?? entry.preparedName;
 			save({
 				...base,
-				...(received !== undefined && { deviceReceivedCaseId: received }),
+				deviceReceivedCaseId: received,
 				case_type: entry.retypeFromGuard ?? resultType,
 				...(preparedName !== undefined && {
 					case_name: normalizeCaseScalarTextValue(preparedName),
@@ -2253,7 +2253,13 @@ function projectReceivedCaseIdentities(
 		({ case_id }) => usedIds.has(case_id) && !changed.has(case_id),
 	);
 	return {
-		rows: [...rows, ...unchanged],
+		rows: [
+			...rows,
+			...unchanged.map((row) => ({
+				...row,
+				deviceReceivedCaseId: identities.get(row.case_id) ?? row.case_id,
+			})),
+		],
 		indices: [...indices.values()],
 		unsynced: [...usedIds].filter((id) => !sawOnDevice.has(id)),
 		unchanged: unchanged.map(({ case_id }) => case_id),
@@ -4614,7 +4620,7 @@ async function applyOperationEffects(
 				await host.updateCase(trx, {
 					appId,
 					caseId,
-					...(caseId !== localTargetId && {
+					...(receivedIds.has(localTargetId) && {
 						submittedCaseType: writes[0].submittedCaseType,
 					}),
 					preserveExistingProperties: writes.some(
