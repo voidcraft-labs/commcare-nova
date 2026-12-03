@@ -105,7 +105,7 @@ export const step7CompletionStorage: CompletionStorage = {
 			frozen.keyedCaseOrigins.digest !== (await keyedCaseOriginFacts(tx)).digest
 		)
 			throw new Error(
-				"The adopted case-key ledger changed after the completion scan. Run a new scan before migrating.",
+				"The deployment case-key ledger changed after the completion scan. Run a new scan before migrating.",
 			);
 		await checkMenuLayoutSourceFacts(
 			tx,
