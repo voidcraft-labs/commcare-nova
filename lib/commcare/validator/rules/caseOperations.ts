@@ -56,8 +56,8 @@ import {
 	type Form,
 	fixedCaseTypeOf,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
+	formFieldSharesCreateKey,
 	hasUpdateOnlyCaseFacets,
 	isAdvancedCaseIndexIdentifier,
 	isCaseOperationIdentifier,
@@ -947,24 +947,25 @@ function validateOperation(
 	) {
 		const field = ctx.fields.get(operation.target.idFrom);
 		const share = operation.target.shareKeyAcrossRows === true;
-		if (
-			field === undefined ||
-			!(share
-				? formFieldCanShareCreateKey(field)
-				: formFieldCanKeyCreate(field))
-		) {
+		if (field === undefined || !formFieldCanKeyCreate(field)) {
 			errors.push(
 				opError(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"Choose a Text, Date, Single choice, or Hidden Value for the case key. A shared case can also use a Whole number outside the repeat.",
+					"Choose a Text, Date, Whole number, Single choice, or Hidden Value for the case key.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
 		} else if (
 			share
-				? repeat === undefined || field.repeat !== undefined
+				? !formFieldSharesCreateKey(
+						field.repeat,
+						repeat,
+						repeat === undefined
+							? undefined
+							: ctx.fields.get(repeat)?.repeatPath,
+					)
 				: !formFieldCorrelatesWithCreate(field.repeat, repeat)
 		) {
 			errors.push(
@@ -972,7 +973,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or share its case across rows using one answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or share its case across rows using an answer from its outer repeat or the form.",
 				),
 			);
 		}

@@ -381,15 +381,17 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                     block for block in etree.fromstring(submitted).iter(f"{CASE}case")
                     if block.get("case_id") == keyed
                 ]
-                # A generated control can submit an empty case block for this
-                # ID. The authored close and create remain the two effects.
-                root_close, repeated_create = [block for block in blocks if len(block)]
-                assert sorted(etree.QName(child).localname for child in root_close) == [
-                    "close", *(["update"] if root_writes_reason else []),
+                assert [etree.QName(block.getparent()).localname for block in blocks] == [
+                    "shut", "kid", "nova_guard_kid_text",
+                ], submitted
+                root_close, repeated_create, text_guard = blocks
+                assert root_close.find(f"{CASE}close") is not None and root_close.find(f"{CASE}create") is None
+                assert (repeated_create.find(f"{CASE}close") is not None) == close_after
+                assert repeated_create.findtext(f"{CASE}create/{CASE}case_name") == member_name
+                assert repeated_create.findtext(f"{CASE}create/{CASE}case_type") == "visit"
+                assert [(etree.QName(leaf).localname, leaf.text) for leaf in text_guard.findall(f"{CASE}update/*")] == [
+                    ("case_type", "visit"),
                 ]
-                assert sorted(etree.QName(child).localname for child in repeated_create) == sorted([
-                    "create", "update", *(["update"] if write_note else []), *(["close"] if close_after else []),
-                ])
                 initial = operations.process_case_blocks(state, _submission(stored))
                 assert initial.refusal is None
                 applied = operations.process_case_blocks(

@@ -21,8 +21,8 @@ import type {
 import {
 	type CaseOperation,
 	formFieldCanKeyCreate,
-	formFieldCanShareCreateKey,
 	formFieldCorrelatesWithCreate,
+	formFieldSharesCreateKey,
 	operationCanReadFormField,
 	type Uuid,
 } from "@/lib/domain";
@@ -70,25 +70,23 @@ export function operationFormFieldDecls(
 }
 
 /**
- * The answers that can key an authored create: a scalar string the
- * author already collects. A root Text or Whole number key can explicitly share a case across rows.
+ * The answers that can key an authored create. An outer answer can
+ * explicitly share a case across rows.
  * A multi-select answer is an array in Nova and cannot be an identity.
  */
 export function identityKeyFieldDecls(
-	entries: readonly FormFieldEntry[],
+	entries: readonly (FormFieldEntry &
+		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
 ): readonly (EditorFormFieldDecl & { readonly shareKeyAcrossRows?: true })[] {
+	const ancestors = entries.find(
+		(entry) => entry.uuid === repeat,
+	)?.repeatAncestors;
 	return entries.flatMap((entry) => {
-		if (
-			formFieldCorrelatesWithCreate(entry.repeat, repeat) &&
-			formFieldCanKeyCreate(entry)
-		)
+		if (!formFieldCanKeyCreate(entry)) return [];
+		if (formFieldCorrelatesWithCreate(entry.repeat, repeat))
 			return [declOf(entry)];
-		if (
-			repeat !== undefined &&
-			entry.repeat === undefined &&
-			formFieldCanShareCreateKey(entry)
-		)
+		if (formFieldSharesCreateKey(entry.repeat, repeat, ancestors))
 			return [{ ...declOf(entry), shareKeyAcrossRows: true as const }];
 		return [];
 	});
