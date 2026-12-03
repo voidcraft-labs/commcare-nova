@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
 import { effectiveAppLocalization, proseText } from "@/lib/domain";
@@ -1135,7 +1136,7 @@ describe("an override of a generated media key in `translations`", () => {
 			const doc = outcome.draft.doc;
 			const menu = doc.modules[doc.moduleOrder[0]];
 			const languages = effectiveAppLocalization(doc.localization);
-			expect(menu.mediaByLanguage?.eng?.silentAudioOverride).toBe(path);
+			expect(menu.mediaByLanguage?.eng?.audioAddressOverride).toBe(path);
 			expect(
 				navigationFilesInLanguage(menu, "eng", languages).audioLabel,
 			).toBeUndefined();
@@ -1167,12 +1168,48 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
-	it("keeps a silent locale while its ordinary recording goes through media adoption", async () => {
+	it("can clear only a saved audio address and restore the ordinary recording", async () => {
+		const address = "HTTPS://media.example.invalid/visits.mp3";
+		const outcome = await readWithMedia(app(), (json) => {
+			json.modules[0].media_audio = { en: FORM_AUDIO, es: FORM_AUDIO };
+			json.translations = { en: { "modules.m0.audio": address } };
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const doc = outcome.draft.doc;
+		const uuid = doc.moduleOrder[0];
+		const language = effectiveAppLocalization(doc.localization).sourceLanguage;
+		const icon = mutationCommitVerdict(
+			doc,
+			[{ kind: "setModuleMedia", uuid, language, icon: null }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!icon.ok) throw new Error(JSON.stringify(icon.findings));
+		expect(
+			icon.nextDoc.modules[uuid].mediaByLanguage?.[language]
+				?.audioAddressOverride,
+		).toBe(address);
+		const clear = mutationCommitVerdict(
+			icon.nextDoc,
+			[{ kind: "setModuleMedia", uuid, language, audioLabel: null }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!clear.ok) throw new Error(JSON.stringify(clear.findings));
+		expect(clear.nextDoc.modules[uuid].audioLabel).toBe(
+			testMediaAssetId("form-audio"),
+		);
+		expect(
+			clear.nextDoc.modules[uuid].mediaByLanguage?.[language]
+				?.audioAddressOverride,
+		).toBeUndefined();
+	});
+
+	it("keeps a playable recording in one language beside a missing file and an override in another", async () => {
 		const recording = "jr://file/commcare/audio/unmapped.mp3";
 		const silent = "https://media.example.invalid/unavailable.mp3";
 		const outcome = await readWithMedia(app(), (json) => {
-			json.modules[0].media_audio = { en: recording };
-			json.translations = { en: { "modules.m0.audio": silent } };
+			json.modules[0].media_audio = { en: FORM_AUDIO, es: recording };
+			json.translations = { es: { "modules.m0.audio": silent } };
 		});
 		expect(findings(outcome)).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The menu did not read.");
@@ -1182,6 +1219,15 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
 			silent,
 		);
+		const doc = outcome.draft.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const localization = effectiveAppLocalization(doc.localization);
+		expect(
+			navigationFilesInLanguage(menu, "eng", localization).audioLabel,
+		).toBe(testMediaAssetId("form-audio"));
+		expect(
+			navigationFilesInLanguage(menu, "spa", localization).audioAddress,
+		).toBe(silent);
 	});
 
 	it("hands an ordinary referenced path with a missing asset to the media plan", async () => {

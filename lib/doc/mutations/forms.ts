@@ -642,9 +642,10 @@ export function applyFormMutation(
 				);
 			else {
 				if (mut.icon === null) delete carrier.icon;
-				else carrier.icon = mut.icon;
+				else if (mut.icon !== undefined) carrier.icon = mut.icon;
 				if (mut.audioLabel === null) delete carrier.audioLabel;
-				else carrier.audioLabel = mut.audioLabel;
+				else if (mut.audioLabel !== undefined)
+					carrier.audioLabel = mut.audioLabel;
 			}
 			return;
 		}

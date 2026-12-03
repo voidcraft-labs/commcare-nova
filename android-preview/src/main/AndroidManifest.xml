@@ -7,10 +7,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- CommCare grid recordings may use HTTP. The host still authorizes and loads Nova only from its configured origin. -->
     <application
         android:allowBackup="false"
         android:label="Nova Android Preview"
-        android:usesCleartextTraffic="${novaPreviewCleartext}">
+        android:usesCleartextTraffic="true">
         <provider
             android:name=".PreviewCaptureFiles"
             android:authorities="${applicationId}.previewcapture"

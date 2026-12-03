@@ -1,5 +1,6 @@
 import { execFile as execChild } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import {
 	_android,
@@ -47,6 +48,48 @@ async function launchCompanion(href: string, activity: string) {
 async function runExternalAndroidActivity(href: string, payload: object) {
 	await writeCompanionFixture(payload);
 	await launchCompanion(href, "PreviewCalloutActivity");
+}
+
+/** A loopback recording avoids external networks and lets the proof observe the actual player request. */
+async function openRecording() {
+	const samples = Buffer.alloc(8_000);
+	const wave = Buffer.alloc(44);
+	wave.write("RIFF", 0);
+	wave.writeUInt32LE(36 + samples.length, 4);
+	wave.write("WAVEfmt ", 8);
+	wave.writeUInt32LE(16, 16);
+	wave.writeUInt16LE(1, 20);
+	wave.writeUInt16LE(1, 22);
+	wave.writeUInt32LE(8_000, 24);
+	wave.writeUInt32LE(8_000, 28);
+	wave.writeUInt16LE(1, 32);
+	wave.writeUInt16LE(8, 34);
+	wave.write("data", 36);
+	wave.writeUInt32LE(samples.length, 40);
+	samples.fill(128);
+
+	const address = new URL(ANDROID_DEVICE_LOOKUP.recordingAddress);
+	const requests: { authorization?: string; cookie?: string }[] = [];
+	const server = createServer((incoming, response) => {
+		if (incoming.url !== address.pathname) {
+			response.writeHead(404).end();
+			return;
+		}
+		const { authorization, cookie } = incoming.headers;
+		requests.push({ authorization, cookie });
+		response.writeHead(200, {
+			"Content-Type": "audio/wav",
+			"Content-Length": wave.length + samples.length,
+			Connection: "close",
+		});
+		response.write(wave);
+		response.end(samples);
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(Number(address.port), address.hostname, resolve);
+	});
+	return { requests, close: promisify(server.close.bind(server)) };
 }
 
 test.use({
@@ -276,7 +319,7 @@ test("Android Preview connects only the device holding the one-use verifier", {
 	}
 });
 
-test("the signed Android host automatically starts a companion when the worker opens the list", {
+test("the signed Android host plays a grid recording and starts the list companion", {
 	tag: "@seed:android-device-lookup",
 }, async ({ page, scenario }) => {
 	test.skip(
@@ -288,7 +331,9 @@ test("the signed Android host automatically starts a companion when the worker o
 	} = seedFor(scenario, "android-device-lookup");
 	const [device] = await _android.devices();
 	let chrome: BrowserContext | undefined;
+	let recording: Awaited<ReturnType<typeof openRecording>> | undefined;
 	try {
+		recording = await openRecording();
 		chrome = await device.launchBrowser();
 		const storage = await page.context().storageState();
 		await chrome.addCookies(
@@ -354,8 +399,31 @@ test("the signed Android host automatically starts a companion when the worker o
 		}
 		const preview = runtime.locator("main[data-preview-scroll-container]");
 		await preview.getByRole("button", { name: "Start", exact: true }).click();
-		const openVisitList = async (barcode: string) => {
+		const menu = preview.getByRole("button", { name: /^Visits/ });
+		const requests = recording.requests;
+		const openVisitList = async (barcode: string, hold = false) => {
 			await writeCompanionFixture({ barcode });
+			if (hold) {
+				await expect(
+					preview
+						.locator('[data-menu-layout="grid"]')
+						.getByRole("button", { name: /^Visits/ }),
+				).toBeVisible();
+				expect(requests).toHaveLength(0);
+				await menu.dispatchEvent("pointerdown", {
+					button: 0,
+					pointerType: "touch",
+				});
+				await expect
+					.poll(() => requests.length, { timeout: 15_000 })
+					.toBeGreaterThan(0);
+				expect(
+					requests.every(
+						({ authorization, cookie }) => !authorization && !cookie,
+					),
+				).toBe(true);
+				await expect(menu).toBeVisible();
+			}
 			const opened = runtime.waitForResponse(
 				(answer) =>
 					new URL(answer.url()).pathname === "/api/android-preview/session" &&
@@ -371,14 +439,22 @@ test("the signed Android host automatically starts a companion when the worker o
 				expect(reply.kind).not.toBe("expired");
 				return reply.kind === "ready";
 			});
-			await preview.getByRole("button", { name: /^Visits/ }).click();
-			const sent = (await opened).request().postDataJSON()?.request.extras;
+			const choose = () =>
+				hold
+					? menu.dispatchEvent("pointerup", { button: 0, pointerType: "touch" })
+					: menu.click();
+			const [started, returned] = await Promise.all([
+				opened,
+				handoff,
+				choose(),
+			]);
+			const sent = started.request().postDataJSON()?.request.extras;
 			expect(sent).toContainEqual([
 				"worker",
 				ANDROID_DEVICE_LOOKUP.worker.name,
 			]);
 			expect(sent).toContainEqual(["restored_visits", "2"]);
-			expect(await (await handoff).json()).toMatchObject({
+			expect(await returned.json()).toMatchObject({
 				kind: "ready",
 				result: { kind: "case-list", extras: [["barcode", barcode]] },
 			});
@@ -387,7 +463,7 @@ test("the signed Android host automatically starts a companion when the worker o
 			await expect(rows.first()).toContainText(barcode);
 		};
 		const back = () => execFile("adb", ["shell", "input", "keyevent", "4"]);
-		await openVisitList(ANDROID_DEVICE_LOOKUP.reachedName);
+		await openVisitList(ANDROID_DEVICE_LOOKUP.reachedName, true);
 		await back();
 		await expect(
 			preview.getByRole("button", { name: /^Visits/ }),
@@ -405,7 +481,11 @@ test("the signed Android host automatically starts a companion when the worker o
 		try {
 			await chrome?.close();
 		} finally {
-			await device.close();
+			try {
+				await device.close();
+			} finally {
+				await recording?.close();
+			}
 		}
 	}
 });

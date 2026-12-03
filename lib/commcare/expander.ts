@@ -1065,12 +1065,12 @@ function navigationMediaOverrides(
 	const add = (prefix: string, carrier: NavigationMedia | undefined) => {
 		if (!carrier?.mediaByLanguage) return;
 		for (const language of localization.languages) {
-			const { icon, audioLabel, silentAudio } = localization.menuMediaOverride(
+			const { icon, audioLabel, audioAddress } = localization.menuMediaOverride(
 				language,
 				carrier,
 			);
 			if (
-				silentAudio === undefined &&
+				audioAddress === undefined &&
 				(!assets || (icon === undefined && audioLabel === undefined))
 			)
 				continue;
@@ -1081,7 +1081,7 @@ function navigationMediaOverrides(
 					assets,
 					"navigation icon translation",
 				);
-			if (silentAudio !== undefined) values[`${prefix}.audio`] = silentAudio;
+			if (audioAddress !== undefined) values[`${prefix}.audio`] = audioAddress;
 			else if (audioLabel !== undefined && assets)
 				values[`${prefix}.audio`] = requireAssetRef(
 					audioLabel,

@@ -2615,8 +2615,7 @@ def translation_key_not_its_own(use, manifest):
 
 
 def generated_navigation_audio_without_local_reference(use, manifest):
-    """A navigation locale wins over a configured audio map, but Android
-    cannot use the value as the pathname of an installed recording."""
+    """A navigation locale supplies a saved address instead of an installed file."""
     at = _json(use)
     if at is None or at.key != "translations" or not isinstance(at.value, dict):
         return None
@@ -2638,11 +2637,11 @@ def generated_navigation_audio_without_local_reference(use, manifest):
             continue
         for key, value in translations.items():
             carrier = navigation.get(key)
-            if carrier is None or not isinstance(value, str) or not value.strip():
+            if carrier is None or not isinstance(value, str) or not value:
                 continue
-            if value.startswith("./") or any(char in value for char in ("\x00", "\r", "\n")):
+            if value.startswith("./") or "\x00" in value or value.lower().startswith("jr://"):
                 continue
-            if "://" in value and not value.startswith(("http://", "https://")):
+            if value in (document.get("multimedia_map") or {}):
                 continue
             audio = carrier.get("media_audio")
             if isinstance(audio, dict) and any(audio.values()) and value != audio.get(code):
