@@ -4,9 +4,11 @@ import {
 	type CaseRowWithCalculated,
 } from "@/lib/case-store/store";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import { sharedFormSyntax } from "@/lib/commcare/reader/syntaxRead";
 import {
 	deviceLookupArgumentRows,
 	deviceLookupResultWire,
+	isLegacyLookupProject,
 	lookupEvaluateExtrasControl,
 } from "@/lib/commcare/suite/case-list/deviceLookup";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
@@ -124,7 +126,7 @@ export function androidCalloutRecordKey(
 export function androidCalloutLegacyProject(
 	session: PreviewSearchSessionValues,
 ): boolean {
-	return session.user.commcare_project === "icds-cas";
+	return isLegacyLookupProject(session.user.commcare_project);
 }
 
 export function androidLookupEvaluatesArguments(
@@ -186,7 +188,11 @@ export async function androidListLookupExtraValues(args: {
 					}).text;
 		// A syntactically invalid row that survives only as a legacy literal
 		// has no worker expression. Core silently skips it in the parsed mode.
-		if (!literal && row.expression === undefined) continue;
+		if (!literal && row.expression === undefined) {
+			if (!("parseInOrdinaryMode" in row && row.parseInOrdinaryMode)) continue;
+			const syntax = sharedFormSyntax(text);
+			if (!syntax.ok || syntax.node === undefined) continue;
+		}
 		payload.push([
 			key,
 			literal

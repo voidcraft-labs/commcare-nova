@@ -7,6 +7,7 @@ import {
 } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
 import { sharedFormSyntax } from "../../../reader/syntaxRead";
+import { lookupEvaluateExtrasControl } from "../../../suite/case-list/deviceLookup";
 import { type ValidationError, validationError } from "../../errors";
 import type { LookupTypeIndex } from "../../lookupTypeContext";
 import { propertyExists } from "./shared";
@@ -32,7 +33,8 @@ export function caseListDeviceLookup(
 ): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (config?.deviceLookup === undefined) return [];
-	const { resultFormula, resultProperty } = config.deviceLookup;
+	const { resultFormula, resultProperty, evaluateExtras, evaluationControls } =
+		config.deviceLookup;
 	const formulaContext =
 		resultFormula &&
 		slotContext(
@@ -42,6 +44,13 @@ export function caseListDeviceLookup(
 		);
 	const invalidExtra = config.deviceLookup.extras.some((extra) => {
 		if ("legacyText" in extra) {
+			if (extra.legacyLiteral) {
+				return (
+					evaluateExtras === true ||
+					evaluationControls?.at(-1)?.value ===
+						lookupEvaluateExtrasControl.value
+				);
+			}
 			const parsed = sharedFormSyntax(extra.legacyText);
 			return parsed.ok && parsed.node !== undefined;
 		}
