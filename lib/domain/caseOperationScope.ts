@@ -67,7 +67,10 @@ export function formFieldCanKeyCreate(field: {
 	return field.dataType === "text" || field.dataType === "single_select";
 }
 
-/** A repeated create can share one case by an outer text, single choice or whole-number answer. */
-export function formFieldCanShareCreateKey(kind: string): boolean {
-	return kind === "text" || kind === "single_select" || kind === "int";
+/** An answer outside the repeat is the same in every row. It can be
+ * any ordinary scalar key source or a whole number with native integer spelling. */
+export function formFieldCanShareCreateKey(
+	field: Parameters<typeof formFieldCanKeyCreate>[0],
+): boolean {
+	return field.kind === "int" || formFieldCanKeyCreate(field);
 }

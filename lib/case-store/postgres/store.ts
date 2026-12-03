@@ -126,7 +126,11 @@ import type {
 	ParkedCaseValuesTable,
 } from "../sql/database";
 import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "../sql/dataTypeTokens";
-import { caseTypeAt, matchesCaseTypes } from "../sql/restoredCaseText";
+import {
+	caseTypeAt,
+	compileStoredDate,
+	matchesCaseTypes,
+} from "../sql/restoredCaseText";
 import type {
 	ApplyCasePropertyRenameArgs,
 	ApplyCaseTypeSchemaRetirementArgs,
@@ -397,8 +401,8 @@ function postgresAutomationRegex(pattern: string): string {
 }
 
 /** HQ's day-offset criteria compare calendar dates, not instants. Dynamic
- * date/datetime values are schema-canonical ISO strings, so taking the leading
- * date component preserves an explicit offset's authored calendar day instead
+ * date/datetime values expose their leading calendar date, which preserves
+ * an explicit offset's authored calendar day instead
  * of routing it through the Postgres session timezone. Standard timestamps are
  * stored in UTC and are truncated there, matching HQ's model datetime. */
 function automationCriterionDateForAlias(alias: string, property: string) {
@@ -406,17 +410,10 @@ function automationCriterionDateForAlias(alias: string, property: string) {
 	if (scalar !== undefined) {
 		return sql<Date | null>`timezone('UTC', ${sql.ref(`${alias}.${scalar.column}`)})::date`;
 	}
-	const storedJson = sql<unknown | null>`${sql.ref(
-		`${alias}.properties`,
-	)} -> ${property}`;
 	const storedText = sql<string | null>`${sql.ref(
 		`${alias}.properties`,
 	)} ->> ${property}`;
-	return sql<Date | null>`case
-		when jsonb_typeof(${storedJson}) = 'string'
-			then substring(${storedText} from 1 for 10)::date
-		else null
-	end`;
+	return compileStoredDate(sql`substring(${storedText} from 1 for 10)`);
 }
 
 function automationDateCriterionClause(criterion: {

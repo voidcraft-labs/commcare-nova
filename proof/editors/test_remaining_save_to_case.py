@@ -204,7 +204,8 @@ def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
 @pytest.mark.parametrize(("key_question", "answers"), [
     ("age", (("0", "0"), ("7", "7"))),
     ("colour", (("1", "red"), ("2", "blue"))),
-], ids=["whole-number", "single-choice"])
+    ("shared_hidden_key", (("0", "clinic-0"), ("7", "clinic-7"))),
+], ids=["whole-number", "single-choice", "hidden-value"])
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
@@ -219,22 +220,31 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
 
             def edit(root, _form):
                 [key] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'kid/case/@case_id')]")
-                key.set("calculate", key.get("calculate").replace("/data/age", "/data/colour"))
+                key.set("calculate", key.get("calculate").replace("/data/age", f"/data/{key_question}"))
+                if key_question == "shared_hidden_key":
+                    [model] = root.xpath("//*[local-name()='model']")
+                    [data] = model.xpath("./*[local-name()='instance']/*")
+                    etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{key_question}")
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                        "nodeset": f"/data/{key_question}",
+                        "calculate": "concat('clinic-', /data/age)",
+                    })
 
-            ops.set_form_source(author, app_id, 0, 0, edit, what="use a shared choice as the repeat key")
+            ops.set_form_source(author, app_id, 0, 0, edit, what="use a shared answer as the repeat key")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         assert "kid/case/@case_id" in saved.stored_source
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         if key_question != "age":
-            assert "/data/colour" in saved.stored_source
+            assert f"/data/{key_question}" in saved.stored_source
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
             for answer, key in answers:
+                answer_question = "age" if key_question == "shared_hidden_key" else key_question
                 run = _survey_run(core_runner, application["app"], form, {
-                    f"/data/{key_question}": answer, "/data/full_name": "Outside the repeat",
+                    f"/data/{answer_question}": answer, "/data/full_name": "Outside the repeat",
                     "/data/household_size": "2", "/data/members/member_name": "One member",
                 })
                 assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
@@ -253,8 +263,9 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
 
 
 @pytest.mark.parametrize("write_note", [False, True], ids=["name-only", "with-property"])
+@pytest.mark.parametrize("close_after", [False, True], ids=["root-closes", "both-close"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path, write_note,
+    hq, core_runner, editor_driver, tmp_path, write_note, close_after,
 ):
     from dataclasses import replace
 
@@ -267,19 +278,22 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
-        if write_note:
+        if write_note or close_after:
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
 
             def edit(root, _form):
                 [case] = root.xpath("//*[local-name()='kid']/*[local-name()='case']")
-                etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
-                [model] = root.xpath("//*[local-name()='model']")
-                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
-                    "nodeset": "/data/members/nova_operations/kid/case/update/note",
-                    "calculate": "'Unrelated note from the create'",
-                })
+                if write_note:
+                    etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
+                    [model] = root.xpath("//*[local-name()='model']")
+                    etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                        "nodeset": "/data/members/nova_operations/kid/case/update/note",
+                        "calculate": "'Unrelated note from the create'",
+                    })
+                if close_after:
+                    etree.SubElement(case, f"{CASE}close")
 
-            ops.set_form_source(author, app_id, 0, 0, edit, what="save a property while creating the case")
+            ops.set_form_source(author, app_id, 0, 0, edit, what="save and close the repeated case")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
         assert "kid/case/@case_id" in saved.stored_source
@@ -303,6 +317,8 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             expected_effects = ["close", "create", "update"]
             if write_note:
                 expected_effects.append("update")
+            if close_after:
+                expected_effects.append("close")
             assert effects == expected_effects
             initial = operations.process_case_blocks(state, _submission(stored))
             assert initial.refusal is None

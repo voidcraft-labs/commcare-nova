@@ -59,6 +59,7 @@ import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
+import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
 import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
 
@@ -408,6 +409,7 @@ function buildAncestorLeaf(args: {
 			"cs0.parent_case_id as parent_case_id",
 			"cs0.properties as properties",
 			"cs0.legacy_time_tags as legacy_time_tags",
+			deviceMetadataProjection(ctx, "cs0"),
 		]);
 		return projected.as(leafAlias) as unknown as AliasedExpression<
 			RelationPathLeafRow,
@@ -464,6 +466,7 @@ function buildAncestorLeaf(args: {
 		`${leafCasesAlias}.parent_case_id as parent_case_id`,
 		`${leafCasesAlias}.properties as properties`,
 		`${leafCasesAlias}.legacy_time_tags as legacy_time_tags`,
+		deviceMetadataProjection(ctx, leafCasesAlias),
 	]);
 	return projected.as(leafAlias) as unknown as AliasedExpression<
 		RelationPathLeafRow,
@@ -519,6 +522,7 @@ function buildSubcaseLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return projected.as(leafAlias) as unknown as AliasedExpression<
@@ -579,6 +583,7 @@ function buildAnyRelationLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	// Both branches must project the same column names in the same
@@ -619,11 +624,25 @@ function buildAnyRelationLeaf(args: {
 		"cs0.parent_case_id as parent_case_id",
 		"cs0.properties as properties",
 		"cs0.legacy_time_tags as legacy_time_tags",
+		deviceMetadataProjection(ctx, "cs0"),
 	]);
 
 	return ancestorBranch
 		.unionAll(subcaseBranch)
 		.as(leafAlias) as unknown as AliasedExpression<RelationPathLeafRow, string>;
+}
+
+/** A related case has the same before-Sync dates as a directly selected
+ * case. On an ordinary server read the underlying table has no such column. */
+function deviceMetadataProjection(
+	ctx: RelationPathCompileContext,
+	alias: string,
+) {
+	return (
+		readsSubmittedDeviceCases(ctx.db)
+			? sql`${sql.ref(`${alias}.__nova_device_case_metadata`)}`
+			: sql`null::jsonb`
+	).as("__nova_device_case_metadata");
 }
 
 // Type-erased multi-hop loop helpers. The TS template-literal
@@ -635,7 +654,9 @@ function buildAnyRelationLeaf(args: {
 interface DynamicQuery {
 	where: (...args: ReadonlyArray<unknown>) => DynamicQuery;
 	innerJoin: (...args: ReadonlyArray<unknown>) => DynamicQuery;
-	select: (selections: ReadonlyArray<string>) => DynamicSelection;
+	select: (
+		selections: ReadonlyArray<string | AliasedExpression<unknown, string>>,
+	) => DynamicSelection;
 }
 
 interface DynamicSelection {
