@@ -828,6 +828,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
 		alternative: "remove the Search answer from Details",
 	},
+	"web-tile-connection-name": {
+		lead: (subject) =>
+			`${subject} groups tiles by a connection name Android cannot read.`,
+		alternative: "choose a connection name Android can read",
+	},
 } as const satisfies Readonly<
 	Record<RefusablePlatformFeatureId, PlatformBuilderCopy>
 >;
