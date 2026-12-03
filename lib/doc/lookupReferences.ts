@@ -664,6 +664,7 @@ function extractRegisteredExpressions(
 					if ("datum" in member) subpath = ["datum", datumRefKey(member.datum)];
 				} else if ("columnUuid" in member) carrierUuid = member.columnUuid;
 				else if ("sortUuid" in member) carrierUuid = member.sortUuid;
+				else if ("extraUuid" in member) carrierUuid = member.extraUuid;
 				else if ("tabUuid" in member) carrierUuid = member.tabUuid;
 				else if ("optionUuid" in member) carrierUuid = member.optionUuid;
 				else if ("filterUuid" in member) carrierUuid = member.filterUuid;
