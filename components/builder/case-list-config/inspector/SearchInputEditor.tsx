@@ -119,6 +119,7 @@ import {
 	SEARCH_MODE_PROPERTY_TYPES,
 	type SearchAddressReceiver,
 	type SearchInputDef,
+	type SearchInputGroup,
 	type SearchInputMode,
 	type SearchInputRequired,
 	type SearchInputType,
@@ -128,6 +129,7 @@ import {
 	searchInputDefault,
 	searchInputNameRefusal,
 	searchInputOptions,
+	searchInputRequestKey,
 	simpleSearchInputDef,
 	type UserProperty,
 	type Uuid,
@@ -220,6 +222,7 @@ export interface SearchInputEditorProps {
 	 *  check and the `input(...)` references the inner editors may
 	 *  resolve. */
 	readonly siblings: readonly SearchInputDef[];
+	readonly groups?: readonly SearchInputGroup[];
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType: string;
 	readonly userProperties?: readonly UserProperty[];
@@ -379,6 +382,14 @@ export function SearchInputEditor(props: SearchInputEditorProps) {
 						ariaLabel="Address search hint"
 					/>
 				</FieldRow>
+				<ToggleRow
+					label="Show the blank checkbox"
+					description="Web Apps shows this box. Ticking it leaves the search answers unchanged."
+					checked={input.allowBlank === true}
+					onChange={(enabled) =>
+						props.onChange({ ...input, allowBlank: enabled ? true : undefined })
+					}
+				/>
 				<DefaultValueSlot
 					slot={
 						props.moduleUuid
@@ -641,12 +652,22 @@ function VisibleSearchInputEditor({
 	value,
 	index,
 	siblings,
+	groups = [],
 	caseTypes,
 	currentCaseType,
 	userProperties = [],
 	onChange,
 	onEditCondition,
 }: VisibleSearchInputEditorProps) {
+	const hintSuppliesCaption = (candidate: VisibleSearchInputDef) => {
+		const hintKey = `${searchInputRequestKey(candidate)}.hint`;
+		return (
+			siblings.some((input) => searchInputRequestKey(input) === hintKey) ||
+			groups.some((group) => group.savedGroupKey === hintKey)
+		);
+	};
+	const hiddenFieldRefusal = (candidate: VisibleSearchInputDef) =>
+		hiddenSearchFieldRefusal(candidate, hintSuppliesCaption(candidate));
 	const [pendingStandardReplacement, setPendingStandardReplacement] =
 		useState<PendingStandardReplacement | null>(null);
 	const [pendingInputTransition, setPendingInputTransition] =
@@ -754,7 +775,7 @@ function VisibleSearchInputEditor({
 		// A hidden text field searches the property of its own name.
 		const hiddenRefusal =
 			value.hidden === true
-				? hiddenSearchFieldRefusal(rebuildRow(value, { name }))
+				? hiddenFieldRefusal(rebuildRow(value, { name }))
 				: undefined;
 		if (hiddenRefusal !== undefined) {
 			setNameRefusal(hiddenRefusal);
@@ -1010,7 +1031,7 @@ function VisibleSearchInputEditor({
 		// A hidden text field that no longer searches the property of its own
 		// name can't stay hidden: the transition says Web Apps will show it.
 		const next =
-			bound.hidden === true && hiddenSearchFieldRefusal(bound) !== undefined
+			bound.hidden === true && hiddenFieldRefusal(bound) !== undefined
 				? rebuildRow(bound, { hidden: undefined })
 				: bound;
 		const targetLabel =
@@ -1314,6 +1335,7 @@ function VisibleSearchInputEditor({
 								: searchFieldCandidateRefusal(
 										typeCandidate(value, type),
 										propertyDataType,
+										hintSuppliesCaption(value),
 									)
 						}
 						multiSelectRefusal={multiSelectRefusal}
@@ -1395,12 +1417,13 @@ function VisibleSearchInputEditor({
 									? searchFieldCandidateRefusal(
 											modeCandidate(value, kind),
 											propertyDataType,
+											hintSuppliesCaption(value),
 										)
 									: undefined
 							}
 							customRefusal={
 								value.kind === "simple" && value.hidden === true
-									? hiddenSearchFieldRefusal({
+									? hiddenFieldRefusal({
 											...value,
 											kind: "advanced",
 											predicate: { kind: "match-all" },
@@ -1453,7 +1476,7 @@ function VisibleSearchInputEditor({
 						)
 					}
 					disabledReason={
-						value.hidden === true ? undefined : hiddenSearchFieldRefusal(value)
+						value.hidden === true ? undefined : hiddenFieldRefusal(value)
 					}
 				/>
 

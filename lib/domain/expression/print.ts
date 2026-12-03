@@ -1,5 +1,5 @@
 import { isDateFormatPreset, resolveCommCareDatePattern } from "../dateFormats";
-import { caseReferenceText } from "../hashtagSegments";
+import { caseReferenceText, isSearchHashtagAddress } from "../hashtagSegments";
 import type { LookupColumnId, LookupTableId } from "../lookupIds";
 import type { LookupRead } from "../lookupRead";
 import type { Uuid } from "../uuid";
@@ -412,6 +412,10 @@ function printWith(
 				emit(caseReferenceText(term.caseType, term.property));
 				break;
 			case "input": {
+				if (term.originalSearchContext) {
+					emit("current()");
+					break;
+				}
 				if (term.relativeToAnswer) {
 					emit(".");
 					break;
@@ -420,7 +424,12 @@ function printWith(
 					ctx.searchInputName?.(term.searchInputUuid, term.supplier),
 					path,
 				);
-				if (name !== undefined) emit(`#search/${name}`);
+				if (name !== undefined)
+					emit(
+						isSearchHashtagAddress(name, term.supplier !== undefined)
+							? `#search/${name}`
+							: `search(${quoteXPathLiteral(term.searchInputUuid)})`,
+					);
 				break;
 			}
 			case "session-user":
@@ -665,6 +674,11 @@ function printWith(
 				break;
 			case "case-list-lookup-count":
 				emit("case-list-lookup-count()");
+				return;
+			case "case-list-lookup-counts":
+				emit(
+					`case-list-lookup-${node.includesOpeningValue ? "values" : "counts"}(${node.position ?? ""})`,
+				);
 				return;
 			case "case-list-search-text":
 				emit(CASE_LIST_SEARCH_TEXT_PATH);
