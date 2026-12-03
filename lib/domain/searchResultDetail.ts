@@ -135,7 +135,6 @@ export function searchResultCalculationCanRun(
 		!result ||
 		!config ||
 		effectiveCaseSearchConfig(module) === undefined ||
-		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) ||
 		column.searchResultDetail ||
 		column.sort ||

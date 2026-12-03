@@ -32,7 +32,6 @@ import { caseFormContext } from "./case-list/caseFormContext";
 import { caseListDeviceLookup } from "./case-list/caseListDeviceLookup";
 import { caseListLoadBehavior } from "./case-list/caseListLoadBehavior";
 import { caseMapLayers } from "./case-list/caseMapLayers";
-import { caseTileGrouping } from "./case-list/caseTileGrouping";
 import { caseTileHiddenCalculatedSort } from "./case-list/caseTileHiddenCalculatedSort";
 import { caseTileLayout } from "./case-list/caseTileLayout";
 import { columnKindPropertyType } from "./case-list/columnKindPropertyType";
@@ -99,12 +98,7 @@ function localizedMenuMedia(
 			? mod.caseListRegistrationForm
 			: undefined,
 	]) {
-		const problem = navigationMediaProblem(
-			carrier,
-			app,
-			doc,
-			carrier === mod && mod.heldKind !== "advanced",
-		);
+		const problem = navigationMediaProblem(carrier, app, doc);
 		if (problem)
 			return [
 				validationError(
@@ -395,7 +389,6 @@ export const MODULE_RULES: readonly ModuleRule[] = [
 	ancestorExistsCannotNestSubcase,
 	...CASE_LIST_ORDER_RULES,
 	caseTileLayout,
-	caseTileGrouping,
 	searchInputNameUniqueness,
 	searchInputReservedName,
 	searchInputModeMatchesPropertyType,

@@ -20,6 +20,7 @@ import { CASE_LOADING_FORM_TYPES, type FormType } from "@/lib/domain";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import {
+	type PreviewHeldCaseListMenu,
 	type PreviewHeldCaseSelection,
 	type PreviewSessionSource,
 	previewCaseListFormRequest,
@@ -30,7 +31,6 @@ import {
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import type { Location } from "@/lib/routing/types";
 import type {
-	PreviewCaseChoice,
 	PreviewCaseTarget,
 	PreviewMenuCaseSelection,
 	PreviewSelectedCase,
@@ -76,7 +76,7 @@ export interface PreviewBreadcrumbItem extends BreadcrumbItem {
 	 * menu's own history entry (`lib/routing/previewHeldMenu.ts`). Absent on
 	 * a menu screen's case crumb, which reaches the menu screen.
 	 */
-	holdsCaseListMenu?: readonly PreviewCaseChoice[];
+	holdsCaseListMenu?: PreviewHeldCaseListMenu;
 	/**
 	 * Present on the crumb of every case the session holds: the menus whose
 	 * cases the session chose up to and including this one, in the order
@@ -207,11 +207,12 @@ export function previewTrailHeldCases(args: {
 function caseCrumbLabel(
 	cases: readonly { readonly caseName?: string }[],
 	language: LanguageTag | undefined,
+	count = cases.length,
 ): string {
-	return cases.length === 1
-		? cases[0].caseName ||
+	return count === 1
+		? cases[0]?.caseName ||
 				runtimeMessage(language, "caseCountOne", { count: 1 })
-		: runtimeMessage(language, "caseCountMany", { count: cases.length });
+		: runtimeMessage(language, "caseCountMany", { count });
 }
 
 /** Where the crumbs of parent cases go that no later case on the trail
@@ -504,17 +505,22 @@ export function previewBreadcrumbTrail(
 			? previewCaseTarget
 			: undefined;
 		const boundCases = bound?.cases ?? [];
+		const collection = bound?.recordSelection;
 		const formLocation: Location = {
 			kind: "form",
 			moduleUuid,
 			formUuid: loc.formUuid,
 		};
 		const caseCrumb =
-			boundCases.length === 0
+			boundCases.length === 0 && !collection
 				? undefined
 				: {
-						key: `cases:${boundCases.map((choice) => choice.caseId).join(",")}`,
-						label: caseCrumbLabel(boundCases, language),
+						key: `cases:${collection?.id ?? boundCases.map((choice) => choice.caseId).join(",")}`,
+						label: caseCrumbLabel(
+							boundCases,
+							language,
+							bound?.recordSelectionCount,
+						),
 					};
 		const chosenAfter = bound?.formChosenAfterCase;
 		/* A form chosen from a menu after its case sits above the case, as
@@ -528,7 +534,14 @@ export function previewBreadcrumbTrail(
 							...caseCrumb,
 							location: { kind: "cases", moduleUuid: holder },
 							holdsCaseOn: holder,
-							holdsCaseListMenu: boundCases,
+							holdsCaseListMenu: {
+								moduleUuid: holder,
+								cases: boundCases,
+								...(collection && {
+									recordSelection: collection,
+									recordSelectionCount: bound?.recordSelectionCount,
+								}),
+							},
 						}
 					: {
 							...caseCrumb,

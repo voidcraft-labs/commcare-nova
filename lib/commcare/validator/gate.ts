@@ -272,9 +272,6 @@ export const VALIDITY_CLASS_BY_CODE = {
 	CASE_LIST_TILE_CELLS_OVERLAP: "soundness",
 	CASE_LIST_TILE_COLUMN_NOT_PLACED: "soundness",
 	CASE_LIST_NAMED_TILE_SLOT_INVALID: "soundness",
-	CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE: "soundness",
-	CASE_LIST_TILE_GROUP_CELL_STRADDLES_HEADER: "soundness",
-	CASE_LIST_TILE_GROUP_HEADER_EMPTY: "soundness",
 	FIELD_KIND_PROPERTY_TYPE_MISMATCH: "soundness",
 	FIELD_KIND_WRITERS_DISAGREE: "soundness",
 	// A form that fills a question from the property would stop on the value.

@@ -437,26 +437,22 @@ describe("grouping the tile", () => {
 		},
 	);
 
-	it("is refused at a depth the builder withholds", () => {
-		// The other half of the same contract: a heading covering both bands
-		// leaves nothing per case, and the gate says so rather than the
-		// author discovering it on the device.
+	it("lets a builder show all fields once per group", () => {
 		const { doc, moduleUuid } = bandedDoc();
-		const verdict = accepts(doc, [
-			...planTileGrouping(
+		const verdict = accepts(
+			doc,
+			planTileGrouping(
 				moduleUuid,
 				{ identifier: "parent", headerRows: 2 },
 				doc.modules[moduleUuid]?.caseListConfig?.tile,
 			),
-		]);
-		expect(verdict.ok).toBe(false);
-		if (verdict.ok) return;
-		expect(
-			verdict.findings.some(
-				(finding) =>
-					finding.code === "CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE",
-			),
-		).toBe(true);
+		);
+		expect(verdict.ok).toBe(true);
+		if (verdict.ok)
+			expect(
+				verdict.nextDoc.modules[moduleUuid]?.caseListConfig?.tile?.grouping
+					?.headerRows,
+			).toBe(2);
 	});
 
 	it("goes away with the tile, and the drawing still comes back", () => {

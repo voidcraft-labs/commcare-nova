@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -523,6 +524,18 @@ export function platformFeatureUses(
 				}
 			}
 
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
+
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
 					slotUse(
@@ -839,24 +852,27 @@ function moduleUses(
 			);
 		if (wanted("search-missing-heading-wording")) {
 			const localization = effectiveAppLocalization(doc.localization);
-			const checks = list.searchInputGroups.some(
-				({ validationCaptionInput }) => validationCaptionInput !== undefined,
+			const checks = list.searchInputGroups.some(({ savedGroupKey }) =>
+				savedGroupKey?.endsWith(".validation.0.text"),
 			)
 				? activeSearchValidationCaptions?.(moduleUuid)
 				: undefined;
-			const missing = [...searchHeadingWordingKeys(list, checks).keys()].some(
-				(key) => {
-					const id = generatedWordingId(
-						moduleUuid,
-						"searchGroupLookupWording",
-						key,
-					);
-					return !localization.languageOrder.some((language) => {
-						const value = languageEntries(localization, language)?.[id]?.value;
-						return typeof value === "string" && value !== "";
-					});
-				},
-			);
+			const missing = [
+				...searchHeadingWordingKeys(list, {
+					activeValidationCaptions: checks,
+					includeImplicitBlanks: true,
+				}).keys(),
+			].some((key) => {
+				const id = generatedWordingId(
+					moduleUuid,
+					"searchGroupLookupWording",
+					key,
+				);
+				return !localization.languageOrder.some((language) => {
+					const value = languageEntries(localization, language)?.[id]?.value;
+					return typeof value === "string" && value !== "";
+				});
+			});
 			if (
 				missing ||
 				list.searchInputGroups.some(

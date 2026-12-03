@@ -312,7 +312,7 @@ def test_web_apps_makes_a_grouped_tiles_cards_from_the_rows_a_search_leaves(
     assert searched_cards[1][1] == ["Nurse Baraka", "Cal", "Referred"]
 
 
-def _edit_tile_group_identifier(project, editor_driver, identifier):
+def _edit_tile_group_identifier(project, editor_driver, identifier, *, header_rows=None):
     from django.urls import reverse
     from urllib.parse import parse_qsl
 
@@ -328,11 +328,16 @@ def _edit_tile_group_identifier(project, editor_driver, identifier):
         {"goto": reverse(page.view, args=args)},
         {"until": "pages/ready", "arg": {"bar": page.bar}},
         {"settle": True},
-        {"eval": """identifier => {
+        {"eval": """({ identifier, headerRows }) => {
             const field = document.getElementById('id_case_tile_group_by');
             field.value = identifier;
             field.dispatchEvent(new Event('change', { bubbles: true }));
-        }""", "arg": identifier},
+            if (headerRows !== null) {
+                const count = document.getElementById('id_case_tile_header_rows');
+                count.value = String(headerRows);
+                count.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }""", "arg": {"identifier": identifier, "headerRows": header_rows}},
         {"click": f"{page.bar} > .btn:not(.disabled)"},
         {"awaitRequest": {"method": "POST", "pathname": save_path}},
         {"settle": True},
@@ -343,6 +348,65 @@ def _edit_tile_group_identifier(project, editor_driver, identifier):
               if exchange.method == "POST" and exchange.path == save_path]
     assert saved.status == 200, saved.response
     return dict(parse_qsl(saved.body.decode("utf-8"), keep_blank_values=True))
+
+
+@pytest.mark.parametrize("header_rows", [0, -1, -2_147_483_648, 2, 2_147_483_647],
+                         ids=["no-heading", "negative", "min-int", "all-heading", "max-int"])
+def test_tile_heading_rows_preserve_worker_card_and_default_selection(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, header_rows,
+):
+    import json
+    from proof.hq import operations
+
+    document = webapps_documents[GROUP_FILTER]
+    database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
+    with webapps_hq.project(document, "maximum") as project:
+        posted = _edit_tile_group_identifier(project, editor_driver, "parent", header_rows=header_rows)
+        group = operations.held_app(project.unit, project.app_id).modules[0].case_details.short.case_tile_group
+        assert int(json.loads(posted["case_tile_group"])["header_rows"]) == group.header_rows == header_rows
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Grouped visits"), *steps.choose("Visits"), steps.SCREEN,
+                *steps.click("#menu-region [id='row-targeted-ada-visit']"),
+                *steps.click("#select-case"), steps.SCREEN,
+                *steps.choose("Follow up"), steps.SCREEN,
+            ])
+    answers = [response.json() for response in run.answered("navigate_menu")]
+    evidence("tile-heading-boundaries", {"headerRows": header_rows, "screens": run.screens, "answers": answers})
+    assert not run.page_errors and not run.dialogs
+    listed, selected, opened = run.screens
+    assert listed["list"]["tiles"] is True, answers
+    cards = [_card(row) for row in listed["list"]["rows"]]
+    expected_rows = ("ada", "cal", "ben", "dot", "eve") if header_rows < 0 else ("ada", "ben", "eve")
+    assert [row for row, _ in cards] == [f"row-targeted-{name}-visit" for name in expected_rows]
+    expected = ["Nurse Amani", "Ada", "Seen"]
+    if header_rows == 0:
+        expected += ["Nurse Baraka", "Cal", "Referred"]
+    assert cards[0][1] == expected
+    assert selected["breadcrumbs"][-1] == "Ada"
+    assert opened["form"]["title"] == "Follow up"
+
+
+@pytest.mark.parametrize("header_rows", [2_147_483_648, -2_147_483_649], ids=["over-max", "under-min"])
+def test_tile_heading_outside_the_core_integer_stops_installation(
+    hq, core_runner, editor_driver, webapps_documents, evidence, tmp_path, header_rows,
+):
+    from proof.editors import compare
+    from proof.hq import operations
+    from proof.observe.build import admit, arrange
+
+    document = webapps_documents[GROUP_FILTER]
+    with webapps_hq.project(document, "maximum") as project:
+        _edit_tile_group_identifier(project, editor_driver, "parent", header_rows=header_rows)
+        group = operations.held_app(project.unit, project.app_id).modules[0].case_details.short.case_tile_group
+        assert group.header_rows == header_rows
+        built = compare.build(project.unit, project.app_id, project.unit.record)
+        assert not built.errors, built.errors
+        package = arrange(built.files, tmp_path / "heading")
+        result = admit(core_runner, package)
+    evidence("tile-heading-admission", {"headerRows": header_rows, "admission": result})
+    assert not result["admitted"], result
+    assert any("non integer value for header-rows" in str(problem) for problem in result["problems"]), result
 
 
 def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(

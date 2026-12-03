@@ -574,7 +574,7 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 				"Ordered connection tests and positions. A position uses {kind: 'position', position: 1} for the first connection remaining after the preceding filters, in case restore order. Later tests narrow that choice. The separate test, if given, runs last.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
-				`How many of the tile's top rows form the group heading. Rows above the line are drawn ONCE per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut: at least one field above it, at least one below it, and no field crossing it (a crossing field is drawn wholly in the heading, so every other case's value in it disappears).`,
+				"How many of the tile's top rows form the heading once per group, using the first case. A field stays entirely in the heading if it starts there. Zero repeats every field within each group. A negative count gives cases their own selectable tiles in group order.",
 			),
 		})
 		.optional()

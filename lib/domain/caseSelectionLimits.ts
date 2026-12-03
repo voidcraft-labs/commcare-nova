@@ -11,3 +11,6 @@ export const PREVIEW_CASE_SELECTION_MAXIMUM = 500;
 export function previewCaseSelectionMaximum(authoredMaximum: number): number {
 	return Math.min(authoredMaximum, PREVIEW_CASE_SELECTION_MAXIMUM);
 }
+
+/** The maximum population of the disposable App Test case store. */
+export const APP_TEST_RECORD_LIMIT = 2_000;
