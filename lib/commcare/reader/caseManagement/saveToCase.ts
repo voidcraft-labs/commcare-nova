@@ -4780,7 +4780,7 @@ function operationOf(
 					caseType: one.caseType,
 					prefix: sourcePrefix,
 					...(newNamespace && { newNamespace: true as const }),
-					...(legacyScopes !== undefined && { legacyScopes }),
+					...(legacyScopes !== undefined && legacyScopes.length > 0 && { legacyScopes }),
 					...(legacyAnchor !== undefined && { legacyAnchor }),
 				},
 			}),

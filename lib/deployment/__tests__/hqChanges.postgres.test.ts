@@ -7273,7 +7273,8 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 	it("keeps the old Preview case ID out of a different key space joined in HQ", async () => {
 		const source = keyedCreateApp();
 		const sourceForm = Object.values(source.forms)[0];
-		const [first] = sourceForm.caseOperations ?? [];
+		const operations = sourceForm.caseOperations ?? [];
+		const first = operations.find(({ action }) => action === "create");
 		if (first?.action !== "create") throw new Error("Expected a keyed create.");
 		const other = {
 			...first,
@@ -7282,7 +7283,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 		};
 		source.forms[sourceForm.uuid] = {
 			...sourceForm,
-			caseOperations: [first, other],
+			caseOperations: [...operations, other],
 		};
 		const otherPrefix = authoredCaseIdPrefix({
 			appId: source.appId,

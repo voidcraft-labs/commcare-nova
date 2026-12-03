@@ -108,7 +108,7 @@ export const saveToCasePlacementSchema = z.strictObject({
 			/** An HQ edit assigned this block a different case key. */
 			newNamespace: z.literal(true).optional(),
 			/** Per-block Preview IDs that may have been saved before the group was read. */
-			legacyScopes: z.array(keyedCaseScopeSchema).min(2).optional(),
+			legacyScopes: z.array(keyedCaseScopeSchema).min(1).optional(),
 			/** The first published block when it held this namespace alone. */
 			legacyAnchor: keyedCaseScopeSchema.optional(),
 		})
