@@ -150,7 +150,7 @@ it("carries the hidden address receiver through a pick, an address clear and sub
 		{ region: "Upper valley" },
 		undefined,
 		{ searchAddressPicker: true },
-	);
+	).answers;
 	expect(
 		changeSearchRunDraft(run, run, picked, true).submittedHidden.get("region"),
 	).toBe("Upper valley");
@@ -161,7 +161,7 @@ it("carries the hidden address receiver through a pick, an address clear and sub
 		null,
 		undefined,
 		{ searchAddressPicker: true },
-	);
+	).answers;
 	expect(
 		changeSearchRunDraft(run, run, cleared, true).submittedHidden.has("region"),
 	).toBe(false);
@@ -173,7 +173,7 @@ it("carries the hidden address receiver through a pick, an address clear and sub
 			{ region: "Upper valley" },
 			undefined,
 			{ searchAddressPicker: false },
-		),
+		).answers,
 	).toBe(before);
 });
 
@@ -211,7 +211,7 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 				],
 			]),
 			{ searchAddressPicker: true },
-		).get("district");
+		).answers.get("district");
 	const shared = [
 		receiver("select"),
 		{
@@ -233,7 +233,7 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 		{ region: "Upper valley" },
 		sharedOptions,
 		{ searchAddressPicker: true },
-	);
+	).answers;
 	expect([...both]).toEqual([
 		["district", "1"],
 		["extra", "1"],
@@ -248,7 +248,7 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 			[shared[1].uuid, choices(["Other", "Upper valley"])],
 		]),
 		{ searchAddressPicker: true },
-	);
+	).answers;
 	expect([...ambiguous]).toEqual([]);
 	const separate = shared.map((field, i) => ({
 		...field,
@@ -268,7 +268,7 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 			separate.map((field) => [field.uuid, choices(["Plain", "Upper valley"])]),
 		),
 		{ searchAddressPicker: true },
-	);
+	).answers;
 	expect([...independent]).toEqual([
 		["district", "1"],
 		["extra", "1"],
