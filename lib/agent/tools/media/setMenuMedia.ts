@@ -17,11 +17,8 @@
  * module and case list item arms offer the topic-icon slugs, the form and
  * Register button arms the action-icon slugs.
  *
- * Both slots are set per item; each is required-and-nullable so the SA
- * states intent explicitly (an asset id or built-in slug sets the slot,
- * `null` clears it). To touch only one slot, read the other's current
- * value — a `getModule` read carries each built-in icon as its accepted catalog
- * slug and uploaded slots as UUIDs — and pass that authoring value back.
+ * Set either slot with a file reference. An omitted slot keeps its existing
+ * file or address. Null clears the shared file or restores it for a language.
  *
  * The batch is all-or-nothing (`commitMediaBatch`): every item must
  * resolve (module / form exists) and every set slot must pass the
@@ -38,8 +35,10 @@ import { z } from "zod";
 import {
 	alwaysOfferedRegistrationOf,
 	FORM_ICON_SLUGS,
+	type MediaAssetId,
 	MODULE_ICON_SLUGS,
 } from "@/lib/domain";
+import type { IconSlug } from "@/lib/domain/builtinIcons";
 import {
 	appLanguageIdentitySchema,
 	effectiveAppLocalization,
@@ -78,11 +77,11 @@ const moduleMenuItemSchema = moduleAddressSchema
 				"(one of the listed topic icons, e.g. household, patient, lab) for a " +
 				"ready-made icon with no upload, OR the asset id of an uploaded image " +
 				"from list_media_assets, OR null to clear it.",
-		),
+		).optional(),
 		audioLabel: nullableAssetSlot(
 			"Asset id of the audio prompt played for the module's menu label, or " +
 				"null to clear it. Discover audio asset ids with list_media_assets.",
-		),
+		).optional(),
 	})
 	.strict();
 
@@ -100,11 +99,11 @@ const formMenuItemSchema = formAddressSchema
 				"the listed action icons, e.g. register, follow_up, refer) for a " +
 				"ready-made icon with no upload, OR the asset id of an uploaded image " +
 				"from list_media_assets, OR null to clear it.",
-		),
+		).optional(),
 		audioLabel: nullableAssetSlot(
 			"Asset id of the audio prompt played for the form's menu label, or null " +
 				"to clear it. Discover audio asset ids with list_media_assets.",
-		),
+		).optional(),
 	})
 	.strict();
 
@@ -123,10 +122,10 @@ const caseListRegistrationItemSchema = moduleAddressSchema
 			"The image on the Register button. Pass a built-in icon slug (one of the listed action icons, " +
 				"e.g. register), OR the asset id of an uploaded image from list_media_assets, OR null to clear " +
 				"it. Web Apps shows the button's text only.",
-		),
+		).optional(),
 		audioLabel: nullableAssetSlot(
 			"Asset id of the audio prompt played for the Register button's label, or null to clear it.",
-		),
+		).optional(),
 	})
 	.strict();
 
@@ -145,10 +144,10 @@ const caseListMenuItemItemSchema = moduleAddressSchema
 			"The image on the case list item. Pass a built-in icon slug (one of the listed topic icons, " +
 				"e.g. household), OR the asset id of an uploaded image from list_media_assets, OR null to " +
 				"clear it.",
-		),
+		).optional(),
 		audioLabel: nullableAssetSlot(
 			"Asset id of the audio prompt played for the case list item's label, or null to clear it.",
-		),
+		).optional(),
 	})
 	.strict();
 
@@ -172,9 +171,33 @@ export type SetMenuMediaInput = z.infer<typeof setMenuMediaInputSchema>;
 
 export type SetMenuMediaResult = MutationSuccess | { error: string };
 
+function menuSlotChanges<Slug extends IconSlug>(
+	input: {
+		icon?: Slug | MediaAssetId | null;
+		audioLabel?: MediaAssetId | null;
+	},
+	carrier: string,
+) {
+	const icon = resolveIconInput(input.icon ?? null, `the icon on ${carrier}`);
+	return {
+		files: {
+			...(input.icon !== undefined && { icon: icon.icon }),
+			...(input.audioLabel !== undefined && { audioLabel: input.audioLabel }),
+		},
+		expectations: [
+			...icon.expectations,
+			...slotExpectation(
+				input.audioLabel ?? null,
+				"audio",
+				`the audio label on ${carrier}`,
+			),
+		],
+	};
+}
+
 export const setMenuMediaTool = {
 	description:
-		"Set or clear icons and audio labels on module and form menu tiles, on a case list's menu item and on a case list's Register button. Each item sets BOTH slots of one tile, item or button (null clears; to keep a slot, pass back its stored value). Style the whole menu in one call so the icons read coherently together.",
+		"Set or clear icons and audio labels on module and form menu tiles, on a case list's menu item and on a case list's Register button. Each item can change either slot. Omit a slot to keep its file or address. Null clears the shared file or restores it for the selected language. Style the whole menu in one call so the icons read coherently together.",
 	inputSchema: setMenuMediaInputSchema,
 	async execute(
 		input: SetMenuMediaInput,
@@ -206,28 +229,17 @@ export const setMenuMediaTool = {
 					}
 					const mod = address.module;
 					const carrierPhrase = `module "${mod.name}"`;
-					const icon = resolveIconInput(
-						item.icon,
-						`the icon on ${carrierPhrase}`,
-					);
+					const media = menuSlotChanges(item, carrierPhrase);
 					resolved.push({
 						mutations: [
 							{
 								kind: "setModuleMedia",
 								uuid: mod.uuid,
-								icon: icon.icon,
-								audioLabel: item.audioLabel,
+								...media.files,
 								language,
 							},
 						],
-						expectations: [
-							...icon.expectations,
-							...slotExpectation(
-								item.audioLabel,
-								"audio",
-								`the audio label on ${carrierPhrase}`,
-							),
-						],
+						expectations: media.expectations,
 					});
 				} else if (item.target === "case-list-menu-item") {
 					const address = resolveModuleAddress(doc, item);
@@ -244,29 +256,18 @@ export const setMenuMediaTool = {
 						continue;
 					}
 					const carrierPhrase = `the case list item of module "${mod.name}"`;
-					const icon = resolveIconInput(
-						item.icon,
-						`the icon on ${carrierPhrase}`,
-					);
+					const media = menuSlotChanges(item, carrierPhrase);
 					resolved.push({
 						mutations: [
 							{
 								kind: "setModuleMedia",
 								uuid: mod.uuid,
 								caseListItem: true,
-								icon: icon.icon,
-								audioLabel: item.audioLabel,
+								...media.files,
 								language,
 							},
 						],
-						expectations: [
-							...icon.expectations,
-							...slotExpectation(
-								item.audioLabel,
-								"audio",
-								`the audio label on ${carrierPhrase}`,
-							),
-						],
+						expectations: media.expectations,
 					});
 				} else if (item.target === "case-list-registration") {
 					const address = resolveModuleAddress(doc, item);
@@ -283,29 +284,18 @@ export const setMenuMediaTool = {
 						continue;
 					}
 					const carrierPhrase = `the Register button on ${mod.name}'s case list`;
-					const icon = resolveIconInput(
-						item.icon,
-						`the icon on ${carrierPhrase}`,
-					);
+					const media = menuSlotChanges(item, carrierPhrase);
 					resolved.push({
 						mutations: [
 							{
 								kind: "setFormMedia",
 								uuid: stored.formUuid,
 								registrationOf: mod.uuid,
-								icon: icon.icon,
-								audioLabel: item.audioLabel,
+								...media.files,
 								language,
 							},
 						],
-						expectations: [
-							...icon.expectations,
-							...slotExpectation(
-								item.audioLabel,
-								"audio",
-								`the audio label on ${carrierPhrase}`,
-							),
-						],
+						expectations: media.expectations,
 					});
 				} else {
 					const address = resolveFormAddress(doc, item);
@@ -315,28 +305,17 @@ export const setMenuMediaTool = {
 					}
 					const form = address.form;
 					const carrierPhrase = `form "${form.name}"`;
-					const icon = resolveIconInput(
-						item.icon,
-						`the icon on ${carrierPhrase}`,
-					);
+					const media = menuSlotChanges(item, carrierPhrase);
 					resolved.push({
 						mutations: [
 							{
 								kind: "setFormMedia",
 								uuid: form.uuid,
-								icon: icon.icon,
-								audioLabel: item.audioLabel,
+								...media.files,
 								language,
 							},
 						],
-						expectations: [
-							...icon.expectations,
-							...slotExpectation(
-								item.audioLabel,
-								"audio",
-								`the audio label on ${carrierPhrase}`,
-							),
-						],
+						expectations: media.expectations,
 					});
 				}
 			}
