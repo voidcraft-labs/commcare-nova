@@ -18,7 +18,10 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { searchInputRequestKey } from "@/lib/domain/modules";
+import {
+	searchHeadingWordingKeys,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import type { EmissionPlan } from "./emissionPlan";
 import type { ExpandOptions } from "./expander";
@@ -65,8 +68,13 @@ export function generatedWordingKeys(
 ): Map<string, TranslationUnitId> {
 	const keys = new Map<string, TranslationUnitId>();
 	const units = snapshotTranslationUnits(authored);
-	const register = (key: string, owner: string, role: GeneratedWordingRole) => {
-		const unit = generatedWordingId(owner, role);
+	const register = (
+		key: string,
+		owner: string,
+		role: GeneratedWordingRole,
+		...slot: string[]
+	) => {
+		const unit = generatedWordingId(owner, role, ...slot);
 		const held = units.get(unit);
 		if (held && !held.generated?.dormant) keys.set(key, unit);
 	};
@@ -166,7 +174,7 @@ export function generatedWordingKeys(
 			)) {
 				if (row.kind === "heading") {
 					register(
-						searchGroupLocaleId(menu, row.group.key),
+						searchGroupLocaleId(menu, row.group.labelKey),
 						row.group.uuid,
 						"searchGroupHeading",
 					);
@@ -184,6 +192,14 @@ export function generatedWordingKeys(
 						"promptValidation",
 					);
 			}
+			if (list !== undefined)
+				for (const key of searchHeadingWordingKeys(list).keys())
+					register(
+						searchGroupLocaleId(menu, key),
+						moduleUuid,
+						"searchGroupLookupWording",
+						key,
+					);
 		}
 		for (const [f, formUuid] of orderedFormUuids(doc, moduleUuid).entries()) {
 			register(`forms.${menu}f${f}`, formUuid, "formTitle");

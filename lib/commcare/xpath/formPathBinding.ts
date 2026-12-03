@@ -1264,9 +1264,17 @@ function bindFormNodePath(
 	const row = activeRowScope(context);
 	if (
 		path.root === undefined &&
-		path.steps.length === 1 &&
-		first?.node.kind === "self" &&
-		first.where.length === 0 &&
+		path.steps.length > 0 &&
+		path.steps.every(
+			({ node, where }) =>
+				where.length === 0 &&
+				(node.kind === "self" ||
+					(node.kind === "axis" &&
+						node.axis === "self" &&
+						node.value.kind === "call" &&
+						node.value.name === "node" &&
+						node.value.args.length === 0)),
+		) &&
 		row === undefined &&
 		context.projectedNode === undefined &&
 		context.slot.entity === "module" &&
@@ -1286,10 +1294,14 @@ function bindFormNodePath(
 			(context.slot.slot !== "choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))
 	) {
+		// Form emission writes the predicate's "." as "./." so HQ keeps
+		// the row context when it processes the expression.
 		if (
 			first?.node.kind === "self" &&
-			path.steps.length === 1 &&
-			first.where.length === 0
+			path.steps.length <= 2 &&
+			path.steps.every(
+				(step) => step.node.kind === "self" && !step.where.length,
+			)
 		)
 			return binder.term({ kind: "choice-row-node" }, whole);
 		if (

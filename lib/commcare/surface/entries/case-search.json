@@ -2438,11 +2438,32 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/prompt-key-containing-an-apostrophe",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A Search field name containing an apostrophe",
+		"surfaceKeys": ["schema:CaseSearchProperty.name"],
+		"valueClass": "prompt-key-containing-an-apostrophe",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core places each field name in a single-quoted XPath reference when Search opens. It cannot read an apostrophe as part of that literal key, including on an excluded field.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Core cannot resolve the field by its saved name."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "case-search/prompt-key-outside-nova-s-name-grammar",
 		"area": "case-search",
 		"section": "Case search",
 		"subsection": "Search prompts",
-		"item": "`name` (prompt key) holding an unsupported ancestor path or any other character outside `^[A-Za-z_][A-Za-z0-9_-]*$`, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
+		"item": "`name` (prompt key) holding an unsupported ancestor path, a key that cannot be written as a locale key, or, on a prompt without `exclude`, a case property Nova cannot name (`_x`, `date-opened`, `external-id`)",
 		"surfaceKeys": [
 			"schema:CaseSearchProperty.name",
 			"parser:QueryPromptParser/prompt@key",
@@ -2670,6 +2691,74 @@
 			"markers": []
 		},
 		"gates": ["privilege/geocoder", "toggle/CASE_SEARCH_ADVANCED"]
+	},
+	{
+		"id": "case-search/address-picker-redundant-input",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address appearance beside the same legacy address input",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "redundant-address-input",
+		"disposition": "INERT",
+		"dispositionCell": "**INERT**: The address appearance defines the same widget. The Case Search editor drops the duplicate input on save.",
+		"platforms": {
+			"kind": "not-applicable",
+			"cell": "n/a"
+		},
+		"emission": {
+			"cell": "omit",
+			"markers": ["omit"]
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/legacy-address-input-without-address-appearance",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A legacy address input without the address appearance",
+		"surfaceKeys": ["schema:CaseSearchProperty.input_"],
+		"valueClass": "legacy-input-only-address-picker",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: The Case Search editor saves this legacy address input as a text field, and Web Apps loses the map.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "the Case Search editor saves the legacy address input as text, and Web Apps loses the map"
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/address-picker-name-begins-with-a-digit",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "An address picker whose name begins with a digit",
+		"surfaceKeys": ["schema:CaseSearchProperty.appearance"],
+		"valueClass": "native-address-picker-with-a-leading-digit",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: HQ saves and builds the field. Web Apps cannot attach the address picker because it uses the name as an unescaped CSS ID selector.",
+		"subject": "search-fields",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "Web Apps uses the digit-led address name as a CSS selector and cannot attach the address picker"
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
 	},
 	{
 		"id": "case-search/appearance-address-geocoder-broadcast-emitted-input-address",
@@ -4337,6 +4426,56 @@
 		},
 		"emission": {
 			"cell": "group rows",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "case-search/field-key-without-a-search-heading",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A saved field key with no matching heading when the screen has headings",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryPromptParser/prompt@group_key"
+		],
+		"valueClass": "nonempty-unmatched-search-heading",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The field keeps its saved key and position on Android. Web Apps does not open Search when it cannot find the field's heading.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": { "cell": "saved field key", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "case-search/search-heading-key-without-wording",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A heading that asks for a locale key without wording",
+		"surfaceKeys": [
+			"schema:CaseSearchProperty.name",
+			"schema:CaseSearchProperty.group_key",
+			"parser:QueryGroupParser/group@key"
+		],
+		"valueClass": "search-heading-without-resolved-wording",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Android shows the fields in order. Formplayer cannot open the Web Apps search when the requested wording is missing.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "UNAVAILABLE / RUNS",
+			"webApps": { "reading": "unavailable" },
+			"android": { "reading": "runs" }
+		},
+		"emission": {
+			"cell": "saved heading association and locale keys",
 			"markers": []
 		},
 		"gates": []
