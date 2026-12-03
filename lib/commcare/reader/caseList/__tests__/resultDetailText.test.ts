@@ -9,7 +9,10 @@ import { buildLongDetail } from "../../../suite/case-list/longDetail";
 import { hqExpressionField } from "../../../suite/case-list/orderPlanOptions";
 import { resultDetailTextWire } from "../../../suite/case-list/resultDetailText";
 import { serializeWire } from "../../../xpath/wire/serialize";
-import { readResultDetailText } from "../resultDetailText";
+import {
+	readResultDetailText,
+	readSearchResultFormula,
+} from "../resultDetailText";
 import { closedCodes, listOf, readLists } from "./listReading";
 
 const prompt =
@@ -17,6 +20,131 @@ const prompt =
 const roster = "count(current()/../../results) > 0";
 const optional = `if(count(${prompt}) > 0, string(${prompt}), '')`;
 const formula = `if(${roster}, concat('entered=[', ${optional}, ']'), 'local row')`;
+
+describe("Search result formula scope", () => {
+	const options = {
+		roster: "results",
+		inputInstance: "search-input:results",
+		searchOnly: false,
+	};
+	const district =
+		"instance('search-input:results')/input/field[@name = 'district']";
+	const result = `concat(./case_name, ': ', string(${prompt}), ': ', if(count(${district}) > 0, string(${district}), 'any district'))`;
+	const local = "concat('Local: ', ./case_name)";
+
+	it("keeps both parts of a lazy formula, including a missing answer branch", () => {
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, options),
+		).toEqual({ result, local });
+		expect(
+			readSearchResultFormula(result, { ...options, searchOnly: true }),
+		).toEqual({ result });
+	});
+
+	it("keeps different case-only values for Search and ordinary openings", () => {
+		const result = "concat('Found: ', ./case_name)";
+		const local = "concat('Local: ', ./case_name)";
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, options),
+		).toEqual({ result, local });
+		expect(
+			readSearchResultFormula(result, { ...options, searchOnly: true }),
+		).toBeUndefined();
+	});
+	it("does not read an unguarded or misplaced answer on a local route", () => {
+		expect(readSearchResultFormula(result, options)).toBeUndefined();
+		expect(
+			readSearchResultFormula(`if(${roster}, ${local}, ${result})`, options),
+		).toBeUndefined();
+		expect(
+			readSearchResultFormula(
+				`if(${roster}, ${result}, string(${district}))`,
+				options,
+			),
+		).toBeUndefined();
+		expect(
+			readSearchResultFormula(`if(${roster}, ${result}, ${local})`, {
+				...options,
+				roster: "different",
+			}),
+		).toBeUndefined();
+	});
+	it("binds the case and two submitted prompts separately from the local projection", async () => {
+		const column = calculatedColumn(
+			testUuid("compound-search-details"),
+			"Search answers",
+			term(literal("Local")),
+			{ notOnList: true, visibleInList: false },
+		);
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseSearchConfig: {},
+					caseListConfig: {
+						columns: [column],
+						listColumnOrder: [column.uuid],
+						detailColumnOrder: [column.uuid],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("compound-search-marker"),
+								"detail_marker",
+								"Marker",
+								"text",
+								"case_name",
+							),
+							simpleSearchInputDef(
+								testUuid("compound-search-district"),
+								"district",
+								"District",
+								"text",
+								"case_id",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [{ id: "note", kind: "text" }],
+						},
+					],
+				},
+			],
+		});
+		const outcome = await readLists(doc, {
+			edit: (app) => {
+				app.cloudcare_enabled = true;
+				const stored = app.modules[0].case_details.long.columns.find(
+					(one) => one.useXpathExpression === true,
+				);
+				if (!stored) throw new Error("No stored Details calculation.");
+				stored.field = `if(${roster}, ${result}, ${local})`;
+			},
+		});
+		expect(
+			closedCodes(outcome),
+			JSON.stringify(outcome.ctx.accounting.findings()),
+		).toEqual([]);
+		const list = listOf(outcome);
+		const stored = list.columns.find((one) => one.kind === "calculated");
+		expect(stored).toMatchObject({
+			kind: "calculated",
+			searchResultCalculation: { expression: { kind: "concat" } },
+		});
+		if (!stored?.searchResultCalculation)
+			throw new Error("No held Search calculation.");
+		expect(JSON.stringify(stored.searchResultCalculation.expression)).toContain(
+			list.searchInputs[1].uuid,
+		);
+		expect(JSON.stringify(stored.searchResultCalculation.expression)).toContain(
+			list.searchInputs[0].uuid,
+		);
+		expect(JSON.stringify(stored.expression)).not.toContain("searchInputUuid");
+	});
+});
 
 describe("standalone Search result-detail text", () => {
 	it("recovers the native witness and emits the same guarded read for HQ and the suite", () => {

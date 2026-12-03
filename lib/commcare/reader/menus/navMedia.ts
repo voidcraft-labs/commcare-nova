@@ -11,13 +11,13 @@ import {
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
+	navigationAssetPackaged,
 	navigationMediaOverride,
-	ordinaryNavigationAsset,
-	otherLanguageFormPacksMenuFile,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import type { HqPlace } from "@/lib/publish/hqFindings";
+import { uploadedLogoPaths } from "../../targetLogoRefs";
 import { applicationReading, type HeldTranslationKey } from "../appShell";
 import {
 	account,
@@ -340,6 +340,7 @@ const acceptedOverrides = new WeakMap<
 		place: HqPlace;
 		carrierClass: string;
 		repeatsStrictAsset?: true;
+		iconPackagedByLogo?: true;
 		assetId?: IconRef;
 		pending?: PendingMedia;
 	}
@@ -386,6 +387,10 @@ function ordinarySourcePaths(ctx: ReadContext) {
 				for (const form of module.forms) addCarrier(form);
 		}
 	for (const ref of [...ctx.facts.mediaReferences, ...ctx.facts.pendingMedia]) {
+		// HQ's ModuleMediaMixin includes the active short list's lookup
+		// icon without consulting the installation's language.
+		if (ref.slot === "case_list_lookup_icon")
+			for (const visible of paths.values()) visible.add(ref.path);
 		if (ref.slot === "image_map_mapping")
 			for (const code of ref.shownLanguages ?? [])
 				paths.get(code)?.add(ref.path);
@@ -549,51 +554,22 @@ function menuFileOutsideInstallation(
 	);
 }
 
-/** HQ packs an ordinary basic form file when its language is installed.
- * A menu locale may use that file if every relevant profile includes it. */
-function menuMediaPackagedByAnotherLanguage(
+/** Source paths are checked before resolving assets, since files at two
+ * paths can share the same verified media object but be packaged differently. */
+function navigationPathPackaged(
 	ctx: ReadContext,
 	path: string,
-	code: string,
-	role: "icon" | "audioLabel",
+	overrideCode: string,
 ): boolean {
+	const paths = ordinarySourcePaths(ctx);
+	const carriesPath = (codes: readonly string[]) =>
+		codes.some((code) => paths.get(code)?.has(path));
 	const source = ctx.input.source;
-	const modules = source.raw.modules;
-	if (!mappedNavigationFile(ctx, path, role) || !Array.isArray(modules))
-		return false;
-	const key = role === "icon" ? "media_image" : "media_audio";
-	const carrierCodes = new Set<string>();
-	for (const menu of modules) {
-		if (
-			!isJsonObject(menu) ||
-			menu.doc_type !== "Module" ||
-			!Array.isArray(menu.forms)
-		)
-			continue;
-		for (const form of menu.forms) {
-			if (
-				!isJsonObject(form) ||
-				form.doc_type !== "Form" ||
-				form[FOR_ALL[key]] === true
-			)
-				continue;
-			const files = form[key];
-			if (!isJsonObject(files)) continue;
-			for (const [language, value] of Object.entries(files))
-				if (
-					value === path &&
-					language !== code &&
-					source.langs.includes(language)
-				)
-					carrierCodes.add(language);
-		}
-	}
 	return (
-		carrierCodes.size > 0 &&
+		carriesPath(source.langs) &&
 		source.buildProfiles.every(
 			(profile) =>
-				!profile.langs.includes(code) ||
-				profile.langs.some((language) => carrierCodes.has(language)),
+				!profile.langs.includes(overrideCode) || carriesPath(profile.langs),
 		)
 	);
 }
@@ -615,17 +591,9 @@ export function accountNavigationMediaOverride(
 		override.carrierClass === "Module" &&
 		override.role === "audioLabel" &&
 		localAudioPath.test(override.path);
-	const otherLanguageCarrier =
-		(localMenuIcon || localMenuAudio) &&
-		menuMediaPackagedByAnotherLanguage(
-			ctx,
-			override.path,
-			held.language,
-			override.role,
-		);
 	if (
-		!ordinarySourcePaths(ctx).get(held.language)?.has(override.path) &&
-		!otherLanguageCarrier
+		!override.iconPackagedByLogo &&
+		!navigationPathPackaged(ctx, override.path, held.language)
 	) {
 		let claim = generatedMediaNotPackaged;
 		if (localMenuIcon && override.pending?.resolution === "no-entry")
@@ -688,22 +656,13 @@ export function accountNavigationMediaOverride(
 					: navigationMediaOverride(carrier, role, language);
 		if (
 			carrierAsset !== assetId ||
-			(!ordinaryNavigationAsset(
-				doc,
-				effectiveAppLocalization(doc.localization),
-				role,
-				language,
-				assetId,
-			) &&
-				!(
-					otherLanguageCarrier &&
-					otherLanguageFormPacksMenuFile(
-						doc,
-						effectiveAppLocalization(doc.localization),
-						role,
-						language,
-						assetId,
-					)
+			(!override.iconPackagedByLogo &&
+				!navigationAssetPackaged(
+					doc,
+					effectiveAppLocalization(doc.localization),
+					role,
+					language,
+					assetId,
 				))
 		) {
 			held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
@@ -740,11 +699,15 @@ function readOverrides(
 	mediaKind: MediaKind,
 	slot: string,
 	place: HqPlace,
-): Map<string, string> {
-	const overrides = new Map<string, string>();
+): Map<string, { asset: string; iconPackagedByLogo?: true }> {
+	const overrides = new Map<
+		string,
+		{ asset: string; iconPackagedByLogo?: true }
+	>();
 	if (!Object.values(shown).some(Boolean)) return overrides;
 	const app = applicationReading(ctx);
 	const key = `${locale}.${mediaKind === "image" ? "icon" : "audio"}`;
+	const logoPaths = uploadedLogoPaths(ctx.input.source.logoRefs);
 	for (const held of app?.generatedKeys ?? []) {
 		if (
 			held.key !== key ||
@@ -756,6 +719,7 @@ function readOverrides(
 		const tag = app?.languages.tagOf.get(held.language);
 		if (tag === undefined) continue;
 		const path = held.value;
+		const iconPackagedByLogo = mediaKind === "image" && logoPaths.has(path);
 
 		const resolution = ctx.input.media.resolve(path);
 		const strictPath = strictFile(held.language);
@@ -779,7 +743,10 @@ function readOverrides(
 		};
 		if (resolution.kind === "asset") {
 			if (!repeatsStrictAsset) {
-				overrides.set(tag, resolution.assetId);
+				overrides.set(tag, {
+					asset: resolution.assetId,
+					...(iconPackagedByLogo && { iconPackagedByLogo: true }),
+				});
 				ctx.facts.mediaReferences.push({
 					...occurrence,
 					assetId: resolution.assetId,
@@ -793,6 +760,7 @@ function readOverrides(
 			place,
 			carrierClass,
 			...(repeatsStrictAsset && { repeatsStrictAsset: true }),
+			...(iconPackagedByLogo && { iconPackagedByLogo: true }),
 			...(resolution.kind === "asset"
 				? { assetId: resolution.assetId as IconRef }
 				: { pending: { ...occurrence, resolution: resolution.kind } }),
@@ -815,7 +783,7 @@ function readMap(
 ): {
 	asset?: string;
 	translations?: Map<string, string | null>;
-	overrides?: Map<string, string>;
+	overrides?: Map<string, { asset: string; iconPackagedByLogo?: true }>;
 	former?: [string, string];
 } {
 	if (!node.used(key)) return {};
@@ -977,6 +945,7 @@ export function readNavMedia(
 		icon?: string | null;
 		audioLabel?: string | null;
 		iconOverride?: string;
+		iconPackagedByLogo?: true;
 		audioLabelOverride?: string;
 	}>([]);
 	for (const [tag, file] of icon.translations ?? []) {
@@ -986,9 +955,13 @@ export function readNavMedia(
 		byLanguage[tag] = { ...byLanguage[tag], audioLabel: file };
 	}
 	for (const [tag, file] of icon.overrides ?? [])
-		byLanguage[tag] = { ...byLanguage[tag], iconOverride: file };
+		byLanguage[tag] = {
+			...byLanguage[tag],
+			iconOverride: file.asset,
+			...(file.iconPackagedByLogo && { iconPackagedByLogo: true }),
+		};
 	for (const [tag, file] of audioLabel.overrides ?? [])
-		byLanguage[tag] = { ...byLanguage[tag], audioLabelOverride: file };
+		byLanguage[tag] = { ...byLanguage[tag], audioLabelOverride: file.asset };
 	const former = recordFromEntries<{ icon?: string; audioLabel?: string }>([]);
 	if (icon.former) {
 		const [code, file] = icon.former;

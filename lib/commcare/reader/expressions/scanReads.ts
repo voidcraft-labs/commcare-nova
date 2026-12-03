@@ -6,7 +6,7 @@
  * grammar, and mints nothing.
  */
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { activeRowScope, slotContext } from "@/lib/domain/expression/context";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
@@ -571,7 +571,7 @@ function readsScanner(
 	};
 	const note = (caseType: string | undefined, property: string | undefined) => {
 		if (caseType === undefined || property === undefined) return;
-		if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(property)) return;
+		if (!isReadableCasePropertyName(property)) return;
 		properties.set(JSON.stringify([caseType, property]), {
 			caseType,
 			property,
@@ -743,7 +743,10 @@ function readsScanner(
 							note(caseType, relativeProperty(inner));
 				}
 		}
-		if (rowType !== undefined && context?.ruleSet === "record")
+		if (
+			rowType !== undefined &&
+			(context?.ruleSet === "record" || ref.slot === "device_lookup_result_key")
+		)
 			for (const node of nodes) {
 				const at = core(node);
 				if (innerStep.has(at)) continue;

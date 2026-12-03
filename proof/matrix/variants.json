@@ -35580,8 +35580,8 @@
 						"$xmlns": [0, 0]
 					}
 				],
-				"pointer": "/name",
-				"value": "Registration Form"
+				"pointer": "/submissionConfirmation/text",
+				"value": "Household saved"
 			}
 		]
 	},
@@ -40381,20 +40381,23 @@
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-a-conditional-write",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/again"
-		},
+		"entry": "questions/retype-keeps-text-on-date-properties",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_retype_converts_with_a_conditional_write"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-hidden-date",
