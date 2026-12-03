@@ -69,6 +69,7 @@ describe("fixed fleet-wide case indexes", () => {
 		expect(before).toEqual([
 			"cases_app_type_idx",
 			"cases_pkey",
+			"cases_project_app_restored_type_idx",
 			"cases_project_app_type_idx",
 		]);
 		await sql`INSERT INTO cases(case_id,app_id,project_id,owner_id,case_type,case_name,properties) SELECT 'other-'||n,'other-app','other-project','actor','type_0','Other',jsonb_build_object('p_0',n) FROM generate_series(1,20000) n`.execute(

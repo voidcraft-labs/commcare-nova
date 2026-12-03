@@ -97,7 +97,7 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 		);
 	});
 
-	it("raises the new entry at no block of targeted-migration-case-writes, whose Discharge form closes its own case beside its own change", async () => {
+	it("keeps the retained Discharge form's conditional close beside its own change", async () => {
 		const { blocks, outside, outcome } = await blocksAndFindings(
 			"targeted-migration-case-writes",
 		);
@@ -119,21 +119,31 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 					(finding) => (finding.place as { path?: string }).path === path,
 				),
 			).toEqual([]);
-		// The Discharge form closes its own case in a block of its operation's name that also
-		// writes the case's type: a close operation's block, as Nova writes one today, and not its
-		// own close, whose close-only block writes no `update`. A close of the form's own case
-		// beside its own change is a document the gate refuses (`CASE_OPERATION_CLOSES_OWN_CASE`),
-		// so the reading is the one finding of that shape at the form, and no block is outside
-		// Nova's shape.
 		expect(outside).toEqual([]);
-		expect(
-			findings
-				.filter(
-					(finding) =>
-						finding.code ===
-						"questions/a-savetocase-change-of-the-form-s-own-case-beside-the-form-s-own-change-of-it",
-				)
-				.map((finding) => finding.place),
-		).toEqual([expect.objectContaining({ kind: "form", menu: 1, form: 1 })]);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const discharge = Object.values(outcome.draft.doc.forms).find(
+			(form) => form.name === "Discharge",
+		);
+		expect(discharge?.caseOperations).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: "discharge_household",
+					action: "close",
+					caseType: "household",
+					target: { kind: "session" },
+					condition: expect.any(Object),
+					placement: {
+						kind: "save-to-case",
+						path: [
+							"nova_operations",
+							"nova_condition_discharge_household",
+							"discharge_household",
+						],
+					},
+				}),
+			]),
+		);
 	});
 });

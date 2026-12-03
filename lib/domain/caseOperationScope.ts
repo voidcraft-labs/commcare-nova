@@ -63,7 +63,8 @@ export function formFieldCanKeyCreate(field: {
 	readonly kind: string;
 	readonly dataType: CasePropertyDataType | undefined;
 }): boolean {
-	if (field.kind === "hidden") return true;
+	if (field.kind === "label") return false;
+	if (field.kind === "hidden" || field.kind === "date") return true;
 	return field.dataType === "text" || field.dataType === "single_select";
 }
 

@@ -102,7 +102,7 @@ async function readCaseExpressionIndexes(
 	pool: import("pg").Pool,
 ): Promise<{ name: string; def: string }[]> {
 	const result = await pool.query<{ name: string; def: string }>(
-		"SELECT c.relname AS name,pg_get_indexdef(c.oid) AS def FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid='cases'::regclass AND i.indexprs IS NOT NULL ORDER BY c.relname",
+		"SELECT c.relname AS name,pg_get_indexdef(c.oid) AS def FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid='cases'::regclass AND i.indexprs IS NOT NULL AND c.relname <> 'cases_project_app_restored_type_idx' ORDER BY c.relname",
 	);
 	return result.rows;
 }

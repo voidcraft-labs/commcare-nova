@@ -636,14 +636,16 @@ function compileEquality(
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
 	if (leftConstant?.blank) return compileAbsenceCheck(right, ctx);
 	if (ctx.reading === "casedb") {
+		const leftText = lexicalDeviceCaseLeaf(left, ctx);
+		const rightText = lexicalDeviceCaseLeaf(right, ctx);
+		if (leftText && rightText) {
+			// Typed declarations do not change the text of a restored leaf.
+			const text = (leaf: PropertyRef) =>
+				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
+			return eb(text(leftText), "=", text(rightText));
+		}
 		const a = numericDeviceCaseLeaf(left, ctx);
 		const b = numericDeviceCaseLeaf(right, ctx);
-		if (a && b) {
-			// Core compares two case leaves as strings before numeric conversion.
-			const text = (leaf: typeof a) =>
-				eb.fn.coalesce(compileStoredText(leaf, ctx), eb.val(""));
-			return eb(text(a), "=", text(b));
-		}
 		const other = a ? right : b ? left : undefined;
 		if (other !== undefined && !readsAsDeviceText(other, ctx)) {
 			const sqlCtx = expressionContextFor(ctx);
@@ -664,6 +666,18 @@ function compileEquality(
 		typed,
 		eb.and([compileAbsenceCheck(left, ctx), compileAbsenceCheck(right, ctx)]),
 	]);
+}
+
+/** Excludes values the wire lowers to a day or an instant. */
+function lexicalDeviceCaseLeaf(
+	expr: DomainExpression,
+	ctx: PredicateCompileContext,
+): PropertyRef | undefined {
+	if (expr.kind !== "term" || expr.term.kind !== "prop") return;
+	const leaf = expr.term;
+	if (SYSTEM_DATETIME_CASE_PROPERTIES.has(leaf.property)) return;
+	const type = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	return type === "datetime" ? undefined : leaf;
 }
 
 function numericDeviceCaseLeaf(

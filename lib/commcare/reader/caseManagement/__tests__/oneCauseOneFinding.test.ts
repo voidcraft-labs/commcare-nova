@@ -93,8 +93,6 @@ const LIVE_CREATE_ID =
 	"questions/create-case-id-live-calculate-outside-a-repeat";
 const HAND_WRITTEN =
 	"questions/hand-written-case-block-without-vellum-role-incl-a-root-data";
-const RETYPE_CONVERTS =
-	"questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type";
 
 const TARGET = {
 	origin: "https://india.commcarehq.org",
@@ -668,30 +666,6 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 			`${AUTHORED_ID} @question:nova_operations/nova_keyed_mk/mk`,
 		],
 		[
-			"a change of a case's type that would turn existing text into a date",
-			() =>
-				app([
-					own,
-					visitCreate({
-						caseType: "patient",
-						writes: [{ property: "kept", value: answer }],
-					}),
-					update("one-cause-u1", "again", {
-						target: { kind: "op", opUuid: VISIT },
-						retype: "visit",
-						writes: [
-							{
-								property: "kept",
-								value: term(formField(DAY)),
-								condition: onYes,
-							},
-						],
-					}),
-				]),
-			undefined,
-			`${RETYPE_CONVERTS} @question:nova_operations/again`,
-		],
-		[
 			"a root create's id calculated by a bind, which HQ's form builder writes as a setvalue",
 			() => app([own, visitCreate()]),
 			(xml) =>
@@ -747,7 +721,9 @@ describe("a change of a case's type to one that holds none of a property", () =>
 				writes: [{ property: "outcome", value: answer, condition: onYes }],
 			}),
 		]);
-		expect(gateCodes(doc)).toContain("CASE_OPERATION_RETYPE_UNSAFE");
+		expect(
+			gateCodes(doc).filter((code) => code.startsWith("CASE_OPERATION")),
+		).toEqual([]);
 		const outcome = await readBack(doc);
 		expect(account(outcome)).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The change was refused.");
@@ -1010,14 +986,38 @@ describe("a survey's date replaces a newly created case's text", () => {
 		"hidden",
 		"nested-source",
 		"linked-producer",
-	] as const)("refuses a date with %s scope", async (mode) => {
-		const doc = retypeDoc(mode);
-		expect(gateCodes(doc)).toContain("CASE_OPERATION_RETYPE_UNSAFE");
-		const outcome = await readBack(doc);
-		expect(account(outcome)).toEqual([
-			`${RETYPE_CONVERTS} @question:nova_operations/again`,
-		]);
-	});
+	] as const)(
+		"keeps the date write and original text when %s supplies it",
+		async (mode) => {
+			const doc = retypeDoc(mode);
+			expect(gateCodes(doc)).toEqual([]);
+			const outcome = await readBack(doc);
+			expect(account(outcome)).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error("Expected the case changes to read.");
+			expect(
+				outcome.draft.doc.forms[FORM]?.caseOperations?.map(
+					({ action }) => action,
+				),
+			).toEqual(
+				mode === "linked-producer"
+					? ["create", "create", "update"]
+					: ["create", "update"],
+			);
+			expect(
+				outcome.draft.doc.forms[FORM]?.caseOperations?.at(-1),
+			).toMatchObject({
+				action: "update",
+				retype: "visit",
+				writes: [
+					{
+						property: "kept",
+						...(mode === "conditional-write" && { condition: onYes }),
+					},
+				],
+			});
+		},
+	);
 });
 
 describe("a form's own open or close condition where its type takes none", () => {

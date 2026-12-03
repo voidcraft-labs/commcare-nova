@@ -4334,7 +4334,13 @@ describe("engine → builder → executor acceptance", () => {
 				via: ancestorPath(relationStep("parent", utcType)),
 				deviceCasePatch: registered,
 			});
-			expect(parent.map((row) => row.case_id)).toEqual([utcId]);
+			expect(parent).toMatchObject([
+				{
+					case_id: utcId,
+					deviceLocalOpenedOn: true,
+					deviceLocalModifiedOn: true,
+				},
+			]);
 			const fixedInstant = new Date("2026-12-03T04:00:00Z");
 			const weekdayRows = registered.rows.map((row) => ({
 				...row,
@@ -4345,7 +4351,7 @@ describe("engine → builder → executor acceptance", () => {
 			for (const property of parentDays) {
 				const predicate = eq(
 					prop(
-						utcType,
+						"patient",
 						property,
 						ancestorPath(relationStep("parent", utcType)),
 					),
@@ -4353,7 +4359,9 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				const matching = await store.query({
 					...list,
+					additionalCaseTypes: [],
 					reading: CASEDB_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
 					bindings: { viewerTimeZone: "America/Los_Angeles" },
 					predicate,
 					deviceCasePatch: { ...registered, rows: weekdayRows },

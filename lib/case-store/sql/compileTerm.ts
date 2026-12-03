@@ -1246,9 +1246,6 @@ function jsonbColumnRead(args: {
 			return sql`case when jsonb_typeof(${stored}) = 'array' then ${stored}
 				else to_jsonb(nullif(${text}, '')) end`;
 		}
-		if (dataType === "time" && isOpaqueLeaf)
-			return sql`case when ${text} ~ '^[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?$'
-				and pg_input_is_valid(${text}, 'time') then ${text}::time end`;
 		if (dataType === "datetime") return compileStoredInstant(text);
 		if (dataType === "date") return compileStoredDate(text);
 		return text;

@@ -135,6 +135,7 @@ describe("case-store harness — schema", () => {
 				"case_type",
 				"property",
 				"original_value",
+				"legacy_time_tag",
 				"reason",
 				"from_type",
 				"to_type",

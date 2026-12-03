@@ -921,7 +921,7 @@ describe("automation criteria SQL", () => {
 			`UPDATE cases SET properties = properties || jsonb_build_object('due_at',
 			 CASE right(case_id, 3)
 				WHEN '103' THEN ''
-				WHEN '106' THEN 'unknown'
+				WHEN '106' THEN '2024-02-29T99:00:00'
 				WHEN '107' THEN '2025-02-29T00:00:00Z'
 			 END)
 			 WHERE app_id = $1 AND (right(case_id, 3) IN ('103', '106', '107'))`,

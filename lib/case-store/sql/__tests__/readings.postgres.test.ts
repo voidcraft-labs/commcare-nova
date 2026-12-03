@@ -180,9 +180,11 @@ test("reads retained choice, text, date and decimal values using the restored ty
 				case_id: CHILD,
 				case_type: " visit ",
 				properties: JSON.stringify({
-					choices: " red  blue ",
+					choices: " red blue ",
 					former_choices: ["red", "blue"],
 					seen_on: "unknown",
+					date_copy: "unknown",
+					choice_copy: ["red", "blue"],
 					decimal_value: 1,
 				}),
 			}),
@@ -195,6 +197,8 @@ test("reads retained choice, text, date and decimal values using the restored ty
 					choices: ["red", "blue"],
 					former_choices: "red blue",
 					seen_on: "2024-02-29",
+					date_copy: "2024-02-28",
+					choice_copy: "blue red",
 					decimal_value: "01",
 				}),
 			}),
@@ -202,8 +206,10 @@ test("reads retained choice, text, date and decimal values using the restored ty
 		.execute();
 	const properties = [
 		["choices", "multi_select"],
+		["choice_copy", "multi_select"],
 		["former_choices", "text"],
 		["seen_on", "date"],
+		["date_copy", "date"],
 		["decimal_value", "decimal"],
 	] as const;
 	const ctx = {
@@ -232,8 +238,14 @@ test("reads retained choice, text, date and decimal values using the restored ty
 			sql`${compilePredicate(multiSelectAll(prop("visit", "choices"), literal("red"), literal("blue")), ctx)}`.as(
 				"selected",
 			),
-			sql`${compilePredicate(eq(seenOn, dateLiteral("2024-02-29")), ctx)}`.as(
+			sql`(${compilePredicate(eq(seenOn, dateLiteral("2024-02-29")), ctx)}) is true`.as(
 				"valid_date",
+			),
+			sql`${compilePredicate(eq(seenOn, prop("visit", "date_copy")), ctx)}`.as(
+				"equal_dates",
+			),
+			sql`${compilePredicate(eq(prop("visit", "choices"), prop("visit", "choice_copy")), ctx)}`.as(
+				"equal_choices",
 			),
 			compileStoredText(prop("visit", "decimal_value"), ctx).as(
 				"decimal_spelling",
@@ -248,6 +260,8 @@ test("reads retained choice, text, date and decimal values using the restored ty
 			former_choices: "red blue",
 			selected: true,
 			valid_date: false,
+			equal_dates: true,
+			equal_choices: true,
 			decimal_spelling: "1.0",
 		},
 		{
@@ -255,6 +269,8 @@ test("reads retained choice, text, date and decimal values using the restored ty
 			former_choices: "red blue",
 			selected: true,
 			valid_date: true,
+			equal_dates: false,
+			equal_choices: false,
 			decimal_spelling: "01",
 		},
 	]);
@@ -483,8 +499,9 @@ test("reads the opaque case-id by its runtime value and keeps the restored owner
 	};
 	expect(await read("casedb", "case-id")).toBe(caseId);
 	expect(await read("results", "case-id")).toBe("7");
-	for (const type of ["int", "decimal", "date", "time", "datetime"] as const)
+	for (const type of ["int", "decimal", "date", "datetime"] as const)
 		expect(await read("casedb", "case-id", type)).toBeNull();
+	expect(await read("casedb", "case-id", "time")).toBe(caseId);
 	expect(await read("casedb", "case-id", "multi_select")).toEqual([
 		"",
 		"record-7",

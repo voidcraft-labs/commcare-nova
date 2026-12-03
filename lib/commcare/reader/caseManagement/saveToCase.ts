@@ -140,6 +140,7 @@ import {
 	isAllocatedName,
 	matchesTemplate,
 	matchesTemplateIn,
+	readQueryPlacement,
 } from "../xform/generated";
 import {
 	CASE_TRANSACTION_NS,
@@ -2563,7 +2564,11 @@ function readBlock(
 				);
 				if (read.kind === "worker-record" || read.kind === "new")
 					return { ok: false };
-				if (read.kind === "session" && !isSessionDatumPath(linkNode)) {
+				if (
+					read.kind === "session" &&
+					!isSessionDatumPath(linkNode) &&
+					!isSelectedCaseRowId(xform, block, linkValuePath)
+				) {
 					linkTarget = {
 						kind: "expression",
 						text,
@@ -2844,6 +2849,33 @@ function readTarget(
 			return { kind: "expression", text: selected, site };
 	}
 	return { kind: "session", text };
+}
+
+/** A several-case form's generated row carries the current selected case
+ * in @id. A link that reads it still targets the ordinary case for this row. */
+function isSelectedCaseRowId(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	path: readonly string[] | undefined,
+): boolean {
+	if (path === undefined) return false;
+	const at = path.join("/");
+	return block.wrappers.some((wrapper) => {
+		const role = xform.roles.get(wrapper);
+		if (role?.kind !== "case-region" || role.container !== "selected-case")
+			return false;
+		if ([...wrapper.path, "@id"].join("/") === at) return true;
+		if (wrapper.parent === null) return false;
+		// Inside a repeat the generated selection uses ordinary child
+		// elements rather than attributes so every row owns its own key.
+		const selection = readQueryPlacement(
+			wrapper.parent,
+			wrapper,
+			xform.binds,
+			xform.setvalues,
+		);
+		return selection?.id.path.join("/") === at;
+	});
 }
 
 /** A selected case or prior entry-created case is supplied as a session datum. */
@@ -4913,7 +4945,8 @@ function operationOf(
 			noImplicitUpdate: true as const,
 		}),
 		...(one.rawRename && { rawRename: true as const }),
-		...(one.noRenameGuard && { noRenameGuard: true as const }),
+		...(one.action !== "own" &&
+			one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,
@@ -4937,9 +4970,10 @@ function operationOf(
 					...(legacyAnchor !== undefined && { legacyAnchor }),
 				},
 			}),
-		...(one.createScalars !== undefined && {
-			createScalars: one.createScalars,
-		}),
+		...(one.action === "create" &&
+			one.createScalars !== undefined && {
+				createScalars: one.createScalars,
+			}),
 	};
 	const writes: CaseOperationWrite[] = [];
 	for (const write of one.writes) {

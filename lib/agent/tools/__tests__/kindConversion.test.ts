@@ -1061,19 +1061,19 @@ describe("editField — demotions", () => {
 		if ("error" in dated.result) throw new Error(dated.result.error);
 		expectAdmittedDoc(h.currentDoc());
 		expect(declared()).toBe("text");
-		// A date and time does not: text keeps no moment.
+		// A datetime writer can keep its submitted spelling in Text storage.
 		const timed = await h.runTool(editFieldTool, {
 			...address(doc, "visit_note"),
 			updates: { kind: "hidden", calculate: now() },
 		});
-		expect(timed.result).toHaveProperty("error");
-		if (!("error" in timed.result))
-			throw new Error(
-				"A date and time was saved over the pinned text property.",
-			);
-		expect(timed.result.error).toContain(
-			'saves a date and time to "visit_note" on "patient", which holds text',
-		);
+		if ("error" in timed.result) throw new Error(timed.result.error);
+		expectAdmittedDoc(h.currentDoc());
+		expect(
+			h.currentDoc().fields[soleField(doc, "visit_note").uuid],
+		).toMatchObject({
+			kind: "hidden",
+			calculate: now(),
+		});
 		expect(declared()).toBe("text");
 		const texted = await h.runTool(editFieldTool, {
 			...address(doc, "visit_note"),

@@ -958,7 +958,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_TARGET_INVALID",
-					"Choose one text-valued answer for the case key. A repeated create that shares one case can also use a whole-number answer outside the repeat.",
+					"Choose a Text, Date, Single choice, or Hidden Value for the case key. A shared case can also use a Whole number outside the repeat.",
 					{ reason: "create-key" satisfies TargetInvalidReason },
 				),
 			);
@@ -972,7 +972,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_REPEAT_CORRELATION",
-					"Choose a key from this case change’s repeat, or share its case across rows using one text-valued or whole-number answer outside the repeat.",
+					"Choose a key from this case change’s repeat, or share its case across rows using one answer outside the repeat.",
 				),
 			);
 		}
