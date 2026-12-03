@@ -52,6 +52,7 @@ import {
 	orderedColumns,
 	type TileCell,
 	tileCellFor,
+	tileConnectionNeedsWebApps,
 	tileGroupHeaderRowChoices,
 	type Uuid,
 } from "@/lib/domain";
@@ -128,6 +129,7 @@ export function TileGroupingSection({
 					<ConnectionNameField
 						value={grouping.identifier}
 						caseType={caseType}
+						includesAndroid={platforms.includes("android")}
 						onCommit={(identifier) =>
 							onGroupingChange({ ...grouping, identifier })
 						}
@@ -186,10 +188,12 @@ export function TileGroupingSection({
 								predicates: updated.length ? updated : undefined,
 							});
 						};
-						return predicate.kind === "position" ? (
+						return predicate.kind === "position" ||
+							predicate.kind === "last-position" ||
+							predicate.kind === "each-position" ? (
 							<TileConnectionPosition
 								key={key}
-								position={predicate.position}
+								selection={predicate}
 								onChange={replace}
 							/>
 						) : (
@@ -261,10 +265,13 @@ export function TileGroupingSection({
 }
 
 function TileConnectionPosition({
-	position,
+	selection,
 	onChange,
 }: {
-	readonly position: number;
+	readonly selection: Extract<
+		CaseTileConnectionPredicate,
+		{ kind: "position" | "last-position" | "each-position" }
+	>;
 	readonly onChange: (
 		predicate: CaseTileConnectionPredicate | undefined,
 	) => void;
@@ -273,17 +280,36 @@ function TileConnectionPosition({
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>Position among matching connections</FieldLabel>
-			<Input
-				id={id}
-				type="number"
-				defaultValue={position}
-				onBlur={(event) => {
-					const value = event.currentTarget.valueAsNumber;
-					if (Number.isFinite(value) && value !== position)
-						onChange({ kind: "position", position: value || 0 });
-					else event.currentTarget.value = String(position);
+			<Select
+				value={selection.kind}
+				onValueChange={(kind) => {
+					if (kind === "last-position" || kind === "each-position")
+						onChange({ kind });
+					else if (kind === "position") onChange({ kind, position: 1 });
 				}}
-			/>
+			>
+				<SelectTrigger id={id}>
+					<SelectValue />
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value="position">Specific position</SelectItem>
+					<SelectItem value="last-position">Last connection</SelectItem>
+					<SelectItem value="each-position">Every connection</SelectItem>
+				</SelectContent>
+			</Select>
+			{selection.kind === "position" && (
+				<Input
+					aria-label="Specific position"
+					type="number"
+					defaultValue={selection.position}
+					onBlur={(event) => {
+						const value = event.currentTarget.valueAsNumber;
+						if (Number.isFinite(value) && value !== selection.position)
+							onChange({ kind: "position", position: value || 0 });
+						else event.currentTarget.value = String(selection.position);
+					}}
+				/>
+			)}
 			<FieldDescription>
 				Connections start at 1. This choice applies after the filters above it.
 			</FieldDescription>
@@ -309,19 +335,23 @@ function TileConnectionPosition({
 function ConnectionNameField({
 	value,
 	caseType,
+	includesAndroid,
 	onCommit,
 }: {
 	readonly value: string;
 	readonly caseType: CaseType | undefined;
+	readonly includesAndroid: boolean;
 	readonly onCommit: (next: string) => void;
 }) {
 	const id = useId();
 	const [draft, setDraft] = useState(value);
 	const skipNextBlurCommit = useRef(false);
 	const normalized = draft.trim();
-	const valid =
+	const validName =
 		normalized === "*" ||
 		caseTileGroupingIdentifierSchema.safeParse(normalized).success;
+	const supported = !includesAndroid || !tileConnectionNeedsWebApps(normalized);
+	const valid = validName && supported;
 	const guidanceId = `${id}-guidance`;
 	const errorId = `${id}-error`;
 	const commit = () => {
@@ -374,8 +404,9 @@ function ConnectionNameField({
 			</FieldDescription>
 			{!valid && (
 				<p id={errorId} role="alert" className="text-sm text-nova-rose">
-					Start with a letter or underscore. Use letters, numbers, underscores,
-					hyphens, or periods.
+					{validName
+						? "Android cannot read this connection name. You can choose a supported name or use Web Apps only."
+						: "Start with a supported letter or underscore. Use letters, numbers, underscores, hyphens, or periods."}
 				</p>
 			)}
 		</Field>

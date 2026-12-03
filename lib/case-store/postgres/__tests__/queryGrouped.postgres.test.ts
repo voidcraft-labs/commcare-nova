@@ -469,6 +469,44 @@ describe("PostgresCaseStore.queryGrouped", () => {
 			["", ["Ada", "Eve"]],
 			["child", ["Ben", "Cal", "Dot"]],
 		]);
+		const last = { kind: "last-position" } as const;
+		const positionEqualsLast = {
+			kind: "compare-position",
+			operation: "=",
+			left: "position",
+			right: "last",
+		} as const;
+		const lastGroups = [
+			["child", ["Ada", "Ben", "Cal", "Dot"]],
+			["", ["Eve"]],
+		];
+		expect(await names([last])).toEqual(lastGroups);
+		expect(await names([positionEqualsLast])).toEqual(lastGroups);
+		expect(await names([{ kind: "each-position" }, child, last])).toEqual(
+			lastGroups,
+		);
+		expect(
+			await names([{ kind: "all", tests: [child, positionEqualsLast] }]),
+		).toEqual(lastGroups);
+		expect(
+			await names([
+				{
+					kind: "compare-position",
+					operation: "<",
+					left: "position",
+					right: 1.5,
+				},
+			]),
+		).toEqual(await names([first]));
+		expect(
+			await store.count({
+				appId: APP_ID,
+				caseType: "visit",
+				missingIndexIdentifier: "*",
+				missingIndexTest: positionEqualsLast,
+			}),
+		).toBe(1);
+
 		expect(
 			await store.count({
 				appId: APP_ID,

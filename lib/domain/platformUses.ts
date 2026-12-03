@@ -64,14 +64,15 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
-	type SearchInputDef,
 	SEARCH_LABEL_KEY_PATTERN,
+	type SearchInputDef,
 	searchHeadingWordingKeys,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
 	tileCellIsGroupBody,
 	tileCellOnlyOnAndroid,
+	tileConnectionNeedsWebApps,
 } from "./modules";
 import { holdsLabelOnlyMedia } from "./multimedia";
 import {
@@ -764,8 +765,21 @@ function moduleUses(
 	// A menu's badge: Android hides and shortens what Web Apps shows whole.
 	if (module.badge !== undefined && wanted("menu-badge"))
 		own.push(slotUse("menu-badge", owner, "badge"));
-	if (list?.tile?.grouping !== undefined && wanted("tile-grouping"))
-		own.push(slotUse("tile-grouping", owner, "caseListConfig.tile.grouping"));
+	if (list?.tile?.grouping !== undefined) {
+		if (wanted("tile-grouping"))
+			own.push(slotUse("tile-grouping", owner, "caseListConfig.tile.grouping"));
+		if (
+			wanted("web-tile-connection-name") &&
+			tileConnectionNeedsWebApps(list.tile.grouping.identifier)
+		)
+			own.push(
+				slotUse(
+					"web-tile-connection-name",
+					owner,
+					"caseListConfig.tile.grouping.identifier",
+				),
+			);
+	}
 	// A search with no title holds no text for Android to leave out, so only
 	// an authored title text is a use, in the source language or another.
 	const authoredTitleText =

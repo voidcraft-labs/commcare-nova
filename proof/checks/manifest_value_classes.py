@@ -15751,7 +15751,7 @@ def _custom_short_tile_group(use, templates=("custom",)):
 
 
 def _tile_group_connection_name(identifier):
-    return _index_is_xml_name(identifier) and all(_worker_name_acceptance(identifier))
+    return _index_is_xml_name(identifier) and _worker_name_acceptance(identifier)[0]
 
 
 def _tile_group_connection_attribute(identifier):
@@ -15793,6 +15793,8 @@ def _tile_selector_field(node):
 
 
 def _tile_selector_test(node):
+    if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(_tile_position(side) for side in node[1:]):
+        return True
     if node[0] in ("EQ", "NEQ"):
         left, right = node[1:]
         return (_tile_selector_field(left) and _tile_selector_text(right)
@@ -15829,7 +15831,8 @@ def _tile_filtered_connection(identifier):
 
 
 def _tile_position(node):
-    return node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+    return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+            or node[0] == "call" and node[1] in ("last", "position") and not node[2])
 
 
 def _tile_wildcard_or_position(identifier):

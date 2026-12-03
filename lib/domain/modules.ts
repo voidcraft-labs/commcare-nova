@@ -79,6 +79,7 @@ import {
 	formerNavigationMediaSchema,
 	navigationMediaSchema,
 } from "./navigationMedia";
+import { isPortableName } from "./portableName";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
@@ -86,6 +87,7 @@ import {
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 } from "./standardCaseProperties";
 import { type Uuid, uuidSchema } from "./uuid";
+import { XML_NCNAME_PATTERN } from "./xmlName";
 
 // ── Sort + visibility — common column slots ──────────────────────
 //
@@ -3392,9 +3394,15 @@ export function multiSelectSearchInputRefusal(
 export const caseTileGroupingIdentifierSchema = z
 	.string()
 	.refine(
-		isAdvancedCaseIndexIdentifier,
-		"Use one connection name that Web Apps and Android can read. Start with a supported letter or underscore.",
+		(value) =>
+			XML_NCNAME_PATTERN.test(value) && isPortableName(value, ["web-apps"]),
+		"Use one connection name starting with a supported letter or underscore.",
 	);
+
+/** Both details parse this name, even on the platform that draws individual tiles. */
+export function tileConnectionNeedsWebApps(identifier: string): boolean {
+	return identifier !== "*" && !isPortableName(identifier, ["android"]);
+}
 
 /** Core reads header-rows with Integer.parseInt. Web Apps treats negative
  * values as individual tiles, still in the server's group order. */

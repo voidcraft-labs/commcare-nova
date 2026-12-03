@@ -6,6 +6,7 @@ import type {
 	CaseTileConnectionField,
 	CaseTileConnectionPredicate,
 	CaseTileConnectionTest,
+	CaseTilePositionOperand,
 } from "@/lib/domain/caseTileConnectionTest";
 import type { FormSyntax } from "../../xpath/formSyntax";
 import { sharedFormSyntax } from "../syntaxRead";
@@ -24,6 +25,25 @@ function connectionField(
 		return;
 	if (node.value.name === "case_type") return "case-type";
 	if (node.value.name === "relationship") return "relationship";
+}
+
+function positionOperand(
+	node: FormSyntax,
+): CaseTilePositionOperand | undefined {
+	if (node.kind === "group") return positionOperand(node.value);
+	if (node.kind === "number" && Number.isFinite(node.value)) return node.value;
+	if (
+		node.kind === "negative" &&
+		node.value.kind === "number" &&
+		Number.isFinite(node.value.value)
+	)
+		return -node.value.value || 0;
+	if (
+		node.kind === "call" &&
+		node.args.length === 0 &&
+		(node.name === "last" || node.name === "position")
+	)
+		return node.name;
 }
 
 function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
@@ -45,6 +65,19 @@ function connectionTest(node: FormSyntax): CaseTileConnectionTest | undefined {
 		const kind = node.op === "and" ? "all" : "any";
 		return left && right && combineTests(kind, [left, right]);
 	}
+	if (
+		node.op === "=" ||
+		node.op === "!=" ||
+		node.op === "<" ||
+		node.op === "<=" ||
+		node.op === ">" ||
+		node.op === ">="
+	) {
+		const left = positionOperand(node.left);
+		const right = positionOperand(node.right);
+		if (left !== undefined && right !== undefined)
+			return { kind: "compare-position", operation: node.op, left, right };
+	}
 	if (node.op !== "=" && node.op !== "!=") return;
 	const field = connectionField(node.left) ?? connectionField(node.right);
 	const value = literalText(node.right, true) ?? literalText(node.left, true);
@@ -62,16 +95,19 @@ function combineTests(
 	};
 }
 
+function positionalPredicate(step: CaseTileConnectionPredicate): boolean {
+	return (
+		step.kind === "position" ||
+		step.kind === "last-position" ||
+		step.kind === "each-position"
+	);
+}
+
 function predicate(node: FormSyntax): CaseTileConnectionPredicate | undefined {
-	if (node.kind === "group") return predicate(node.value);
-	if (node.kind === "number" && Number.isFinite(node.value))
-		return { kind: "position", position: node.value };
-	if (
-		node.kind === "negative" &&
-		node.value.kind === "number" &&
-		Number.isFinite(node.value.value)
-	)
-		return { kind: "position", position: -node.value.value || 0 };
+	const selected = positionOperand(node);
+	if (selected === "last") return { kind: "last-position" };
+	if (selected === "position") return { kind: "each-position" };
+	if (selected !== undefined) return { kind: "position", position: selected };
 	return connectionTest(node);
 }
 
@@ -106,7 +142,9 @@ export function parseTileGroupSourceIdentifier(
 			!caseTileGroupingIdentifierSchema.safeParse(selection.name).success)
 	)
 		return;
-	const tests = predicates.filter((step) => step.kind !== "position");
+	const tests = predicates.filter(
+		(step): step is CaseTileConnectionTest => !positionalPredicate(step),
+	);
 	return {
 		identifier: selection.name,
 		...(key && { key }),

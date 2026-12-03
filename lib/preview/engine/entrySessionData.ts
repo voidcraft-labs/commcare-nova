@@ -33,8 +33,8 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import {
 	type CaseTileConnectionField,
-	caseTileConnectionMatches,
-	planTileConnectionSelection,
+	selectTileConnections,
+	tileConnectionPredicates,
 } from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
@@ -694,7 +694,7 @@ function groupedParentIds(
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
 	const chosen = new Set(cases.map((choice) => choice.caseId));
-	const selection = planTileConnectionSelection(
+	const predicates = tileConnectionPredicates(
 		grouping.predicates,
 		grouping.test,
 	);
@@ -712,12 +712,6 @@ function groupedParentIds(
 			"case-type": index.target_case_type,
 			relationship: index.relationship,
 		};
-		if (
-			!selection.before.every((test) =>
-				caseTileConnectionMatches(test, (field) => values[field]),
-			)
-		)
-			continue;
 		const connections = targets.get(index.case_id) ?? [];
 		connections.push(values);
 		targets.set(index.case_id, connections);
@@ -725,18 +719,12 @@ function groupedParentIds(
 	const distinct = new Set<string>();
 	for (const row of caseDatabase?.rows ?? []) {
 		const connections = targets.get(row.case_id) ?? [];
-		const position = selection.position;
-		const candidates =
-			position === undefined
-				? connections
-				: connections.slice(position - 1, position);
-		for (const values of candidates)
-			if (
-				selection.after.every((test) =>
-					caseTileConnectionMatches(test, (field) => values[field]),
-				)
-			)
-				distinct.add(values[grouping.key ?? "connected-case"]);
+		for (const values of selectTileConnections(
+			connections,
+			predicates,
+			(row, field) => row[field],
+		))
+			distinct.add(values[grouping.key ?? "connected-case"]);
 	}
 	return [...distinct].join(" ");
 }

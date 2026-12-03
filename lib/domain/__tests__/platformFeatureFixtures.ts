@@ -1631,6 +1631,27 @@ export const PLATFORM_FEATURE_FIXTURES = {
 		without: () => caseApp({ list: tiled({ verticalAlign: "middle" }) }),
 		use: slotUse("tile-grouping", MODULE_OWNER, "caseListConfig.tile.grouping"),
 	},
+	"web-tile-connection-name": {
+		with: () =>
+			caseApp({
+				list: (config) => {
+					tiled({ verticalAlign: "middle" })(config);
+					config.tile = { grouping: { identifier: "ʰ", headerRows: 1 } };
+				},
+			}),
+		without: () =>
+			caseApp({
+				list: (config) => {
+					tiled({ verticalAlign: "middle" })(config);
+					config.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+				},
+			}),
+		use: slotUse(
+			"web-tile-connection-name",
+			MODULE_OWNER,
+			"caseListConfig.tile.grouping.identifier",
+		),
+	},
 	"case-list-faster-loading": {
 		with: () =>
 			caseApp({
