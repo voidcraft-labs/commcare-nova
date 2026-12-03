@@ -95,6 +95,7 @@ const typeFormulaCases: {
 	selected?: true;
 	rounds?: number;
 	repeatNote?: string;
+	repeatNoteProperty?: "source_note" | "visit_note";
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -364,6 +365,26 @@ const typeFormulaCases: {
 		rounds: 2,
 		repeatNote: "Round 2 completed",
 	},
+	...[
+		"selected-repeat-absolute-position-retype",
+		"selected-repeat-enclosing-position-retype",
+		"selected-repeat-write-before-retype",
+		"selected-repeat-write-after-retype",
+	].map((fixture) => ({
+		fixture,
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true as const,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+		repeatNote: "Round 2 completed",
+		repeatNoteProperty:
+			fixture === "selected-repeat-write-after-retype"
+				? ("visit_note" as const)
+				: ("source_note" as const),
+	})),
 	...[0, 2].map((rounds) => ({
 		fixture: "selected-repeat-then-property",
 		answer: "  Reviewed visit  ",
@@ -413,6 +434,7 @@ it.each(typeFormulaCases)(
 		selected,
 		rounds,
 		repeatNote,
+		repeatNoteProperty = "source_note",
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
@@ -697,8 +719,8 @@ it.each(typeFormulaCases)(
 			}
 			if (repeatNote !== undefined) {
 				const saved = await pool.query(
-					"SELECT properties->>'source_note' AS note FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
-					[app, project, explicitId],
+					"SELECT properties->>$4 AS note FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, explicitId, repeatNoteProperty],
 				);
 				expect(saved.rows).toEqual([{ note: repeatNote }]);
 			}

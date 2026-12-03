@@ -3103,7 +3103,16 @@ function validateOperationTerm(
 
 	const fieldRepeat = field.repeat;
 	const operationRepeat = operation.forEach?.repeat;
-	if (operationCanReadFormField(fieldRepeat, operationRepeat)) return;
+	if (
+		operationCanReadFormField(
+			fieldRepeat,
+			operationRepeat,
+			operationRepeat === undefined
+				? []
+				: ctx.fields.get(operationRepeat)?.repeatPath,
+		)
+	)
+		return;
 	if (operationRepeat === undefined) {
 		errors.push(
 			opError(
@@ -3121,7 +3130,7 @@ function validateOperationTerm(
 				ctx,
 				operation,
 				"CASE_OPERATION_REPEAT_CORRELATION",
-				"A repeated operation can read repeated fields only from the exact repeat it runs over.",
+				"A repeated change can read answers from its own row or an enclosing row.",
 			),
 		);
 	}
@@ -3140,10 +3149,8 @@ function repeatPathIsPrefix(
 /**
  * A table lookup is resolved after the form is complete, so its row filter may
  * read a root answer or an answer correlated to the operation's current or an
- * enclosing repeat. This is deliberately narrower than changing ordinary
- * operation terms: the current case-operation wire can bind those safely only
- * from the exact repeat, while lookup execution owns its own row-filter
- * correlation boundary.
+ * enclosing repeat. The extra context marks references inside the lookup’s
+ * row filter so the finding names that expression.
  */
 function validateLookupFilterFieldCorrelation(
 	ctx: OperationRuleContext,

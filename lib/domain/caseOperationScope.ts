@@ -22,18 +22,20 @@ import type { Uuid } from "./uuid";
  * Whether an operation may read an answer, by repeat scope alone.
  *
  * An answer outside every repeat has one value per submission and is
- * always readable. An answer inside a repeat has one value per
- * iteration, so only an operation running over that exact repeat can
- * mean one of them: a singular operation would have no way to say which
- * iteration, and an operation over a DIFFERENT repeat has no iteration
- * of this one to correlate with.
+ * always readable. A repeated answer has one value per iteration. The
+ * operation can read its own row or a particular enclosing row, which
+ * already exists for that operation. A sibling or child can have many rows.
  */
 export function operationCanReadFormField(
 	fieldRepeat: Uuid | undefined,
 	operationRepeat: Uuid | undefined,
+	operationRepeatAncestors: readonly Uuid[] = [],
 ): boolean {
-	if (fieldRepeat === undefined) return true;
-	return fieldRepeat === operationRepeat;
+	return (
+		fieldRepeat === undefined ||
+		fieldRepeat === operationRepeat ||
+		operationRepeatAncestors.includes(fieldRepeat)
+	);
 }
 
 /**

@@ -3704,9 +3704,10 @@ async function resolveOperationProgram(
 			expectedCaseType: operation.caseType,
 			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
 			...(entry.exactCreateId && { createsWithExplicitId: true }),
-			...(caseOperationProtectsAuthoredKey(operation) && {
-				protectsAuthoredKey: true,
-			}),
+			...(caseOperationProtectsAuthoredKey(authored) &&
+				!skippedRetypes.has(entry.index) && {
+					protectsAuthoredKey: true,
+				}),
 			...(operation.retype === undefined
 				? {}
 				: { resultCaseType: operation.retype }),

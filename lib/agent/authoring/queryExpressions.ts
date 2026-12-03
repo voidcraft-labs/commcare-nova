@@ -395,10 +395,16 @@ function compiler(bindings: QueryBindings) {
 				return { ...property, caseType: origin, via: path };
 			}
 			if (["field", "search", "user"].includes(name)) {
-				return bindings.reference(
+				const reference = bindings.reference(
 					name === "field" ? "form" : name,
 					string(args[0]).split("/"),
 				);
+				if (name !== "field" || args.length === 1) return reference;
+				if (reference.kind !== "field" || string(args[1]) !== "absolute")
+					throw new AuthoringInputError(
+						"Use 'absolute' as the second argument only for an absolute form path.",
+					);
+				return { ...reference, spelling: "absolute" };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
