@@ -163,11 +163,25 @@ describe("which answers can key an authored create", () => {
 		expect(uuids(identityKeyFieldDecls(numericEntries, BEDS))).toEqual([
 			ROOT_TEXT,
 			ROOT_HIDDEN,
+			BED_COUNT,
 			ROOT_INT,
 		]);
 		expect(uuids(identityKeyFieldDecls(numericEntries, undefined))).toEqual([
 			ROOT_TEXT,
 			ROOT_HIDDEN,
+			ROOT_INT,
+		]);
+	});
+
+	it("shares an enclosing row's key while continuing to offer its own row's answers", () => {
+		const nested = ENTRIES.map((entry) =>
+			entry.uuid === WARDS ? { ...entry, repeatAncestors: [BEDS] } : entry,
+		);
+		expect(identityKeyFieldDecls(nested, WARDS)).toMatchObject([
+			{ uuid: ROOT_TEXT, shareKeyAcrossRows: true },
+			{ uuid: ROOT_HIDDEN, shareKeyAcrossRows: true },
+			{ uuid: BED_COUNT, shareKeyAcrossRows: true },
+			{ uuid: WARD_NAME },
 		]);
 	});
 });
