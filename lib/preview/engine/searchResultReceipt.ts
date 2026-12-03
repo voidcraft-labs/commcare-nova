@@ -60,6 +60,7 @@ export interface SearchResultDetailAnswer {
  * its Details. The primary roster includes matches the device filtered out. */
 export interface SearchResultDetailFrame {
 	readonly visibleCaseIds: readonly string[];
+	readonly resultRosterCaseIds?: readonly string[];
 	readonly answers: readonly SearchResultDetailAnswer[];
 }
 
@@ -189,25 +190,38 @@ export async function keepSearchResultDetail(
 function encodeSearchResultDetail(frame: SearchResultDetailFrame): string {
 	const prefix = '{"visibleCaseIds":[';
 	const middle = '],"answers":[';
+	const rosterPrefix =
+		frame.resultRosterCaseIds === undefined ? "" : '],"resultRosterCaseIds":[';
 	const suffix = "]}";
-	let bytes = prefix.length + middle.length + suffix.length;
+	let bytes =
+		prefix.length + middle.length + rosterPrefix.length + suffix.length;
 	const add = (chunk: string, index: number) => {
 		bytes += Buffer.byteLength(chunk, "utf8") + (index === 0 ? 0 : 1);
 		if (bytes > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return chunk;
 	};
-	const ids = frame.visibleCaseIds.map((id, index) => {
+	const encodeId = (id: string, index: number) => {
 		if (id.length > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return add(JSON.stringify(id), index);
-	});
+	};
+	const ids = frame.visibleCaseIds.map(encodeId);
+	const roster = frame.resultRosterCaseIds?.map(encodeId).join(",") ?? "";
 	const answers = frame.answers.map(({ inputUuid, answer }, index) => {
 		if ((answer?.length ?? 0) > MAX_SEARCH_DETAIL_FRAME_BYTES)
 			throw new SearchDetailFrameTooLarge();
 		return add(JSON.stringify({ inputUuid, answer }), index);
 	});
-	return prefix + ids.join(",") + middle + answers.join(",") + suffix;
+	return (
+		prefix +
+		ids.join(",") +
+		middle +
+		answers.join(",") +
+		rosterPrefix +
+		roster +
+		suffix
+	);
 }
 
 async function keepSearchResponse(
@@ -268,12 +282,23 @@ export async function readKeptSearchResultDetails(
 	receipt: string | undefined,
 	caseId: string,
 ): Promise<readonly SearchResultDetailAnswer[] | undefined> {
+	return (
+		await readKeptSearchResultDetailFrame(scope, context, receipt, caseId)
+	)?.answers;
+}
+
+export async function readKeptSearchResultDetailFrame(
+	scope: SearchResultDetailScope,
+	context: Context,
+	receipt: string | undefined,
+	caseId: string,
+): Promise<SearchResultDetailFrame | undefined> {
 	const frame = (await readKeptSearchResponse(
 		{ kind: "detail", scope },
 		context,
 		receipt,
 	)) as SearchResultDetailFrame | undefined;
-	return frame?.visibleCaseIds.includes(caseId) ? frame.answers : undefined;
+	return frame?.visibleCaseIds.includes(caseId) ? frame : undefined;
 }
 
 async function readKeptSearchResponse(

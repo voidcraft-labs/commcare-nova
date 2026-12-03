@@ -376,7 +376,10 @@ describe("previewBreadcrumbTrail — form screens", () => {
 			key: "cases:c1",
 			location: { kind: "cases", moduleUuid },
 			holdsCaseOn: moduleUuid,
-			holdsCaseListMenu: [{ caseId: "c1", caseName: "Yusuf Patel" }],
+			holdsCaseListMenu: {
+				moduleUuid,
+				cases: [{ caseId: "c1", caseName: "Yusuf Patel" }],
+			},
 		});
 		// The form's crumb is where the worker is: it re-enters no selection.
 		expect(trail[3].reselectCaseFor).toBeUndefined();
