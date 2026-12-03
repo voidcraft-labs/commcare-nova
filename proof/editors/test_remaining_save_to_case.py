@@ -201,28 +201,50 @@ def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
                     assert assigned == case.owner_id == "Unmapped personx"
                     assert get_wrapped_owner(case.owner_id) is None
 
-def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
-    hq, core_runner, editor_driver, tmp_path,
+@pytest.mark.parametrize(("key_question", "answers"), [
+    ("age", (("0", "0"), ("7", "7"))),
+    ("colour", (("1", "red"), ("2", "blue"))),
+], ids=["whole-number", "single-choice"])
+def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
+    hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
-    with hq_check(BASE.configuration) as (state, record):
+    from dataclasses import replace
+
+    from proof.editors import vellum
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
+        if key_question != "age":
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def edit(root, _form):
+                [key] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'kid/case/@case_id')]")
+                key.set("calculate", key.get("calculate").replace("/data/age", "/data/colour"))
+
+            ops.set_form_source(author, app_id, 0, 0, edit, what="use a shared choice as the repeat key")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "kid/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
+        if key_question != "age":
+            assert "/data/colour" in saved.stored_source
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
-            for age in ("0", "7"):
+            for answer, key in answers:
                 run = _survey_run(core_runner, application["app"], form, {
-                    "/data/age": age, "/data/full_name": "Outside the repeat",
+                    f"/data/{key_question}": answer, "/data/full_name": "Outside the repeat",
                     "/data/household_size": "2", "/data/members/member_name": "One member",
                 })
-                assert run["end"] == "submitted", run.get("refusal")
+                assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                 submitted, _ = unmarked_submission(run)
                 creates = [
                     block for block in etree.fromstring(submitted).iter(f"{CASE}case")
                     if block.find(f"{CASE}create") is not None
                 ]
                 assert len(creates) == 2
-                expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{age}"
+                expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{key}"
                 assert [block.get("case_id") for block in creates] == [expected_id, expected_id]
                 applied = operations.process_case_blocks(state, submitted)
                 assert applied.refusal is None
@@ -230,16 +252,38 @@ def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_cre
                 assert applied.touched[expected_id].case.type == "visit"
 
 
+@pytest.mark.parametrize("write_note", [False, True], ids=["name-only", "with-property"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, write_note,
 ):
+    from dataclasses import replace
+
+    from proof.editors import vellum
     member_name = "New name"
     keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
     stored = _case(keyed, _create("visit", "Earlier name"))
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     restore.append(etree.fromstring(stored.encode()))
-    with hq_check(BASE.configuration) as (state, record):
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
+        if write_note:
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def edit(root, _form):
+                [case] = root.xpath("//*[local-name()='kid']/*[local-name()='case']")
+                etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
+                [model] = root.xpath("//*[local-name()='model']")
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                    "nodeset": "/data/members/nova_operations/kid/case/update/note",
+                    "calculate": "'Unrelated note from the create'",
+                })
+
+            ops.set_form_source(author, app_id, 0, 0, edit, what="save a property while creating the case")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "kid/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
@@ -248,7 +292,7 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 "/data/full_name": keyed, "/data/weight": "2.5",
                 "/data/household_size": "1", "/data/members/member_name": member_name,
             }, restore=etree.tostring(restore))
-            assert run["end"] == "submitted", run.get("refusal")
+            assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
             submitted, _ = unmarked_submission(run)
             effects = [
                 etree.QName(child).localname
@@ -256,7 +300,10 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 if block.get("case_id") == keyed
                 for child in block
             ]
-            assert effects == ["close", "create", "update"]
+            expected_effects = ["close", "create", "update"]
+            if write_note:
+                expected_effects.append("update")
+            assert effects == expected_effects
             initial = operations.process_case_blocks(state, _submission(stored))
             assert initial.refusal is None
             applied = operations.process_case_blocks(
@@ -269,6 +316,8 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
             assert device_case.get("status") == "closed"
             assert device_case.findtext("case_name") == member_name
+            if write_note:
+                assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
 
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [
@@ -890,8 +939,9 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         worker("reopened")
 
 
+@pytest.mark.parametrize("rename_later", [False, True], ids=["rename-first", "rename-after-note"])
 def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, rename_later,
 ):
     from dataclasses import replace
 
@@ -926,17 +976,22 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         def with_case_block(root, _form):
             [model] = root.xpath("//*[local-name()='model']")
             [data] = model.xpath("./*[local-name()='instance']/*")
+            rows = [
+                ("case_name", 'calculate="/data/replacement" relevant="/data/decision = &apos;yes&apos;"'),
+                ("owner_id", 'calculate="/data/meta/userID"'),
+                ("note", 'calculate="/data/decision"'),
+            ]
+            if rename_later:
+                rows.insert(0, rows.pop())
+            update = "".join(f"<{property_name}/>" for property_name, _ in rows)
             content, binds = _block(
                 "record_change", "visit",
-                "<create><case_type/><case_name/><owner_id/></create>"
-                "<update><case_name/><owner_id/><note/></update>",
+                f"<create><case_type/><case_name/><owner_id/></create><update>{update}</update>",
                 "uuid()", [
                     ("create/case_type", 'calculate="\'visit\'"'),
                     ("create/case_name", 'calculate="\'Original name\'"'),
                     ("create/owner_id", 'calculate="\'-\'"'),
-                    ("update/case_name", 'calculate="/data/replacement" relevant="/data/decision = \'yes\'"'),
-                    ("update/owner_id", 'calculate="/data/meta/userID"'),
-                    ("update/note", 'calculate="/data/decision"'),
+                    *((f"update/{property_name}", bind) for property_name, bind in rows),
                 ], group="/data",
             )
             parent = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">'
@@ -954,6 +1009,9 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
             [rename] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/case_name')]")
             [owner] = model.xpath("//*[local-name()='bind' and contains(@nodeset, 'record_change/case/update/owner_id')]")
             assert rename.get("relevant") and owner.get("relevant") is None, raw
+            [update] = model.xpath("//*[local-name()='record_change']/*[local-name()='case']/*[local-name()='update']")
+            expected_order = ["note", "case_name", "owner_id"] if rename_later else ["case_name", "owner_id", "note"]
+            assert [etree.QName(leaf).localname for leaf in update] == expected_order
             write_evidence(f"{stage}-name-condition-owner-source", raw)
             return raw
 
@@ -1016,7 +1074,9 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         doc = held["held"][0]["found"]
         [effect] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
                     if effect["id"] == "record_change"]
-        assert effect["renameCondition"] and effect["ownerAfterCreate"]["nativeUpdate"]["position"] == 1
+        assert effect["renameCondition"]
+        assert effect["ownerAfterCreate"]["nativeUpdate"]["position"] == (2 if rename_later else 1)
+        assert effect["placement"].get("renameIndex") == (1 if rename_later else None)
         assert "condition" not in effect["ownerAfterCreate"]
         [question] = [field for field in doc["fields"].values() if field["id"] == "decision"]
         [publication] = retain.run_bundle([{
@@ -1231,9 +1291,12 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
         inspect("later-hq-edit", later)
 
 
-@pytest.mark.parametrize("target", ["../../../kid/case/@case_id", "parent::node()/../../child::kid/case/@case_id"],
-                         ids=["relative-steps", "explicit-axes"])
-def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_driver, tmp_path, target):
+@pytest.mark.parametrize(("target", "witness"), [
+    ("../../../kid/case/@case_id", "relative-steps"),
+    ("parent::node()/../../child::kid/case/@case_id", "explicit-axes"),
+    ("./../../../kid/case/@case_id", "leading-self"),
+], ids=["relative-steps", "explicit-axes", "leading-self"])
+def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_driver, tmp_path, target, witness):
     """A later block reads the case created in its own row, before and after first publish."""
     from dataclasses import replace
 
@@ -1250,7 +1313,6 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
     group = "/data/members/nova_operations"
     standard = "current()/../../../../member_name"
     case_ids = [f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:member-{i}" for i in range(2)]
-    witness = "explicit-axes" if target.startswith("parent::") else "relative-steps"
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(

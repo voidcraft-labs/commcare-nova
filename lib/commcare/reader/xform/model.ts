@@ -250,7 +250,9 @@ export function relativeContextPathSteps(
 	node: FormSyntax,
 ): readonly string[] | undefined {
 	const read = contextPathSyntax(node);
-	return read && read.start !== "root" ? read.steps : undefined;
+	return read && read.start !== "root"
+		? read.steps.filter((step) => step !== ".")
+		: undefined;
 }
 
 /** A path read from `context`, a node path with an optional final `@name`:
