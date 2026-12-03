@@ -199,6 +199,9 @@ function isKnownHostname(host: string): host is Hostname {
 }
 
 /** A loopback origin enabled explicitly for a signed local proof run. */
+export const ANDROID_PREVIEW_LOCAL_COOKIE = "novaAndroidPreview";
+export const ANDROID_PREVIEW_COOKIE = `__Host-${ANDROID_PREVIEW_LOCAL_COOKIE}`;
+
 export function isExplicitLocalHarnessHost(host: string): boolean {
 	if (process.env.NOVA_ALLOW_LOCALHOST_HOSTS !== "1") return false;
 	const match = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?$/.exec(

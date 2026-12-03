@@ -45,12 +45,14 @@ import {
 	type BuilderNotices,
 	NO_BUILDER_NOTICES,
 } from "@/components/builder/notices/appNoticeModel";
+import { PreviewShell } from "@/components/preview/PreviewShell";
 import { readOrchestrationHead } from "@/lib/agent/build/orchestratorState";
 import {
 	deriveDesignBuildStage,
 	deriveInterruptedMaterializedBuildStage,
 } from "@/lib/agent/build/progress";
 import { readAppPlan } from "@/lib/agent/planning/store";
+import { getAndroidPreviewSession } from "@/lib/auth/androidPreviewSession";
 import { roleAllowsApp } from "@/lib/auth/projectRoles";
 import { getSession, resolveActiveProjectId } from "@/lib/auth-utils";
 import {
@@ -78,6 +80,7 @@ import {
 import type { AppDoc } from "@/lib/db/types";
 import { previewDeploymentAnswerFor } from "@/lib/deployment/previewSpace";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
+import { declaresAndroid } from "@/lib/domain/platforms";
 import { log } from "@/lib/logger";
 import {
 	readAppDeploymentNoticeEntriesInTransaction,
@@ -85,6 +88,47 @@ import {
 } from "@/lib/notices/store";
 import { listUserProjects } from "@/lib/projects/membership";
 import { bringInHref, bringInLocation } from "@/lib/routing/bringInLocation";
+
+async function androidPreviewPage(id: string) {
+	const session = await getAndroidPreviewSession(id);
+	if (!session) redirect("/");
+	try {
+		const snapshot = await resolveAuthorizedAppSnapshot(
+			id,
+			session.user.id,
+			"view",
+		);
+		if (!declaresAndroid(snapshot.app.blueprint)) notFound();
+		const preview = await previewDeploymentAnswerFor({
+			appId: id,
+			projectId: snapshot.projectId,
+			role: snapshot.role,
+			actorUserId: session.user.id,
+		});
+		return (
+			<BuilderProvider
+				buildId={id}
+				initialDoc={toRscSerializableDoc(snapshot.app.blueprint)}
+				initialAccess={{
+					projectId: snapshot.projectId,
+					role: snapshot.role,
+					canEdit: snapshot.canEdit,
+					baseSeq: snapshot.baseSeq,
+				}}
+				initialProjectSpace={preview?.projectSpace}
+				initialTargetFacts={preview?.targetFacts}
+				androidPreviewMember={session.user}
+			>
+				<div className="flex min-h-0 flex-1 flex-col" data-android-preview-host>
+					<PreviewShell />
+				</div>
+			</BuilderProvider>
+		);
+	} catch (error) {
+		if (error instanceof AppAccessError) notFound();
+		throw error;
+	}
+}
 
 export default async function BuilderPage({
 	params,
@@ -94,7 +138,7 @@ export default async function BuilderPage({
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
 	const [{ id }, session] = await Promise.all([params, getSession()]);
-	if (!session) redirect("/");
+	if (!session) return await androidPreviewPage(id);
 	const commcareSettingsPromise = getCommCareSettings(session.user.id);
 
 	if (id === "new") {

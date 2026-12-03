@@ -65,5 +65,10 @@ export function isAndroidPreviewHostRequest(
 				: undefined;
 	if (expected === undefined) return false;
 	const origin = headers.get("origin");
-	return origin === expected || (!needsOrigin && origin === null);
+	// WebView's initial document has an opaque origin. Redemption also
+	// requires the verifier held by the activity that opened the browser.
+	return (
+		origin === expected ||
+		(!needsOrigin && (origin === null || origin === "null"))
+	);
 }

@@ -39,6 +39,8 @@ import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
 import { readReactProfilerConfig } from "@/config/reactProfiler";
 import {
+	ANDROID_PREVIEW_COOKIE,
+	ANDROID_PREVIEW_LOCAL_COOKIE,
 	classifyHost,
 	HOSTNAMES,
 	isExplicitLocalHarnessHost,
@@ -446,6 +448,11 @@ export function proxy(request: NextRequest): NextResponse {
 	if (
 		pathname !== "/" &&
 		pathname !== CONNECTION_ISSUE_PATH &&
+		!(
+			pathname.startsWith("/build/") &&
+			(request.cookies.has(ANDROID_PREVIEW_COOKIE) ||
+				request.cookies.has(ANDROID_PREVIEW_LOCAL_COOKIE))
+		) &&
 		!getSessionCookie(request)
 	) {
 		return NextResponse.redirect(new URL("/", request.url));

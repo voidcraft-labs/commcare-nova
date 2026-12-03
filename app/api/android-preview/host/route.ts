@@ -13,6 +13,7 @@ import {
 	PREVIEW_HOST_APP,
 	PREVIEW_HOST_CHALLENGE,
 } from "@/lib/auth/androidPreviewGrant";
+import { androidPreviewSessionCookie } from "@/lib/auth/androidPreviewSession";
 import { requireSession } from "@/lib/auth-utils";
 import { isUserActive } from "@/lib/db/api-keys";
 import { resolveAppScope } from "@/lib/db/appAccess";
@@ -25,11 +26,14 @@ const privateResponse = {
 const inactive = "Open Android Preview from Nova to connect this device.";
 const verifiedSession = z.object({
 	user: z.object({ id: z.string() }),
-	session: z.object({ impersonatedBy: z.string().nullish() }),
+	session: z.object({
+		id: z.string().min(1),
+		impersonatedBy: z.string().nullish(),
+	}),
 });
 
 /** The browser can authorize the installed host. The host proves possession
- * of its original key before the existing Better Auth session is attached. */
+ * of its original key before it receives its own app-bound session. */
 export async function POST(request: Request): Promise<Response> {
 	try {
 		switch (request.headers.get("content-type")?.split(";", 1)[0]) {
@@ -79,8 +83,13 @@ export async function POST(request: Request): Promise<Response> {
 					...privateResponse,
 					Location: `/build/${app}`,
 				});
-				for (const cookie of verified.headers.getSetCookie())
-					responseHeaders.append("Set-Cookie", cookie);
+				const cookie = androidPreviewSessionCookie(
+					request.headers.get("host"),
+					app,
+					session.data.session.id,
+				);
+				if (!cookie) throw new ApiError(inactive, 403);
+				responseHeaders.append("Set-Cookie", cookie);
 				return new Response(null, { headers: responseHeaders, status: 303 });
 			}
 			default:

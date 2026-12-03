@@ -231,12 +231,12 @@ test("Android Preview connects only the device holding the one-use verifier", {
 		expect(complete.status()).toBe(303);
 		expect(complete.headers().location).toBe(`/build/${appId}`);
 		expect(await complete.text()).toBe("");
-		const signed = await connected.get("/api/auth/get-session");
-		const original = await page.request.get("/api/auth/get-session");
-		const {
-			user: { id },
-		}: { user: { id: string } } = await original.json();
-		expect(await signed.json()).toMatchObject({ user: { id } });
+		const account = await connected.get("/api/auth/get-session");
+		expect(await account.json()).toBeNull();
+		expect((await connected.get(`/api/apps/${appId}`)).status()).toBe(401);
+		const preview = await connected.get(`/build/${appId}`, { maxRedirects: 0 });
+		expect(preview.status()).toBe(200);
+		expect(await preview.text()).toContain("data-android-preview-host");
 
 		const replay = await anonymous.post(host, {
 			form: { token, verifier },
@@ -319,7 +319,6 @@ test("the signed Android host automatically starts a companion when the worker o
 				{ cause: error },
 			);
 		}
-		await runtime.getByRole("button", { name: "Preview", exact: true }).click();
 		const preview = runtime.locator("main[data-preview-scroll-container]");
 		await preview.getByRole("button", { name: "Start", exact: true }).click();
 		await writeCompanionFixture({ barcode: ANDROID_DEVICE_LOOKUP.reachedName });

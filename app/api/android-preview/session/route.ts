@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError, handleApiError, readJsonBody } from "@/lib/apiError";
-import { requireSession } from "@/lib/auth-utils";
+import { requirePreviewApiSession } from "@/lib/auth/androidPreviewSession";
 import {
 	createAndroidPreviewCallout,
 	readAndroidPreviewCallout,
@@ -135,13 +135,13 @@ export async function POST(request: Request): Promise<Response> {
 			"application/json"
 		)
 			throw new ApiError("This Preview request could not be read.", 400);
-		const session = await requireSession(request);
 		const parsed = browserCommand.safeParse(
 			await readJsonBody(request, ANDROID_COMPANION_BODY_LIMIT),
 		);
 		if (!parsed.success)
 			throw new ApiError("This Preview request could not be read.", 400);
 		const input = parsed.data;
+		const session = await requirePreviewApiSession(request, input.appId);
 		const audience = (projectId: string) => ({
 			appId: input.appId,
 			projectId,

@@ -14,6 +14,14 @@ it("allows native redemption without a browser origin and rejects cross-site for
 	const headers = new Headers({ Host: "commcare.app" });
 	expect(isAndroidPreviewHostRequest(headers, true)).toBe(false);
 	expect(isAndroidPreviewHostRequest(headers, false)).toBe(true);
+	headers.set("origin", "null");
+	headers.set("sec-fetch-site", "none");
+	expect(isAndroidPreviewHostRequest(headers, true)).toBe(false);
+	expect(isAndroidPreviewHostRequest(headers, false)).toBe(true);
+	headers.set("sec-fetch-site", "cross-site");
+	expect(isAndroidPreviewHostRequest(headers, false)).toBe(false);
+	headers.delete("origin");
+	headers.delete("sec-fetch-site");
 	headers.set("Origin", "null");
 	expect(isAndroidPreviewHostRequest(headers, false)).toBe(false);
 	headers.set("Origin", "https://docs.commcare.app");
