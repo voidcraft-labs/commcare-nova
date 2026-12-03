@@ -3087,7 +3087,8 @@ export class PostgresCaseStore implements CaseStore {
 				args,
 				prepared,
 			);
-			const opening = args.operations?.openingReads?.cases;
+			const opening = (args.operations?.openingReads ?? args.selectionOpening)
+				?.cases;
 			const unchanged = new Set(effects.primaryCaseIds);
 			for (const effect of effects.operations)
 				if (effect.childlessBlock || effect.executed)
