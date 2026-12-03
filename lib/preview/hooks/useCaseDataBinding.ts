@@ -89,7 +89,8 @@ function useDeviceJournal() {
 		() => {
 			const state = session?.getState();
 			return state?.previewing &&
-				state.previewUnsyncedEntries?.run === state.previewSessionId
+				state.previewUnsyncedEntries?.run === state.previewSessionId &&
+				state.previewUnsyncedEntries.hasCaseAliases === true
 				? state.previewUnsyncedEntries
 				: undefined;
 		},
@@ -409,7 +410,11 @@ export function useCases(args: {
 										...(previewRun !== undefined && { previewRun }),
 									}),
 								...(journal !== undefined && {
-									deviceJournal: journal,
+									deviceJournal: {
+										run: journal.run,
+										generation: journal.generation,
+										last: journal.last,
+									},
 								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
@@ -797,7 +802,16 @@ export function useCaseData(args: {
 		deviceJournal?: DeviceJournal,
 	] =
 		deviceScoped === true && journal !== undefined
-			? [language, selectionMenuUuid, resultDetail, journal]
+			? [
+					language,
+					selectionMenuUuid,
+					resultDetail,
+					{
+						run: journal.run,
+						generation: journal.generation,
+						last: journal.last,
+					},
+				]
 			: resultDetail !== undefined
 				? [language, selectionMenuUuid, resultDetail]
 				: language === undefined && selectionMenuUuid === undefined

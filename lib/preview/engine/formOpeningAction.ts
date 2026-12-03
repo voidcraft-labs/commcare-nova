@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -460,11 +461,20 @@ async function readOpening(
 						),
 					}
 				: restored;
+			const linkedWrites = doc.forms[
+				formContentUuid(doc, args.form)
+			]?.caseOperations?.some((operation) =>
+				operation.writes?.some((write) => write.fromLinkedRecord),
+			);
+			const aliasLinks = linkedWrites
+				? await readAliasLinkWitnesses(context.store, args.app, cases)
+				: undefined;
 			prior = {
 				...(webActivityRestoreStartedAt !== undefined && {
 					webActivityRestoreStartedAt,
 				}),
 				cases: openingCaseData(cases),
+				...(aliasLinks && { aliasLinks }),
 				...(entryKeys?.length && { submittedEntryKeys: entryKeys }),
 				...(receiptRange && { submittedReceiptRange: receiptRange }),
 				lookup: lookup.data,

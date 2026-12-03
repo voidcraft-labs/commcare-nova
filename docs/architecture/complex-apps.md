@@ -1862,15 +1862,28 @@ key. Preview and Nova's case store write the same text
 (`lib/domain/temporalValues.ts::caseDatetimeValue`), and a list ordered by the
 property orders by the moment whichever spelling a row holds.
 
-HQ also normalizes datetime-shaped case IDs and relationship targets at receipt.
-Core uses the written ID in the worker's case database. Two IDs that express the
-same moment can name two cases on the device and one case in HQ, even when the
-device cases have different types. Nova applies the receipt's writes to the ID
-HQ would store. Its signed Preview session keeps the written rows and links for
-subsequent screens and forms. A fresh case restore reads the received identities
-from Postgres. The signed scope includes the Project, app, worker, account
-session and Preview run. A case that the device has yet to see cannot be
-updated merely by guessing its received ID.
+HQ normalizes datetime-shaped case IDs and relationship targets at receipt.
+Core uses the written IDs in the worker's case database. Two spellings of
+the same moment can produce two rows on the device and one in HQ. The rows
+can have different types and different outgoing links. Nova writes to the ID
+HQ receives. Its signed Preview session holds the original IDs, values,
+types and links for case lists, Details, selection and later submissions.
+That includes ordinary follow-ups and manual or automatic bulk selection.
+A fresh restore reads HQ's received identities from Postgres.
+
+A Preview journal is scoped to the Project, app, worker, sign-in session,
+device, navigation run and Sync generation. Postgres orders receipts with
+their effects. Preview sends the latest acknowledged receipt for that
+generation and can recover an earlier committed receipt even if its browser
+response failed. Sync starts a new generation. Later responses from the old
+generation cannot restore it. Lists use the journal when it contains a
+divergent case identity. A case absent from the worker's device remains
+unavailable to a typed selector even if the worker knows its received ID.
+
+A signed linked write keeps the device's edge when HQ combined two IDs and
+therefore stores a different edge. It compares the physical edge at opening
+with the one held in the submit transaction and authorizes both endpoints.
+A later edit to the physical edge asks the worker to reopen the form.
 
 The date-shaped ID census uses `scripts/scan-case-id-storage.ts --received-datetime`.
 The scan reports aggregate counts, including overlaps between earlier stored IDs

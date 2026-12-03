@@ -131,6 +131,12 @@ block and retains a later modification time it already holds. An omitted load
 creates no case history. A receipt marks rows with no device case action so
 they can carry forward only while the worker can still restore them. A receipt
 with only unchanged rows uses one marker regardless of the selection size.
+The receipt's optional journal position is allocated after the app's
+relationship write lock and stored with the patch in the same transaction.
+The greatest acknowledged position bounds a worker read, including
+committed receipts whose responses were lost. The full carry scope hashes
+the device and its Sync generation. Existing receipts keep their original
+replay data and are available by their original entry keys.
 The JSONB receipt owns the patch, and replay rehydrates its
 timestamps to the live `CaseRow` types. The patch also carries the stored
 property-type map for every returned row case type, so a Preview casedb can

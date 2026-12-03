@@ -2455,6 +2455,7 @@ export async function submitFormAction(
 	entryGroupOwner?: string,
 	previewRun?: string,
 	receiptRunTransition?: unknown,
+	journalGeneration?: string,
 ): Promise<SubmissionResult> {
 	try {
 		const entryPlaceIds = submittedPlaceIds(workerPlaceIds);
@@ -2476,6 +2477,7 @@ export async function submitFormAction(
 		}
 		const session = await getSession();
 		if (!session) return { kind: "unauthenticated" };
+		const generation = z.uuid().optional().parse(journalGeneration);
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (
 			project: string,
@@ -2494,6 +2496,7 @@ export async function submitFormAction(
 							persona: identity.personaUuid ?? null,
 							device,
 							run: journalRun,
+							journalGeneration: generation,
 						})
 					: "";
 		const authorized = await loadAuthorizedFormSubmissionSnapshot({
@@ -2668,6 +2671,10 @@ export async function submitFormAction(
 				"The selected records changed. Reopen the form to choose them again.",
 			);
 		}
+		if (binding && !opening)
+			throw new CaptureSubmissionRejectedError(
+				"Reopen this form to load its opening records before submitting.",
+			);
 		const boundedOpening = opening?.boundedFlatClose;
 		if (
 			boundedFlatClose !== (boundedOpening !== undefined) ||
@@ -2754,7 +2761,11 @@ export async function submitFormAction(
 			submissionReceipt: {
 				...envelope.submissionReceipt,
 				openingCarryScope: run
-					? openingCarryScope({ ...receiptAudience, run })
+					? openingCarryScope({
+							...receiptAudience,
+							run,
+							journalGeneration: generation,
+						})
 					: undefined,
 			},
 			...(previewPlatformRules(admitted.device.platform).recentFormActivity &&
@@ -2808,7 +2819,14 @@ function submissionResultFromEnvelope(
 		requestedCarryScope !== undefined &&
 		requestedCarryScope !== result.openingCarryScope
 			? { receiptOutsideRun: true as const }
-			: {};
+			: requestedCarryScope !== undefined && result.deviceJournalOrder
+				? {
+						deviceJournal: {
+							order: result.deviceJournalOrder,
+							hasCaseAliases: result.deviceJournalHasCaseAliases,
+						},
+					}
+				: {};
 	const childCaseIds =
 		result.legacyChildCaseIds ??
 		result.createdChildren.map((createdChild) => createdChild.caseId);
