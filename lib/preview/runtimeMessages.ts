@@ -91,7 +91,8 @@ const english = {
 	selectionSkipped:
 		"{count} selected. {skipped} not selected because the limit is {maximum}.",
 	selectionUnavailable:
-		"The selected cases are no longer available. Choose cases again.",
+		"The selected cases could not be confirmed. You can review or clear your choices.",
+	clearCaseSelection: "Clear selection",
 	selectionChanged:
 		"Selected cases no longer available: {count}. Review the selection before continuing.",
 	selectionCheckFailed: "The selected cases could not be checked. Try again.",
@@ -255,6 +256,8 @@ const english = {
 	addressSearchMinimum:
 		"You can type at least {count} characters to see places",
 	addressNoResults: "No matching places",
+	addressLookupUnavailable:
+		"Address search is unavailable. Try again in a moment.",
 	addressChooseFromList: "Choose an address from the list",
 	clearAddress: "Clear the address",
 	locationGuidance:
@@ -496,7 +499,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	selectionSkipped:
 		"Seleccionados: {count}. Sin seleccionar: {skipped}, porque el límite es {maximum}.",
 	selectionUnavailable:
-		"Los registros seleccionados ya no están disponibles. Puede seleccionar otros registros.",
+		"No se pudieron confirmar los registros seleccionados. Puede revisar o borrar la selección.",
+	clearCaseSelection: "Borrar selección",
 	selectionChanged:
 		"Registros que ya no están disponibles: {count}. Puede revisar la selección antes de continuar.",
 	selectionCheckFailed:
@@ -667,6 +671,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	addressSearching: "Buscando",
 	addressSearchMinimum: "Puedes buscar con al menos {count} caracteres",
 	addressNoResults: "No hay lugares que coincidan",
+	addressLookupUnavailable:
+		"La búsqueda de direcciones no está disponible. Vuelve a intentarlo en un momento.",
 	addressChooseFromList: "Elige una dirección de la lista",
 	clearAddress: "Borrar la dirección",
 	locationGuidance:
