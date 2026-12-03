@@ -1489,7 +1489,7 @@ function readFormSettings(
 		{ image: "form_icon", audio: "form_audio_label" },
 		form.place,
 	);
-	if (media.icon !== undefined || media.audioLabel !== undefined)
+	if (Object.keys(media).length > 0)
 		ctx.writeDraft(() => {
 			Object.assign(form.form, media);
 		});
@@ -1559,7 +1559,7 @@ export function readModules(ctx: ReadContext, app: DraftApp): void {
 			module,
 			displayOnlyChildren.get(module.uniqueId) ?? [],
 		);
-		if (media.icon !== undefined || media.audioLabel !== undefined)
+		if (Object.keys(media).length > 0)
 			ctx.writeDraft(() => {
 				Object.assign(module.module, media);
 			});
