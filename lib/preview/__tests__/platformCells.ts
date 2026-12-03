@@ -387,6 +387,8 @@ export const PLATFORM_CELLS: Readonly<
 		model("tiles-flat-android"),
 	"menus-and-case-lists/case-tile-group-by-connected-case-type@android":
 		model("tiles-flat-android"),
+	"menus-and-case-lists/case-tile-group-by-filtered-connection@android":
+		model("tiles-flat-android"),
 	"menus-and-case-lists/show-border-show-shading@android": model(
 		"tile-border-shading-android",
 	),

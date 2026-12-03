@@ -4147,6 +4147,26 @@
 		"gates": ["toggle/CASE_LIST_TILE"]
 	},
 	{
+		"id": "menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Detail screens",
+		"item": "A tile groups cases by a named connection that meets a condition on its ID, type, or kind",
+		"surfaceKeys": ["schema:CaseTileGroupConfig.index_identifier"],
+		"valueClass": "grouping-by-filtered-connection",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the tile and its form entry read the named connection only when it meets the condition. Cases without a match share the empty group.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / IGNORED (flat list)",
+			"webApps": { "reading": "runs" },
+			"android": { "reading": "ignored", "note": "flat list" }
+		},
+		"emission": { "cell": "The case index path with its tests", "markers": [] },
+		"gates": ["toggle/CASE_LIST_TILE"]
+	},
+	{
 		"id": "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",

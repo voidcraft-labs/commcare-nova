@@ -31,6 +31,7 @@ import {
 	explicitFormCaseSelections,
 	formCaseSelections,
 } from "@/lib/domain/advancedEntryDatums";
+import { caseTileConnectionMatches } from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	entryDatumCaseId,
@@ -674,15 +675,23 @@ function groupedParentIds(
 	const chosen = new Set(cases.map((choice) => choice.caseId));
 	const targets = new Map<string, string>();
 	for (const index of caseDatabase?.indices ?? []) {
-		if (index.identifier !== grouping.identifier || !chosen.has(index.case_id))
+		if (
+			index.depth !== 1 ||
+			index.identifier !== grouping.identifier ||
+			!chosen.has(index.case_id)
+		)
 			continue;
-		const value =
-			grouping.key === "case-type"
-				? index.target_case_type
-				: grouping.key === "relationship"
-					? index.relationship
-					: index.ancestor_id;
-		targets.set(index.case_id, value);
+		const values = {
+			"connected-case": index.ancestor_id,
+			"case-type": index.target_case_type,
+			relationship: index.relationship,
+		};
+		if (
+			grouping.test &&
+			!caseTileConnectionMatches(grouping.test, (field) => values[field])
+		)
+			continue;
+		targets.set(index.case_id, values[grouping.key ?? "connected-case"]);
 	}
 	const distinct: string[] = [];
 	for (const row of caseDatabase?.rows ?? []) {

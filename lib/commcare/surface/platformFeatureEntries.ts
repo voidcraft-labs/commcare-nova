@@ -287,6 +287,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"tile-grouping": [
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
 		"menus-and-case-lists/case-tile-group-by-connected-case-type",
+		"menus-and-case-lists/case-tile-group-by-filtered-connection",
 	],
 	"case-list-faster-loading": [
 		"menus-and-case-lists/module-show-case-list-optimization-options",

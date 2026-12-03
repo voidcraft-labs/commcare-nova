@@ -69,6 +69,7 @@ import { keptMediaPaths, readProjectionInputs } from "../projectionInputs";
 import { applyExpressionClaim, provisionalDocument } from "../provisional";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sameXPathText } from "../syntaxCompare";
+import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
 import { ATTRIBUTE_PROPERTIES } from "./attributeColumns";
 import { nativeCalculationText } from "./calculationText";
 import {
@@ -1061,7 +1062,11 @@ function listDifference(
 		isJsonObject(group) &&
 		typeof group.index_identifier === "string" &&
 		group.index_identifier !== ""
-			? [group.index_identifier, group.header_rows]
+			? [
+					parseTileGroupSourceIdentifier(group.index_identifier) ??
+						group.index_identifier,
+					group.header_rows,
+				]
 			: null;
 	if (!sameJson(identifier(groupA), identifier(groupB)))
 		return "schema:Detail.case_tile_group";

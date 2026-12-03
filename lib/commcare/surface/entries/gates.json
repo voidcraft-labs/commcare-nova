@@ -341,7 +341,8 @@
 			"menus-and-case-lists/detail-persistent-case-tile-from-module",
 			"menus-and-case-lists/detail-pull-down-tile",
 			"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
-			"menus-and-case-lists/case-tile-group-by-connected-case-type"
+			"menus-and-case-lists/case-tile-group-by-connected-case-type",
+			"menus-and-case-lists/case-tile-group-by-filtered-connection"
 		],
 		"platforms": "n/a",
 		"preflight": {
