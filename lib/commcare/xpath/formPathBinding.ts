@@ -799,7 +799,9 @@ function instancePath(
 		const external =
 			supplier?.module === form?.moduleUuid ? undefined : supplier?.module;
 		const input = fields?.find(
-			(input) => input.name === keyed.value && input.supplier === external,
+			(input) =>
+				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===
+					keyed.value && input.supplier === external,
 		);
 		if (input === undefined)
 			refuse(
@@ -1337,7 +1339,17 @@ function bindFormNodePath(
 		row !== undefined &&
 		row.kind !== "repeat"
 	)
-		return projectedExpression(binder, path.steps, context, whole);
+		return projectedExpression(
+			binder,
+			context.ruleSet === "record" &&
+				first?.node.kind === "self" &&
+				first.where.length === 0 &&
+				path.steps.length > 1
+				? path.steps.slice(1)
+				: path.steps,
+			context,
+			whole,
+		);
 	const form = context.form;
 	const projection = binder.projection;
 	if (form === undefined || projection === undefined)

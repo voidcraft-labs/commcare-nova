@@ -3237,7 +3237,9 @@ function ColumnInspectorBody({
 		...(column.visibleInDetail !== false ? ["Details"] : []),
 	];
 	const readsSearchResult =
-		column.kind === "calculated" && column.searchResultDetail !== undefined;
+		column.kind === "calculated" &&
+		(column.searchResultDetail !== undefined ||
+			column.searchResultCalculation !== undefined);
 	const listSearch = readsSearchResult
 		? undefined
 		: listSearchSwitch(column, tileOn);

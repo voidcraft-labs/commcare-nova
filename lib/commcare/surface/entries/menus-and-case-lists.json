@@ -6418,6 +6418,33 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/standalone-search-result-calculation",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"gates": [],
+		"slotChanges": [],
+		"item": "Calculated columns read the case row and submitted Search answers",
+		"valueClass": "standalone-search-result-calculation",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: a standard Web Apps Results or Details column uses typed expressions for its results and ordinary case values. An unguarded calculation is accepted only when its list has no local route.",
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE",
+			"webApps": {
+				"reading": "runs"
+			},
+			"android": {
+				"reading": "unavailable"
+			}
+		},
+		"emission": {
+			"cell": "One case column with its own Results calculation and a lazy ordinary-case fallback where needed",
+			"markers": []
+		}
+	},
+	{
 		"id": "menus-and-case-lists/standalone-search-result-detail-text",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
