@@ -23,6 +23,7 @@ import {
 	type TranslationUnitId,
 } from "@/lib/domain/localization";
 import { projectLocalizedModule } from "@/lib/domain/localizedBlueprintProjection";
+import { searchHeadingWordingKeys } from "@/lib/domain/modules";
 import {
 	localizeTranslationUnit,
 	snapshotTranslationUnits,
@@ -173,17 +174,20 @@ function projectSearchWordingKeys(
 			const group = groups.get(row.group.uuid);
 			if (group === undefined) continue;
 			readOverride(
-				row.group.key,
+				row.group.labelKey,
 				generatedWordingId(group.uuid, "searchGroupHeading"),
 			);
-			share(row.group.key, group.label, (text) => {
-				group.label = text;
+			share(row.group.labelKey, group.label);
+			consumers.push(() => {
+				const value =
+					overridesByKey.get(row.group.key) ?? textByKey.get(row.group.key);
+				if (value !== undefined) group.label = value;
 			});
 			const hint = units.get(searchInputGroupHintUnitId(group.uuid));
 			const word =
 				hint && localizeTranslationUnit(doc, language, hint).effective;
 			share(
-				`${row.group.key}.hint`,
+				`${row.group.labelKey}.hint`,
 				typeof word === "string" ? word : (group.hint ?? ""),
 			);
 			continue;
@@ -241,6 +245,11 @@ function projectSearchWordingKeys(
 						},
 			);
 	}
+	for (const [key, group] of searchHeadingWordingKeys(list))
+		readOverride(
+			key,
+			generatedWordingId(group.uuid, "searchGroupLookupWording"),
+		);
 	for (const apply of consumers) apply();
 }
 

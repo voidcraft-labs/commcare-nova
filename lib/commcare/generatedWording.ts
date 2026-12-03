@@ -18,7 +18,10 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { searchInputRequestKey } from "@/lib/domain/modules";
+import {
+	searchHeadingWordingKeys,
+	searchInputRequestKey,
+} from "@/lib/domain/modules";
 import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import type { EmissionPlan } from "./emissionPlan";
 import type { ExpandOptions } from "./expander";
@@ -166,7 +169,7 @@ export function generatedWordingKeys(
 			)) {
 				if (row.kind === "heading") {
 					register(
-						searchGroupLocaleId(menu, row.group.key),
+						searchGroupLocaleId(menu, row.group.labelKey),
 						row.group.uuid,
 						"searchGroupHeading",
 					);
@@ -184,6 +187,13 @@ export function generatedWordingKeys(
 						"promptValidation",
 					);
 			}
+			if (list !== undefined)
+				for (const [key, group] of searchHeadingWordingKeys(list))
+					register(
+						searchGroupLocaleId(menu, key),
+						group.uuid,
+						"searchGroupLookupWording",
+					);
 		}
 		for (const [f, formUuid] of orderedFormUuids(doc, moduleUuid).entries()) {
 			register(`forms.${menu}f${f}`, formUuid, "formTitle");
