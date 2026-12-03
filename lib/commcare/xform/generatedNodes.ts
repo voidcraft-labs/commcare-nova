@@ -320,6 +320,10 @@ export function advancedOwnerNodeValue(
 	if (!opens) return undefined;
 	const owner = operation.owner?.kind ?? "acting-user";
 	const links = operation.links ?? [];
+	if (links.some((link) => link.relationshipQuestion !== undefined))
+		return owner === "unowned" || operation.owner?.kind === "acting-user"
+			? owner
+			: undefined;
 	const allExtension =
 		links.length > 0 &&
 		links.every((link) => link.relationship === "extension");

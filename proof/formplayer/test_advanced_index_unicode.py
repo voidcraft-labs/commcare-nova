@@ -273,13 +273,16 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     ("text", "extension", None, "close"),
     ("select1", "extension", "child", "repeat"),
     ("select1", "mixed", "child", "row-answer"),
+    ("select1", "extension", "child", "explicit-owner"),
+    ("select1", "child", None, "shared"),
 ], ids=["text-child", "text-extension", "select1-child", "select1-extension",
         "second-fixed-link", "second-dynamic-link", "conditional-on", "conditional-off",
-        "create-and-close", "two-rows-one-answer", "two-rows-different-answers"])
+        "create-and-close", "two-rows-one-answer", "two-rows-different-answers",
+        "explicit-owner", "case-sharing"])
 def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
     hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link, mode,
 ):
-    from corehq.apps.app_manager.models.form_actions import CaseIndex, FormActionCondition
+    from corehq.apps.app_manager.models.form_actions import CaseIndex, ConditionalCaseUpdate, FormActionCondition
     from corehq.apps.app_manager.xform_builder import XFormBuilder
     from corehq.form_processor.models import CommCareCase
     from lxml import etree
@@ -315,6 +318,8 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         if other_link == "question":
             xform.new_question("secondary", "Secondary connection", "select1", required="true()",
                                choices={"child": "Child", "extension": "Extension"})
+        if mode == "explicit-owner":
+            xform.new_question("assigned_owner", "Assigned owner", "string", required="true()")
         if in_repeat:
             rows = xform.new_group("rounds", "Rounds", "repeatGroup")
             rows.new_question("detail", "Row detail")
@@ -322,7 +327,7 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                 rows.new_question("connection", "Row connection", "select1", choices=choices, required="true()")
         return xform.tostring(xml_declaration=True).decode()
 
-    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE", "CASE_SHARING_GROUPS"})
     with hq_check(config) as (state, _):
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         app_id = BASE.build(author)
@@ -332,6 +337,8 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         ops.set_json(author, app_id, change["pointer"], change["value"])
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
+        if mode == "shared":
+            app.case_sharing = True
         form = app.modules[1].forms[0]
         action = form.actions.open_cases[0]
         link = action.case_indices[0]
@@ -341,6 +348,10 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
             action.open_condition = FormActionCondition(type="if", question="/data/connection", answer="child")
         if mode == "close":
             action.close_condition = FormActionCondition(type="always")
+        if mode == "explicit-owner":
+            action.case_properties["owner_id"] = ConditionalCaseUpdate(
+                question_path="/data/assigned_owner", update_mode="always",
+            )
         if in_repeat:
             action.repeat_context = "/data/rounds"
             action.name_update.question_path = "/data/rounds/detail"
@@ -418,6 +429,7 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                         questions[notes_label]["ix"]: "New member",
                         **entered,
                         **({questions["Secondary connection"]["ix"]: "1"} if other_link == "question" else {}),
+                        **({questions["Assigned owner"]["ix"]: "assigned-worker"} if mode == "explicit-owner" else {}),
                     })
                     assert reply["status"] == "success", reply
                     submission, = served.hq.submissions
@@ -436,6 +448,11 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                         expected = expected_relations[created.name]
                         expected_owner = "-" if expected == "extension" and other_link != "question" else worker_id
                         assert (index.text, index.get("relationship")) == (HOUSEHOLD, expected)
+                        block = index.getparent().getparent()
+                        assert block.xpath("string(*[local-name()='create']/*[local-name()='owner_id'])") == expected_owner
+                        if mode == "explicit-owner":
+                            assert block.xpath("string(*[local-name()='update']/*[local-name()='owner_id'])") == "assigned-worker"
+                            expected_owner = "assigned-worker"
                         assert (created.owner_id, created.closed) == (
                             expected_owner, mode == "close",
                         )

@@ -2792,10 +2792,7 @@ function readOrdinaryAdvancedActions(
 						!earlierOpenIndex &&
 						!own &&
 						loadIndex !== undefined &&
-						loadUuids.has(loadIndex) &&
-						properties.owner === undefined &&
-						properties.ownerNode === undefined &&
-						!ctx.input.source.raw.case_sharing
+						loadUuids.has(loadIndex)
 					) {
 						relationshipQuestion = field;
 						const validation = field.expressions.find(

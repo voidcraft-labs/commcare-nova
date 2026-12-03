@@ -3597,7 +3597,9 @@ async function resolveOperationProgram(
 					? (groupOwner ?? host.actingUserId)
 					: (groupOwner ?? evaluatedText(bag?.owner)));
 			preparedOwner =
-				ownerKept && operation.ownerCondition === undefined
+				ownerKept &&
+				operation.ownerCondition === undefined &&
+				ownerFromRelationship === undefined
 					? UNOWNED_OWNER_ID
 					: prepareText(
 							"owner",
@@ -3630,9 +3632,17 @@ async function resolveOperationProgram(
 				instance.envelope.blankSavesNothing ? "allow" : "reject",
 			);
 		}
+		const explicitRelationshipOwner =
+			ownerFromRelationship !== undefined &&
+			operation.action === "create" &&
+			operation.owner !== undefined &&
+			!skippedOwners.has(index) &&
+			!ownerKept
+				? prepareText("owner", evaluatedText(bag?.owner), "allow", "native-raw")
+				: undefined;
 		const preparedLaterOwner =
 			operation.ownerAfterCreate === undefined || skippedLaterOwners.has(index)
-				? undefined
+				? explicitRelationshipOwner
 				: prepareText(
 						"owner",
 						evaluatedText(bag?.laterOwner),
@@ -4734,20 +4744,20 @@ async function applyOperationEffects(
 				await host.updateCase(
 					trx,
 					{
-					appId,
-					caseId,
-					...(receivedIds.has(localTargetId) && {
-						submittedCaseType: writes[0].submittedCaseType,
-					}),
-					preserveExistingProperties: writes.some(
-						(write) => write.linkedCaseType !== undefined,
-					),
-					patch: {
-						...(named !== undefined && {
-							case_name: storedText(named.value),
+						appId,
+						caseId,
+						...(receivedIds.has(localTargetId) && {
+							submittedCaseType: writes[0].submittedCaseType,
 						}),
-						...scalars,
-						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+						preserveExistingProperties: writes.some(
+							(write) => write.linkedCaseType !== undefined,
+						),
+						patch: {
+							...(named !== undefined && {
+								case_name: storedText(named.value),
+							}),
+							...scalars,
+							...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
 						},
 					},
 					part.copiedCaseLeaves,
@@ -4949,17 +4959,17 @@ async function applyCreateEffect(
 			await host.updateCase(
 				trx,
 				{
-				appId,
-				caseId: entry.caseId,
-				...neutral,
-				...(allowsNativeName && { allowBlankName: true as const }),
-				...(keepNameText && { keepNameText: true as const }),
-				patch: {
-					...(finalName === undefined
-						? {}
-						: { case_name: receivedCaseDatetimeText(finalName) }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					appId,
+					caseId: entry.caseId,
+					...neutral,
+					...(allowsNativeName && { allowBlankName: true as const }),
+					...(keepNameText && { keepNameText: true as const }),
+					patch: {
+						...(finalName === undefined
+							? {}
+							: { case_name: receivedCaseDatetimeText(finalName) }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
 					},
 				},
 				part.copiedCaseLeaves,
@@ -5072,20 +5082,20 @@ async function applyMutationEffect(
 			await host.updateCase(
 				trx,
 				{
-				appId,
-				caseId: entry.caseId,
-				submittedCaseType: entry.submittedCaseType,
-				...((entry.instance.envelope.basicOwnNameDay ||
-					savedRename?.noRenameGuard) && {
-					allowBlankName: true,
-				}),
-				...(savedRename?.rawRename && { keepNameText: true }),
-				patch: {
-					...(entry.preparedRename === undefined
-						? {}
-						: { case_name: receivedCaseDatetimeText(entry.preparedRename) }),
-					...scalars,
-					...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
+					appId,
+					caseId: entry.caseId,
+					submittedCaseType: entry.submittedCaseType,
+					...((entry.instance.envelope.basicOwnNameDay ||
+						savedRename?.noRenameGuard) && {
+						allowBlankName: true,
+					}),
+					...(savedRename?.rawRename && { keepNameText: true }),
+					patch: {
+						...(entry.preparedRename === undefined
+							? {}
+							: { case_name: receivedCaseDatetimeText(entry.preparedRename) }),
+						...scalars,
+						...(Object.keys(patch).length > 0 ? { properties: patch } : {}),
 					},
 				},
 				part.copiedCaseLeaves,
@@ -5556,7 +5566,9 @@ async function lockLinkedRecord(
 		.where(
 			"case_id",
 			"in",
-			signed.edges.map((edge) => rows.get(edge.case_id)?.receivedCaseId ?? edge.case_id),
+			signed.edges.map(
+				(edge) => rows.get(edge.case_id)?.receivedCaseId ?? edge.case_id,
+			),
 		)
 		.where("depth", "=", 1)
 		.execute();
@@ -5569,11 +5581,16 @@ async function lockLinkedRecord(
 		);
 		// A lexical edge can differ from HQ's physical edge after coalescence.
 		// The signed witness pins what HQ held when the worker opened the form.
-		const held = received && opening.aliasLinks && Object.hasOwn(opening.aliasLinks, received)
-			? opening.aliasLinks[received]
-			: undefined;
+		const held =
+			received &&
+			opening.aliasLinks &&
+			Object.hasOwn(opening.aliasLinks, received)
+				? opening.aliasLinks[received]
+				: undefined;
 		if (held !== undefined) {
-			const expected = Object.hasOwn(held, edge.identifier) ? held[edge.identifier] : undefined;
+			const expected = Object.hasOwn(held, edge.identifier)
+				? held[edge.identifier]
+				: undefined;
 			const actual = matches[0] && aliasLinkDigest(matches[0]);
 			if (matches.length > 1 || actual !== expected)
 				return reject("missing-connection");
@@ -5582,7 +5599,8 @@ async function lockLinkedRecord(
 		const destination = rows.get(edge.ancestor_id);
 		if (
 			matches.length !== 1 ||
-			matches[0].ancestor_id !== (destination?.receivedCaseId ?? edge.ancestor_id) ||
+			matches[0].ancestor_id !==
+				(destination?.receivedCaseId ?? edge.ancestor_id) ||
 			matches[0].target_case_type !== edge.target_case_type ||
 			matches[0].relationship !== edge.relationship
 		)

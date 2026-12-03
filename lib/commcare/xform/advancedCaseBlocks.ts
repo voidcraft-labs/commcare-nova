@@ -475,10 +475,7 @@ function addOpenBlock(
 	bind(emission, createPath.child("case_name"), {
 		calculate: FormPath.parse(namePath, data.name).toWire(),
 	});
-	if (
-		ownerSet &&
-		!action.case_indices.some((link) => link.relationship === "question")
-	)
+	if (ownerSet)
 		appendDefaultOwner(
 			emission,
 			createPath.child("owner_id").toWire(),

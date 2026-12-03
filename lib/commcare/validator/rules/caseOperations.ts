@@ -1182,10 +1182,8 @@ function validateLinks(
 				operation.target.kind === "new" &&
 				operation.target.idFrom === undefined &&
 				operation.target.expr === undefined &&
-				operation.owner === undefined &&
 				operation.ownerCondition === undefined &&
 				operation.ownerAfterCreate === undefined &&
-				!ctx.doc.appSettings.caseSharing &&
 				placementsOfForm().advanced?.opens.some(
 					(open) => open.operationUuid === operation.uuid,
 				) &&
