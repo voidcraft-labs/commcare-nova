@@ -1063,7 +1063,6 @@ describe("engine → builder → executor acceptance", () => {
 					case_id: household,
 					case_type: "household",
 					case_name: "Household",
-					owner_id: ACTOR,
 					properties: {},
 				},
 			});
@@ -1073,9 +1072,8 @@ describe("engine → builder → executor acceptance", () => {
 					case_id: SESSION_CASE,
 					case_type: "member",
 					case_name: "Member",
-					owner_id: ACTOR,
 					parent_case_id: household,
-					properties: { age: 35, notes: "Previous visit" },
+					properties: { age: "35", notes: "Previous visit" },
 				},
 			});
 			const snapshot = await store.readDeviceCaseDatabase({
@@ -1193,7 +1191,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 			expect(
 				rows.find((row) => row.case_id === SESSION_CASE)?.properties,
-			).toMatchObject({ age: 35, notes: "New note" });
+			).toMatchObject({ age: "35", notes: "New note" });
 			const opened = rows
 				.filter((row) => row.case_id !== SESSION_CASE)
 				.sort((left, right) => left.case_name.localeCompare(right.case_name));
@@ -1204,7 +1202,8 @@ describe("engine → builder → executor acceptance", () => {
 				["Repeat member 2", relationship === "extension" ? "-" : ACTOR],
 			]);
 			for (const row of opened) {
-				const links = await dbHandle.db
+				const db = dbHandle.db as unknown as Kysely<Database>;
+				const links = await db
 					.selectFrom("case_indices")
 					.select(["identifier", "relationship", "ancestor_id"])
 					.where("case_id", "=", row.case_id)

@@ -10,6 +10,7 @@ import {
 } from "@/lib/domain/expression/formStructure";
 import { XML_ELEMENT_NAME_PATTERN } from "@/lib/domain/expression/types";
 import {
+	openingAssignmentPropertyType,
 	openingAssignmentSource,
 	openingAssignmentsInRunOrder,
 } from "@/lib/domain/formOpeningAssignments";
@@ -22,6 +23,7 @@ import { isJsonObject } from "../jsonCursor";
 import { whereText } from "../place";
 import type { DraftField } from "../xform";
 import { ancestorSteps } from "./basicActions";
+import { noteProperty } from "./catalog";
 import { conditionQuestionPath } from "./conditions";
 
 /** Another authored use gives a calculated hidden node its own identity.
@@ -303,6 +305,16 @@ export function settleOpeningAssignments(
 			target.openingAssignments = ordered;
 			target.heldOpeningOrder = true;
 			if (form.docType === "Form") target.heldBasicOpening = true;
+			for (const row of ordered) {
+				const type = openingAssignmentPropertyType(doc, form.uuid, row);
+				if (type !== undefined && draft.caseTypes)
+					noteProperty(
+						draft.caseTypes,
+						type,
+						row.property,
+						ctx.input.knownCaseTypes,
+					);
+			}
 		});
 	}
 }

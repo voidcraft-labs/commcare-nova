@@ -47,6 +47,7 @@ import {
 	type RelationPath,
 } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import {
@@ -1215,6 +1216,11 @@ export function catalogAsRead(
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
+			for (const opening of form.openingAssignments ?? []) {
+				const caseType = openingAssignmentPropertyType(doc, formUuid, opening);
+				if (caseType !== undefined)
+					reads.push({ caseType, property: opening.property });
+			}
 			const operations = orderedCaseOperations(form);
 			const { directTargetTypes } = analyzeCaseOperationTargetOrder(
 				doc,
