@@ -79,6 +79,7 @@ const typeFormulaCases: {
 	storedType: string;
 	note?: string;
 	total?: number;
+	closed?: true;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -117,13 +118,23 @@ const typeFormulaCases: {
 		storedType,
 		total: 21,
 	})),
+	...[
+		["house", "household"],
+		["field", "outreach"],
+	].map(([answer, storedType]) => ({
+		fixture: "open-case-typed-closed",
+		answer,
+		storedType,
+		total: 21,
+		closed: true as const,
+	})),
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async ({ fixture, answer, storedType, note, total }) => {
+	async ({ fixture, answer, storedType, note, total, closed }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -203,7 +214,8 @@ it.each(typeFormulaCases)(
 		const readCases = async () => {
 			const { rows } = await pool.query(
 				`SELECT case_id, case_type, case_name, properties->>'source_category' AS category,
-				       properties->>'retype_note' AS note, properties->'visit_total' AS total
+				       properties->>'retype_note' AS note, properties->'visit_total' AS total,
+				       closed_on IS NOT NULL AS closed
 			FROM cases WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 				[app, project],
 			);
@@ -263,7 +275,11 @@ it.each(typeFormulaCases)(
 			);
 			if (result.kind !== "survey") throw new Error(JSON.stringify(result));
 			expect(result.caseDatabasePatch?.rows).toMatchObject([
-				{ case_type: storedType.trim(), case_name: "Case from calculation" },
+				{
+					case_type: storedType.trim(),
+					case_name: "Case from calculation",
+					...(closed && { status: "closed" }),
+				},
 			]);
 			const stored = await readCases();
 			expect(stored.filter((row) => row.case_type === "commcare-user")).toEqual(
@@ -278,6 +294,7 @@ it.each(typeFormulaCases)(
 						category: `Category: ${answer}`,
 						note: note ?? null,
 						total: total ?? null,
+						closed: closed ?? false,
 					},
 				],
 			);
