@@ -211,7 +211,8 @@ function fillAddressTargets(
 		const first = targets[0];
 		if (first.kind === "multi-select") {
 			const selected = splitMultiSelectSearchAnswer(next.get(first.name) ?? "");
-			if (matches.length !== 1 || selected.includes(matches[0].value)) return;
+			if (matches.length !== 1 || selected.includes(matches[0].value))
+				return false;
 			values = [...selected, matches[0].value];
 		} else {
 			values = [String(matches.length === 1 ? matches[0].position : -1)];
@@ -236,6 +237,7 @@ function fillAddressTargets(
 		if (answer || target.kind === "hidden") next.set(target.name, answer);
 		else next.delete(target.name);
 	}
+	return true;
 }
 
 /** A pick or clear updates the fields linked by identity to this picker. */
@@ -246,8 +248,9 @@ export function applySearchAddressMessage(
 	message: QuestionMessage,
 	choices: ReadonlyMap<string, readonly LookupChoice[] | undefined> | undefined,
 	rules: Pick<PreviewPlatformRules, "searchAddressPicker">,
-): SearchInputValues {
-	if (!rules.searchAddressPicker) return previous;
+) {
+	if (!rules.searchAddressPicker)
+		return { answers: previous, changedField: false };
 	const next = new Map(previous);
 	const groups = new Map<
 		string,
@@ -294,9 +297,11 @@ export function applySearchAddressMessage(
 			options: webSearchChoices(choices?.get(input.uuid) ?? []),
 		});
 	}
-	for (const { targets, received } of groups.values())
-		fillAddressTargets(next, targets, received);
-	return next;
+	let changedField = false;
+	for (const { targets, received } of groups.values()) {
+		if (fillAddressTargets(next, targets, received)) changedField = true;
+	}
+	return { answers: next, changedField };
 }
 
 /** Draft commands own search answers independently of their React adapter. */

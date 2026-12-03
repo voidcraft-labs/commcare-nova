@@ -255,6 +255,8 @@ const english = {
 	addressSearchMinimum:
 		"You can type at least {count} characters to see places",
 	addressNoResults: "No matching places",
+	addressLookupUnavailable:
+		"Address search is unavailable. Try again in a moment.",
 	addressChooseFromList: "Choose an address from the list",
 	clearAddress: "Clear the address",
 	locationGuidance:
@@ -667,6 +669,8 @@ const spanish: Record<RuntimeMessage, string> = {
 	addressSearching: "Buscando",
 	addressSearchMinimum: "Puedes buscar con al menos {count} caracteres",
 	addressNoResults: "No hay lugares que coincidan",
+	addressLookupUnavailable:
+		"La búsqueda de direcciones no está disponible. Vuelve a intentarlo en un momento.",
 	addressChooseFromList: "Elige una dirección de la lista",
 	clearAddress: "Borrar la dirección",
 	locationGuidance:
