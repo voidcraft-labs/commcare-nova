@@ -270,6 +270,7 @@ export function expressionChildren(
 		case "here":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
 		case "selected-cases":
 		case "form-case":
 		case "capture-link":
