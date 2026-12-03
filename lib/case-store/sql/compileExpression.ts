@@ -75,9 +75,9 @@ import type {
 	SwitchCase,
 } from "@/lib/domain/expression/types";
 import {
+	formPositionField,
 	isConditionArm,
 	isRelationPath,
-	formPositionField,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";

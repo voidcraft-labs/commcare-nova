@@ -75,17 +75,17 @@ import { caseOperationConditionalGuardUuids } from "@/lib/doc/caseOperationOrder
 import {
 	type BlueprintDoc,
 	type CaseOperation,
-	type GuardKind,
-	operationGuardKinds,
 	caseScalarTextGuards,
 	caseScalarTextSiblings,
 	expressionSlotValue,
 	type Field,
 	fieldKindCarriesValidation,
 	formCaseWriteViews,
+	type GuardKind,
 	isCaptureField,
 	isContainer,
 	makeTranslationUnitId,
+	operationGuardKinds,
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
@@ -118,10 +118,9 @@ import { Namespace } from "./namespace";
 import { planQueryRepeatNames, queryRepeatBaseNames } from "./queryRepeatNames";
 import { planRepeatCountNames, repeatCountBaseName } from "./repeatCountNames";
 
+export { GUARD_KINDS, type GuardKind } from "@/lib/domain";
 export { queryRepeatBaseNames } from "./queryRepeatNames";
 export { repeatCountBaseName } from "./repeatCountNames";
-
-export { GUARD_KINDS, type GuardKind } from "@/lib/domain";
 
 /** What a generated node is for, as `nodes` lists it. */
 export type GeneratedNodePurpose =
