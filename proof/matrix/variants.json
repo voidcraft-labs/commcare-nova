@@ -18819,32 +18819,23 @@
 		"id": "hq-case-management/child-case-index-named-household",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-reference-id-any-other-value",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Households",
-			"name": "Registration Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/0/actions/subcases/0/reference_id",
 			"value": "household"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/links/0/identifier",
+				"value": "household"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/child-case-never",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/subcases-condition-never",
-		"standing": "fix-in-hq",
-		"place": {
-			"kind": "form",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Households",
-			"name": "Registration Form"
-		},
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/0/actions/subcases/0/condition",
@@ -18855,7 +18846,14 @@
 				"operator": "=",
 				"doc_type": "FormActionCondition"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/condition",
+				"value": { "kind": "match-none" }
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/child-case-of-an-unknown-type",

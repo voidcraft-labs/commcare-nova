@@ -868,6 +868,26 @@ of that query's type. Quantified rows and runtime targets are not promoted to
 proven record identity or a complete read inventory. The own arm's writes are
 reported like every other operation's.
 
+A saved Basic case action can be inactive and still allocate a case ID when
+the form opens. Nova preserves the action slot, including its name question
+and any name check HQ adds. A Save to Case block can create the record under
+that ID. The slot's own inactive block submits no transaction. A saved
+case ID keeps its supplying operation when two slots allocate the same type.
+The record expression `new-case-id()` reads the registration ID.
+`new-case-id('episode')` reads the first ID allocated for that type. A second
+argument identifies a particular case change. The wire reads the entry datum
+for that change. Preview signs the same opening value and applies the case
+changes to Postgres under those identities. If an authored block and an
+active Basic action both create with that ID, the Basic block follows the
+authored block in the submission. Its later writes take precedence. Each
+entry still requires an unused ID when it first submits.
+
+An older inactive action can carry raw extension metadata. Nova republishes
+that metadata in the same action slot. HQ's current Basic Case Management
+save resets it to a child relationship and changes the export columns it
+generates for the inactive slot. The separately authored active Save to Case
+extension keeps its relationship through both editors.
+
 Separate Save to Case blocks can use the same HQ key namespace. They address
 the same case when their answers yield the same key, including across forms.
 Publishing back to the source app uses its exact namespace. Preview keeps a

@@ -1053,7 +1053,10 @@ function computeCarriedCreates(
 				if (datum.kind === "new-child-case") {
 					const child = candidates.find(
 						(candidate) =>
-							!candidate.own && candidate.caseType === datum.caseType,
+							!candidate.own &&
+							candidate.caseType === datum.caseType &&
+							(datum.operation === undefined ||
+								candidate.operationUuid === datum.operation),
 					);
 					if (child !== undefined) carry(child.operationUuid, link.uuid);
 				}
