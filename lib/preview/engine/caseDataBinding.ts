@@ -224,6 +224,7 @@ import {
 	verifyFormOpening,
 	verifyReceiptRunTransition,
 } from "./signedFormOpening";
+import { submittedDeviceCaseRead } from "./submittedDeviceCaseRead";
 import type { ViewerLocation } from "./viewerLocation";
 import { workerLocationFixture } from "./workerLocationFixture";
 import { readPreviewLookup } from "./workerLookupScope";
@@ -493,6 +494,7 @@ type RunningCaseReadArgs = {
 	searchSubmission?: string;
 	/** The physical Preview run that ran this standalone Search. */
 	previewRun?: string;
+	deviceJournal?: { readonly run: string; readonly entries: readonly string[] };
 	/** The viewer's latest position, which a calculated column's `here()`
 	 *  reads; `null` or omitted while the browser has shared none. It travels
 	 *  in this request and the query's bound parameters only, and is never
@@ -828,12 +830,16 @@ async function prepareRunningCaseRead(
 			message: SEARCH_CSQL_UNEVALUATED_MESSAGE,
 			repair: "settings",
 		};
+	const deviceCasePatch = searched
+		? undefined
+		: await submittedDeviceCaseRead(args.appId, context, args.deviceJournal);
 	return {
 		kind: "read",
 		store,
 		context,
 		environment,
 		read: {
+			...(deviceCasePatch && { deviceCasePatch }),
 			appId: args.appId,
 			caseType: args.caseType,
 			tileGrouping: rules.tileGrouping,

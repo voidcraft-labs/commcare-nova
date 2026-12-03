@@ -422,6 +422,8 @@ export interface SelectedParentCases {
  */
 export interface QueryArgs {
 	appId: string;
+	/** The server-verified submission journal of the current device run. */
+	deviceCasePatch?: DeviceCaseDatabase;
 	caseType: string;
 	/** Other record types this menu's datum allows the worker to select. */
 	additionalCaseTypes?: readonly string[];
@@ -611,6 +613,7 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			additionalCaseTypes?: readonly string[];
+			deviceCasePatch?: DeviceCaseDatabase;
 			/** Same contract as `QueryArgs.reading`'s filter half. */
 			reading: CaseFilterReading;
 			ownerId?: never;
