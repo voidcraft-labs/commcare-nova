@@ -1066,6 +1066,34 @@ describe("projectBuilderLanguageMutations", () => {
 		);
 	});
 
+	it("keeps a saved Search heading's position when only its label changes", () => {
+		const first = testUuid("search-saved-order-first");
+		const second = testUuid("search-saved-order-second");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const field = list?.searchInputs[0];
+			if (!list || !field) throw new Error("Expected a Search field.");
+			list.searchInputGroups = [
+				{ uuid: first, label: "Identity", afterInput: null },
+				{ uuid: second, label: "Other information", afterInput: field.uuid },
+			];
+			field.group = second;
+		});
+		const saved = doc.modules[MODULE]?.caseListConfig;
+		if (!saved) throw new Error("Expected the saved Search layout.");
+		const edit = planSearchInputGroups(MODULE, saved, [
+			{ uuid: first, label: "Identity", inputs: [] },
+			{ uuid: second, label: "Edited in Nova", inputs: [SEARCH_INPUT] },
+		]);
+		if ("error" in edit) throw new Error(edit.error);
+		const after = apply(doc, edit.mutations).modules[MODULE]?.caseListConfig;
+		expect(after?.searchInputGroups).toEqual([
+			{ uuid: first, label: "Identity", afterInput: null },
+			{ uuid: second, label: "Edited in Nova", afterInput: SEARCH_INPUT },
+		]);
+		expect(after?.searchInputs).toEqual(saved.searchInputs);
+	});
+
 	it("clears a Search prompt's translated hint when the worker-language editor removes it, keeping the source", () => {
 		const doc = fixture();
 		const current = doc.modules[MODULE]?.caseListConfig?.searchInputs[0];

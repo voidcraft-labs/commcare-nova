@@ -649,7 +649,7 @@ const CASES: readonly Case[] = [
 		}),
 	),
 	{
-		title: "a name outside Nova's name grammar",
+		title: "a bare Search key that cannot name a stored property",
 		edit: (body) => renameFirst(body, "1st"),
 		findings: [[`${S}prompt-key-outside-nova-s-name-grammar`, "search", "1st"]],
 	},
@@ -832,7 +832,7 @@ const CASES: readonly Case[] = [
 		},
 		findings: [
 			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+				`${S}legacy-address-input-without-address-appearance`,
 				"search",
 				"case_name",
 			],
@@ -853,22 +853,6 @@ const CASES: readonly Case[] = [
 				`${S}appearance-address-with-required-or-validations`,
 				"search",
 				"status",
-			],
-		],
-	},
-	{
-		title: "an address input type beside an address appearance",
-		edit: (body) => {
-			const prompt = first(body);
-			delete prompt.required;
-			prompt.appearance = "address";
-			prompt.input_ = "address";
-		},
-		findings: [
-			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-				"search",
-				"case_name",
 			],
 		],
 	},
@@ -893,6 +877,37 @@ async function documentOf(edit: (body: JsonObject) => void) {
 		),
 	};
 }
+
+it("uses the exact saved Search keys for excluded worker fields", async () => {
+	const keys = [
+		"1st_zone",
+		"region.name",
+		"region:name",
+		"region name",
+		"region/name",
+		"région",
+	];
+	const { doc } = await documentOf((body) => {
+		for (const [index, key] of keys.entries())
+			promptsOf(body).push({
+				doc_type: "CaseSearchProperty",
+				name: key,
+				label: { en: `Field ${index + 1}` },
+				exclude: true,
+			});
+	});
+	const inputs = doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs;
+	expect(inputs?.slice(-keys.length).map(({ name }) => name)).toEqual(keys);
+	expect(promptsOf(exportedBody(doc)).slice(-keys.length)).toEqual(
+		keys.map((name, index) =>
+			expect.objectContaining({
+				name,
+				exclude: true,
+				label: expect.objectContaining({ en: `Field ${index + 1}` }),
+			}),
+		),
+	);
+});
 
 it("keeps a worker case type field when a sibling condition reads its answer", async () => {
 	const { doc } = await documentOf((body) => renameFirst(body, "case_type"));
@@ -1473,6 +1488,24 @@ describe("a plain native parent Search field", () => {
 	);
 });
 
+it("keeps an address appearance when an old input spells the same widget", async () => {
+	const { doc, respelled } = await documentOf((body) => {
+		sharedAddress(body);
+		first(body).input_ = "address";
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0].kind,
+	).toBe("address");
+	const published = first(exportedBody(doc));
+	expect(published.appearance).toBe("address");
+	expect(published.input_).toBeFalsy();
+	expect(respelled).toContainEqual([
+		`${S}address-picker-redundant-input`,
+		"/modules/0/search_config/properties/0/input_",
+		"list-settings-respelled",
+	]);
+});
+
 describe("a Search field Nova cannot hold", () => {
 	it("is no finding where nothing was edited", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(PROMPTS)));
@@ -1536,6 +1569,7 @@ describe("a Search field Nova cannot hold", () => {
 					label: { en: "Find an address" },
 					appearance: "address",
 					exclude: true,
+					allow_blank_value: true,
 					group_key: "g",
 				},
 			);
@@ -1545,6 +1579,13 @@ describe("a Search field Nova cannot hold", () => {
 		expect(address).toMatchObject({
 			kind: "address",
 			group: config?.searchInputGroups?.[0].uuid,
+			allowBlank: true,
+		});
+		expect(
+			promptsOf(exportedBody(doc)).find((prompt) => prompt.name === "home"),
+		).toMatchObject({
+			appearance: "address",
+			allow_blank_value: true,
 		});
 		expect(receiver).toMatchObject({
 			group: address?.group,

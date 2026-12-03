@@ -689,6 +689,83 @@ def test_grouped_search_uses_plain_ordered_fields_on_android(android_documents, 
         assert "Case details" not in platform["display"]
 
 
+@pytest.mark.parametrize("layout", ["field-under-a-different-heading", "group-key-with-no-heading", "heading-name-differs", "headings-only"])
+def test_android_reads_search_prompts_with_saved_heading_keys(android_documents, hq, android_walk_evidence, layout):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        config = operations.held_app(unit, app_id).get_module(0).search_config
+        rows = [row.to_json() for row in config.properties]
+        if layout == "field-under-a-different-heading":
+            rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout == "group-key-with-no-heading":
+            rows[1]["group_key"] = "older_unlabeled_group"
+        elif layout == "heading-name-differs":
+            rows[0]["name"] = "label_key_only"
+        else:
+            rows = [row for row in rows if row.get("is_group")]
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", rows)
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label=layout, archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"layout": layout, "walk": walk})
+            query = next((step["query"] for step in walk["steps"] if "query" in step), None)
+            if layout == "headings-only":
+                assert query is None or not query["prompts"], walk
+            else:
+                assert query and query["opened"], walk
+                assert set(query["prompts"]) == {"first_name", "case_name"}, query
+                fields = [text for text in _texts(query["controls"]) if text in {"Name", "Record name"}]
+                assert fields == ["Name", "Record name"], query
+
+
+@pytest.mark.parametrize("name", ['worker "zone"', "worker's zone"])
+def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(android_documents, hq, android_walk_evidence, name):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-key-quotes", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"key": name, "walk": walk})
+            if "'" in name:
+                serialized = json.dumps(walk)
+                assert "Parse error in XPath path" in serialized and f"[@name='{name}']" in serialized, walk
+            else:
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and list(query["prompts"]) == [name], query
+
+
 @pytest.mark.parametrize("variant_name", [
     "address-picker-with-stored-default",
     "address-picker-with-a-calculated-default",

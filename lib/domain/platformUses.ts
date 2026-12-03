@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -62,6 +63,7 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
 	type SearchInputDef,
+	searchInputRequestKey,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
@@ -514,6 +516,18 @@ export function platformFeatureUses(
 				}
 			}
 
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
+
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
 					slotUse(
@@ -814,6 +828,40 @@ function moduleUses(
 		own.push(
 			slotUse("search-field-groups", owner, "caseListConfig.searchInputGroups"),
 		);
+	if (search !== undefined && list?.searchInputGroups) {
+		if (
+			wanted("search-unmatched-heading") &&
+			list.searchInputs.some((input) => input.savedGroupKey !== undefined)
+		)
+			own.push(
+				slotUse(
+					"search-unmatched-heading",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+		if (wanted("search-missing-heading-wording")) {
+			const labels = new Set(list.searchInputs.map(searchInputRequestKey));
+			for (const group of list.searchInputGroups) {
+				const key = group.savedLabelKey ?? group.savedGroupKey;
+				if (key !== undefined) labels.add(key);
+			}
+			if (
+				list.searchInputGroups.some(
+					(group) =>
+						group.savedGroupKey !== undefined &&
+						!labels.has(group.savedGroupKey),
+				)
+			)
+				own.push(
+					slotUse(
+						"search-missing-heading-wording",
+						owner,
+						"caseListConfig.searchInputGroups",
+					),
+				);
+		}
+	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
 
