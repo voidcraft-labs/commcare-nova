@@ -421,7 +421,8 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
             menu_uuid = doc["moduleOrder"][0]
             lookup = doc["modules"][menu_uuid]["caseListConfig"]["deviceLookup"]
             if remote_only:
-                assert lookup["resultFormula"]["kind"] == "call" and lookup["resultFormula"]["fn"] == "concat", lookup
+                formula = lookup["resultFormula"]
+                assert formula["kind"] == "concat" and formula["parts"][-1]["kind"] == "count", lookup
             else:
                 assert lookup["resultProperty"] == template, lookup
             label = "Match the household or member scan"
