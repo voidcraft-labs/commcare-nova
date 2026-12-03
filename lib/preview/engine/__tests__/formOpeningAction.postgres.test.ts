@@ -80,6 +80,7 @@ const typeFormulaCases: {
 	note?: string;
 	total?: number;
 	closed?: true;
+	linked?: true;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -128,13 +129,23 @@ const typeFormulaCases: {
 		total: 21,
 		closed: true as const,
 	})),
+	...[
+		["house", "household"],
+		["field", "outreach"],
+	].map(([answer, storedType]) => ({
+		fixture: "open-case-typed-linked",
+		answer,
+		storedType,
+		total: 21,
+		linked: true as const,
+	})),
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async ({ fixture, answer, storedType, note, total, closed }) => {
+	async ({ fixture, answer, storedType, note, total, closed, linked }) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -274,30 +285,60 @@ it.each(typeFormulaCases)(
 				request.run,
 			);
 			if (result.kind !== "survey") throw new Error(JSON.stringify(result));
-			expect(result.caseDatabasePatch?.rows).toMatchObject([
-				{
-					case_type: storedType.trim(),
-					case_name: "Case from calculation",
-					...(closed && { status: "closed" }),
-				},
-			]);
+			const workerRows = result.caseDatabasePatch?.rows ?? [];
+			expect(workerRows).toHaveLength(linked ? 2 : 1);
+			const created = workerRows.find(
+				(row) => row.case_name === "Case from calculation",
+			);
+			expect(created).toMatchObject({
+				case_type: storedType.trim(),
+				case_name: "Case from calculation",
+				...(closed && { status: "closed" }),
+			});
 			const stored = await readCases();
 			expect(stored.filter((row) => row.case_type === "commcare-user")).toEqual(
 				before,
 			);
-			expect(stored.filter((row) => row.case_type !== "commcare-user")).toEqual(
-				[
+			expect(
+				stored.filter((row) => row.case_type !== "commcare-user"),
+			).toHaveLength(linked ? 2 : 1);
+			expect(
+				stored.find((row) => row.case_name === "Case from calculation"),
+			).toEqual({
+				case_id: created?.case_id,
+				case_type: storedType,
+				case_name: "Case from calculation",
+				category: `Category: ${answer}`,
+				note: note ?? null,
+				total: total ?? null,
+				closed: closed ?? false,
+			});
+			if (linked) {
+				const parent = workerRows.find(
+					(row) => row.case_name === "Earlier household",
+				);
+				expect(parent).toMatchObject({ case_type: "household" });
+				expect(
+					stored.find((row) => row.case_id === parent?.case_id),
+				).toMatchObject({
+					case_type: "household",
+					case_name: "Earlier household",
+				});
+				const links = await pool.query(
+					`SELECT idx.ancestor_id, idx.target_case_type, idx.relationship FROM case_indices AS idx
+					JOIN cases AS source ON source.case_id = idx.case_id
+					WHERE source.app_id=$1 AND source.project_id=$2 AND idx.case_id=$3
+					AND idx.identifier='linked_parent' AND idx.depth=1`,
+					[app, project, created?.case_id],
+				);
+				expect(links.rows).toEqual([
 					{
-						case_id: result.caseDatabasePatch?.rows[0]?.case_id,
-						case_type: storedType,
-						case_name: "Case from calculation",
-						category: `Category: ${answer}`,
-						note: note ?? null,
-						total: total ?? null,
-						closed: closed ?? false,
+						ancestor_id: parent?.case_id,
+						target_case_type: "household",
+						relationship: "child",
 					},
-				],
-			);
+				]);
+			}
 			const schema = await pool.query(
 				"SELECT case_type FROM case_type_schemas WHERE app_id=$1 AND case_type=$2",
 				[app, answer],
