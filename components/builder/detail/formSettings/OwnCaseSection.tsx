@@ -324,12 +324,11 @@ function CloseConditionEditor({
 	const fieldEntries = useFormFieldEntries(formUuid);
 	const module = useModule(moduleUuid);
 	const currentCaseType = module?.caseType ?? "";
-	// The own case's create and close run once per submission, so they read
-	// the answers outside every repeat, as a case change that runs once
-	// does.
+	// The own case's create and close read answers with at most one value.
 	const formFields = useMemo(
-		() => operationFormFieldDecls(fieldEntries, undefined),
-		[fieldEntries],
+		() =>
+			operationFormFieldDecls(fieldEntries, undefined, expressionContext?.form),
+		[fieldEntries, expressionContext?.form],
 	);
 	const [draft, setDraft] = useState<Expression | undefined>(undefined);
 

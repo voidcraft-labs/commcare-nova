@@ -2678,6 +2678,8 @@ function operationFormFieldRefs(
 			operation.owner,
 			operation.ownerAfterCreate?.value,
 			operation.rename,
+			operation.retypeExpression,
+			operation.action === "create" ? operation.typeExpression : undefined,
 			...(operation.target?.kind === "expression" ||
 			(operation.target?.kind === "new" && operation.target.expr !== undefined)
 				? [operation.target.expr]
@@ -2698,6 +2700,7 @@ function operationFormFieldRefs(
 			operation.ownerCondition,
 			operation.ownerAfterCreate?.condition,
 			operation.renameCondition,
+			operation.retypeCondition,
 			...(operation.writes ?? []).flatMap((write) =>
 				write.condition === undefined ? [] : [write.condition],
 			),
