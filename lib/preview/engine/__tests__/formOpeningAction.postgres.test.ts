@@ -93,6 +93,8 @@ const typeFormulaCases: {
 	total?: number;
 	closed?: true;
 	linked?: true;
+	explicitId?: string;
+	existingType?: string;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -151,13 +153,38 @@ const typeFormulaCases: {
 		total: 21,
 		linked: true as const,
 	})),
+	{
+		fixture: "open-case-typed-authored-id",
+		answer: "house",
+		storedType: "household",
+		total: 21,
+		explicitId: "visit-assigned-code",
+	},
+	{
+		fixture: "open-case-typed-authored-id",
+		answer: "field",
+		storedType: "outreach",
+		total: 21,
+		explicitId: "visit-assigned-code",
+		existingType: "  household  ",
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
 	{
 		timeout: 15_000,
 	},
-	async ({ fixture, answer, storedType, note, total, closed, linked }) => {
+	async ({
+		fixture,
+		answer,
+		storedType,
+		note,
+		total,
+		closed,
+		linked,
+		explicitId,
+		existingType,
+	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
 			readFileSync(
@@ -211,6 +238,13 @@ it.each(typeFormulaCases)(
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 			[member.session, member.id],
 		);
+		if (existingType !== undefined) {
+			await pool.query(
+				`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+				VALUES ($1,$2,$3,$4,'Previous visit','open',$5,'{"older_value":"007"}')`,
+				[app, project, explicitId, existingType, member.id],
+			);
+		}
 		const device = androidDevice();
 		const context = await resolveAuthorizedPreviewContext({
 			appId: app,
@@ -244,7 +278,9 @@ it.each(typeFormulaCases)(
 			);
 			return rows;
 		};
-		const before = await readCases();
+		const before = (await readCases()).filter(
+			(row) => row.case_type === "commcare-user",
+		);
 		expect(before).toMatchObject([
 			{ case_type: "commcare-user", case_name: member.email, category: null },
 		]);
@@ -303,6 +339,7 @@ it.each(typeFormulaCases)(
 				(row) => row.case_name === "Case from calculation",
 			);
 			expect(created).toMatchObject({
+				...(explicitId && { case_id: explicitId }),
 				case_type: storedType.trim(),
 				case_name: "Case from calculation",
 				...(closed && { status: "closed" }),
@@ -350,6 +387,13 @@ it.each(typeFormulaCases)(
 						relationship: "child",
 					},
 				]);
+			}
+			if (existingType !== undefined) {
+				const retained = await pool.query(
+					"SELECT properties->>'older_value' AS older_value FROM cases WHERE app_id=$1 AND project_id=$2 AND case_id=$3",
+					[app, project, explicitId],
+				);
+				expect(retained.rows).toEqual([{ older_value: "007" }]);
 			}
 			const schema = await pool.query(
 				"SELECT case_type FROM case_type_schemas WHERE app_id=$1 AND case_type=$2",

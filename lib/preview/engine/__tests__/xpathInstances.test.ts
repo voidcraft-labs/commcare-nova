@@ -252,6 +252,7 @@ describe("Preview structural XPath instances", () => {
 					row({ case_id: "household-1", case_type: "household" }),
 					row({
 						case_id: "patient-1",
+						case_type: "  patient  ",
 						parent_case_id: "household-1",
 						external_id: "ext-1",
 						opened_on: openedAt,

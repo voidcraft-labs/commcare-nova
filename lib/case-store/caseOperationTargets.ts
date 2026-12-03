@@ -34,7 +34,7 @@ export type CaseOperationTargetVerdict =
 	  };
 
 /** Check the type visible to an operation against the actual stored type. */
-function matchesRestoredType(
+export function matchesRestoredType(
 	actual: string | undefined,
 	expected: string,
 ): boolean {
@@ -96,6 +96,9 @@ export interface ResolvedCaseOperationTypeStep {
 	readonly target: ResolvedCaseOperationTypeTarget;
 	readonly expectedCaseType: string;
 	readonly resultCaseType?: string;
+	/** Native create with an explicit ID can set the type of a restored row. */
+	readonly createsWithExplicitId?: true;
+	readonly protectsAuthoredKey?: true;
 	readonly links?: readonly {
 		readonly slot: string;
 		readonly target: ResolvedCaseOperationTypeTarget;
@@ -144,7 +147,10 @@ export function validateResolvedCaseOperationTypeSequence(
 			rollingTypes.get(step.target.caseId) ??
 			step.target.snapshotCaseType ??
 			(step.action === "create" ? step.expectedCaseType : undefined);
-		if (!matchesRestoredType(currentType, step.expectedCaseType)) {
+		if (
+			!(step.action === "create" && step.createsWithExplicitId) &&
+			!matchesRestoredType(currentType, step.expectedCaseType)
+		) {
 			return {
 				ok: false,
 				reason: "rolling-case-type-mismatch",
@@ -181,7 +187,7 @@ export function validateResolvedCaseOperationTypeSequence(
 
 		const resultType = step.resultCaseType ?? step.expectedCaseType;
 		if (
-			resultType !== step.expectedCaseType &&
+			step.protectsAuthoredKey === true &&
 			step.target.caseId.startsWith(`${AUTHORED_CASE_ID_VERSION}:`)
 		) {
 			return {

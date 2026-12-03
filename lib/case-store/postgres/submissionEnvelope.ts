@@ -59,6 +59,7 @@ import {
 	type CaseType,
 	type CaseWriteVia,
 	caseChoiceValueTokens,
+	caseOperationProtectsAuthoredKey,
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
@@ -107,6 +108,7 @@ import {
 import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
 import {
+	matchesRestoredType,
 	type ResolvedCaseOperationTypeStep,
 	validateCaseOperationTargetDescriptor,
 	validateResolvedCaseOperationTypeSequence,
@@ -2721,10 +2723,12 @@ async function resolveOperationProgram(
 						);
 					}
 					const existing = knownRows.get(allocation.caseId);
+					const openedType = openingCaseTypes?.get(allocation.caseId);
 					if (
 						allocation.identity === "exact" &&
 						existing &&
-						openingCaseTypes?.get(allocation.caseId) !== operation.caseType
+						(openedType === undefined ||
+							!matchesRestoredType(existing.caseType, openedType))
 					)
 						throw new SubmissionRejectedError({
 							kind: "target",
@@ -3196,13 +3200,20 @@ async function resolveOperationProgram(
 				const row = captured
 					? captured.rows.find((row) => row.case_id === caseId)
 					: await readStoredCaseValues(trx, host, appId, caseId);
-				const storedTypes = row && captured?.propertyTypes?.[row.case_type];
+				const restoredType = row && normalizeCaseScalarTextValue(row.case_type);
+				const storedTypes =
+					row &&
+					(captured?.propertyTypes?.[row.case_type] ??
+						(restoredType === undefined
+							? undefined
+							: captured?.propertyTypes?.[restoredType]));
 				const decimals = storedTypes
 					? Object.keys(storedTypes).filter(
 							(key) => storedTypes[key] === "decimal",
 						)
-					: row &&
-						schemaDecimalFields(program.caseTypeSchemas.get(row.case_type));
+					: restoredType === undefined
+						? []
+						: schemaDecimalFields(program.caseTypeSchemas.get(restoredType));
 				snapshots.set(caseId, row && withDeviceDecimals(row, decimals ?? []));
 			}
 			return snapshots.get(caseId);
@@ -3260,7 +3271,7 @@ async function resolveOperationProgram(
 				emptyBlocks.add(linked.caseId);
 				if (skipped) continue;
 				destinationCaseId = linked.caseId;
-				actualType = linked.caseType;
+				actualType = normalizeCaseScalarTextValue(linked.caseType);
 				// Name, owner, external ID and location have their own case columns.
 				// Only a dynamic property can add an entry to the reached type's schema.
 				if (
@@ -3681,6 +3692,10 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
+			...(entry.exactCreateId && { createsWithExplicitId: true }),
+			...(caseOperationProtectsAuthoredKey(operation) && {
+				protectsAuthoredKey: true,
+			}),
 			...(operation.retype === undefined
 				? {}
 				: { resultCaseType: operation.retype }),
@@ -4254,20 +4269,19 @@ async function applyCreateEffect(
 		(operation.placement.createScalars?.rawName === true ||
 			operation.placement.createScalars?.noTextGuard === true);
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
-		// Create-of-existing merges (duplicate authored key, a retry of
-		// the same definition): the create block's facets apply over the
-		// existing row, exactly as Core/HQ accept a create for a known
-		// id. The rolling proof already refused a stored-type mismatch.
+		// A native create with an explicit ID sets the type and merges its
+		// leaves onto the existing row. Nova's derived keys already carry a type.
 		if (
-			operation.retype !== undefined &&
-			operation.retype !== operation.caseType
+			entry.exactCreateId ||
+			(operation.retype !== undefined &&
+				operation.retype !== operation.caseType)
 		) {
 			await applyRetypeEffect(
 				trx,
 				host,
 				appId,
 				{ ...entry, preparedRename: entry.preparedName },
-				operation.retype,
+				operation.retype ?? operation.caseType,
 				device,
 			);
 		} else if (
@@ -4452,7 +4466,10 @@ async function applyRetypeEffect(
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
 
 	const computed =
-		entry.instance.envelope.operation.retypeExpression !== undefined;
+		entry.exactCreateId === true ||
+		entry.instance.envelope.operation.retypeExpression !== undefined ||
+		(entry.instance.envelope.operation.action === "create" &&
+			entry.instance.envelope.operation.typeExpression !== undefined);
 	const sourceDeclared = computed
 		? undefined
 		: await host.declaredProperties(
@@ -4868,7 +4885,9 @@ async function lockLinkedRecord(
 		);
 	const signed = openingLinkedRoute(opening, appId, origin, via);
 	if (signed.reason) return reject(signed.reason);
-	if (RESERVED_CASE_OPERATION_TYPES.has(signed.destination.case_type))
+	if (RESERVED_CASE_OPERATION_TYPES.has(
+		normalizeCaseScalarTextValue(signed.destination.case_type),
+	))
 		return reject("case-type-mismatch");
 	const rows = await loadTargetRows(
 		trx,
