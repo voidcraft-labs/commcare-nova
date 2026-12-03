@@ -3,6 +3,7 @@ package app.commcare.nova.androidpreview;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -48,6 +49,7 @@ public final class PreviewHostActivity extends Activity {
     private final ExecutorService connection = Executors.newSingleThreadExecutor();
     private int authorizationAttempt;
     private WebView browser;
+    private MediaPlayer navigationRecording;
     private PreviewHostChrome chrome;
     private String verifier;
     private String app;
@@ -226,6 +228,13 @@ public final class PreviewHostActivity extends Activity {
                                 || !href.startsWith(CALLOUT_PREFIX)) return;
                         openCallout(view, Uri.parse(BuildConfig.NOVA_ORIGIN + href));
                     });
+            WebViewCompat.addWebMessageListener(browser, "NovaPreviewRecording",
+                    Collections.singleton(BuildConfig.NOVA_ORIGIN),
+                    (view, message, origin, mainFrame, response) -> {
+                        if (!mainFrame || !ownOrigin(origin) || !showingPreview(view)
+                                || message.getType() != WebMessageCompat.TYPE_STRING) return;
+                        playNavigationRecording(message.getData());
+                    });
         }
         browser.setWebViewClient(new WebViewClient() {
             @Override
@@ -257,6 +266,41 @@ public final class PreviewHostActivity extends Activity {
         if (PreviewCalloutActivity.capability(destination) != null) openCallout(view, destination);
         else if (gesture) openWorkerLink(destination);
         return true;
+    }
+
+    /** CommCare's grid opens a network recording on the Android device.
+     * No Nova session headers or cookies travel with the media request. */
+    private void playNavigationRecording(String value) {
+        if (value == null || value.length() > 8192) return;
+        Uri address = Uri.parse(value).normalizeScheme();
+        String scheme = address.getScheme();
+        if (!("https".equals(scheme) || "http".equals(scheme))
+                || address.getHost() == null || address.getHost().isEmpty()) return;
+        stopNavigationRecording();
+        MediaPlayer player = new MediaPlayer();
+        navigationRecording = player;
+        player.setOnPreparedListener(ready -> {
+            if (navigationRecording == ready) ready.start();
+        });
+        player.setOnCompletionListener(finished -> {
+            if (navigationRecording == finished) stopNavigationRecording();
+        });
+        player.setOnErrorListener((failed, what, extra) -> {
+            if (navigationRecording == failed) stopNavigationRecording();
+            return true;
+        });
+        try {
+            player.setDataSource(address.toString());
+            player.prepareAsync();
+        } catch (IOException | IllegalArgumentException | IllegalStateException | SecurityException failed) {
+            stopNavigationRecording();
+        }
+    }
+
+    private void stopNavigationRecording() {
+        MediaPlayer player = navigationRecording;
+        navigationRecording = null;
+        if (player != null) player.release();
     }
 
     private void openWorkerLink(Uri destination) {
@@ -364,6 +408,7 @@ public final class PreviewHostActivity extends Activity {
     }
 
     private void closeBrowser() {
+        stopNavigationRecording();
         if (chrome != null) {
             chrome.close();
             chrome = null;

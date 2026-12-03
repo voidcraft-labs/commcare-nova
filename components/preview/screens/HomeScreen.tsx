@@ -112,7 +112,10 @@ function ModuleListHome() {
 	const isReady = useBuilderIsReady();
 	const mode = useEditMode();
 	const hasData = useDocHasData();
-	const menuSource = usePreviewMenuSource(language.language);
+	const menuSource = usePreviewMenuSource(
+		language.language,
+		language.profileUuid,
+	);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
 	const setPreviewParentCaseRequest = useSetPreviewParentCaseRequest();
 	const setPreviewCaseTarget = useSetPreviewCaseTarget();
@@ -329,6 +332,10 @@ function ModuleListHome() {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								audioAddress={
+									menuSource.audioAt(menuSource.doc.forms[form.uuid])
+										.audioAddress
+								}
 								index={mIdx}
 								label={
 									(localizedValues.get(
@@ -383,10 +390,14 @@ function ModuleListHome() {
 							{ isCaseFirst: false, hasSelectedCase: false },
 						);
 						if (caseList === undefined) return null;
+						const navigationAudio = menuSource.audioAt(
+							menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+						);
 						return (
 							<PreviewCaseListRow
 								key={key}
-								entry={caseList}
+								entry={{ ...caseList, audioLabel: navigationAudio.audioLabel }}
+								audioAddress={navigationAudio.audioAddress}
 								index={mIdx}
 								label={
 									(localizedValues.get(
@@ -416,7 +427,7 @@ function ModuleListHome() {
 					return (
 						<PreviewMenuChoice
 							key={key}
-							audioLabel={mod.audioLabel}
+							{...menuSource.audioAt(menuSource.doc.modules[mod.uuid])}
 							label={localizedModuleName}
 						>
 							<motion.button

@@ -31,6 +31,7 @@ import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useMaterializableCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
 import { useOrderedModules } from "@/lib/doc/hooks/useModuleIds";
+import { useHasGridNavigationRecording } from "@/lib/doc/hooks/useNavigationRecordings";
 import { makeTranslationUnitId } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
@@ -100,6 +101,7 @@ export function DeviceHomeScreen() {
 	const hasAutomaticLookup = useOrderedModules().some(
 		(module) => module.caseListConfig?.deviceLookup?.automatic === true,
 	);
+	const hasGridRecording = useHasGridNavigationRecording();
 	const [canConnect, setCanConnect] = useState(false);
 	useEffect(() => {
 		const agent = navigator.userAgent;
@@ -116,7 +118,7 @@ export function DeviceHomeScreen() {
 			{!list &&
 				appId &&
 				access === "authorized" &&
-				hasAutomaticLookup &&
+				(hasAutomaticLookup || hasGridRecording) &&
 				canConnect && (
 					<a
 						className={HOME_BUTTON_CLS}
@@ -127,7 +129,9 @@ export function DeviceHomeScreen() {
 							...(persona && { worker: persona }),
 						})}`}
 					>
-						Open Android Preview for automatic lookups
+						{hasAutomaticLookup
+							? "Open Android Preview for automatic lookups"
+							: "Open Android Preview"}
 					</a>
 				)}
 			{list && buttons.some((button) => button.key === list) ? (

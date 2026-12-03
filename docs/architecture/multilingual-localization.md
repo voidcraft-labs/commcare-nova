@@ -252,11 +252,13 @@ uses the source language’s effective wording for a customized output.
 An inherited control continues to use its ordinary translated text.
 
 HQ’s generated locale keys contain changing positions. The reader resolves each exact key against the document’s current generator, and the emitter projects a saved override back through that generator after applying ordinary translations. A key with no output or a blank value stays inert. An active Search screen has a generated description even when its ordinary description is empty. A Search field hidden in Web Apps can still have a label on Android. Their overrides keep the same output identities as the description or field moves. For navigation files, compare a repeated value with the language’s own map entry because an installation may exclude the full app’s fallback language. A generated icon or playable audio override names an exact packaged path.
-Android’s navigation audio controls only play installed files. An active locale
-override containing an HTTP address or saved text that has no local reference
-can take the place of an otherwise playable recording. Nova retains that
-locale value on the owning navigation item and derives an unavailable audio
-control in Preview. It carries no asset reference and triggers no download. An ordinary form or menu file can carry it for the full installation, including an entry under a language the app no longer offers. Named installation profiles package ordinary navigation media only for their selected languages. A case-list lookup image or an uploaded HQ logo supplies the file across profiles. When a translated menu needs a logo to supply the file, publishing checks that the destination still holds that logo and its mapped media. Two packaged paths to the same file fold to the strict ordinary slot, so publishing and reading again give the same document. Agreeing outputs of one ordinary text slot retain the existing fold. Runtime catalog text and language-selector names keep their target ownership.
+An audio address saved as generated locale text replaces the ordinary recording
+in that language. It stays on the owning navigation item as text. Android list
+menus play local files, and a grid long press hands an HTTP or HTTPS address to
+the player. Formplayer sends Web Apps the selected address. Its list plays a
+direct HTTP address or looks up a different address in the released media map.
+A missing map entry leaves a visible audio control without a source.
+An ordinary form or menu file can carry it for the full installation, including an entry under a language the app no longer offers. Named installation profiles package ordinary navigation media only for their selected languages. A case-list lookup image or an uploaded HQ logo supplies the file across profiles. When a translated menu needs a logo to supply the file, publishing checks that the destination still holds that logo and its mapped media. Two packaged paths to the same file fold to the strict ordinary slot, so publishing and reading again give the same document. Agreeing outputs of one ordinary text slot retain the existing fold. Runtime catalog text and language-selector names keep their target ownership.
 
 A stale translation retains its original text, provenance and fingerprint. If a source-language change leaves that language with different wording on the device, its optional `workerFallback` carries the effective value and the fingerprint against which it was carried. A later source edit expires that fallback. Languages shows the worker wording beside the editable draft. Reviewing, replacing or clearing the draft retires its fallback. A stale translation becoming the source is reviewed first, with the exact phrase reachable from the HQ change review.
 

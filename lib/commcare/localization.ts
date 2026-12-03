@@ -33,9 +33,10 @@ import {
 } from "@/lib/domain/multimedia";
 import {
 	type NavigationMedia,
+	navigationAudioAddress,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
-	navigationSilentAudio,
+	ordinaryNavigationAudioAddress,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import {
@@ -55,17 +56,20 @@ export interface CommCareLocalization {
 	navigationMedia<T extends IconRef>(
 		code: string,
 		carrier: NavigationMedia<T>,
-	): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & { silentAudio?: string };
+	): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & {
+		audioAddress?: string;
+	};
 	menuMediaOverride(
 		code: string,
 		carrier: NavigationMedia,
-	): Pick<NavigationMedia, "icon" | "audioLabel"> & { silentAudio?: string };
+	): Pick<NavigationMedia, "icon" | "audioLabel"> & { audioAddress?: string };
 	storedMenuMedia(
 		code: string,
 		carrier: NavigationMedia,
 	): {
 		icon: ReturnType<typeof storedNavigationFile>;
 		audioLabel: ReturnType<typeof storedNavigationFile>;
+		audioAddress?: string;
 	};
 	media(wireCode: string, bundle: Media | undefined): MediaValues | undefined;
 	/** The device language picker's label row for one wire code. */
@@ -212,7 +216,7 @@ export function commCareLocalization(
 			return {
 				icon: navigationMediaOverride(carrier, "icon", tag),
 				audioLabel: navigationMediaOverride(carrier, "audioLabel", tag),
-				silentAudio: navigationSilentAudio(carrier, tag),
+				audioAddress: navigationAudioAddress(carrier, tag),
 			};
 		},
 		storedMenuMedia(code, carrier) {
@@ -220,6 +224,7 @@ export function commCareLocalization(
 			return {
 				icon: storedNavigationFile(carrier, "icon", tag),
 				audioLabel: storedNavigationFile(carrier, "audioLabel", tag),
+				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
 			};
 		},
 		media(wireCode, bundle) {
