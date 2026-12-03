@@ -35580,8 +35580,8 @@
 						"$xmlns": [0, 0]
 					}
 				],
-				"pointer": "/name",
-				"value": "Registration Form"
+				"pointer": "/submissionConfirmation/text",
+				"value": "Household saved"
 			}
 		]
 	},
@@ -40381,20 +40381,23 @@
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-a-conditional-write",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Questions",
-			"formName": "Survey",
-			"path": "nova_operations/again"
-		},
+		"entry": "questions/retype-keeps-text-on-date-properties",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_retype_converts_with_a_conditional_write"
-		}
+		},
+		"holds": [
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/retype",
+				"value": "visit"
+			},
+			{
+				"key": ["form", { "$xmlns": [0, 0] }],
+				"pointer": "/caseOperations/1/writes/0/property",
+				"value": "kept"
+			}
+		]
 	},
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-hidden-date",
@@ -45970,17 +45973,31 @@
 	{
 		"id": "hq-search/field-with-an-unknown-heading",
 		"base": "hq-search",
-		"entry": "case-search/search-group-layout-unreadable",
-		"standing": "never",
-		"place": {
-			"kind": "search",
-			"menu": 0,
-			"name": "Clients"
-		},
+		"entry": "case-search/field-key-without-a-search-heading",
+		"findingEntry": "no-platform-runs-everything",
+		"standing": "fix-in-hq",
+		"place": { "kind": "menu", "menu": 0, "name": "Clients" },
 		"change": {
 			"op": "named",
 			"name": "fields_with_unknown_search_heading"
-		}
+		},
+		"second": {
+			"entry": "no-platform-runs-everything",
+			"standing": "fix-in-hq",
+			"place": { "kind": "search", "menu": 0, "name": "Clients" }
+		},
+		"also": [
+			{
+				"entry": "no-platform-runs-everything",
+				"standing": "fix-in-hq",
+				"place": { "kind": "menu", "menu": 2, "name": "Visits" }
+			},
+			{
+				"entry": "no-platform-runs-everything",
+				"standing": "fix-in-hq",
+				"place": { "kind": "search", "menu": 3, "name": "Referrals" }
+			}
+		]
 	},
 	{
 		"id": "hq-search/field-sharing-the-saved-group-display-key",
@@ -49165,13 +49182,24 @@
 	{
 		"id": "hq-search/standalone-search-detail-with-multiple-choices",
 		"base": "hq-search",
-		"entry": "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt",
-		"standing": "not-yet",
-		"place": { "kind": "case-detail", "menu": 0, "name": "Clients" },
+		"entry": "menus-and-case-lists/standalone-search-result-detail-text",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
 		"change": {
 			"op": "named",
 			"name": "standalone_search_detail_with_multiple_choices"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/2/searchResultDetail/prefix",
+				"value": "Entered ["
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/type",
+				"value": "multi-select"
+			}
+		]
 	},
 	{
 		"id": "hq-search/standalone-search-detail-with-date-prompt",

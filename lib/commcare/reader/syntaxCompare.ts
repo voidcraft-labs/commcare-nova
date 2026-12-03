@@ -44,6 +44,8 @@ import { readFormSyntax } from "./syntaxRead";
 export interface CompareOptions {
 	/** `record` reads `cond` as nested `if`; `form` never does. */
 	readonly ruleSet: RuleSet;
+	/** In Search validation the query manager establishes the answer node. */
+	readonly searchAnswerContext?: true;
 	/** Maps a form's own instance id, in the source tree, to Nova's id for the same source. */
 	readonly instanceId?: (id: string) => string;
 	/** Maps HQ's itext id, in the source tree, to Nova's id for the same text unit. */
@@ -192,7 +194,7 @@ function comparable(
 					at.left === undefined ? undefined : normalize(at.left, position);
 				const step = normalize(at.step, position);
 				if (
-					position.predicate &&
+					(position.predicate || options.searchAnswerContext) &&
 					!at.descendant &&
 					left?.kind === "self" &&
 					step.kind === "self"
