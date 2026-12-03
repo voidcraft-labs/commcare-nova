@@ -1,15 +1,9 @@
 /**
  * The boundary of a Save to Case block Nova reads as its own.
  *
- * Contract: a block is Nova's only in the shape Nova's emitter writes. A
- * block moved to the form root or into an authored group fails the position
- * test and is the one finding `questions/savetocase-block-outside-nova-s-own-block-shape`
- * at the block's place, read into no operation; a block the emitter would
- * write otherwise (an extra bind on a leaf, a guard missing beside it) fails
- * the re-emission test (`blockTreesEqual`), which holds the emitter's own
- * block equal to the stored one. The plausible failure: a block a person
- * placed in HQ's form builder read as Nova's, and moved on the first
- * publish, which would change an export path.
+ * A Save to Case block belongs to its authored position. The reader checks
+ * the block and its associated guards against re-emission, and checks HQ's
+ * saved case-property inventory against the actual form separately.
  */
 import { Element } from "domhandler";
 import { appendChild, removeElement } from "domutils";
@@ -32,6 +26,8 @@ import { readCases } from "./caseReading";
 import { readHqApp } from "./heldReading";
 
 const OUTSIDE = "questions/savetocase-block-outside-nova-s-own-block-shape";
+const STALE_SAVE =
+	"forms-and-case-writes/case-references-data-save-differing-from-that-computation";
 const FORM = testUuid("boundary-form");
 const NOTE = testUuid("boundary-note");
 
@@ -130,23 +126,19 @@ function moved(to: readonly string[]) {
 	};
 }
 
-describe("a Save to Case block outside the shape Nova writes", () => {
+describe("moving an authored block without updating HQ's save metadata", () => {
 	for (const [where, to] of [
 		["moved to the form root", []],
 		["moved into an authored group", ["details"]],
 	] as const)
-		it(`refuses a create whose guard did not move with it, ${where}`, async () => {
+		it(`flags a stale save path for a create ${where}`, async () => {
 			const reading = readHqApp(
 				await inputFor(exportedBody(app(), { xml: moved(to) })),
 			);
-			expect(reading.kind).toBe("account");
-			if (reading.kind !== "account") return;
-			const outside = reading.findings.filter((one) => one.code === OUTSIDE);
-			expect(outside).toHaveLength(1);
-			expect(outside[0]?.place).toMatchObject({
-				kind: "question",
-				path: [...to, "photo"].join("/"),
-			});
+			if (reading.kind !== "account")
+				throw new Error("The save path is stale.");
+			expect(reading.defects).toEqual([]);
+			expect(reading.findings.map((one) => one.code)).toEqual([STALE_SAVE]);
 		});
 });
 
@@ -251,7 +243,6 @@ describe("a block the emitter would write otherwise, read through every stage", 
 	};
 	for (const [what, edit] of [
 		["an extra bind on a leaf", extraBind],
-		["its guard missing", missingGuard],
 		["its guard's row edited", guardEdited],
 	] as const)
 		it(`is the one finding at the block's place, with ${what}, and the stored save map is covered by it`, async () => {
@@ -269,10 +260,48 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				kind: "question",
 				path: "nova_operations/photo",
 			});
-			expect(findings.map((one) => one.code)).not.toContain(
-				"forms-and-case-writes/case-references-data-save-differing-from-that-computation",
-			);
 		});
+
+	it("flags a stale save entry after its guard has been removed", async () => {
+		const outcome = readHqApp(
+			await inputFor(exportedBody(app(), { xml: missingGuard })),
+		);
+		if (outcome.kind !== "account") throw new Error("The save entry is stale.");
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.findings.map((one) => one.code)).toEqual([STALE_SAVE]);
+	});
+
+	it("keeps an authored create without a Nova text guard when the metadata agrees", async () => {
+		const outcome = readHqApp(
+			await inputFor(
+				exportedBody(app(), {
+					xml: missingGuard,
+					modules: (modules) => {
+						const [form] = (modules[0]?.forms ?? []) as {
+							case_references_data: { save: Record<string, unknown> };
+						}[];
+						const saves = form?.case_references_data.save;
+						const path = "/data/nova_operations/nova_guard_photo_text";
+						if (saves === undefined || !Object.hasOwn(saves, path))
+							throw new Error("The stored inventory includes the guard.");
+						delete saves[path];
+						return modules;
+					},
+				}),
+			),
+		);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		const [operation] =
+			Object.values(outcome.draft.doc.forms)[0]?.caseOperations ?? [];
+		expect(operation).toMatchObject({
+			id: "photo",
+			action: "create",
+			caseType: "photo",
+			placement: { createScalars: { noTextGuard: true } },
+		});
+	});
 
 	it("reads Nova's own block, its guard included, with no finding", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(app())));
