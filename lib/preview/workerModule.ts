@@ -129,12 +129,13 @@ export function projectWorkerModule(
 				: search.searchScreenTitle;
 		if (typeof title === "string")
 			search.searchScreenTitle = word(uuid, "searchTitle", title);
-		if (search.searchScreenSubtitle !== undefined)
-			search.searchScreenSubtitle = word(
-				uuid,
-				"searchDescription",
-				search.searchScreenSubtitle,
-			);
+		const subtitle = word(
+			uuid,
+			"searchDescription",
+			search.searchScreenSubtitle ?? "",
+		);
+		if (subtitle !== "" || search.searchScreenSubtitle !== undefined)
+			search.searchScreenSubtitle = subtitle;
 		mod.caseSearchConfig = search;
 	}
 	return mod;

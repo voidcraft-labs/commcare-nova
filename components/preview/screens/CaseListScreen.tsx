@@ -2496,6 +2496,9 @@ export function CaseListScreen({
 		title: workerSearchTitle === "" ? null : workerSearchTitle,
 		subtitle:
 			(localizedValues.get(
+				generatedWordingId(moduleUuid, "searchDescription"),
+			) as string | undefined) ??
+			(localizedValues.get(
 				makeTranslationUnitId(
 					"module",
 					moduleUuid ?? "missing",

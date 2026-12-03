@@ -1089,3 +1089,46 @@ def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(androi
             else:
                 query = next(step["query"] for step in walk["steps"] if "query" in step)
                 assert query["opened"] and list(query["prompts"]) == [name], query
+
+
+def test_android_reads_the_generated_label_of_a_search_field_hidden_in_web_apps(
+    hq, editor_driver, android_documents, android_walk_evidence,
+):
+    from proof.android import observe
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata, services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    key = "search_property.m0.village"
+    wording = "Village on this phone"
+    command = "search_command.m0"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        unit, app_id = project.unit, project.app_id
+        app = operations.held_app(unit, app_id)
+        village = next(prompt for prompt in app.modules[0].search_config.properties if prompt.name == "village")
+        village.hidden = True
+        village.exclude = True
+        village.default_value = "'north'"
+        app.save()
+        author = Authoring(unit, {}, document.id, operation=unit.operation, driver=editor_driver)
+        ops.upload_commcare_translation(unit, app_id, key, wording, language="en")
+        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0))
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        database = casedata.document_case_database(document)
+        with project.released(services.formplayer(), database=database) as release:
+            archive = observe.release_archive(release)
+            blobs = Blobs()
+            recorded = observe.app(release, blobs, label="hidden-prompt-generated-label", archive=archive,
+                                   commands=[command], views=True)
+            answer = blobs.get_json(recorded["answer"])
+    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+    query, = [step["query"] for step in answer["walks"][command]["steps"] if "query" in step]
+    display = _texts(query["controls"])
+    android_walk_evidence({"display": display, "query": query})
+    assert "village" in query["prompts"] and wording in display and "Village" not in display, query
