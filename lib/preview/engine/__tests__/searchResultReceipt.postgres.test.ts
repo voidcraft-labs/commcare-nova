@@ -1744,19 +1744,27 @@ async function seedRetainedDistricts(
 	return lookup;
 }
 
-it.each([1, 50])(
-	"keeps the submitted prompt in signed Search Details after editing a retained compound calculation (%s results)",
-	async (pageSize) => {
+it.each([
+	[1, false],
+	[50, false],
+	[1, true],
+] as const)(
+	"keeps submitted prompts in signed Search Details after a Nova edit (%s results, Search-only Details %s)",
+	async (pageSize, searchOnly) => {
 		const input = JSON.parse(
 			readFileSync(
-				"proof/hq-reads/worker-choice-journeys/compound-search-result-calculation.json",
+				`proof/hq-reads/worker-choice-journeys/${
+					searchOnly
+						? "search-only-details-calculation"
+						: "compound-search-result-calculation"
+				}.json`,
 				"utf8",
 			),
 		) as LaneReadInput;
 		const reading = await readForLane({ ...input, claims: "counts" });
 		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 		const lookup = await seedRetainedDistricts(reading.lookup);
-		const appId = `signed-compound-search-calculation-${pageSize}`;
+		const appId = `signed-compound-search-calculation-${pageSize}-${searchOnly}`;
 		const suffix = pageSize === 50 ? ` ${"x".repeat(6200)}` : "";
 		const original = { ...reading.doc, appId };
 		const [moduleUuid] = original.moduleOrder;
@@ -1768,6 +1776,8 @@ it.each([1, 50])(
 		const short = source?.columns.find(
 			(column) =>
 				column.kind === "calculated" &&
+				column.visibleInList !== false &&
+				column.notOnList !== true &&
 				column.searchResultCalculation?.searchOnly,
 		);
 		if (
@@ -1778,6 +1788,7 @@ it.each([1, 50])(
 			throw new Error(
 				"The retained app needs its original Results and Details calculations.",
 			);
+		expect(detail.searchResultCalculation.searchOnly === true).toBe(searchOnly);
 		const [row, separator, ...rest] =
 			detail.searchResultCalculation.expression.parts;
 		expect(separator).toEqual(term(literal(": ")));
@@ -1799,6 +1810,7 @@ it.each([1, 50])(
 								...rest,
 								...(suffix ? [term(literal(suffix))] : []),
 							),
+							...(searchOnly && { searchOnly: true }),
 						},
 					},
 				},
