@@ -1753,6 +1753,7 @@ export async function readCaseData(
 		 * up-rule), so the chain cannot leave the restore.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/** Read a case chosen from a search's Results as the search found it
 		 *  (`readCases`' contract); its row says whether the worker holds it. */
 		searchPopulation?: SearchPopulation;
@@ -1785,6 +1786,7 @@ export async function readCaseData(
 			args.appId,
 			found,
 			args.ancestorDepth,
+			args.deviceCasePatch,
 		),
 	};
 }
@@ -1841,6 +1843,7 @@ async function walkAncestors(
 	appId: string,
 	anchor: CaseRow,
 	depth: number,
+	deviceCasePatch?: DeviceCaseDatabase,
 ): Promise<CaseRow[]> {
 	const maxDepth = Number.isFinite(depth)
 		? Math.min(Math.max(0, Math.floor(depth)), ANCESTOR_WALK_DEPTH_CEILING)
@@ -1853,6 +1856,7 @@ async function walkAncestors(
 			const parents = await store.traverse({
 				appId,
 				caseId: current.case_id,
+				...(deviceCasePatch && { deviceCasePatch }),
 				via: ancestorPath(relationStep("parent")),
 			});
 			const parent = parents[0];

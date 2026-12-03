@@ -3613,6 +3613,7 @@ export class PostgresCaseStore implements CaseStore {
 			appId: string;
 			caseId: string;
 			patch: CaseUpdate;
+			submittedCaseType?: string;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			allowBlankName?: true;
@@ -3636,7 +3637,8 @@ export class PostgresCaseStore implements CaseStore {
 		if (discovered === undefined) throw new CaseNotFoundError(args.caseId);
 
 		const schemaType = submitted
-			? normalizeCaseScalarTextValue(discovered.case_type)
+			? (args.submittedCaseType ??
+				normalizeCaseScalarTextValue(discovered.case_type))
 			: discovered.case_type;
 		// Scalar-only updates reach the case by ID and do not read its
 		// property schema. A calculated type may have no declared schema.
@@ -4097,9 +4099,18 @@ export class PostgresCaseStore implements CaseStore {
 	}
 
 	private async traverseInSnapshot(
-		db: Kysely<Database>,
+		base: Kysely<Database>,
 		args: Parameters<CaseStore["traverse"]>[0],
 	): Promise<CaseRow[]> {
+		const db =
+			args.deviceCasePatch === undefined
+				? base
+				: await withSubmittedDeviceCases(
+						base,
+						args.appId,
+						this.requireProjectId(),
+						args.deviceCasePatch,
+					);
 		// Self-paths return the anchor row directly; synthesizing a
 		// join-on-self would just duplicate the read.
 		if (args.via.kind === "self") {
@@ -4125,7 +4136,7 @@ export class PostgresCaseStore implements CaseStore {
 		// on every joined `cases` row inside its subquery; the outer
 		// scan adds the anchor's Project filter.
 		const compiled = compileRelationPath(args.via, {
-			db: db,
+			db: base,
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			anchorAlias: "c",

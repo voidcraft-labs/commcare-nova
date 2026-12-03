@@ -1395,6 +1395,7 @@ export interface CaseStore extends SchemaCaseStore {
 	 * every matching child / both directions.
 	 */
 	traverse(args: {
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		appId: string;
 		caseId: string;
 		via: RelationPath;

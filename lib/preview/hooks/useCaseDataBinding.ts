@@ -733,6 +733,7 @@ export function useCaseData(args: {
 		resultDetail,
 		language,
 	} = args;
+	const journal = useDeviceJournal();
 	const searchAnswersKey =
 		searchAnswers === undefined ? "" : JSON.stringify(searchAnswers);
 	const sendsPosition =
@@ -762,8 +763,22 @@ export function useCaseData(args: {
 		? `${requestKey}\u0000${personaUuid ?? "me"}`
 		: "";
 	const reloadToken = useMemo(
-		() => [personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
-		[personaRequestKey, caseListConfig, caseTypes, blueprint, moduleUuid],
+		() => [
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
+		[
+			personaRequestKey,
+			caseListConfig,
+			caseTypes,
+			blueprint,
+			moduleUuid,
+			journal,
+		],
 	);
 	interface KeyedCaseDataState {
 		readonly kind: "case-data";
@@ -778,12 +793,23 @@ export function useCaseData(args: {
 		language?: string,
 		selectionMenuUuid?: string,
 		resultDetail?: typeof resultDetail,
+		deviceJournal?: {
+			readonly run: string;
+			readonly entries: readonly string[];
+		},
 	] =
-		resultDetail !== undefined
-			? [language, selectionMenuUuid, resultDetail]
-			: language === undefined && selectionMenuUuid === undefined
-				? []
-				: [language, selectionMenuUuid];
+		deviceScoped === true && journal !== undefined
+			? [
+					language,
+					selectionMenuUuid,
+					resultDetail,
+					{ run: journal.run, entries: journal.keys },
+				]
+			: resultDetail !== undefined
+				? [language, selectionMenuUuid, resultDetail]
+				: language === undefined && selectionMenuUuid === undefined
+					? []
+					: [language, selectionMenuUuid];
 	const resource = useReloadableResource<KeyedCaseDataState>({
 		prepare: () =>
 			!ready || !appId || !caseType || !caseId

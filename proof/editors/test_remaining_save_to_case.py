@@ -1033,15 +1033,21 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         worker("reopened")
 
 
+@pytest.mark.parametrize("utc_type", ["family", "member"])
 def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, utc_type,
 ):
     from dataclasses import replace
 
+    from corehq import privileges
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.editors import vellum
     from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
     from proof.matrix.bases.new_app import BASE as CASE_LIST
     from proof.matrix.variants.questions import _block
 
@@ -1067,10 +1073,10 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
             for name, case_type, case_id, inner, writes in (
                 ("local_time", "family", local_ids[0], "<update><local_seen/></update>",
                  [("update/local_seen", "'local'")]),
-                ("utc_time", "family", local_ids[1], "<update><utc_seen/></update>",
+                ("utc_time", utc_type, local_ids[1], "<update><utc_seen/></update>",
                  [("update/utc_seen", "'utc'")]),
                 ("visit", "visit", "visit-with-datetime-index",
-                 '<index><parent case_type="family" relationship="child"/></index>',
+                 f'<index><parent case_type="{utc_type}" relationship="child"/></index>',
                  [("index/parent", "/data/utc_time/case/@case_id")]),
             ):
                 create = "<create><case_type/><case_name/><owner_id/></create>"
@@ -1091,32 +1097,67 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                 })
 
         ops.set_form_source(author, app_id, 0, 0, add_cases, what="create a case for each written clock spelling")
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors, saved
-        live = operations.held_app(state, app_id).get_module(0).get_form(0)
-        assert (live.unique_id, live.xmlns) == (form.unique_id, form.xmlns)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        with admitted(core_runner, arrange(built.files, tmp_path)) as app:
-            assert app["admitted"], app["problems"]
-            run = _survey_run(core_runner, app["app"], live, {"/data/full_name": "Independent registration"})
-        assert run["end"] == "submitted", run
-        raw, _ = unmarked_submission(run)
-        applied = operations.process_case_blocks(state, raw)
-        assert applied.refusal is None
-        [stored] = [meta.case for meta in applied.touched.values() if meta.case.type == "family"]
-        [parent] = applied.touched["visit-with-datetime-index"].case.indices
-        write_evidence("datetime-shaped-case-identities", {
-            "source": saved.stored_source, "submission": raw.decode(),
-            "device": form_step(run)["caseDb"], "receivedCaseId": stored.case_id,
-            "receivedIndex": parent.referenced_id,
-        })
-        assert parent.referenced_id == stored.case_id == received_id
-        assert (stored.case_json["local_seen"], stored.case_json["utc_seen"]) == ("local", "utc")
-        device = etree.fromstring(form_step(run)["caseDb"].encode())
-        assert {row.get("case_id") for row in device.xpath("case[@case_type='family']")} == set(local_ids)
-        [first] = device.xpath("case[@case_id=$id]", id=local_ids[0])
-        [second] = device.xpath("case[@case_id=$id]", id=local_ids[1])
-        assert (first.findtext("local_seen"), first.findtext("utc_seen")) == ("local", None)
-        assert (second.findtext("local_seen"), second.findtext("utc_seen")) == (None, "utc")
-        assert device.xpath("string(case[@case_id='visit-with-datetime-index']/index/parent)") == local_ids[1]
+        def inspect(stage, label):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            assert label in saved.stored_source
+            live = operations.held_app(state, app_id).get_module(0).get_form(0)
+            assert (live.unique_id, live.xmlns) == (form.unique_id, form.xmlns)
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            with admitted(core_runner, arrange(built.files, tmp_path)) as app:
+                assert app["admitted"], app["problems"]
+                run = _survey_run(core_runner, app["app"], live, {"/data/full_name": "Independent registration"})
+            assert run["end"] == "submitted", run
+            raw, _ = unmarked_submission(run)
+            blocks = etree.fromstring(raw).iter(f"{CASE}case")
+            authored = {block.get("case_id"): block for block in blocks}
+            assert authored[local_ids[0]].findtext(f"{CASE}update/{CASE}local_seen") == "local"
+            assert authored[local_ids[1]].findtext(f"{CASE}update/{CASE}utc_seen") == "utc"
+            applied = operations.process_case_blocks(state, raw)
+            assert applied.refusal is None
+            stored = applied.touched[received_id].case
+            assert {row for row in applied.touched if row in (*local_ids, received_id)} == {received_id}
+            [parent] = applied.touched["visit-with-datetime-index"].case.indices
+            write_evidence(f"datetime-shaped-case-identities-{utc_type}-{stage}", {
+                "source": saved.stored_source, "submission": raw.decode(),
+                "device": form_step(run)["caseDb"], "receivedCaseId": stored.case_id,
+                "receivedIndex": parent.referenced_id, "receivedType": stored.type,
+            })
+            assert parent.referenced_id == stored.case_id == received_id
+            assert stored.type == utc_type
+            assert (stored.case_json["local_seen"], stored.case_json["utc_seen"]) == ("local", "utc")
+            device = etree.fromstring(form_step(run)["caseDb"].encode())
+            [first] = device.xpath("case[@case_id=$id]", id=local_ids[0])
+            [second] = device.xpath("case[@case_id=$id]", id=local_ids[1])
+            assert first.get("case_type") == "family" and second.get("case_type") == utc_type
+            assert (first.findtext("local_seen"), first.findtext("utc_seen")) == ("local", None)
+            assert (second.findtext("local_seen"), second.findtext("utc_seen")) == (None, "utc")
+            assert device.xpath("string(case[@case_id='visit-with-datetime-index']/index/parent)") == local_ids[1]
+
+        inspect("original", "Name of the registration")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            credential = operations.seed_api_user(state, "device-case-id-journey@example.invalid", edit_locations=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project, media = retain.project_data_reads(author, app_id, credential)
+        reading = retain.reading_input(answers, project, media, CASE_LIST, claims="full")
+        write_evidence(f"datetime-shaped-case-identities-{utc_type}-nova-source", reading)
+        request = {"mode": "first-read", "input": reading,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [held] = retain.run_bundle([{"id": f"datetime-shaped-case-ids-{utc_type}", **request}])
+        assert held["kind"] == "read", held.get("findings")
+        doc = held["held"][0]["found"]
+        [question] = [field for field in doc["fields"].values() if field["id"] == "full_name"]
+        label = "Name for this visit"
+        [publication] = retain.run_bundle([{
+            "id": f"datetime-shaped-case-ids-{utc_type}-edit", **request,
+            "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": label}]}},
+            }]},
+        }])
+        assert publication["kind"] == "read", publication.get("findings")
+        application = publication["application"]
+        result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        inspect("reopened", label)

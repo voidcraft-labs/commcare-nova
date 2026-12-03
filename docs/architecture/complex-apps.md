@@ -967,7 +967,13 @@ also copies into the case's external id, applied after the block's own
 `external_id` as HQ applies its known keys first; the submitting device keeps
 its own external id until its next sync (`CaseXmlParser.updateCase` keeps the
 key as a property alone), which the submission's device patch holds
-(`postgres/submissionEnvelope.ts::DeviceExternalIds`). The worker's record
+(`postgres/submissionEnvelope.ts::DeviceExternalIds`). A retained Save to Case
+leaf keeps its own calculation and any original column guard. HQ can retain
+the original text while the worker’s case sees Core’s trimmed text until sync.
+An unguarded native write to a fixed text column can follow a repeated keyed
+create when it leaves the create’s type, name, owner, and other written
+properties alone. An `hq_user_id` write overlaps an `external_id` write on HQ
+because of the copy above. The worker's record
 keeps `hq_user_id` in step with the worker, so no form writes it there
 (`USERCASE_BUILT_IN_KEYS`); a worker detail named `location_id` is the
 record's location column, as HQ's user-case sync leaves it
