@@ -1630,22 +1630,25 @@ export function buildCaseOperations(
 			let retypeBind: Element | undefined;
 			if (rename !== undefined) {
 				const renamePath = updatePath.child("case_name");
-				requiredScalarTextPaths.push(renamePath);
+				const saved =
+					operation.placement?.kind === "save-to-case"
+						? operation.placement
+						: undefined;
+				if (!saved?.noRenameGuard) requiredScalarTextPaths.push(renamePath);
+				const value = emitExpression(
+					rename,
+					renamePath,
+					ownSlot(own ? "case_operation_name" : "case_operation_rename"),
+				);
 				blockBinds.push(
 					xel(
 						"bind",
 						{
 							xpath: {
 								nodeset: renamePath.toWire(),
-								calculate: caseScalarTextValueCalculation(
-									emitExpression(
-										rename,
-										renamePath,
-										ownSlot(
-											own ? "case_operation_name" : "case_operation_rename",
-										),
-									),
-								),
+								calculate: saved?.rawRename
+									? value
+									: caseScalarTextValueCalculation(value),
 							},
 						},
 						context,

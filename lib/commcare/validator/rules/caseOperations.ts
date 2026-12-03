@@ -79,6 +79,7 @@ import {
 	parentUserWriteCaseTypes,
 	placementIneligibilitySentence,
 	prepareCaseScalarTextValue,
+	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
 	type TargetedCaseOperation,
@@ -2938,10 +2939,17 @@ function validateTextExpression(
 		operation.action === "create" &&
 		operation.placement?.kind === "save-to-case" &&
 		operation.placement.createScalars?.noTextGuard === true;
-	const prepared = prepareCaseScalarTextValue(
-		expression.term.value,
-		allowsEmptyName ? "allow" : "reject",
-	);
+	const nativeRename =
+		facet === "rename" && operation.placement?.kind === "save-to-case"
+			? operation.placement
+			: undefined;
+	const blank =
+		allowsEmptyName || nativeRename?.noRenameGuard ? "allow" : "reject";
+	const prepared =
+		nativeRename?.rawRename && nativeRename.noRenameGuard
+			? prepareNativeCaseScalarTextValue(expression.term.value, blank)
+			: prepareCaseScalarTextValue(expression.term.value, blank);
+
 	if (prepared.ok) return;
 	errors.push(
 		opError(
