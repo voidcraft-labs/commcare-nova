@@ -125,6 +125,33 @@ afterEach(async () => {
 	}
 });
 
+it("distinguishes a failed provider from a successful search with no matches", async () => {
+	fetchAutocompleteSuggestions
+		.mockRejectedValueOnce(new Error("Places unavailable"))
+		.mockResolvedValueOnce({ suggestions: [] });
+	const { input } = mountAddress(vi.fn(async () => true));
+	await act(async () => {
+		input.focus();
+		fireEvent.input(input, {
+			inputType: "insertText",
+			target: { value: "River" },
+		});
+	});
+	await act(() => vi.advanceTimersByTimeAsync(250));
+	expect(
+		screen.getByText("Address search is unavailable. Try again in a moment."),
+	).toBeTruthy();
+	expect(screen.queryByText("No matching places")).toBeNull();
+	await act(async () => {
+		fireEvent.input(input, {
+			inputType: "insertText",
+			target: { value: "Riverside" },
+		});
+	});
+	await act(() => vi.advanceTimersByTimeAsync(250));
+	expect(screen.getByText("No matching places")).toBeTruthy();
+});
+
 it("keeps a new query while details from a previous choice are pending", async () => {
 	const details = Promise.withResolvers<void>();
 	const fetchFields = vi.fn(() => details.promise);

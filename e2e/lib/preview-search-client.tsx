@@ -8,10 +8,15 @@ import {
 import { SearchInputForm } from "@/components/preview/shared/SearchInputForm";
 import { DatePicker } from "@/components/shadcn/date-picker";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	availableLookupContext,
+	DESTINATIONS_LOOKUP,
+} from "@/lib/__tests__/lookupFixtures";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	hiddenSearchInputDef,
+	lookupRowIdSchema,
 	plainColumn,
 	proseText,
 	type SearchInputDef,
@@ -23,6 +28,7 @@ import {
 	previewAsMe,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
+import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import { serverPreviewDevice } from "@/lib/preview/engine/previewDevice";
 import { useSearchInputRunState } from "@/lib/preview/hooks/useSearchInputRunState";
 import {
@@ -63,9 +69,11 @@ const unmessaged = new URLSearchParams(window.location.search).has(
 	"unmessaged",
 );
 const addressUuid = testUuid("search-address");
-const addressPicker = new URLSearchParams(window.location.search).has(
-	"address",
+const addressBlank = new URLSearchParams(window.location.search).has(
+	"address-blank",
 );
+const addressPicker =
+	addressBlank || new URLSearchParams(window.location.search).has("address");
 const repeatedHeadings = new URLSearchParams(window.location.search).has(
 	"repeated-headings",
 );
@@ -95,6 +103,7 @@ const inputs: SearchInputDef[] = [
 					name: "address",
 					label: "Find an address",
 					excludeFromRequest: true as const,
+					...(addressBlank && { allowBlank: true as const }),
 				},
 			]
 		: []),
@@ -146,6 +155,26 @@ const inputs: SearchInputDef[] = [
 				}
 			: undefined,
 	),
+	...(addressBlank
+		? [
+				simpleSearchInputDef(
+					testUuid("search-address-region"),
+					"region",
+					"District",
+					"select",
+					"region",
+					{
+						allowBlank: true,
+						options: DESTINATIONS_LOOKUP.optionsSource,
+						addressReceiver: {
+							kind: "address",
+							source: addressUuid,
+							parts: ["city"],
+						},
+					},
+				),
+			]
+		: []),
 	...(hiddenField
 		? [
 				hiddenSearchInputDef(
@@ -226,8 +255,45 @@ doc.localization = {
 	translations: { spa: {}, "eng-GB": {} },
 };
 const docStore = createBlueprintDocStore();
-docStore.getState().load(admittedControllerDoc(doc));
-const environment = { doc, moduleUuid };
+const { tableId, definition, valueColumnId, labelColumnId } =
+	DESTINATIONS_LOOKUP;
+docStore
+	.getState()
+	.load(
+		admittedControllerDoc(
+			doc,
+			addressBlank ? availableLookupContext([definition]) : undefined,
+		),
+	);
+const environment = {
+	doc,
+	moduleUuid,
+	...(addressBlank && {
+		lookup: previewLookupData({
+			projectRevision: "1",
+			definitions: [definition],
+			rowsByTable: new Map([
+				[
+					tableId,
+					[
+						{
+							id: lookupRowIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000d001",
+							),
+							values: { [valueColumnId]: "0", [labelColumnId]: "Plain" },
+						},
+						{
+							id: lookupRowIdSchema.parse(
+								"01912d68-783e-7000-8000-00000000d002",
+							),
+							values: { [valueColumnId]: "1", [labelColumnId]: "Example Town" },
+						},
+					],
+				],
+			]),
+		}),
+	}),
+};
 const SEARCH_DEVICE = serverPreviewDevice({
 	platform: platform ?? "web-apps",
 	appLanguage: "en",
@@ -253,19 +319,16 @@ function SearchHeading({
 function Surface({ revision }: { revision: number }) {
 	const { selectLanguage } = useBuilderLanguage();
 	const [authoringDate, setAuthoringDate] = useState("2024-01-15");
+	const session = previewSessionValues(
+		previewAsMe({ id: "worker", name: "Worker", email: "worker@example.org" }),
+		SEARCH_DEVICE,
+	);
 	const run = useSearchInputRunState({
 		scopeKey: "native-search",
 		rules: platformRules,
 		searchInputs: inputs,
 		environment,
-		session: previewSessionValues(
-			previewAsMe({
-				id: "worker",
-				name: "Worker",
-				email: "worker@example.org",
-			}),
-			SEARCH_DEVICE,
-		),
+		session,
 	});
 	return (
 		<main style={{ padding: 12 }} data-render-revision={revision}>
@@ -294,6 +357,7 @@ function Surface({ revision }: { revision: number }) {
 				searchInputs={inputs}
 				searchInputGroups={searchInputGroups}
 				environment={environment}
+				{...(addressBlank && { session })}
 				value={run.draft}
 				onChange={run.changeDraft}
 				onSubmit={run.submit}

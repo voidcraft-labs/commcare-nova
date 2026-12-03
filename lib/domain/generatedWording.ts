@@ -422,7 +422,7 @@ export function generatedWordingUnits(
 			const id = makeTranslationUnitId("module", moduleUuid, slot);
 			const original = all.get(id);
 			add(
-				!search || !original,
+				!search || (role === "searchTitle" && !original),
 				owner,
 				moduleUuid,
 				role,
@@ -432,7 +432,7 @@ export function generatedWordingUnits(
 					: role === "searchTitle"
 						? DEFAULT_CASE_SEARCH_TITLE
 						: "",
-				id,
+				original?.id,
 			);
 		}
 		const groupShares = new Map(
@@ -520,7 +520,7 @@ export function generatedWordingUnits(
 
 				add(
 					!search ||
-						(hidden && slot !== "hint") ||
+						(hidden && slot === "required-message") ||
 						!original ||
 						(slot === "label" && share !== undefined),
 					field,

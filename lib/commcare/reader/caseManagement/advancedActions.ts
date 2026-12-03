@@ -42,6 +42,10 @@ import {
 } from "@/lib/domain/advancedModule";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
+	advancedCasePropertyNeedsAndroid,
+	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
+} from "@/lib/domain/casePropertyName";
+import {
 	actingUser,
 	formField,
 	matchAll,
@@ -1053,7 +1057,7 @@ function readProperties(
 		readonly opens?: boolean;
 		/** A separately selected case or an open action can carry a submitted label. */
 		readonly plainLabelScope?: { readonly repeat?: DraftField };
-		/** A load can read a submitted root label, including an interactive message. */
+		/** A load can read a submitted label outside repeats, including a confirmation. */
 		readonly loadLabel?: { readonly own: boolean };
 	} = {},
 ): {
@@ -1179,10 +1183,18 @@ function readProperties(
 			via !== undefined && (property === "name" || property === "owner_id");
 		// `name` and `owner_id` are the case's name and owner; every other key is a
 		// property, which Nova's grammar must name.
-		const named =
+		const rawNameClass =
 			(via === undefined && (key === "name" || key === "owner_id")) || viaFacet
 				? undefined
 				: propertyNameClass(property);
+		const unicode =
+			rawNameClass === "non-ascii" &&
+			advancedCasePropertyNeedsAndroid(property);
+		const named = unicode
+			? property.length > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH
+				? "too-long"
+				: undefined
+			: rawNameClass;
 		if (named === "too-long") {
 			const place = r.form.place;
 			r.ctx.accounting.circumstance("unrecognized", place, {

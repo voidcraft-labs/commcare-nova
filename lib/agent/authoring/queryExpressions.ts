@@ -400,11 +400,17 @@ function compiler(bindings: QueryBindings) {
 					string(args[0]).split("/"),
 				);
 				if (name !== "search" || args[1] === undefined) return reference;
-				if (reference.kind !== "input" || string(args[1]) !== "current")
+				const context = string(args[1]);
+				if (
+					reference.kind !== "input" ||
+					!["current", "original"].includes(context)
+				)
 					throw new AuthoringInputError(
 						'Use search(field, "current") to validate the current Search answer.',
 					);
-				return { ...reference, relativeToAnswer: true };
+				return context === "original"
+					? { ...reference, originalSearchContext: true }
+					: { ...reference, relativeToAnswer: true };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
