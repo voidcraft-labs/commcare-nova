@@ -508,4 +508,17 @@ describe("the Field type and match pickers offer what the gate admits", () => {
 		).toBe(sentence);
 		gateRefuses(text({ hidden: true, mode: { kind: "starts-with" } }));
 	});
+
+	it("offers a hidden matching field whose hint supplies another caption", () => {
+		const hidden = text({ hidden: true, hint: "District details" });
+		const exact = modeCandidate(hidden, "exact");
+		expect(searchFieldCandidateRefusal(exact, "text", true)).toBeUndefined();
+		expect(searchFieldCandidateRefusal(exact, "text", false)).toContain(
+			"can't show a hint",
+		);
+		const inexact = modeCandidate(hidden, "starts-with");
+		expect(searchFieldCandidateRefusal(inexact, "text", true)).toContain(
+			"property of its own name exactly",
+		);
+	});
 });

@@ -89,6 +89,7 @@ describe("mintEntityUuid", () => {
 			externalKey.selectOption(XMLNS, ["q"], "v"),
 			externalKey.caseListColumn("m", "calculated", "", 0),
 			externalKey.caseListSort("m", "priority", 0),
+			externalKey.deviceLookupExtra("m", "region", 0),
 			externalKey.caseDetailTab(
 				externalKey.caseListColumn("m", "calculated", "", 0),
 				[],
@@ -259,6 +260,51 @@ describe("matchingResolver", () => {
 			key: knownKey,
 			firstPlace: "form 1",
 		});
+	});
+
+	it("matches a saved heading through removal, movement and insertion", () => {
+		const first = externalKey.searchInputGroup("m", ["zone", "age"], 0, {
+			key: "group_header_0",
+			label: "Area",
+		});
+		const second = externalKey.searchInputGroup("m", ["record"], 1, {
+			key: "group_header_3",
+			label: "Record",
+		});
+		const firstId = mintEntityUuid(APP_ID, first);
+		const secondId = mintEntityUuid(APP_ID, second);
+		const resolver = matchingResolver(APP_ID, [
+			{ ...first, uuid: firstId },
+			{ ...second, uuid: secondId },
+		]);
+		for (const members of [["age"], ["age", "zone"], ["new", "zone", "age"]]) {
+			const changed = externalKey.searchInputGroup("m", members, 0, {
+				key: "group_header_0",
+				label: "Area",
+			});
+			const previous = externalKey.searchInputGroup("m", ["record"], 1, {
+				key: "group_header_2",
+				label: "Record",
+			});
+			const added = externalKey.searchInputGroup("m", ["other"], 2, {
+				key: "group_header_5",
+				label: "Other",
+			});
+			const keys = new Set([changed, previous, added].map(externalKeyText));
+			const reading = claimsUnder(resolver);
+			expect(reading.claim(added, "new row", keys)).toEqual({
+				ok: true,
+				uuid: mintEntityUuid(APP_ID, added),
+			});
+			expect(reading.claim(previous, "unchanged row", keys)).toEqual({
+				ok: true,
+				uuid: secondId,
+			});
+			expect(reading.claim(changed, "edited row", keys)).toEqual({
+				ok: true,
+				uuid: firstId,
+			});
+		}
 	});
 
 	it("refuses a map that holds one key twice", () => {
