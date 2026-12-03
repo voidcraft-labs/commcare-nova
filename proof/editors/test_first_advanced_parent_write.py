@@ -146,7 +146,7 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
     origin = MEMBER if origin_type == "member" else HOUSEHOLD
 
     def seed(target_type, linked_id):
-        edge = "" if target_type is None else f'<{index} case_type="{target_type}">{linked_id}</{index}>'
+        edge = "" if target_type is None else f'<{index} case_type="district">{linked_id}</{index}>'
         if origin == MEMBER:
             blocks = [
                 _case(HOUSEHOLD, _create("household", "Selected household")),

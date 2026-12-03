@@ -1041,40 +1041,29 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 		expect(validateCandidate(built.doc).map((error) => error.code)).toEqual([]);
 	});
 
-	it("admits only retypes whose source values remain portable", () => {
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-			}),
-		]);
-		// Supplying a destination value cannot preserve the source-only
-		// `legacy` value, which would still remain on
-		// CommCare's schemaless case while Nova parks it. Keep that divergent
-		// retype dormant until a shared wire representation exists.
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [{ property: "enrolled", value: term(literal("yes")) }],
-			}),
-		]);
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [
-					{
-						property: "enrolled",
-						value: term(literal("yes")),
-						condition: { kind: "match-all" },
-					},
-				],
-			}),
-		]);
+	it("admits case type changes with or without a new write, preserving older values", () => {
+		for (const writes of [
+			undefined,
+			[{ property: "enrolled", value: term(literal("yes")) }],
+			[
+				{
+					property: "enrolled",
+					value: term(literal("yes")),
+					condition: { kind: "match-all" as const },
+				},
+			],
+		]) {
+			expect(
+				codesFor([
+					update({
+						caseType: "lead",
+						target: { kind: "expression", expr: term(literal("lead-id")) },
+						retype: "client",
+						writes,
+					}),
+				]),
+			).toEqual([]);
+		}
 		expect(
 			codesFor([
 				update({
