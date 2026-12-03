@@ -348,7 +348,10 @@ const acceptedOverrides = new WeakMap<
 
 const ordinaryPathsByLanguage = new WeakMap<
 	ReadContext,
-	ReadonlyMap<string, ReadonlySet<string>>
+	{
+		readonly full: ReadonlySet<string>;
+		readonly byLanguage: ReadonlyMap<string, ReadonlySet<string>>;
+	}
 >();
 
 /** HQ gathers the raw ordinary path in each installed language. A fallback
@@ -360,13 +363,17 @@ function ordinarySourcePaths(ctx: ReadContext) {
 	const paths = new Map<string, Set<string>>(
 		(languages?.codes ?? []).map((code) => [code, new Set<string>()]),
 	);
+	const full = new Set<string>();
 	const codeForTag = new Map(
 		[...(languages?.tagOf ?? [])].map(([code, tag]) => [tag, code]),
 	);
 	const addMap = (value: unknown) => {
 		if (!isJsonObject(value)) return;
-		for (const [code, path] of Object.entries(value))
-			if (typeof path === "string" && path) paths.get(code)?.add(path);
+		for (const [code, path] of Object.entries(value)) {
+			if (typeof path !== "string" || !path) continue;
+			full.add(path);
+			paths.get(code)?.add(path);
+		}
 	};
 	const addCarrier = (value: unknown) => {
 		if (!isJsonObject(value)) return;
@@ -400,7 +407,31 @@ function ordinarySourcePaths(ctx: ReadContext) {
 				if (code !== undefined) paths.get(code)?.add(ref.path);
 			}
 	}
-	ordinaryPathsByLanguage.set(ctx, paths);
+	for (const path of paths.values()) {
+		for (const file of path) full.add(file);
+	}
+	const packaged = { full, byLanguage: paths };
+	ordinaryPathsByLanguage.set(ctx, packaged);
+	return packaged;
+}
+
+const navigationOverridePaths = new WeakMap<ReadContext, ReadonlySet<string>>();
+
+/** A former language can remain the ordinary carrier of a file another
+ * screen's generated locale names. Keep that carrier in the full release. */
+function pathsNamedByNavigationOverrides(
+	ctx: ReadContext,
+): ReadonlySet<string> {
+	const known = navigationOverridePaths.get(ctx);
+	if (known !== undefined) return known;
+	const paths = new Set<string>();
+	const locale =
+		/^(?:modules\.m\d+|forms\.m\d+f\d+|case_lists\.m\d+|case_list_form\.m\d+)\.(?:icon|audio)$/;
+	for (const held of applicationReading(ctx)?.generatedKeys ?? []) {
+		if (typeof held.value === "string" && held.value && locale.test(held.key))
+			paths.add(held.value);
+	}
+	navigationOverridePaths.set(ctx, paths);
 	return paths;
 }
 
@@ -563,10 +594,10 @@ function navigationPathPackaged(
 ): boolean {
 	const paths = ordinarySourcePaths(ctx);
 	const carriesPath = (codes: readonly string[]) =>
-		codes.some((code) => paths.get(code)?.has(path));
+		codes.some((code) => paths.byLanguage.get(code)?.has(path));
 	const source = ctx.input.source;
 	return (
-		carriesPath(source.langs) &&
+		paths.full.has(path) &&
 		source.buildProfiles.every(
 			(profile) =>
 				!profile.langs.includes(overrideCode) || carriesPath(profile.langs),
@@ -784,7 +815,7 @@ function readMap(
 	asset?: string;
 	translations?: Map<string, string | null>;
 	overrides?: Map<string, { asset: string; iconPackagedByLogo?: true }>;
-	former?: [string, string];
+	former?: ReadonlyMap<string, string>;
 } {
 	if (!node.used(key)) return {};
 	const languages = applicationReading(ctx)?.languages;
@@ -812,7 +843,20 @@ function readMap(
 				);
 	const resolved = new Map<string, string>();
 	const missing = new Set<string>();
-	for (const path of new Set(Object.values(shown))) {
+	const formerCarriers = new Map<string, string>();
+	const translatedPaths = pathsNamedByNavigationOverrides(ctx);
+	for (const [code, path] of Object.entries(stored)) {
+		if (
+			!codes.includes(code) &&
+			typeof path === "string" &&
+			translatedPaths.has(path)
+		)
+			formerCarriers.set(code, path);
+	}
+	for (const path of new Set([
+		...Object.values(shown),
+		...formerCarriers.values(),
+	])) {
 		if (!path) continue;
 		const value = ctx.input.media.resolve(path);
 		if (value.kind === "asset") {
@@ -863,7 +907,7 @@ function readMap(
 			if (own !== asset) translations.set(tag, own);
 		}
 	}
-	let former: [string, string] | undefined;
+	const former = new Map<string, string>();
 	const least = Object.keys(stored).sort(compareCodePoints)[0];
 	if (!all && least !== undefined && !codes.includes(least)) {
 		const current = recordFromEntries(
@@ -876,9 +920,16 @@ function readMap(
 			const raw = stored[least],
 				file = typeof raw === "string" && raw ? resolved.get(raw) : "blank";
 			if (file) {
-				former = [least, file];
+				former.set(least, file);
 				printed[least] = typeof raw === "string" ? raw : "";
 			}
+		}
+	}
+	for (const [code, path] of formerCarriers) {
+		const file = resolved.get(path);
+		if (file !== undefined) {
+			former.set(code, file);
+			printed[code] = path;
 		}
 	}
 	recordRespelling(ctx, node, key, printed, same);
@@ -963,12 +1014,10 @@ export function readNavMedia(
 	for (const [tag, file] of audioLabel.overrides ?? [])
 		byLanguage[tag] = { ...byLanguage[tag], audioLabelOverride: file.asset };
 	const former = recordFromEntries<{ icon?: string; audioLabel?: string }>([]);
-	if (icon.former) {
-		const [code, file] = icon.former;
+	for (const [code, file] of icon.former ?? []) {
 		former[code] = { icon: file };
 	}
-	if (audioLabel.former) {
-		const [code, file] = audioLabel.former;
+	for (const [code, file] of audioLabel.former ?? []) {
 		former[code] = { ...former[code], audioLabel: file };
 	}
 	return {

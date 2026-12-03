@@ -780,6 +780,47 @@ describe("an override of a generated media key in `translations`", () => {
 		]);
 	});
 
+	it.each([
+		["icon", "media_image", MENU_ICON, OTHER_ICON, "other-icon"],
+		["audioLabel", "media_audio", FORM_AUDIO, OTHER_AUDIO, "other-audio"],
+	] as const)(
+		"keeps a former language's ordinary carrier for a generated %s",
+		async (role, field, original, replacement, assetName) => {
+			const key = role === "icon" ? "modules.m0.icon" : "modules.m0.audio";
+			const edit = (json: AppJson) => {
+				const menu = json.modules[0];
+				menu[field] = { en: original, es: original };
+				(menu.forms[0] as Record<string, unknown>)[field] = {
+					en: original,
+					fr: replacement,
+				};
+				overriding(json, { [key]: replacement });
+			};
+			const outcome = await readWithMedia(app(), edit);
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const form = doc.forms[doc.formOrder[menu.uuid][0]];
+			const translatedFile = testMediaAssetId(assetName);
+			expect(form.mediaByFormerCode?.fr?.[role]).toBe(translatedFile);
+			expect(menu.mediaByLanguage?.eng?.[`${role}Override`]).toBe(
+				translatedFile,
+			);
+			const emitted = expandDoc(doc, { assets: manifestFor(doc) });
+			const packagedPath = emitted.modules[0].forms[0][field]?.fr;
+			expect(packagedPath).toBeTruthy();
+			expect(emitted.translations?.en?.[key]).toBe(packagedPath);
+			const named = await readWithMedia(app(), (json) => {
+				edit(json);
+				json.build_profiles = { field: { name: "Field", langs: ["en"] } };
+			});
+			expect(findings(named)).toEqual([
+				"application-and-settings/translations-generated-navigation-file-not-packaged",
+			]);
+		},
+	);
+
 	it("keeps an override equal to the full-app fallback for a limited installation", async () => {
 		const outcome = await readWithMedia(app(), (json) => {
 			json.langs = [...(json.langs as string[]), "fr"];

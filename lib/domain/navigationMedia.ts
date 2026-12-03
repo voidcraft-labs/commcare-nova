@@ -227,12 +227,12 @@ export function navigationAssetPackaged(
 	overrideLanguage: string,
 	asset: IconRef,
 ): boolean {
-	const carried = (languages: readonly string[]) =>
+	const carried = (languages: readonly string[], includeFormer = false) =>
 		languages.some((language) =>
-			ordinaryNavigationAsset(doc, app, role, language, asset),
+			ordinaryNavigationAsset(doc, app, role, language, asset, includeFormer),
 		);
 	return (
-		carried(app.languageOrder) &&
+		carried(app.languageOrder, true) &&
 		Object.values(doc.appSettings.installationProfiles ?? {}).every(
 			(profile) =>
 				!profile.languages.includes(overrideLanguage) ||
@@ -249,10 +249,15 @@ function ordinaryNavigationAsset(
 	role: "icon" | "audioLabel",
 	language: string,
 	asset: IconRef,
+	includeFormer: boolean,
 ): boolean {
 	const used = (carrier: NavigationMedia | undefined) =>
 		carrier !== undefined &&
-		storedNavigationFile(carrier, role, language) === asset;
+		(storedNavigationFile(carrier, role, language) === asset ||
+			(includeFormer &&
+				Object.values(carrier.mediaByFormerCode ?? {}).some(
+					(slots) => slots[role] === asset,
+				)));
 	if (
 		doc.moduleOrder.some((uuid) => {
 			const module = doc.modules[uuid];

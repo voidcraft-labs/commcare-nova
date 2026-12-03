@@ -370,6 +370,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
     from io import BytesIO
     from zipfile import ZipFile
 
+    from corehq import privileges
     from lxml import etree
 
     from proof.android import observe
@@ -377,8 +378,11 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
     from proof.checks.compare.app_strings import parse_app_strings
     from proof.editors import vellum
     from proof.editors.conftest import write_evidence
-    from proof.hq import operations
-    from proof.matrix import ops, registry
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages
     from proof.matrix.bases.hq_media import LABEL_AUDIO, LABEL_IMAGE, LOOSE_IMAGE
@@ -418,20 +422,65 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         assert getattr(held.get_form(form.unique_id), field) == {"en": ordinary, "fr": path}
         assert path not in held.all_media_paths(lang="en")
         assert path in held.all_media_paths()
-        with project.released(None, label=f"former-language-{kind}") as release:
-            archive = observe.release_archive(release)
-            with ZipFile(BytesIO(archive)) as files:
-                assert any(name.endswith(path.removeprefix("jr://file/")) for name in files.namelist())
-                assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == path
-            blobs = Blobs()
-            observed = nav(release, blobs, label=f"former-language-{kind}", archive=archive, paths=[[]])
-            answer = blobs.get_json(observed["answer"])
-            android_walk_evidence(answer)
-            assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
-            menu = answer["navs"][FIRST_MENU]["steps"][-1]["menu"]
-            role = "image" if kind == "icon" else "audio"
-            [shown] = [item[role] for item in menu["items"] if (item.get(role) or {}).get("uri") == path]
-            assert shown["held"] is True, shown
+        def worker(stage):
+            with project.released(None, label=f"former-language-{kind}-{stage}") as release:
+                archive = observe.release_archive(release)
+                with ZipFile(BytesIO(archive)) as files:
+                    assert any(name.endswith(path.removeprefix("jr://file/")) for name in files.namelist())
+                    assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == path
+                blobs = Blobs()
+                observed = nav(release, blobs, label=f"former-language-{kind}-{stage}", archive=archive, paths=[[]])
+                answer = blobs.get_json(observed["answer"])
+                android_walk_evidence(answer)
+                assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+                menu = answer["navs"][FIRST_MENU]["steps"][-1]["menu"]
+                role = "image" if kind == "icon" else "audio"
+                [shown] = [item[role] for item in menu["items"] if (item.get(role) or {}).get("uri") == path]
+                assert shown["held"] is True, shown
+            return shown
+
+        first = worker("source")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("former-language-source-api-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            app_reads = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+        source_read = retain.reading_input(
+            app_reads, project_data, media, registry.base(document.id), claims="full",
+        )
+        source_read["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+        write_evidence(f"former-language-{kind}-hq-source", source_read)
+        reading = {
+            "id": f"former-language-{kind}-round-trip",
+            "mode": "first-read",
+            "input": source_read,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+
+        def identities(app):
+            return [(m.unique_id, [(f.unique_id, f.xmlns) for f in m.forms]) for m in app.modules]
+
+        [publication] = retain.run_bundle([{
+            **reading,
+            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [
+                {"kind": "setAppName", "name": "Former language media reviewed in Nova"},
+            ]},
+        }])
+        assert publication["kind"] == "read", publication.get("findings")
+        output = publication["application"]
+        assert output["name"] == "Former language media reviewed in Nova"
+        assert output["translations"]["en"][key] == path
+        assert output["modules"][0]["forms"][0][field] == {"en": ordinary, "fr": path}
+        with author.step("publish-former-language-media-to-original-app"):
+            reply = operations.apply_upload(unit, nova_shaped_upload(output, output["name"], app_id=app_id))
+        assert reply.status == 200 and reply.response["success"], reply
+        uploaded = operations.held_app(unit, app_id)
+        assert identities(uploaded) == identities(held)
+        reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        assert getattr(operations.held_app(unit, app_id).get_form(form.unique_id), field) == {"en": ordinary, "fr": path}
+        shown = worker("reopened")
+        assert shown == first
         ops.set_json(author, app_id, "/build_profiles", {
             "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
         })
