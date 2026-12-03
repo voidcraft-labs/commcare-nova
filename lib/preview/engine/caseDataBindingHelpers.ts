@@ -2123,16 +2123,7 @@ function caseOperationAnswerScopes(
 				"The submitted form could not match its nested repeat rows. Reload the form and submit again.",
 			);
 	}
-	const scopes: OperationScopeIterations[] = [
-		{ iterations: [bindings(answers.root)] },
-		...repeats.map(({ repeat }) => ({
-			repeat,
-			iterations: (supplied.get(repeat)?.iterations ?? []).map(bindings),
-		})),
-	];
 	const layout = caseEffectLayout(doc, formUuid, operations, appendedRoot);
-	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
-		return { scopes };
 
 	const children = new Map<Uuid | undefined, Uuid[]>();
 	const rows = new Map<Uuid, Map<number, number[]>>();
@@ -2181,6 +2172,37 @@ function caseOperationAnswerScopes(
 		}
 		rows.set(repeat, byParent);
 	}
+	// Each instance gets the ordinal within its actual siblings, followed
+	// by those of its enclosing rows. The supplied arrays are flattened by
+	// repeat definition, so a flattened index cannot stand for position().
+	const positions = new Map<Uuid, ReadonlyMap<Uuid, number>[]>();
+	for (const { repeat, parentRepeat } of [...repeats].reverse()) {
+		const offsets: ReadonlyMap<Uuid, number>[] = [];
+		const enclosing =
+			parentRepeat === undefined ? undefined : positions.get(parentRepeat);
+		for (const [parent, siblings] of rows.get(repeat) ?? []) {
+			for (const [offset, iteration] of siblings.entries()) {
+				const row = new Map(enclosing?.[parent]);
+				row.set(repeat, offset);
+				offsets[iteration] = row;
+			}
+		}
+		positions.set(repeat, offsets);
+	}
+	const scopes: OperationScopeIterations[] = [
+		{ iterations: [bindings(answers.root)] },
+		...repeats.map(({ repeat }) => ({
+			repeat,
+			iterations: (supplied.get(repeat)?.iterations ?? []).map(
+				(entries, index) => ({
+					...bindings(entries),
+					repeatPositions: positions.get(repeat)?.[index],
+				}),
+			),
+		})),
+	];
+	if (!layout && !repeats.some((scope) => scope.parentRepeat !== undefined))
+		return { scopes };
 
 	if (layout)
 		return {
@@ -2797,7 +2819,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const {
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
-		allocatedTargetTypes,
+		directTargetTypes,
 	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
@@ -3049,7 +3071,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					: loadKeys.length > 0 || load.close_condition.type !== "never"
 						? "childless"
 						: "omitted";
-		const targetTypes = allocatedTargetTypes.get(operation.uuid);
+		const targetTypes = directTargetTypes.get(operation.uuid);
 		return {
 			operation,
 			guardConditions,
@@ -3062,7 +3084,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 					boundOperation.writes?.some((write) => write.via === undefined)) && {
 					declaresOwnUpdate: true as const,
 				}),
-			...(targetTypes !== undefined && { allocatedTargetTypes: targetTypes }),
+			...(targetTypes !== undefined && { directTargetTypes: targetTypes }),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),

@@ -1041,7 +1041,7 @@ export function addCaseOperationAfterMutations(
 					doc,
 					formUuid,
 					spliceEntryAfter(orderedCaseOperations(form), value, after),
-				).allocatedTargetTypes.get(value.uuid)
+				).directTargetTypes.get(value.uuid)
 			: undefined;
 	return [
 		...caseOperationCatalogMutations(
@@ -1112,7 +1112,7 @@ export function updateCaseOperationMutations(
 					orderedCaseOperations(form).map((candidate) =>
 						candidate.uuid === value.uuid ? value : candidate,
 					),
-				).allocatedTargetTypes.get(value.uuid)
+				).directTargetTypes.get(value.uuid)
 			: undefined;
 	return [
 		...caseOperationCatalogMutations(

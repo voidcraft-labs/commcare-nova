@@ -48,6 +48,7 @@ import {
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
+	relativeFormPositionField,
 	restoredCasePosition,
 	type SessionContextField,
 	type Term,
@@ -119,6 +120,7 @@ export type WireTarget =
 export interface WireTermBindings {
 	/** Concrete Preview answers and generated case-operation nodes outside the authored graph. */
 	readonly formFields?: ReadonlyMap<Uuid, WireExpr>;
+	readonly formRepeatPositions?: ReadonlyMap<Uuid, WirePath>;
 	readonly formCaseProperty?: (caseType: string, property: string) => WireExpr;
 	readonly operationIds?: ReadonlyMap<Uuid, WireExpr>;
 	readonly rootCaseIdWireExpr?: WireExpr;
@@ -1062,7 +1064,13 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 	switch (expr.kind) {
 		case "negate":
 			return w.neg(emit(expr.value));
-		case "call":
+		case "call": {
+			const repeat = relativeFormPositionField(expr);
+			const positioned =
+				repeat === undefined
+					? undefined
+					: ctx.bindings.formRepeatPositions?.get(repeat);
+			if (positioned !== undefined) return w.call("position", [positioned]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [
@@ -1074,6 +1082,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						w.str(""),
 					])
 				: emitCall(expr.fn, expr.args, ctx, use);
+		}
 		case "here":
 			return w.call("here");
 		case "case-list-lookup-count": {

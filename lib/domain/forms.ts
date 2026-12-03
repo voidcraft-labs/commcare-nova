@@ -929,13 +929,23 @@ export function targetsCaseIdWithoutTypeAssertion(
 		operation.action === "own" ||
 		operation.action === "create" ||
 		(operation.target.kind !== "op" && operation.target.kind !== "session") ||
-		operation.links?.length
+		operation.links?.some((link) => link.target !== null)
 	)
 		return false;
 	const assignsType =
 		operation.retype !== undefined || operation.retypeExpression !== undefined;
+	// Nova's existing same-type assignments rely on the source type check
+	// to make that assignment idempotent, including on a deterministic ID.
 	if (
-		operation.target.kind === "session" &&
+		operation.retype === operation.caseType &&
+		operation.retypeExpression === undefined &&
+		!(
+			operation.placement?.kind === "save-to-case" &&
+			operation.placement.noRetypeKeyGuard
+		)
+	)
+		return false;
+	if (
 		assignsType &&
 		(operation.retypeCondition === undefined ||
 			operation.retypeCondition.kind === "match-all") &&

@@ -1,5 +1,5 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
-import { restoredCasePosition } from "./types";
+import { relativeFormPositionField, restoredCasePosition } from "./types";
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
@@ -1350,6 +1350,17 @@ function admission(
 		);
 
 	if (ctx.ruleSet === "record") {
+		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
+			const repeat = relativeFormPositionField(expression);
+			const source = ctx.sourceNode.uuid;
+			if (
+				repeat !== undefined &&
+				ctx.form?.fields.get(repeat)?.kind === "repeat" &&
+				(repeat === source ||
+					ctx.form.fields.get(source)?.repeats.includes(repeat))
+			)
+				return undefined;
+		}
 		// The no-argument position reads the current choice candidate. Core's
 		// one-argument form reads the first named node and fails if it is absent.
 		if (

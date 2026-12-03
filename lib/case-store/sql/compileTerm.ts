@@ -180,6 +180,8 @@ export interface TermBindings {
 
 	/** Form-local values keyed by stable field UUID (submission contexts only). */
 	formFields?: ReadonlyMap<string, FormFieldBindingValue>;
+	/** The live row positions of this submission's enclosing repeats. */
+	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;

@@ -689,7 +689,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 				const caseType = block.action === "own" ? menuType : block.caseType;
 				noteType(caseTypes, caseType);
 				const initial =
-					block.allocatedTargetTypes ??
+					block.directTargetTypes ??
 					(block.typeExpression === undefined && caseType
 						? block.typeChoice === undefined ||
 							block.typeChoice.reapplyPrimaryAtEnd
@@ -1215,7 +1215,7 @@ export function catalogAsRead(
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
 			const operations = orderedCaseOperations(form);
-			const { allocatedTargetTypes } = analyzeCaseOperationTargetOrder(
+			const { directTargetTypes } = analyzeCaseOperationTargetOrder(
 				doc,
 				formUuid,
 				operations,
@@ -1229,7 +1229,7 @@ export function catalogAsRead(
 				const destinations = [
 					...(possibleCaseOperationWriteTypes(
 						op,
-						allocatedTargetTypes.get(op.uuid) ?? caseType,
+						directTargetTypes.get(op.uuid) ?? caseType,
 					) ?? []),
 				].filter(
 					(type) =>
