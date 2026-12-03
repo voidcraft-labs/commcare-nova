@@ -1676,3 +1676,114 @@ def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
             [reply] = [reply for step in round_trip["steps"]
                        for reply in (step.get("list") or {}).get("lookupReturns", [])]
             assert reply["sent"] == {"villages": str(value + 1)} and reply["after"] == ["Cedar"], reply
+
+
+def test_android_lookup_uses_the_current_menu_declarations(hq, editor_driver):
+    """The same list can open from a menu command or directly from a form command."""
+    from corehq import privileges
+
+    from proof.editors import pages
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import lookups
+
+    config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOOKUP_TABLES"})
+    instance = "item-list:villages"
+    rows = f"instance('{instance}')/villages_list/villages"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-menu-cedar", "Cedar"),),
+    )
+    with hq_check(config) as (state, _):
+        app_id, menu = _lookup_case_list(
+            state, editor_driver, extras=[{"key": "villages", "value": f"count({rows})"}],
+        )
+        author = Authoring(state, {}, registry.base("hq-lookups").id, operation=state.operation, driver=editor_driver)
+        lookups.make_tables(author, [lookups.TABLES[1]])
+        ops.set_json(author, app_id, "/modules/0/module_filter", f"count({rows}) > 0")
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        def verify(scope, expected):
+            with formplayer.serve(state, None, app_id, database=database, label=scope) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as files:
+                    suite = etree.fromstring(files.read("suite.xml"))
+                [detail_id] = suite.xpath("./detail[lookup]/@id")
+                [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail_id]", detail_id=detail_id)
+                [form_command] = entry.xpath("./command/@id")
+                [menu_command] = suite.xpath("./menu[command/@id=$command]/@id", command=form_command)
+                assert entry.xpath("./instance[@id=$fixture]/@src", fixture=instance) == []
+                assert suite.xpath(
+                    "./menu[@id=$menu]/instance[@id=$fixture]/@src", menu=menu_command, fixture=instance,
+                ) == [f"jr://fixture/{instance}"]
+
+                def walk(command):
+                    blobs = Blobs()
+                    record = observe.app(
+                        served, blobs, archive=archive, label=f"{scope}-{command}",
+                        commands=[command], case_lookup_returns=[{"primary": "Cedar"}],
+                    )
+                    evidence = blobs.get_json(record["answer"])
+                    write_evidence(f"{scope}-{command}", evidence)
+                    assert evidence["install"] == "Installed", evidence
+                    assert evidence["signIn"].startswith("Success("), evidence
+                    return evidence["walks"][command]
+
+                via_menu = walk(menu_command)
+                assert "raised" not in via_menu, via_menu
+                [reply] = [reply for step in via_menu["steps"]
+                           for reply in (step.get("list") or {}).get("lookupReturns", [])]
+                assert reply["sent"] == {"villages": expected} and reply["after"] == ["Cedar"], reply
+                direct = walk(form_command)
+                assert "EntitySelectCalloutSetup.buildCalloutIntent" in direct["raised"]["stack"], direct
+                assert instance in direct["raised"]["stack"], direct
+
+        verify("lookup-menu-hq-authored", "3")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("lookup-menu-api"):
+                credential = operations.seed_api_user(state, "lookup-menu@example.org", mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            options = {
+                "mode": "first-read",
+                "input": retain.reading_input(
+                    answers, tables, media, registry.base("hq-case-lists"), claims="full",
+                ),
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            [read] = retain.run_bundle([{"id": "lookup-menu-scope-source", **options}])
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            [module] = doc["moduleOrder"]
+            lookup = doc["modules"][module]["caseListConfig"]["deviceLookup"]
+            [extra] = lookup["extras"]
+            [edit] = retain.run_bundle([{
+                "id": "lookup-menu-scope-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": module,
+                    "patch": {"deviceLookup": {**lookup, "extras": [{
+                        **extra,
+                        "formula": {
+                            "kind": "arith", "op": "+", "left": extra["formula"],
+                            "right": {"kind": "term", "term": {"kind": "literal", "value": 1}},
+                        },
+                    }]}},
+                }]},
+            }])
+            assert edit["kind"] == "read", edit.get("findings")
+            application = edit["application"]
+            original = [(form.unique_id, form.xmlns) for form in
+                        operations.held_app(state, app_id).get_module_by_unique_id(menu).forms]
+            with author.step("lookup-menu-in-place-publish"):
+                uploaded = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert uploaded.status == 200 and uploaded.response["success"], uploaded
+            reopened = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused
+            held = operations.held_app(state, app_id).get_module_by_unique_id(menu)
+            assert original == [(form.unique_id, form.xmlns) for form in held.forms]
+            verify("lookup-menu-nova-republished", "4")

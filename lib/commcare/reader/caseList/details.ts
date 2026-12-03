@@ -62,8 +62,9 @@ import { recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import {
-	intersectObservedSuiteSources,
+	reachableLookupSuiteSources,
 	sharedSources,
+	suiteLookupScope,
 } from "../../hq/suiteDetailSources";
 import { emptyShortListColumns } from "../../hqJson/caseList";
 import { hqXPath, hqXPathText } from "../../hqJson/xpath";
@@ -1867,12 +1868,12 @@ function readDetailKeys(
 				parsedLookup;
 			wording.lookup = heading;
 			const scopeIds = [
-				`m${module.index}_case_short`,
-				`m${module.index}_search_short`,
+				suiteLookupScope(`m${module.index}_case_short`),
+				suiteLookupScope(`m${module.index}_search_short`),
 			];
 			const lookupScope = {
 				suiteNavigation: scopeIds,
-				navigationSources: intersectObservedSuiteSources(
+				navigationSources: reachableLookupSuiteSources(
 					ctx.input.suiteDetails,
 					scopeIds,
 				),
