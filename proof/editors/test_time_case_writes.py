@@ -63,6 +63,7 @@ def _save_in_vellum(root, _form, calculation):
         ("time", "string", CLOCK, CLOCK, "2025-04-06T00:24:47.125+05:30", "2025-04-05T18:54:47.125000Z"),
         ("select", "string", "2 1", "evening morning", NOTE, NOTE),
         ("instant", "string", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z", NOTE, NOTE),
+        ("instant", "int", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z", "21", "21"),
         ("instant", "dateTime", "2025-04-06T06:24:47.125Z", "2025-04-06T06:24:47.125000Z",
          "2025-04-06T06:24:47.125Z", "2025-04-06"),
         ("save-to-case-day", "string", "2025-04-06T06:24:47.125Z", "2025-04-06", NOTE, NOTE),
@@ -74,7 +75,7 @@ def _save_in_vellum(root, _form, calculation):
     ],
     ids=[
         "time-and-text", "day-and-text", "day-and-time", "time-and-offset-text",
-        "multiple-choices-and-text", "instant-and-text", "instant-and-day", "save-to-case-day-and-text",
+        "multiple-choices-and-text", "instant-and-text", "instant-and-whole-number", "instant-and-day", "save-to-case-day-and-text",
         "conditional-save-number", "conditional-save-day",
         "conditional-truth-of-text-zero", "conditional-truth-of-computed-number",
         "multiple-choice-codes-form-received-datetime",
@@ -224,7 +225,7 @@ def test_mixed_clock_answers_keep_the_shared_case_value_after_a_nova_edit(
             "id": "time-and-text-after-nova-edit",
             "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
                 "kind": "updateField", "uuid": note,
-                "targetKind": {"time": "time", "dateTime": "datetime"}.get(right_kind, "text"),
+                "targetKind": {"time": "time", "dateTime": "datetime", "int": "int"}.get(right_kind, "text"),
                 "patch": {"label": {"parts": [{"kind": "text", "text": updated}]}},
             }]},
         }])

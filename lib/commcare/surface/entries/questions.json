@@ -3946,10 +3946,9 @@
 		"item": "a SaveToCase `case_type` row that gives a case a type whose property of a name the case's earlier type holds is of another type where an existing value would need conversion (for example, text that the later type would read as a date)",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "type-change-to-a-type-holding-a-property-as-another-type",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a change of a case's type that keeps a value the later type holds as another type: a device and CommCare HQ's server change only the case's type and keep every property as it is (Core's `CaseXmlParser.updateCase`, `setTypeId`; HQ's `update_strategy.py::SqlCaseUpdateStrategy._apply_update_action`, `_update_known_properties`, which leaves `case_json` as it was), while Nova checks the destination types of all surviving values. The separate fresh-case Date shapes replace the incompatible property explicitly. A conditional or unrelated writer still cannot guarantee replacement. Same-type properties and dates carried as text keep their stored values (`lib/domain/caseRetype.ts::planCaseRetype`, `CASE_OPERATION_RETYPE_UNSAFE`). A property the later type holds nowhere, or holds only through a read that no writer of its own and no declaration types, is carried onto it as the earlier type types it (`caseManagement/catalog.ts::carryRetypedProperties`)",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: The case keeps its stored property values when its type changes. Preview validates only the leaves the form writes against the destination. CommCare Core and HQ keep the same submitted values and use the destination case type.",
 		"subject": "save-to-case",
-		"owner": "forms-and-case-management",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -3961,8 +3960,8 @@
 			}
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "case type and submitted update leaves",
+			"markers": ["printed"]
 		},
 		"gates": []
 	},

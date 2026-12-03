@@ -1371,6 +1371,7 @@ export function buildCaseOperations(
 		const optionalScalarTextPaths: FormPath[] = [];
 		const keepLaterOwnerTextAfterWrites =
 			operation.ownerAfterCreate?.keepOwnerTextAfterWrites === true;
+		const nativeOwner = operation.ownerAfterCreate?.nativeUpdate;
 		const updateChildren: Element[] = [];
 		const retypeIndex =
 			operation.placement?.kind === "save-to-case"
@@ -1378,10 +1379,15 @@ export function buildCaseOperations(
 				: rename === undefined
 					? 0
 					: 1;
+		const beforeNativeOwner =
+			nativeOwner !== undefined && nativeOwner.position < retypeIndex
+				? retypeIndex - 1
+				: retypeIndex;
 		if (rename !== undefined) updateChildren.push(el("case_name", {}));
 		if (
 			(!create && operation.owner !== undefined) ||
 			(operation.ownerAfterCreate !== undefined &&
+				nativeOwner === undefined &&
 				!keepLaterOwnerTextAfterWrites)
 		) {
 			updateChildren.push(el("owner_id", {}));
@@ -1392,7 +1398,9 @@ export function buildCaseOperations(
 			operation.retype !== undefined ||
 			operation.retypeExpression !== undefined
 		)
-			updateChildren.splice(retypeIndex, 0, el("case_type", {}));
+			updateChildren.splice(beforeNativeOwner, 0, el("case_type", {}));
+		if (nativeOwner !== undefined)
+			updateChildren.splice(nativeOwner.position, 0, el("owner_id", {}));
 
 		const caseChildren: Element[] = [];
 		if (create) {
@@ -1524,7 +1532,8 @@ export function buildCaseOperations(
 						xpath: {
 							nodeset: typePath.toWire(),
 							calculate:
-								createType ??
+								// Vellum moves a bare string to the fixed type dropdown.
+								(createType?.k === "str" ? w.paren(createType) : createType) ??
 								(typeChoice !== undefined
 									? w.call("if", [
 											emitExpression(
@@ -1685,7 +1694,7 @@ export function buildCaseOperations(
 					: "case_operation_owner_condition";
 				if (ownerCondition === undefined)
 					requiredScalarTextPaths.push(ownerPath);
-				else if (!keepLaterOwnerTextAfterWrites)
+				else if (!keepLaterOwnerTextAfterWrites && nativeOwner === undefined)
 					conditionalOwner = {
 						path: ownerPath,
 						condition: ownerCondition,
@@ -1710,14 +1719,16 @@ export function buildCaseOperations(
 									ownSlot(slot),
 								),
 							}),
-							calculate: keepLaterOwnerTextAfterWrites
-								? value
-								: caseScalarTextValueCalculation(value),
+							calculate:
+								keepLaterOwnerTextAfterWrites || nativeOwner?.raw
+									? value
+									: caseScalarTextValueCalculation(value),
 						},
 					},
 					context,
 				);
-				if (keepLaterOwnerTextAfterWrites) laterOwnerBind = bind;
+				if (keepLaterOwnerTextAfterWrites || nativeOwner !== undefined)
+					laterOwnerBind = bind;
 				else blockBinds.push(bind);
 			}
 			for (const write of writes) {
@@ -1824,12 +1835,19 @@ export function buildCaseOperations(
 				}
 				blockBinds.push(xel("bind", { xpath: attributes }, context));
 			}
-			if (laterOwnerBind !== undefined) blockBinds.push(laterOwnerBind);
+			if (laterOwnerBind !== undefined && nativeOwner === undefined)
+				blockBinds.push(laterOwnerBind);
 			if (retypeBind !== undefined)
 				blockBinds.splice(
-					Math.min(firstUpdateBind + retypeIndex, blockBinds.length),
+					Math.min(firstUpdateBind + beforeNativeOwner, blockBinds.length),
 					0,
 					retypeBind,
+				);
+			if (laterOwnerBind !== undefined && nativeOwner !== undefined)
+				blockBinds.splice(
+					Math.min(firstUpdateBind + nativeOwner.position, blockBinds.length),
+					0,
+					laterOwnerBind,
 				);
 		}
 		if (closesHere) {
@@ -1892,23 +1910,26 @@ export function buildCaseOperations(
 						{
 							xpath: {
 								nodeset: linkPath.toWire(),
-								calculate: emitTarget(
-									link.target,
-									linkPath,
-									repeat,
-									fields,
-									priorCreates,
-									basicCreateIds,
-									linkExpression,
-									linkSnapshotType,
-									selectedCaseRef(linkPath),
-								),
+								calculate:
+									link.keepTargetId && link.target.kind === "expression"
+										? linkExpression(link.target.expr, linkPath)
+										: emitTarget(
+												link.target,
+												linkPath,
+												repeat,
+												fields,
+												priorCreates,
+												basicCreateIds,
+												linkExpression,
+												linkSnapshotType,
+												selectedCaseRef(linkPath),
+											),
 							},
 						},
 						context,
 					),
 				);
-				if (link.target.kind === "expression") {
+				if (link.target.kind === "expression" && !link.keepTargetId) {
 					const guardIdPath = guardCaseIdPath("type");
 					const linked = emitTarget(
 						link.target,
