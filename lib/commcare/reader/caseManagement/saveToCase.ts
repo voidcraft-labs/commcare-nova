@@ -1613,13 +1613,13 @@ function laterOwnerGuardIsHeld(
 	);
 }
 
-/** A following text guard can set the primary type or preserve the selected type under the primary label. */
-function guardWithPrimaryTypeLabel(
+/** An existing Nova text guard marks the legacy two-type representation. An
+ * ordinary Vellum calculation with two choices keeps its full expression. */
+function caseTypeChoiceGuard(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	primary: string,
-): "restore" | "chosen" | undefined {
-	if (block.repeat !== null) return undefined;
+): "restore" | "chosen" | "computed" | undefined {
 	const name = block.path.at(-1);
 	const parent = block.element.parent;
 	if (name === undefined || parent === null || !isTag(parent)) return undefined;
@@ -1633,20 +1633,24 @@ function guardWithPrimaryTypeLabel(
 		!isAllocatedName(
 			guard.path.at(-1) ?? "",
 			generatedBaseName("guard", name, "text"),
-		) ||
-		guard.element.attribs["vellum:case_type"] !== primary
+		)
 	)
+		return undefined;
+	const label = guard.element.attribs["vellum:case_type"];
+	if (label !== "" && (label !== primary || block.repeat !== null))
 		return undefined;
 	const calculate = bindsUnder(xform, guard.path).get("case/update/case_type")
 		?.attribs.calculate;
-	if (literalOf(calculate) === primary) return "restore";
+	if (label === primary && literalOf(calculate) === primary) return "restore";
 	return calculate !== undefined &&
 		sameXPathText(
 			calculate,
 			`current()/../../../../${name}/case/create/case_type`,
 			{ ruleSet: "form" },
 		)
-		? "chosen"
+		? label === primary
+			? "chosen"
+			: "computed"
 		: undefined;
 }
 
@@ -1733,24 +1737,21 @@ function readBlock(
 				{ name: reserved, reason: "platform-owned-output" },
 				typeBind,
 			);
-		const primaryLabelGuard = guardWithPrimaryTypeLabel(
-			xform,
-			block,
-			primaryType.value,
-		);
+		const choiceGuard = caseTypeChoiceGuard(xform, block, primaryType.value);
 		if (
 			names.every(
 				(type) => caseOperationCaseTypeNameProblem(type) === undefined,
 			) &&
-			(primaryLabelGuard !== undefined || names.every(isDeclared))
+			choiceGuard !== undefined &&
+			(choiceGuard !== "computed" || names.every(isDeclared))
 		) {
 			choiceType = {
 				type: primaryType.value,
 				otherwise: alternateType.value,
-				...(primaryLabelGuard === "restore" && {
+				...(choiceGuard === "restore" && {
 					reapplyPrimaryAtEnd: true as const,
 				}),
-				...(primaryLabelGuard === "chosen" && {
+				...(choiceGuard === "chosen" && {
 					keepPrimaryGuardLabel: true as const,
 				}),
 				text: createTypeText.slice(caseCondition.from, caseCondition.to),
@@ -1762,13 +1763,22 @@ function readBlock(
 	// Vellum removes the declared type when the create's type is an XPath.
 	// Keep the literal-only calculation itself, and resolve the fixed type
 	// before asking for that static metadata.
-	const typeCalculation =
+	const constantCalculation =
 		declaredType === "" ? readFixedCaseType(createTypeText) : undefined;
+	const constantType =
+		constantCalculation === undefined
+			? undefined
+			: fixedCaseTypeOf(constantCalculation);
+	const typeCalculation =
+		constantType !== undefined &&
+		caseOperationCaseTypeNameProblem(constantType) === undefined
+			? constantCalculation
+			: undefined;
 	const typeExpression =
 		declaredType === "" &&
 		typeBind !== undefined &&
 		createTypeText !== undefined &&
-		literalType === undefined &&
+		syntax?.kind !== "string" &&
 		typeCalculation === undefined &&
 		choiceType === undefined &&
 		syntax !== undefined
@@ -3169,7 +3179,11 @@ export function readSaveToCaseBlocks(
 	for (const candidate of proposed) {
 		let { read } = candidate;
 		const guardKinds = guardKindsBeside(read.block, guards);
-		if (read.retypeExpression !== undefined && !guardKinds.includes("retype")) {
+		if (
+			(read.retypeExpression !== undefined ||
+				(read.retype !== undefined && read.retype !== read.caseType)) &&
+			!guardKinds.includes("retype")
+		) {
 			read = { ...read, noRetypeKeyGuard: true };
 			candidate.read = read;
 		}

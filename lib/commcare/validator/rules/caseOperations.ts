@@ -957,7 +957,9 @@ function validateOperation(
 			);
 		}
 		const plan = planCaseRetype(ctx.doc, operation.caseType, operation.retype);
-		if (!plan.safe) {
+		const calculatesInitialType =
+			operation.action === "create" && operation.typeExpression !== undefined;
+		if (!plan.safe && !calculatesInitialType) {
 			errors.push(
 				opError(
 					ctx,
@@ -967,6 +969,7 @@ function validateOperation(
 				),
 			);
 		} else if (
+			!calculatesInitialType &&
 			!plan.wirePortable &&
 			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
 				undefined

@@ -554,8 +554,13 @@ export function caseDatabaseXPathInstance(
 	);
 	const propertyTypesFor = (caseType: string) =>
 		new Map([
-			...(propertyTypesByCaseType.get(caseType) ?? new Map()),
-			...(storedPropertyTypesByCaseType.get(caseType) ?? new Map()),
+			...(propertyTypesByCaseType.get(normalizeCaseScalarTextValue(caseType)) ??
+				[]),
+			...(storedPropertyTypesByCaseType.get(caseType) ??
+				storedPropertyTypesByCaseType.get(
+					normalizeCaseScalarTextValue(caseType),
+				) ??
+				[]),
 		]);
 	const indicesByCaseId = new Map<string, CaseIndexRow[]>();
 	for (const index of snapshot?.indices ?? []) {
