@@ -635,6 +635,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     "same-form-key-shared-prefix", "same-form-key-existing-same-type", "same-form-key-existing-other-type",
     "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
     "same-form-key-equal-root-answer", "same-form-key-fixed-consumer-type",
+    "same-form-key-native-order-diverges",
 ])
 def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
@@ -653,7 +654,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
 
     omit_inactive = guard_shape == "vellum-drops-case-relevance"
     same_form_key = guard_shape.startswith("same-form-key")
-    siblings = guard_shape != "same-form-key-no-sibling"
+    order_diverges = guard_shape == "same-form-key-native-order-diverges"
+    siblings = guard_shape != "same-form-key-no-sibling" and not order_diverges
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
     shared_answer = guard_shape == "same-form-key-equal-root-answer"
     equal_overlap = guard_shape == "same-form-key-equal-overlap" or shared_answer
@@ -705,6 +707,11 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
             leaves = "<case_type/>" + ("<source_note/>" if siblings else "")
             updates = [("update/case_type", "calculate=\"concat('ca', 'se')\"" if fixed_consumer_type
                         else f"calculate=\"'visit'\" relevant=\"{decision}\"")]
+            if order_diverges:
+                name, case_type, create, identifier, writes = first
+                first = (name, case_type, create + "<update><case_type/></update>", identifier,
+                         [*writes, ("update/case_type", 'calculate="\'visit\'" relevant="position(/data/changes) = 1"')])
+                updates = [("update/case_type", 'calculate="\'case\'" relevant="position(/data/changes) = 0"')]
             sibling_value = "/data/decision" if shared_answer else "'Kept sibling'"
             if siblings:
                 updates.append(("update/source_note", f'calculate="{sibling_value}"'))
@@ -726,7 +733,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                  f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
                  [("update/case_type", f'calculate="{guard_type}"')]),
             ]:
-                if fixed_consumer_type and name == guard:
+                if (fixed_consumer_type or order_diverges) and name == guard:
                     continue
                 content, binds = _block(name, case_type, inner, identifier, writes, group=group)
                 container.extend(etree.fromstring(f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'.encode())[:])
@@ -781,7 +788,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     keyed = case_id.startswith("nova-case-v1:")
                     identity = "keyed" if keyed else "unkeyed"
                     write_evidence(f"guard-{stage}-{guard_shape}-{identity}-{decision}", run)
-                    if decision == "yes" and keyed and not fixed_consumer_type:
+                    if decision == "yes" and keyed and not (fixed_consumer_type or order_diverges):
                         assert run["end"] == "submission-refused", run
                         continue
                     assert run["end"] == "submitted", run
@@ -801,6 +808,14 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     after = operations.process_case_blocks(state, submission, cases=existing_cases)
                     assert after.refusal is None
                     observed = after.touched[case_id].case
+                    if order_diverges:
+                        device = etree.fromstring(form_step(run)["caseDb"].encode())
+                        [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
+                        write_evidence(f"guard-{stage}-{guard_shape}-{decision}-primary-effects", {
+                            "hq": observed.type, "core": row.get("case_type"),
+                        })
+                        assert (observed.type, row.get("case_type")) == ("case", "visit")
+                        continue
                     if shared_prefix:
                         assert set(after.touched) == {selected_id, case_id}
                         assert observed.name == "Same case from the next block"
@@ -829,6 +844,12 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
         write_evidence(f"guarded-retype-{guard_shape}-reader-source", reading)
         [held] = retain.run_bundle([{"id": "guarded-retype-fallback", "mode": "first-read", "input": reading,
                                    "holds": [{"key": "app", "pointer": "", "value": None}]}])
+        if order_diverges:
+            assert held["kind"] == "account", held
+            assert "questions/a-keyed-savetocase-create-in-no-order-nova-holds-beside-the-form-s-other-changes" in {
+                finding["code"] for finding in held["findings"]
+            }, held["findings"]
+            return
         assert held["kind"] == "read", held.get("findings")
         doc = held["held"][0]["found"]
         [guarded] = [effect for form in doc["forms"].values() for effect in form.get("caseOperations", ())
