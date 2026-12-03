@@ -148,6 +148,7 @@ export async function submitAppTest(
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
 					cases: formContext.cases,
+					aliasLinks: formContext.aliasLinks,
 					locations: formContext.cases.locations,
 					currentOwnerIds: context.restoreScope.ownerIds,
 					submittedCaseIds: receivedRows.flatMap((row) =>

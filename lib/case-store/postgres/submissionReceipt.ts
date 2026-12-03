@@ -140,36 +140,62 @@ export async function completeSubmissionReceipt(
 		readonly receipt: SubmissionReceipt;
 		readonly result: SubmissionEnvelopeResult;
 	},
-): Promise<void> {
+): Promise<SubmissionEnvelopeResult> {
 	const scope = args.receipt.openingCarryScope;
-	// Every submission completing a receipt already holds the app's
-	// relationship write lock. A retried receipt keeps its original order.
-	const journalOrder =
-		scope === undefined
-			? null
-			: sql<number>`(
-		select coalesce(max(device_journal_order), 0) + 1
-		from form_submission_intents
-		where app_id = ${args.appId} and project_id = ${args.projectId}
-		  and created_by = ${args.actorUserId}
-		  and result->>'openingCarryScope' = ${scope}
-		  and device_journal_order is not null
-	)`;
+	let result = args.result;
+	// The app's relationship write lock orders device receipts with their effects.
+	// Exact replays return the original order and accumulated case-identity state.
+	if (scope !== undefined) {
+		const latest = await trx
+			.selectFrom("form_submission_intents")
+			.select([
+				"device_journal_order",
+				sql<boolean>`result->>'deviceJournalHasCaseAliases' = 'true'`.as(
+					"has_case_aliases",
+				),
+			])
+			.where("app_id", "=", args.appId)
+			.where("project_id", "=", args.projectId)
+			.where("created_by", "=", args.actorUserId)
+			.where(sql<string>`result->>'openingCarryScope'`, "=", scope)
+			.where("device_journal_order", "is not", null)
+			.orderBy("device_journal_order", "desc")
+			.limit(1)
+			.executeTakeFirst();
+		const patch = result.caseDatabasePatch;
+		const caseAliases =
+			latest?.has_case_aliases ||
+			patch?.unsyncedReceivedCaseIds?.length ||
+			patch?.rows.some((row) => row.deviceReceivedCaseId !== undefined);
+		result = {
+			...result,
+			deviceJournalOrder: String(
+				BigInt(latest?.device_journal_order ?? "0") + BigInt(1),
+			),
+			...(caseAliases && { deviceJournalHasCaseAliases: true }),
+		};
+	}
+
 	const updated = await trx
 		.updateTable("form_submission_intents")
 		.set({
-			result: JSON.stringify(args.result),
-			device_journal_order: journalOrder,
+			result: JSON.stringify(result),
+			device_journal_order:
+				result.deviceJournalOrder === undefined
+					? null
+					: sql<number>`${result.deviceJournalOrder}::bigint`,
 		})
 		.where("app_id", "=", args.appId)
 		.where("project_id", "=", args.projectId)
 		.where("created_by", "=", args.actorUserId)
 		.where("entry_key", "=", args.receipt.entryKey)
 		.where("result", "is", null)
+		.returning("device_journal_order")
 		.executeTakeFirst();
-	if (Number(updated.numUpdatedRows) !== 1) {
+	if (!updated) {
 		throw new Error(
 			"The atomic form submission intent could not record its result.",
 		);
 	}
+	return result;
 }
