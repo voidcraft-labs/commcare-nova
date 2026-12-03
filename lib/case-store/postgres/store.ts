@@ -171,7 +171,10 @@ import type {
 } from "../submission";
 import { parseSubmissionEnvelopeResult } from "../submission";
 import { clearCaseIndices, replaceCaseIndex } from "./caseIndexWrites";
-import { withSubmittedDeviceCases } from "./deviceCaseRead";
+import {
+	type DeviceCaseReadMetadata,
+	withSubmittedDeviceCases,
+} from "./deviceCaseRead";
 import { caseSchemaIndexLockScope } from "./indexIdentity";
 import { retireCaseTypeSchemasInTransaction } from "./schemaRetirement";
 import {
@@ -413,7 +416,11 @@ function automationCriterionDateForAlias(alias: string, property: string) {
 	const storedText = sql<string | null>`${sql.ref(
 		`${alias}.properties`,
 	)} ->> ${property}`;
-	return compileStoredDate(sql`substring(${storedText} from 1 for 10)`);
+	return sql<Date | null>`case
+		when pg_input_is_valid(${storedText}, 'timestamptz')
+			and ${storedText} !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]24:'
+		then ${compileStoredDate(sql`substring(${storedText} from 1 for 10)`)}
+	end`;
 }
 
 function automationDateCriterionClause(criterion: {
@@ -3751,13 +3758,15 @@ export class PostgresCaseStore implements CaseStore {
 			? (args.submittedCaseType ??
 				normalizeCaseScalarTextValue(discovered.case_type))
 			: discovered.case_type;
-		// Scalar-only updates reach the case by ID and do not read its
-		// property schema. A calculated type may have no declared schema.
+		// A submitted scalar can target a calculated type with no schema.
+		// Administrative edits still check any declared schema before writing.
 		const validator =
 			args.patch.properties !== undefined &&
 			args.neutralTextProperties === undefined
 				? await this.getValidator(args.appId, schemaType, trx)
-				: undefined;
+				: !submitted
+					? await this.getValidator(args.appId, schemaType, trx, true)
+					: undefined;
 		const existing = await trx
 			.selectFrom("cases as c")
 			.select(["c.case_type", "c.parent_case_id", "c.properties"])
@@ -4247,10 +4256,11 @@ export class PostgresCaseStore implements CaseStore {
 		// on every joined `cases` row inside its subquery; the outer
 		// scan adds the anchor's Project filter.
 		const compiled = compileRelationPath(args.via, {
-			db: base,
+			db,
 			appId: args.appId,
 			projectId: this.requireProjectId(),
 			anchorAlias: "c",
+			reading: "casedb",
 		});
 		// `self` short-circuited above; the other three arms return
 		// `kind: "joined"`. The narrowing is structural.
@@ -4289,6 +4299,7 @@ export class PostgresCaseStore implements CaseStore {
 				`${leafAlias}.parent_case_id as parent_case_id`,
 				`${leafAlias}.properties as properties`,
 				`${leafAlias}.legacy_time_tags as legacy_time_tags`,
+				`${leafAlias}.__nova_device_case_metadata as __nova_device_case_metadata`,
 			])
 			.execute();
 		// Cast through `unknown` because Kysely's typed builder over
@@ -6344,11 +6355,23 @@ export class PostgresCaseStore implements CaseStore {
 	 * blueprint mutator must run `applySchemaChange` first so the
 	 * row is materialized before any write reaches this validator.
 	 */
+	private getValidator(
+		appId: string,
+		caseType: string,
+		executor: Transaction<Database>,
+	): Promise<ValidatorCacheEntry>;
+	private getValidator(
+		appId: string,
+		caseType: string,
+		executor: Transaction<Database>,
+		allowUndeclared: true,
+	): Promise<ValidatorCacheEntry | undefined>;
 	private async getValidator(
 		appId: string,
 		caseType: string,
 		executor: Transaction<Database>,
-	): Promise<ValidatorCacheEntry> {
+		allowUndeclared = false,
+	): Promise<ValidatorCacheEntry | undefined> {
 		const row = await executor
 			.selectFrom("case_type_schemas")
 			.select(["schema", "linked_only"])
@@ -6358,6 +6381,7 @@ export class PostgresCaseStore implements CaseStore {
 			.forShare()
 			.executeTakeFirst();
 		if (row === undefined) {
+			if (allowUndeclared) return undefined;
 			throw new SchemaNotSyncedError(appId, caseType);
 		}
 
@@ -6858,15 +6882,7 @@ function publicCaseRow<T extends object>(
 	} = row as T &
 		Partial<Record<PrivateCaseColumn, unknown>> &
 		Pick<CaseRow, "legacy_time_tags"> & {
-			readonly __nova_device_case_metadata?: Pick<
-				CaseRow,
-				| "deviceLocalOpenedOn"
-				| "deviceLocalModifiedOn"
-				| "deviceReceivedCaseId"
-				| "deviceDiffersFromRestore"
-				| "deviceEmptyExternalId"
-				| "deviceEmptyLocationId"
-			> | null;
+			readonly __nova_device_case_metadata?: DeviceCaseReadMetadata | null;
 		};
 	const properties = (row as { properties?: JsonObject }).properties;
 	const liveClockTags = Object.entries(legacy_time_tags ?? {}).filter(

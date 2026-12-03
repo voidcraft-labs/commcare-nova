@@ -1,6 +1,16 @@
 import { type Kysely, type Selectable, sql } from "kysely";
 import type { CaseIndicesTable, CasesTable, Database } from "../sql/database";
-import type { DeviceCaseDatabase } from "../store";
+import type { CaseRow, DeviceCaseDatabase } from "../store";
+
+export type DeviceCaseReadMetadata = Pick<
+	CaseRow,
+	| "deviceLocalOpenedOn"
+	| "deviceLocalModifiedOn"
+	| "deviceReceivedCaseId"
+	| "deviceDiffersFromRestore"
+	| "deviceEmptyExternalId"
+	| "deviceEmptyLocationId"
+>;
 
 /** Only readers over the submitted-device CTE have virtual restore metadata. */
 const submittedCaseReads = new WeakSet<Kysely<Database>>();

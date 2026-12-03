@@ -59,7 +59,10 @@ import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
-import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
+import {
+	type DeviceCaseReadMetadata,
+	readsSubmittedDeviceCases,
+} from "../postgres/deviceCaseRead";
 import type { Database } from "./database";
 import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
 
@@ -97,6 +100,7 @@ export function leafAliasForDepth(depth: number): string {
  */
 export interface RelationPathLeafRow extends Selectable<Database["cases"]> {
 	anchor_case_id: string;
+	__nova_device_case_metadata: DeviceCaseReadMetadata | null;
 }
 
 /** Compile context. */
