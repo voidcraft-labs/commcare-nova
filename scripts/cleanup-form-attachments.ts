@@ -10,6 +10,7 @@
  */
 
 import { closeCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { reclaimExpiredAndroidPreviewCallouts } from "@/lib/db/androidPreviewCallouts";
 import { withExclusiveCaptureCleanupWorker } from "@/lib/db/captureCleanupLease";
 import { runCaptureCleanupSchemaProbe } from "@/lib/db/captureCleanupSchemaProbe";
 import { preparePendingFormAttachments } from "@/lib/db/formAttachmentPreparation";
@@ -38,6 +39,12 @@ async function runMaintenance(): Promise<void> {
 	for (let batch = 0; batch < MAX_BATCHES; batch++) {
 		const retired = await reclaimExpiredPreviewSelections();
 		expiredPreviewSelections += retired;
+		if (retired < 32) break;
+	}
+	let expiredAndroidCallouts = 0;
+	for (let batch = 0; batch < MAX_BATCHES; batch++) {
+		const retired = await reclaimExpiredAndroidPreviewCallouts();
+		expiredAndroidCallouts += retired;
 		if (retired < 32) break;
 	}
 	let expiredRows = 0;
@@ -80,6 +87,7 @@ async function runMaintenance(): Promise<void> {
 	const summary = {
 		expiredOpeningSnapshots,
 		expiredPreviewSelections,
+		expiredAndroidCallouts,
 		prepared,
 		discarded,
 		preparationFailures,

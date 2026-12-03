@@ -152,6 +152,7 @@ import * as submittedPropertyValues from "./20261210020000_submitted_property_va
 import * as restoredCaseTypeIndex from "./20261210030000_restored_case_type_index";
 
 import * as previewCaseSelections from "./20261210030001_preview_case_selections";
+import * as androidPreviewCallouts from "./20261210030002_android_preview_callouts";
 
 export const CANONICAL_IDENTITY_FOUNDATION_MIGRATION_NAME =
 	"20260728000000_canonical_identity_foundation";
@@ -313,6 +314,7 @@ export const caseStoreMigrations: Record<string, Migration> = {
 	"20261210020000_submitted_property_values": submittedPropertyValues,
 	"20261210030000_restored_case_type_index": restoredCaseTypeIndex,
 	"20261210030001_preview_case_selections": previewCaseSelections,
+	"20261210030002_android_preview_callouts": androidPreviewCallouts,
 };
 
 export const caseStoreMigrationProvider: MigrationProvider = {

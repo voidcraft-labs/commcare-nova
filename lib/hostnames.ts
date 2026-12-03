@@ -126,6 +126,7 @@ export const HOSTNAME_ALLOWLIST = {
 	[HOSTNAMES.main]: [
 		"/",
 		"/api/apps",
+		"/api/android-preview",
 		"/api/auth",
 		"/api/chat",
 		"/api/compile",
