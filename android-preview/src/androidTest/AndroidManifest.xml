@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="app.commcare.nova.androidpreview.proof.LookupProbeActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.nova.proof.IDENTIFY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
