@@ -185,12 +185,16 @@ export function pathSteps(
 }
 
 /** A path read from `context`, a node path with an optional final `@name`:
- *  absolute from the data root `root`, or from `current()`, which is `context`. */
+ *  absolute from the data root `root`, from `current()`, or a bare relative
+ *  path when the evaluator is at `context` and no predicate changes it. */
 export function resolveContextPath(
 	node: FormSyntax,
 	context: readonly string[],
 	root: string,
-	options?: { readonly leadingParentsOnly: true },
+	options?: {
+		readonly leadingParentsOnly: true;
+		readonly allowRelative?: true;
+	},
 ): string[] | undefined {
 	const steps: string[] = [];
 	let start: "root" | "current" | undefined;
@@ -226,7 +230,8 @@ export function resolveContextPath(
 				return false;
 		}
 	};
-	if (!walk(node) || start === undefined) return undefined;
+	if (!walk(node) || (start === undefined && !options?.allowRelative))
+		return undefined;
 	let at: string[];
 	let rest = steps;
 	if (start === "root") {
