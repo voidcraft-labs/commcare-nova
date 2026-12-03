@@ -1,6 +1,7 @@
 import { loadedSearchModules } from "../entryDatumSupplies";
 import {
 	isQueriedChoiceSlot,
+	relativeFormPositionField,
 	restoredCaseAttribute,
 	restoredCasePosition,
 } from "./types";
@@ -1478,6 +1479,17 @@ function admission(
 				(expression.kind === "call" && expression.fn === "cond"))
 		)
 			return undefined;
+		if (profile.scope === "submission" && ctx.sourceNode?.kind === "field") {
+			const repeat = relativeFormPositionField(expression);
+			const source = ctx.sourceNode.uuid;
+			if (
+				repeat !== undefined &&
+				ctx.form?.fields.get(repeat)?.kind === "repeat" &&
+				(repeat === source ||
+					ctx.form.fields.get(source)?.repeats.includes(repeat))
+			)
+				return undefined;
+		}
 		// The no-argument position reads the current choice candidate. Core's
 		// one-argument form reads the first named node and fails if it is absent.
 		if (

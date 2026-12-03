@@ -78,7 +78,11 @@ import type {
 	RelationPath,
 	SwitchCase,
 } from "@/lib/domain/expression/types";
-import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import {
+	isConditionArm,
+	isRelationPath,
+	relativeFormPositionField,
+} from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";
 import {
@@ -327,7 +331,13 @@ export function compileExpression(
 		case "locations":
 		case "selected-cases":
 		case "case-list-search-text":
-		case "case-list-lookup-count":
+		case "case-list-lookup-count": {
+			const repeat = relativeFormPositionField(expr);
+			const position =
+				repeat === undefined
+					? undefined
+					: ctx.bindings.formRepeatPositions?.get(repeat);
+			if (position !== undefined) return eb.val(position);
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -336,6 +346,7 @@ export function compileExpression(
 						"The profiles with a Postgres target keep this read out; in a CSQL slot it appears only inside a runtime segment, which the fold evaluates in the browser first.",
 				}),
 			);
+		}
 		default: {
 			const _exhaustive: never = expr;
 			throw new Error(

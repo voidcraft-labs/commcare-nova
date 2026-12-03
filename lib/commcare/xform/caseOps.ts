@@ -108,7 +108,7 @@ import {
 	casePropertyStep,
 	type InstanceRoot,
 } from "../xpath/wire/rowScope";
-import type { WireExpr } from "../xpath/wire/tree";
+import type { WireExpr, WirePath } from "../xpath/wire/tree";
 import {
 	type CountPlacementRowNames,
 	countPlacementRowPieces,
@@ -999,7 +999,7 @@ export function buildCaseOperations(
 	const {
 		guards: inheritedGuardUuids,
 		expressionSnapshotTypes,
-		allocatedTargetTypes,
+		directTargetTypes,
 	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 	const byOperationUuid = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
@@ -1015,6 +1015,7 @@ export function buildCaseOperations(
 		selectedCaseRef: WireExpr,
 	): WireTermBindings => ({
 		formFields: bindFieldPaths(fields, repeat, targetPath),
+		formRepeatPositions: bindEnclosingRepeatPaths(doc, fields, targetPath),
 		operationIds: bindOperationPaths(priorCreates, basicCreateIds, targetPath),
 		rootCaseIdWireExpr: selectedCaseRef,
 		caseProperty: formCasePropertyResolver(moduleCaseType, selectedCaseRef),
@@ -1419,7 +1420,7 @@ export function buildCaseOperations(
 			(producer?.action === "create" &&
 				(producer.typeExpression !== undefined ||
 					producer.typeChoice !== undefined)) ||
-			allocatedTargetTypes.has(operation.uuid);
+			directTargetTypes.has(operation.uuid);
 		const omitsEmptyUpdate =
 			(operation.action === "close" &&
 				operation.closeCondition !== undefined) ||
@@ -3169,6 +3170,33 @@ function bindFieldPaths(
 				: field.path.toWire(),
 		]),
 	);
+}
+
+/** A case block can ask for the position of any row that contains it.
+ * Unlike a scalar field read, the absolute path would see the first row. */
+function bindEnclosingRepeatPaths(
+	doc: BlueprintDoc,
+	fields: ReadonlyMap<Uuid, FieldLocation>,
+	targetPath: FormPath,
+): ReadonlyMap<Uuid, WirePath> {
+	const target = targetPath.segments();
+	const positions = new Map<Uuid, WirePath>();
+	for (const [uuid, field] of fields) {
+		if (field.repeat !== uuid) continue;
+		const authored = doc.fields[uuid];
+		if (authored?.kind !== "repeat") continue;
+		const row = descendFormPathIntoField(authored, field.path);
+		const path = row.segments();
+		if (
+			path.length < target.length &&
+			path.every(
+				(part, i) =>
+					part.kind === target[i].kind && part.name === target[i].name,
+			)
+		)
+			positions.set(uuid, originalContextWirePath(targetPath, row));
+	}
+	return positions;
 }
 
 function boundFieldPath(

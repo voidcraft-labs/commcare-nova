@@ -213,10 +213,10 @@ export function caseOperationCatalogMutations(
 	doc: BlueprintDoc,
 	operation: CaseOperation,
 	ownCaseType?: string,
-	allocatedTargetTypes?: ReadonlySet<string>,
+	directTargetTypes?: ReadonlySet<string>,
 ): Mutation[] {
 	return catalogMutationsForOperations(doc, [
-		{ operation, ownCaseType, allocatedTargetTypes },
+		{ operation, ownCaseType, directTargetTypes },
 	]);
 }
 
@@ -236,7 +236,7 @@ export function catalogMutationsForOperations(
 	entries: readonly {
 		readonly operation: CaseOperation;
 		readonly ownCaseType?: string;
-		readonly allocatedTargetTypes?: ReadonlySet<string>;
+		readonly directTargetTypes?: ReadonlySet<string>;
 	}[],
 ): Mutation[] {
 	const caseTypes = doc.caseTypes ?? [];
@@ -252,7 +252,7 @@ export function catalogMutationsForOperations(
 		declared.set(caseType, new Set());
 		mutations.push({ kind: "declareCaseType", caseType });
 	};
-	for (const { operation, ownCaseType, allocatedTargetTypes } of entries) {
+	for (const { operation, ownCaseType, directTargetTypes } of entries) {
 		if (operation.action === "create" && operation.typeExpression !== undefined)
 			continue;
 		const operationType =
@@ -264,9 +264,9 @@ export function catalogMutationsForOperations(
 
 		const writtenType = operation.retype ?? operationType;
 		const allocatedWriteTypes =
-			allocatedTargetTypes === undefined
+			directTargetTypes === undefined
 				? undefined
-				: possibleCaseOperationWriteTypes(operation, allocatedTargetTypes);
+				: possibleCaseOperationWriteTypes(operation, directTargetTypes);
 		for (const write of operation.writes ?? []) {
 			if (CASE_SCALAR_PROPERTY_NAMES.has(write.property)) continue;
 			const destination = resolveRelationDestination(

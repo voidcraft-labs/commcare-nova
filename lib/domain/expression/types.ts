@@ -308,6 +308,25 @@ export type FormFieldRef = {
 	spelling?: FieldSpelling;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+
+/** A position relative to a live form node. An absolute path may select a
+ * different row and must be evaluated as a nodeset instead. */
+export function relativeFormPositionField(
+	expression: Expression,
+): Uuid | undefined {
+	if (
+		expression.kind !== "call" ||
+		expression.fn !== "position" ||
+		expression.args.length !== 1
+	)
+		return;
+	const argument = expression.args[0];
+	if (argument.kind !== "term" || argument.term.kind !== "field") return;
+	const { uuid, role, spelling, filters } = argument.term;
+	if (role === undefined && filters === undefined && spelling !== "absolute")
+		return uuid;
+}
+
 export const formFieldRefSchema = z
 	.strictObject({
 		kind: z.literal("field"),
