@@ -1530,3 +1530,177 @@ it("keeps the submitted prompt in signed Search Details after editing a retained
 		});
 	}
 }, 20_000);
+
+it.each([
+	["default-visible", "Seeded on entry", "Seeded on entry"],
+	["default-hidden", "Seeded on entry", "Seeded on entry"],
+	["default-empty", "", "Present"],
+] as const)(
+	"keeps a pinned default Search field in signed Details (%s)",
+	async (scenario, value, observed) => {
+		const input = JSON.parse(
+			readFileSync(
+				`proof/hq-reads/worker-choice-journeys/${scenario}-search-result-calculation.json`,
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...input, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const lookup = await seedRetainedDistricts(reading.lookup);
+		const appId = `signed-${scenario}-calculation`;
+		const original = { ...reading.doc, appId };
+		const [moduleUuid] = original.moduleOrder;
+		const column = original.modules[moduleUuid].caseListConfig?.columns.find(
+			(candidate) =>
+				candidate.kind === "calculated" &&
+				candidate.header === "Submitted village",
+		);
+		if (column?.kind !== "calculated" || !column.searchResultCalculation)
+			throw new Error(
+				"The HQ editor must supply the default Search calculation.",
+			);
+		const changed = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateColumn",
+					moduleUuid,
+					uuid: column.uuid,
+					column: {
+						kind: column.kind,
+						header: column.header,
+						expression: column.expression,
+						searchResultCalculation: {
+							expression: concat(
+								term(literal("Checked ")),
+								column.searchResultCalculation.expression,
+							),
+						},
+					},
+				},
+			],
+			{ kind: "available", ...lookup, projectId: PROJECT },
+		);
+		if (!changed.ok) throw new Error(JSON.stringify(changed.findings));
+		const doc = changed.nextDoc;
+		const config = doc.modules[moduleUuid].caseListConfig;
+		if (config === undefined) throw new Error("Missing Search configuration.");
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "updatedAt")
+		VALUES (${auth.sessionId}, ${auth.sessionId}, ${ACTOR}, now()+interval '1 hour', now())`.execute(
+			h.db(),
+		);
+		await h.seedAppWithBlueprint(doc, {
+			id: appId,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+		await store.applySchemaChange({
+			appId,
+			caseType: "client",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		await store.insert({
+			appId,
+			row: {
+				case_id: "default-search-client",
+				case_type: "client",
+				case_name: "Default Search client",
+				properties: {
+					village: "the default must not filter this out",
+					last_visit: "2025-01-01",
+				},
+			},
+		});
+		const saved = await setPreviewSearchSettings(
+			{ appId, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{
+				maximum: 500,
+				propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+			},
+		);
+		if (saved.kind !== "saved")
+			throw new Error(`Search settings refused: ${saved.kind}`);
+		const device = {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target: LOCAL,
+				revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+			},
+		};
+		const session = previewSessionValues(
+			previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+			device,
+		);
+		const environment = {
+			doc,
+			moduleUuid,
+			lookup: previewLookupData({
+				definitions: lookup.definitions,
+				rowsByTable: lookup.rowsByTable,
+				projectRevision: "1",
+			}),
+		};
+		const inputs = config.searchInputs;
+		const opened = webSearchOpeningState(
+			inputs,
+			openSearchRunState(moduleUuid, inputs, session, environment),
+		);
+		const values = new Map([...opened.defaults, ...opened.resolveHidden(true)]);
+		expect(values.get("village")).toBe(value);
+		const previewRun = crypto.randomUUID();
+		const submission = crypto.randomUUID();
+		const blueprint = toRscSerializableDoc(doc);
+		const list = await loadCasesAction({
+			appId,
+			moduleUuid,
+			caseType: "client",
+			blueprint,
+			caseListConfig: config,
+			search: true,
+			previewRun,
+			searchSubmission: submission,
+			device,
+			defaultSearch: true,
+			inputValues: Object.fromEntries(values),
+			page: { offset: 0, limit: 50 },
+		});
+		if (list.kind !== "rows" || !list.resultReceipt)
+			throw new Error(
+				`The default Search did not offer a result Detail: ${JSON.stringify(list)}`,
+			);
+		expect(list.rows.map(({ case_id }) => case_id)).toEqual([
+			"default-search-client",
+		]);
+		const detail = await loadCaseDataAction(
+			appId,
+			"client",
+			"default-search-client",
+			0,
+			config,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			true,
+			undefined,
+			blueprint,
+			moduleUuid,
+			true,
+			undefined,
+			device,
+			{},
+			undefined,
+			undefined,
+			{ previewRun, submission, receipt: list.resultReceipt },
+		);
+		expect(detail).toMatchObject({
+			kind: "row",
+			row: { calculated: { [column.uuid]: `Checked Found: ${observed}` } },
+		});
+	},
+	25_000,
+);
