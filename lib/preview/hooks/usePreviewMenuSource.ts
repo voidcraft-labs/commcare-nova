@@ -6,7 +6,10 @@ import {
 	type BlueprintDoc,
 	effectiveAppLocalization,
 	type LanguageTag,
+	type MediaAssetId,
+	type Uuid,
 } from "@/lib/domain";
+import { installationLanguages } from "@/lib/domain/installationProfiles";
 import {
 	type NavigationMedia,
 	navigationFilesInLanguage,
@@ -20,8 +23,13 @@ const EMPTY_CASE_TYPES: PreviewMenuSource["caseTypes"] = [];
 /** The actual immutable document and its menu slices, used together for slot-aware navigation. */
 export function usePreviewMenuSource(
 	language?: LanguageTag,
+	profileUuid?: Uuid,
 ): PreviewMenuSource & {
 	readonly doc: BlueprintDoc;
+	readonly audioAt: (carrier: NavigationMedia | undefined) => {
+		readonly audioLabel?: MediaAssetId;
+		readonly audioAddress?: string;
+	};
 } {
 	// Results and Details send this document to a Server Action. Store methods,
 	// history flags and store-only indexes are not document fields; shallow selection also
@@ -29,11 +37,14 @@ export function usePreviewMenuSource(
 	const doc = useBlueprintDocShallow(pickBlueprintDoc);
 	return useMemo(() => {
 		const app = effectiveAppLocalization(doc.localization);
+		const profile =
+			profileUuid && doc.appSettings.installationProfiles?.[profileUuid];
+		const order = profile ? installationLanguages(doc, profileUuid) : undefined;
 		function projected<T extends NavigationMedia>(carrier: T): T {
 			if (!language || !carrier.mediaByLanguage) return carrier;
 			return {
 				...carrier,
-				...navigationFilesInLanguage(carrier, language, app),
+				...navigationFilesInLanguage(carrier, language, app, order),
 			};
 		}
 		const modules = !language
@@ -69,6 +80,10 @@ export function usePreviewMenuSource(
 			moduleOrder: doc.moduleOrder,
 			caseTypes: doc.caseTypes ?? EMPTY_CASE_TYPES,
 			formOrder: doc.formOrder,
+			audioAt(carrier: NavigationMedia | undefined) {
+				if (!carrier || !language) return { audioLabel: carrier?.audioLabel };
+				return navigationFilesInLanguage(carrier, language, app, order);
+			},
 		};
-	}, [doc, language]);
+	}, [doc, language, profileUuid]);
 }

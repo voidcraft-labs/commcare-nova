@@ -131,7 +131,10 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 	const setPreviewParentCaseRequest = useSetPreviewParentCaseRequest();
 	const previewParentCaseRequest = usePreviewParentCaseRequest();
 	const language = useBuilderLanguage();
-	const menuSource = usePreviewMenuSource(language.language);
+	const menuSource = usePreviewMenuSource(
+		language.language,
+		language.profileUuid,
+	);
 	const menuCaseSelections = usePreviewMenuCaseSelections();
 	const taskContinuation = usePreviewTaskContinuation();
 	const setTaskContinuation = useSetPreviewTaskContinuation();
@@ -506,7 +509,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 		return (
 			<PreviewMenuChoice
 				key={key}
-				audioLabel={child.audioLabel}
+				{...menuSource.audioAt(menuSource.doc.modules[child.uuid])}
 				label={childName}
 			>
 				<motion.button
@@ -624,10 +627,17 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 						if (entry.kind === "case-list") {
 							const caseListEntry = caseListEntryOf(entry.moduleUuid);
 							if (caseListEntry === undefined) return null;
+							const navigationAudio = menuSource.audioAt(
+								menuSource.doc.modules[entry.moduleUuid]?.caseListMenuItem,
+							);
 							return (
 								<PreviewCaseListRow
 									key={key}
-									entry={caseListEntry}
+									entry={{
+										...caseListEntry,
+										audioLabel: navigationAudio.audioLabel,
+									}}
+									audioAddress={navigationAudio.audioAddress}
 									index={fIdx}
 									label={
 										(localizedValues.get(
@@ -753,6 +763,10 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								badge={badges?.get(key)}
 								key={key}
 								form={form}
+								audioAddress={
+									menuSource.audioAt(menuSource.doc.forms[form.uuid])
+										.audioAddress
+								}
 								index={fIdx}
 								label={localizedFormName}
 								onClick={handleClick}

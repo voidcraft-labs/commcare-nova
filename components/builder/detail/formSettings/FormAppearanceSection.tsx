@@ -85,7 +85,6 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 									uuid,
 									language: lens.language,
 									icon: icon ?? null,
-									audioLabel: lens.audioLabel ?? null,
 								},
 							])
 						}
@@ -99,6 +98,7 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 						value={lens.audioLabel}
 						reading={lens.reading("audioLabel")}
 						emptyReading={lens.emptyAudioReading}
+						clearEmptyLabel={lens.clearAudioAddressLabel}
 						removalLabel={lens.removalLabel("audioLabel")}
 						kind="audio"
 						slotKey={`form:${formUuid}:audioLabel:${lens.language}`}
@@ -109,7 +109,6 @@ export function FormAppearanceSection({ formUuid }: FormSettingsSectionProps) {
 									kind: "setFormMedia",
 									uuid,
 									language: lens.language,
-									icon: lens.icon ?? null,
 									audioLabel: audioLabel ?? null,
 								},
 							])

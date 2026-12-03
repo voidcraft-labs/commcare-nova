@@ -79,7 +79,6 @@ export function ModuleAppearanceSection({
 										uuid,
 										language: lens.language,
 										icon: icon ?? null,
-										audioLabel: lens.audioLabel ?? null,
 									},
 								])
 							}
@@ -93,6 +92,7 @@ export function ModuleAppearanceSection({
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
 							emptyReading={lens.emptyAudioReading}
+							clearEmptyLabel={lens.clearAudioAddressLabel}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`module:${moduleUuid}:audioLabel:${lens.language}`}
@@ -103,7 +103,6 @@ export function ModuleAppearanceSection({
 										kind: "setModuleMedia",
 										uuid,
 										language: lens.language,
-										icon: lens.icon ?? null,
 										audioLabel: audioLabel ?? null,
 									},
 								])

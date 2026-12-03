@@ -57,10 +57,12 @@ final class Nav {
 
     static JSONObject read(JSONObject request) throws Exception {
         Menus.spokenLabelDigest = request.optString("holdSpokenLabel", "");
+        Menus.spokenLabelAddress = request.optString("holdSpokenLabelAddress", "");
         try {
             return navigate(request);
         } finally {
             Menus.spokenLabelDigest = "";
+            Menus.spokenLabelAddress = "";
         }
     }
 
