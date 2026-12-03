@@ -109,7 +109,11 @@ describe("Save to Case blocks of an earlier shape, as CommCare HQ served them", 
 							kind: "term",
 							term: {
 								kind: "session-datum",
-								datum: { kind: "new-child-case", caseType: "episode" },
+								datum: {
+									kind: "new-child-case",
+									caseType: "episode",
+									operation: episode?.[0]?.uuid,
+								},
 							},
 						},
 					},

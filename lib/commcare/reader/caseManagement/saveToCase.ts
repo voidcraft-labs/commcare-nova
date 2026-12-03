@@ -3955,16 +3955,13 @@ export function readSaveToCaseBlocks(
 			};
 		}
 	}
-	// A create whose name reads a question's trimmed sibling is one an action
-	// carries wherever it is kept (`placement.ts::placedBasic`: a registration's
-	// own case, an inert child of a several-case form), whose name question
-	// takes HQ's `required` as a basic action's does.
+	// Basic and Advanced readers have already claimed the questions whose
+	// native actions stamp Required. A standalone block reading the same
+	// trimmed value as an external-ID write does not own the question's bind.
 	dropCreateNameRequired(
 		ctx,
 		form,
 		reading.proposals.flatMap((one) => {
-			if (one.action === "create")
-				return one.name?.answer === undefined ? [] : [one.name.answer];
 			// A registration's own arm in a block reads its name question as it
 			// is, and the question carries its check (`ownGuardsPrinted`).
 			if (one.action === "own" && one.name !== undefined) {

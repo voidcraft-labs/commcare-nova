@@ -262,13 +262,9 @@ function addNewChildCaseSupplies(
 	creates: readonly { operationUuid: Uuid; caseType: string }[],
 	add: (ref: DatumRef) => void,
 ): void {
-	const counts = new Map<string, number>();
-	for (const { caseType } of creates)
-		counts.set(caseType, (counts.get(caseType) ?? 0) + 1);
 	for (const { caseType, operationUuid } of creates) {
 		add({ kind: "new-child-case", caseType });
-		if ((counts.get(caseType) ?? 0) > 1)
-			add({ kind: "new-child-case", caseType, operation: operationUuid });
+		add({ kind: "new-child-case", caseType, operation: operationUuid });
 	}
 }
 

@@ -105,7 +105,11 @@ import {
 	type LookupWireNaming,
 	lookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
-import { basicOwnTextOverlap, planPlacements } from "@/lib/commcare/placement";
+import {
+	basicOwnTextOverlap,
+	planBasicSubcases,
+	planPlacements,
+} from "@/lib/commcare/placement";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
 import { resolveAppScope } from "@/lib/db/appAccess";
@@ -2989,6 +2993,60 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const overlap =
 		entryUuid === formUuid ? basicOwnTextOverlap(doc, formUuid) : undefined;
 
+	// HQ appends native Basic subcase blocks after the authored source. When
+	// an authored create shares one of their allocated IDs, both blocks can
+	// write the same row. Keep their physical order, including any close
+	// that occupies the same native subcase block.
+	const placements =
+		caseWire.kind === "basic"
+			? planPlacements(doc, formUuid).placements
+			: undefined;
+	const rootSubcases = placements
+		? planBasicSubcases(doc, formUuid).flatMap(
+				({ operationUuid, inSource }) => {
+					const operation = committed.operations.find(
+						(other) => other.uuid === operationUuid,
+					);
+					return operation?.action === "create" &&
+						!operation.forEach &&
+						!inSource
+						? [operation]
+						: [];
+				},
+			)
+		: [];
+	const sharesOpeningId = committed.operations.some((operation) => {
+		if (
+			operation.action !== "create" ||
+			operation.target.kind !== "new" ||
+			placements?.get(operation.uuid)?.placement.kind !== "save-to-case"
+		)
+			return false;
+		const expression = operation.target.expr;
+		if (expression?.kind !== "term" || expression.term.kind !== "session-datum")
+			return false;
+		const { datum } = expression.term;
+		if (datum.kind !== "new-child-case") return false;
+		const native =
+			datum.operation === undefined
+				? rootSubcases.find((other) => other.caseType === datum.caseType)
+				: rootSubcases.find((other) => other.uuid === datum.operation);
+		return native !== undefined && native.condition?.kind !== "match-none";
+	});
+	const appendedRoot = sharesOpeningId
+		? [
+				...rootSubcases.flatMap(({ uuid }) => [
+					uuid,
+					...committed.operations
+						.filter((other) => placements?.get(other.uuid)?.sharesWith === uuid)
+						.map((other) => other.uuid),
+				]),
+				...(own && placements?.get(own.uuid)?.placement.kind === "basic"
+					? [own.uuid]
+					: []),
+			]
+		: overlap?.appended;
+
 	/* A question's answer saved as it is to the own case of a form that
 	 * updates it, or to the worker's record, saves nothing while the question
 	 * takes no part in the submission, as the wire's `count(path) > 0`
@@ -3226,7 +3284,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		answers,
 		envelopeOperations.map(({ operation }) => operation),
 		ownConditions,
-		overlap?.appended,
+		appendedRoot,
 	);
 
 	/* The same staleness one level finer. A peer can add a FIELD an operation

@@ -11,21 +11,32 @@ import {
 import { advancedFormLoads } from "../advancedSelections";
 import {
 	entryDatumIds,
+	entryDatumRefs,
 	formLinkProjectionContext,
 } from "../formLinkProjection";
 
 /** The two production boundaries must agree without sharing their derivation:
  * domain admission supplies identities; wire emission annotates actual datums.
  * Used by every admitted expander and compiler-fuzz document as well as the
- * focused session corpus. Sorting compares sets without discarding duplicates. */
+ * focused session corpus. Each usable identity must agree, including exact child allocations. */
 export function expectEntryDatumAgreement(doc: BlueprintDoc): number {
 	const context = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	let entries = 0;
 	for (const module of context.moduleOrder) {
 		for (const form of context.formOrder[module] ?? []) {
 			const point = { kind: "form" as const, module, form };
+			const seenTypeAliases = new Set<string>();
 			const actual = entryDatumIds(doc, context, module, form).flatMap((row) =>
-				row.refs.map((ref) => [datumRefKey(ref), row.scalar] as const),
+				entryDatumRefs(row).flatMap((ref) => {
+					const key = datumRefKey(ref);
+					// The public type-only alias names the first child of that type.
+					// Every exact operation alias still has to match independently.
+					if (ref.kind === "new-child-case" && ref.operation === undefined) {
+						if (seenTypeAliases.has(key)) return [];
+						seenTypeAliases.add(key);
+					}
+					return [[key, row.scalar] as const];
+				}),
 			);
 			const expected = entryDatumSupplies(doc, point).refs.map(
 				({ ref, scalar }) => [datumRefKey(ref), scalar] as const,
