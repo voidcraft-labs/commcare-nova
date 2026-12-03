@@ -297,7 +297,12 @@ every known destination agrees on a type and no hop is open. Property names
 have two grammars: `readCasePropertyNameSchema` (no length bound, for reads,
 catalog declarations and the identity of an existing property in a removal,
 move or rename source) and `authoredCasePropertyNameSchema` (255 at most, for
-every name an author or a case write introduces).
+every name an author or a case write introduces). Both preserve exact
+portable name units after the ASCII initial required by HQ. Basic Case
+Management and Save to Case writes use their ASCII editor grammar. Advanced
+Case Management can keep Android-readable Unicode write keys. The platform
+gate requires Android for those writes because Formplayer decodes the
+generated submission instance as ASCII.
 
 Default order can use a column's own value or an independent calculation in
 `caseListConfig.calculatedSorts`. Each calculation has its own UUID, checked

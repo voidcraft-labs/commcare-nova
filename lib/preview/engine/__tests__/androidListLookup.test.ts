@@ -1,10 +1,15 @@
 import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { literal, term } from "@/lib/domain/expression/builders";
 import type { CaseListDeviceLookup } from "@/lib/domain/modules";
+import { evaluate } from "@/lib/preview/xpath/evaluator";
 import {
 	androidCompanionListFrame,
 	androidCompanionListFrameTexts,
 } from "../androidCompanionProtocol";
 import {
+	androidListLookupExtraValues,
 	androidListLookupResult,
 	androidListLookupRows,
 } from "../androidListLookup";
@@ -105,4 +110,89 @@ it("binds a returned lookup to its exact definition and earlier choices", async 
 			{ parent: longId, ancestor: "household" },
 		),
 	).not.toBe(original);
+});
+
+it("runs each surviving argument in normal mode and retains the exact legacy spelling until the last control opts in", async () => {
+	const moduleUuid = testUuid("device-lookup-wire-module");
+	const lookup: CaseListDeviceLookup = {
+		action: "org.example.IDENTIFY",
+		label: "Identify",
+		extras: [
+			{ name: "limit", shadowedText: ")" },
+			{
+				name: "limit",
+				compactSum: true,
+				expression: {
+					kind: "arith",
+					op: "+",
+					left: { kind: "term", term: { kind: "literal", value: 1 } },
+					right: { kind: "term", term: { kind: "literal", value: 2 } },
+				},
+				savedSpelling: "1+2",
+			},
+			{
+				name: "threshold",
+				uuid: testUuid("lookup-threshold"),
+				formula: {
+					kind: "arith",
+					op: "*",
+					left: term(literal(3)),
+					right: term(literal(4)),
+				},
+				savedSpelling: "3 * 4",
+			},
+		],
+		evaluationControls: [
+			{ before: 0, value: "yes" },
+			{ before: 3, value: "no" },
+		],
+		responses: ["identifier"],
+	};
+	const doc = buildDoc({
+		modules: [
+			{
+				uuid: moduleUuid,
+				name: "Visits",
+				caseType: "visit",
+				caseListConfig: { columns: [], searchInputs: [], deviceLookup: lookup },
+			},
+		],
+	});
+	const run = (legacyPlainText: boolean, configured = lookup) =>
+		androidListLookupExtraValues({
+			doc,
+			moduleUuid,
+			lookup: configured,
+			legacyPlainText,
+			session: { context: {}, user: {}, userPropertySlugs: {} },
+			sessionData: {},
+			caseDatabase: null,
+			evaluate: async ({ source, instances }) =>
+				evaluate(source, {
+					getValue: () => undefined,
+					contextPath: "",
+					position: undefined,
+					resolveXPathInstance: (id) => instances.get(id),
+				}),
+		});
+	expect(await run(false)).toEqual([
+		["limit", "3"],
+		["threshold", "12"],
+	]);
+	expect(await run(true)).toEqual([
+		["limit", "1+2"],
+		["threshold", "3 * 4"],
+	]);
+	expect(
+		await run(true, {
+			...lookup,
+			evaluationControls: [
+				{ before: 0, value: "no" },
+				{ before: 3, value: "yes" },
+			],
+		}),
+	).toEqual([
+		["limit", "3"],
+		["threshold", "12"],
+	]);
 });

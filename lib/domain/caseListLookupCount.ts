@@ -12,24 +12,24 @@ import type { Uuid } from "./uuid";
 const sources = new WeakMap<BlueprintDoc, Map<Uuid, Uuid | undefined>>();
 
 /** Identify the physical selection behind a scalar lookup count. Core puts
- * the counts next to one another without tagging their suppliers. Admit the
- * direct list-to-form frame only, where that selection is the sole possible one. */
+ * the counts next to one another without tagging their suppliers. A
+ * selection chain can identify a supplier only if one choice can use lookup. */
 export function caseListLookupCountSource(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Uuid | undefined {
-	if (!isSettled(doc)) return directLookupSelection(doc, formUuid);
+	if (!isSettled(doc)) return soleLookupSelection(doc, formUuid);
 	let byForm = sources.get(doc);
 	if (byForm === undefined) {
 		byForm = new Map();
 		sources.set(doc, byForm);
 	}
 	if (!byForm.has(formUuid))
-		byForm.set(formUuid, directLookupSelection(doc, formUuid));
+		byForm.set(formUuid, soleLookupSelection(doc, formUuid));
 	return byForm.get(formUuid);
 }
 
-function directLookupSelection(
+function soleLookupSelection(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): Uuid | undefined {
@@ -38,9 +38,8 @@ function directLookupSelection(
 	const module = doc.modules[moduleUuid];
 	const form = doc.forms[formUuid];
 	if (
-		module?.caseListConfig?.deviceLookup === undefined ||
+		module === undefined ||
 		module.parentModuleUuid !== undefined ||
-		module.parentCaseModuleUuid !== undefined ||
 		module.formsFromMenu !== undefined ||
 		module.formsInMenuAbove ||
 		module.hiddenFromMenu ||
@@ -74,8 +73,12 @@ function directLookupSelection(
 		module: moduleUuid,
 		form: formUuid,
 	});
-	if (selections.length !== 1 || selections[0]?.module !== moduleUuid)
-		return undefined;
+	const suppliers = selections.filter(
+		(selection) =>
+			selection.scalar &&
+			doc.modules[selection.module]?.caseListConfig?.deviceLookup !== undefined,
+	);
+	if (suppliers.length !== 1) return undefined;
 	for (const source of Object.values(doc.forms)) {
 		if (source.shadowOf?.form === formUuid) return undefined;
 		for (const { link } of formLinkEntries(source)) {
@@ -88,5 +91,5 @@ function directLookupSelection(
 				return undefined;
 		}
 	}
-	return moduleUuid;
+	return suppliers[0].module;
 }

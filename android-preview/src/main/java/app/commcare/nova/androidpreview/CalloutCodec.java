@@ -1,11 +1,7 @@
 package app.commcare.nova.androidpreview;
 
-import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
-import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
 import android.util.Base64;
 
 import com.simprints.libsimprints.Constants;
@@ -63,7 +59,7 @@ final class CalloutCodec {
     static JSONObject responseSpec(JSONObject request) throws JSONException {
         JSONObject spec = new JSONObject().put("kind", request.getString("kind"))
                 .put("responseKeys", request.getJSONArray("responseKeys"));
-        if (request.has("captureKeys")) spec.put("captureKeys", request.getJSONArray("captureKeys"));
+        if (request.has("captureScope")) spec.put("captureScope", request.getJSONObject("captureScope"));
         return spec;
     }
 
@@ -71,11 +67,15 @@ final class CalloutCodec {
         return new JSONObject().put("kind", "unavailable").put("reason", reason);
     }
 
-    static JSONObject result(Context context, JSONObject request, Intent data) throws JSONException {
+    interface CaptureUpload {
+        JSONArray upload(JSONArray targets, String source) throws Exception;
+    }
+
+    static JSONObject result(JSONObject request, Intent data, CaptureUpload upload) throws Exception {
         data.setExtrasClassLoader(CalloutCodec.class.getClassLoader());
         return "case-list".equals(request.getString("kind"))
                 ? list(request.getJSONArray("responseKeys"), data)
-                : form(context, request, data);
+                : form(request, data, upload);
     }
 
     private static JSONObject list(JSONArray responseKeys, Intent data) throws JSONException {
@@ -122,7 +122,7 @@ final class CalloutCodec {
         return unavailable("unreadable");
     }
 
-    private static JSONObject form(Context context, JSONObject request, Intent data) throws JSONException {
+    private static JSONObject form(JSONObject request, Intent data, CaptureUpload upload) throws Exception {
         JSONObject result = new JSONObject().put("kind", "form");
         Set<String> responseKeys = keys(request.getJSONArray("responseKeys"));
         IdentityResult identity = new IdentityResult(responseKeys);
@@ -175,7 +175,8 @@ final class CalloutCodec {
         Bundle grouped = data.getBundleExtra(BUNDLE);
         Bundle extras = grouped == null ? data.getExtras() : grouped;
         if (extras == null) return result;
-        Set<String> captureKeys = keys(request.getJSONArray("captureKeys"));
+        JSONObject captureScope = request.optJSONObject("captureScope");
+        JSONArray targets = captureScope == null ? new JSONArray() : captureScope.getJSONArray("targets");
         JSONArray named = new JSONArray();
         JSONArray keys = request.getJSONArray("responseKeys");
         for (int index = 0; index < keys.length(); index++) {
@@ -183,9 +184,16 @@ final class CalloutCodec {
             if (!extras.containsKey(key)) continue;
             String value = extras.getString(key);
             JSONObject answer = new JSONObject().put("name", key).put("value", nullable(value));
-            if (captureKeys.contains(key) && value != null && !value.isEmpty()) {
-                JSONObject capture = capture(context, value);
-                if (capture != null) answer.put("capture", capture);
+            if (value != null && !value.isEmpty()) {
+                JSONArray destinations = new JSONArray();
+                for (int position = 0; position < targets.length(); position++) {
+                    JSONObject target = targets.getJSONObject(position);
+                    if (key.equals(target.getString("name"))) destinations.put(target);
+                }
+                if (destinations.length() > 0) {
+                    JSONArray captures = upload.upload(destinations, value);
+                    if (captures.length() > 0) answer.put("captures", captures);
+                }
             }
             named.put(answer);
         }
@@ -265,26 +273,6 @@ final class CalloutCodec {
             case "one_star" -> STARS[0];
             default -> "?";
         };
-    }
-
-    private static JSONObject capture(Context context, String value) throws JSONException {
-        Uri uri = Uri.parse(value);
-        if (!"content".equals(uri.getScheme())) return null;
-        var resolver = context.getContentResolver();
-        String name = "android-capture";
-        try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
-        } catch (SecurityException noMetadata) {
-            // The provider can grant a stream without offering metadata.
-        }
-        try (InputStream stream = resolver.openInputStream(uri)) {
-            if (stream == null) return null;
-            String mime = resolver.getType(uri);
-            return new JSONObject().put("name", name).put("mime", mime == null ? "" : mime)
-                    .put("base64", Base64.encodeToString(read(stream, 1024 * 1024), Base64.NO_WRAP));
-        } catch (IOException | SecurityException unreadable) {
-            return null;
-        }
     }
 
     private static Object nullable(String value) {
