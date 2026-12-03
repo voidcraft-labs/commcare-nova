@@ -128,6 +128,6 @@ def test_grouped_tile_body_checks_the_header_action_at_its_physical_position(
     assert any("urlTemplate" in str(error) for error in ordinary["errors"]), ordinary
     assert actionable["errors"] == [], actionable
     [request] = actionable["requests"]
-    assert request["endpointId"] == "mark-visit", actionable
-    assert list(request["endpointArgs"].values()) == [group.case_id], actionable
+    assert request["endpoint_id"] == "mark-visit", actionable
+    assert list(request["endpoint_args"].values()) == [group.case_id], actionable
     assert actionable["updates"] == [(group.case_id, "visited")], actionable
