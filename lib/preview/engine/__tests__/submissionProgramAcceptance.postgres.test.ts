@@ -23,6 +23,7 @@ import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import {
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
@@ -1083,6 +1084,7 @@ describe("engine → builder → executor acceptance", () => {
 					declaredType?: string;
 					propertyType?: "time" | "text";
 					edited?: boolean;
+					lexical?: boolean;
 				} = {},
 			) => {
 				const sourceField = Object.values(doc.fields).find(
@@ -1156,10 +1158,42 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					];
 				const entry = testUuid(id + label);
-				const snapshot = await store.readDeviceCaseDatabase({
+				const restore = await store.readDeviceCaseDatabase({
 					appId: APP_ID,
 					restoreScope: { ownerIds: [ACTOR] },
 				});
+				const selectedId = options.lexical
+					? "2013-03-09T06:30:09.007+03"
+					: selected;
+				const snapshot = options.lexical
+					? {
+							...restore,
+							rows: restore.rows.map((row) =>
+								row.case_id === origin
+									? {
+											...row,
+											case_id: selectedId,
+											deviceReceivedCaseId: origin,
+										}
+									: row,
+							),
+							indices: restore.indices.map((edge) =>
+								edge.case_id === origin
+									? {
+											...edge,
+											case_id: selectedId,
+											...(edge.identifier === identifier && {
+												ancestor_id: "district-a",
+												target_case_type: "district",
+											}),
+										}
+									: edge,
+							),
+						}
+					: restore;
+				const aliasLinks = options.lexical
+					? await readAliasLinkWitnesses(store, APP_ID, snapshot)
+					: undefined;
 				const choices = formCaseSelections(doc, form).map((selection) => ({
 					selection: selection.uuid,
 					caseId: selection.caseType === "member" ? member : household,
@@ -1197,7 +1231,8 @@ describe("engine → builder → executor acceptance", () => {
 					cases: openingCaseData(snapshot),
 					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 					choices,
-					primaryCaseIds: [selected],
+					primaryCaseIds: [selectedId],
+					...(aliasLinks && { aliasLinks, submittedCaseIds: [selectedId] }),
 					datums: { ...ready.datumsByRef },
 					resolvedEntries: { ...ready.resolvedEntryValues },
 					sessionData: { ...ready.data },
@@ -1217,7 +1252,7 @@ describe("engine → builder → executor acceptance", () => {
 				);
 				if (!options.omit) engine.setValue(path, String(answer));
 				const mutation = engine.computeSubmissionMutation({
-					caseIds: [selected],
+					caseIds: [selectedId],
 					entryKey: entry,
 				});
 				const projection = validateCaptureSubmissionProjection(mutation);
@@ -1307,6 +1342,24 @@ describe("engine → builder → executor acceptance", () => {
 				.where("case_id", "=", "district-b")
 				.execute();
 			await connect("district-b", "district");
+			if (!advanced) {
+				const held = await submit("received-linked-alias", undefined, {
+					lexical: true,
+				});
+				expect(
+					held.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === "district-a",
+					)?.properties[property],
+				).toEqual(answer);
+				await expect(
+					submit(
+						"received-linked-alias-repointed",
+						() => connect("outreach-a", "district"),
+						{ lexical: true },
+					),
+				).rejects.toBeInstanceOf(SubmissionRejectedError);
+				await connect("district-b", "district");
+			}
 			await db
 				.updateTable("cases")
 				.set({ case_type: "  district  " })

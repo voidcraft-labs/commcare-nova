@@ -37,6 +37,7 @@ import {
 	useEditMode,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewHasCaseAliases,
 	usePreviewMenuCaseSelections,
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
@@ -80,6 +81,7 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const hasCaseAliases = usePreviewHasCaseAliases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		target.entryChoices !== undefined &&
@@ -129,6 +131,7 @@ export function FormEntryScreen({
 		mode !== "preview" ||
 		!(
 			walks ||
+			hasCaseAliases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
 		)
@@ -168,7 +171,7 @@ function ConfiguredFormEntry({
 	const receiptRange = () => {
 		const held = session.getState().previewUnsyncedEntries;
 		return held?.run === run
-			? { first: held.first, last: held.last }
+			? { generation: held.generation, last: held.last }
 			: undefined;
 	};
 	const navigate = useNavigate();

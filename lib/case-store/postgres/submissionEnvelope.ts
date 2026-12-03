@@ -113,6 +113,7 @@ import {
 } from "@/lib/domain/temporalValues";
 import { compareEqual, toNumber } from "@/lib/preview/xpath/coerce";
 import { evaluateInDeviceZone } from "@/lib/preview/xpath/coreDays";
+import { aliasLinkDigest } from "../aliasLinkWitness";
 import {
 	matchesRestoredType,
 	type ResolvedCaseOperationTypeStep,
@@ -1776,7 +1777,7 @@ export async function executeSubmissionEnvelope(
 	};
 	const deviceUnchangedTimes = new Map<string, Date | null>();
 	const { selectedCaseIds, operations } = prepared;
-	const opening = args.operations?.openingReads;
+	const opening = args.operations?.openingReads ?? args.selectionOpening;
 	const currentAccess =
 		opening &&
 		buildRestoreScope(trx, {
@@ -5380,22 +5381,32 @@ async function lockLinkedRecord(
 		current.caseType !== destination.case_type
 	)
 		return reject("case-type-mismatch");
-	// A receipt can prove that the origin still has its own device row while
-	// HQ has combined it with another spelling. The physical index is then
-	// shared by distinct device rows. Core sends a separate update naming the
-	// device's linked case. Both records above still need current authority.
-	if (
-		start.deviceReceivedCaseId !== undefined &&
-		rows.get(origin)?.receivedCaseId === start.deviceReceivedCaseId
-	)
-		return current;
+	const receivedOrigin = rows.get(origin)?.receivedCaseId;
 	const live = await trx
 		.selectFrom("case_indices")
 		.select(["ancestor_id", "relationship", "target_case_type"])
-		.where("case_id", "=", rows.get(origin)?.receivedCaseId ?? origin)
+		.where("case_id", "=", receivedOrigin ?? origin)
 		.where("depth", "=", 1)
 		.where("identifier", "=", identifier)
 		.execute();
+	// The signed device's edge can differ from HQ's edge after a coalescence.
+	// Its linked case remains the target while the physical edge is unchanged
+	// from the worker's opening. A concurrent relink still invalidates it.
+	const physicalLinks =
+		receivedOrigin &&
+		opening.aliasLinks &&
+		Object.hasOwn(opening.aliasLinks, receivedOrigin)
+			? opening.aliasLinks[receivedOrigin]
+			: undefined;
+	if (physicalLinks) {
+		const expected = Object.hasOwn(physicalLinks, identifier)
+			? physicalLinks[identifier]
+			: undefined;
+		const actual = live[0] && aliasLinkDigest(live[0]);
+		if (live.length > 1 || actual !== expected)
+			return reject("missing-connection");
+		return current;
+	}
 	if (
 		live.length !== 1 ||
 		live[0]?.ancestor_id !== (current.receivedCaseId ?? edge.ancestor_id) ||
