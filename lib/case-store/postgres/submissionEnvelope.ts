@@ -71,6 +71,7 @@ import {
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
+	targetsCaseIdWithoutTypeAssertion,
 	USERCASE_BUILT_IN_KEYS,
 	USERCASE_CASE_TYPE,
 	type Uuid,
@@ -2543,6 +2544,7 @@ async function resolveOperationProgram(
 		opening &&
 		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
 	const resolvedInstances: ResolvedInstance[] = [];
+	const allocatedTypes = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
 		let instance = openedInstance;
@@ -2889,6 +2891,21 @@ async function resolveOperationProgram(
 			});
 		}
 
+		// An operation reference carries the allocated ID. Resolve its storage
+		// schema from the branch of the earlier create that actually ran.
+		const allocatedType =
+			instance.envelope.allocatedTargetTypes === undefined
+				? undefined
+				: allocatedTypes.get(target.caseId);
+		if (
+			allocatedType !== undefined &&
+			allocatedType !== operation.caseType &&
+			instance.envelope.allocatedTargetTypes?.has(allocatedType)
+		) {
+			operation = { ...operation, caseType: allocatedType };
+			instance = { ...instance, envelope: { ...instance.envelope, operation } };
+		}
+
 		const links: ResolvedLink[] = [];
 		let ownerFromRelationship: string | undefined;
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
@@ -3043,7 +3060,9 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...(link.keepTargetId && { keepTargetId: true }),
+				...((link.keepTargetId || link.target.kind === "op") && {
+					keepTargetId: true,
+				}),
 				...(resolvedLink.snapshotCaseType === undefined
 					? {}
 					: { snapshotCaseType: resolvedLink.snapshotCaseType }),
@@ -3600,6 +3619,13 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
+		if (operation.action === "create")
+			allocatedTypes.set(target.caseId, operation.retype ?? operation.caseType);
+		else if (
+			operation.retype !== undefined &&
+			allocatedTypes.has(target.caseId)
+		)
+			allocatedTypes.set(target.caseId, operation.retype);
 		resolvedInstances.push({
 			instance,
 			index,
@@ -3661,6 +3687,7 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
+			...(targetsCaseIdWithoutTypeAssertion(operation) && { targetById: true }),
 			...(entry.exactCreateId && { createsWithExplicitId: true }),
 			...(caseOperationProtectsAuthoredKey(operation) && {
 				protectsAuthoredKey: true,

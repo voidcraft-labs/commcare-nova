@@ -95,6 +95,8 @@ export interface ResolvedCaseOperationTypeStep {
 	readonly action: "create" | "update" | "close";
 	readonly target: ResolvedCaseOperationTypeTarget;
 	readonly expectedCaseType: string;
+	/** A scalar case effect addresses an existing ID without asserting its type. */
+	readonly targetById?: true;
 	readonly resultCaseType?: string;
 	/** Native create with an explicit ID can set the type of a restored row. */
 	readonly createsWithExplicitId?: true;
@@ -150,7 +152,9 @@ export function validateResolvedCaseOperationTypeSequence(
 			(step.action === "create" ? step.expectedCaseType : undefined);
 		if (
 			!(step.action === "create" && step.createsWithExplicitId) &&
-			!matchesRestoredType(currentType, step.expectedCaseType)
+			(step.targetById
+				? currentType === undefined
+				: !matchesRestoredType(currentType, step.expectedCaseType))
 		) {
 			return {
 				ok: false,
@@ -187,7 +191,10 @@ export function validateResolvedCaseOperationTypeSequence(
 			}
 		}
 
-		const resultType = step.resultCaseType ?? step.expectedCaseType;
+		const resultType =
+			step.resultCaseType ??
+			(step.targetById ? currentType : undefined) ??
+			step.expectedCaseType;
 		if (
 			step.protectsAuthoredKey === true &&
 			step.target.caseId.startsWith(`${AUTHORED_CASE_ID_VERSION}:`)

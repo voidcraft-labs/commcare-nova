@@ -24,13 +24,13 @@ export function possibleCaseTypeFormulaOutputs(
  * only the type update, so a false branch can still write to the old type. */
 export function possibleCaseOperationWriteTypes(
 	operation: CaseOperation,
-	startingType: string | undefined,
+	startingType: string | ReadonlySet<string> | undefined,
 ): ReadonlySet<string> | undefined {
 	const initial =
 		operation.action === "create" && operation.typeExpression !== undefined
 			? possibleCaseTypeFormulaOutputs(operation.typeExpression)
-			: startingType === undefined
-				? undefined
+			: typeof startingType !== "string"
+				? startingType
 				: new Set(
 						operation.action === "create" &&
 							operation.typeChoice !== undefined &&
