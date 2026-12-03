@@ -25,6 +25,11 @@ export const lookupEvaluateExtrasControl = {
 	value: "yes",
 } as const;
 
+/** HQ's account suffix and Android's legacy reporting-domain check. */
+export function isLegacyLookupProject(domain: string | undefined): boolean {
+	return domain?.toLowerCase() === "icds-cas";
+}
+
 /** Values the companion receives before the worker chooses a case. */
 function deviceLookupExtraWire(
 	extra: Exclude<
@@ -75,7 +80,12 @@ export function deviceLookupArgumentRows(
 			: []);
 	const rows: Array<
 		| { key: string; expression: WireExpr }
-		| { key: string; protocolText: string; expression?: WireExpr }
+		| {
+				key: string;
+				protocolText: string;
+				expression?: WireExpr;
+				parseInOrdinaryMode?: true;
+		  }
 	> = [];
 	let seen = 0;
 	for (let position = 0; position <= lookup.extras.length; position++) {
@@ -92,7 +102,11 @@ export function deviceLookupArgumentRows(
 			continue;
 		}
 		if ("legacyText" in extra) {
-			rows.push({ key: extra.name, protocolText: extra.legacyText });
+			rows.push({
+				key: extra.name,
+				protocolText: extra.legacyText,
+				...(extra.legacyLiteral && { parseInOrdinaryMode: true }),
+			});
 			continue;
 		}
 		const expression = deviceLookupExtraWire(

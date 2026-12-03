@@ -43,6 +43,7 @@ const MAPPING = [{ key: "a", value: { en: "A" }, alt_text: { en: "" } }];
 /** Reads two columns after `edit` changed their stored details. */
 async function readDetails(
 	edit: (short: Detail, long: Detail, app: AppJson) => void,
+	domain?: string,
 ) {
 	return readLists(
 		patients([
@@ -55,6 +56,9 @@ async function readDetails(
 				if (pair !== undefined) edit(pair.short, pair.long, app);
 			},
 			firstPassOnly: false,
+			...(domain && {
+				input: (base) => ({ ...base, target: { ...base.target, domain } }),
+			}),
 		},
 	);
 }
@@ -344,6 +348,45 @@ describe("a callout on the case list", () => {
 			`${M}lookup-extra-relative-without-case-context`,
 		]);
 	});
+
+	it.each([
+		[[], true],
+		[[{ key: "force_xpath_parsing", value: "yes" }], false],
+		[
+			[
+				{ key: "force_xpath_parsing", value: "yes" },
+				{ key: "force_xpath_parsing", value: "'yes'" },
+			],
+			true,
+		],
+	] as const)(
+		"reads legacy literal lookup rows under the effective control %j",
+		async (controls, isLiteral) => {
+			const reading = await readDetails((short) => {
+				Object.assign(short, {
+					...callout,
+					lookup_image: undefined,
+					lookup_extras: [
+						{ key: "mode", value: "old/name" },
+						{ key: "mode", value: "properties/scan" },
+						...controls,
+					],
+					lookup_responses: [{ key: "result" }],
+				});
+			}, "icds-cas");
+			if (isLiteral) {
+				expect(closedCodes(reading)).toEqual([]);
+				expect(listOf(reading).deviceLookup?.extras).toEqual([
+					{ name: "mode", shadowedText: "old/name" },
+					{ name: "mode", legacyText: "properties/scan", legacyLiteral: true },
+				]);
+			} else {
+				expect(closedCodes(reading)).toEqual([
+					`${M}lookup-extra-relative-without-case-context`,
+				]);
+			}
+		},
+	);
 
 	it("reports the native failure when the result heading map is empty", async () => {
 		const reading = await readDetails((short) => {
