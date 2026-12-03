@@ -140,6 +140,7 @@ import {
 	isAllocatedName,
 	matchesTemplate,
 	matchesTemplateIn,
+	readQueryPlacement,
 } from "../xform/generated";
 import {
 	CASE_TRANSACTION_NS,
@@ -2851,15 +2852,23 @@ function isSelectedCaseRowId(
 	block: ReadSaveToCaseBlock,
 	path: readonly string[] | undefined,
 ): boolean {
-	if (path?.at(-1) !== "@id") return false;
-	const parent = path.slice(0, -1).join("/");
+	if (path === undefined) return false;
+	const at = path.join("/");
 	return block.wrappers.some((wrapper) => {
 		const role = xform.roles.get(wrapper);
-		return (
-			role?.kind === "case-region" &&
-			role.container === "selected-case" &&
-			wrapper.path.join("/") === parent
+		if (role?.kind !== "case-region" || role.container !== "selected-case")
+			return false;
+		if ([...wrapper.path, "@id"].join("/") === at) return true;
+		if (wrapper.parent === null) return false;
+		// Inside a repeat the generated selection uses ordinary child
+		// elements rather than attributes so every row owns its own key.
+		const selection = readQueryPlacement(
+			wrapper.parent,
+			wrapper,
+			xform.binds,
+			xform.setvalues,
 		);
+		return selection?.id.path.join("/") === at;
 	});
 }
 
@@ -4930,7 +4939,8 @@ function operationOf(
 			noImplicitUpdate: true as const,
 		}),
 		...(one.rawRename && { rawRename: true as const }),
-		...(one.noRenameGuard && { noRenameGuard: true as const }),
+		...(one.action !== "own" &&
+			one.noRenameGuard && { noRenameGuard: true as const }),
 		...(one.renameIndex !== undefined && { renameIndex: one.renameIndex }),
 		...(one.noRetypeKeyGuard !== undefined && {
 			noRetypeKeyGuard: true as const,

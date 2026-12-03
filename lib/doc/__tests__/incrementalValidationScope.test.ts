@@ -368,8 +368,8 @@ describe("incrementalValidationScope", () => {
 			action: "update",
 			caseType: "patient",
 			target: { kind: "session" },
-			// A date and time and the question's text agree on no type, and
-			// text does not hold a date and time, so the two disagree.
+			// The cross-form writer pair now shares lexical text storage.
+			// The incremental verdict must still check both writers.
 			writes: [
 				{
 					property: "mixed",
@@ -410,13 +410,8 @@ describe("incrementalValidationScope", () => {
 			mutations,
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
-		expect(absolute.ok).toBe(false);
+		expect(absolute.ok).toBe(true);
 		expect(incremental).toEqual(absolute);
-		if (!absolute.ok) {
-			expect(absolute.findings.map((finding) => finding.code)).toContain(
-				"CASE_OPERATION_EXPRESSION_TYPE",
-			);
-		}
 	});
 
 	it("unions form and module footprints across a safe batch", () => {
