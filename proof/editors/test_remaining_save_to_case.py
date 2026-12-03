@@ -49,6 +49,73 @@ def _survey_run(core_runner, app, form, answers, *, restore=None):
     return runs[0]
 
 
+def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
+    hq, core_runner, editor_driver, tmp_path,
+):
+    import json
+    from pathlib import Path
+
+    from proof.editors import pages, vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq.configuration import Configuration
+    from proof.hq.conftest import nova_shaped_upload
+
+    fixture = (Path(__file__).resolve().parents[1] / "hq-reads"
+               / "targeted-migration-extension-children" / "app-source.json")
+    answer = json.loads(fixture.read_text())
+    source = answer["body"]
+    if isinstance(source, str):
+        source = json.loads(source)
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
+        with state.operation("adopt-old-extension-source", b"retained-extension"):
+            result = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
+        assert result.status == 200 and result.response["success"], result
+        app_id = result.response["app_id"]
+        app = operations.held_app(state, app_id)
+        original = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+        forms = [form for menu in app.modules for form in menu.forms
+                 if any(child.condition.type == "never" for child in form.actions.subcases)]
+        assert len(forms) == 2
+        for form in forms:
+            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_MANAGEMENT, app_id, form.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            current = operations.held_app(state, app_id).get_form(form.unique_id)
+            [held] = [child for child in current.actions.subcases if child.case_type == "episode"]
+            assert held.condition.type == "never" and held.name_update.question_path
+            builder = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert builder.loaded and builder.saved and not builder.page_errors, builder
+            xml = etree.fromstring(builder.stored_source.encode())
+            assert xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']/*[local-name()='index']/*/@relationship") == ["extension"]
+        current = operations.held_app(state, app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in current.modules] == original
+        build = compare.build(state, app_id, record)
+        assert not build.errors, build.errors
+        with admitted(core_runner, arrange(build.files, tmp_path)) as opened:
+            assert opened["admitted"], opened["problems"]
+            for form, answer_paths in zip(forms, (
+                ["patient_name", "episode_name", "contact_name"], ["enrolled_name", "enrolled_episode"],
+            ), strict=True):
+                run = _survey_run(core_runner, opened["app"], form, {
+                    f"/data/{path}": f"Kept {path}" for path in answer_paths
+                })
+                write_evidence(f"legacy-extension-{form.unique_id}", run)
+                assert run["end"] == "submitted", run
+                raw, _ = unmarked_submission(run)
+                xml = etree.fromstring(raw)
+                [extension] = xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']")
+                parent_id = extension.findtext(f"{CASE}index/{CASE}parent")
+                case_id = extension.get("case_id")
+                assert parent_id and case_id and case_id != parent_id
+                assert len(xml.xpath(f"//*[@case_id='{case_id}']/*[local-name()='create']")) == 1
+                assert extension.find(f"{CASE}index/{CASE}parent").get("relationship") == "extension"
+                result = operations.process_case_blocks(state, raw)
+                assert result.refusal is None, result.refusal
+                child = result.touched[case_id].case
+                assert child.type == "episode" and child.name == f"Kept {answer_paths[1]}"
+                [link] = child.indices
+                assert (link.referenced_id, link.relationship) == (parent_id, "extension")
+
+
 @pytest.mark.parametrize(
     ("variant", "answer_variants"),
     [
