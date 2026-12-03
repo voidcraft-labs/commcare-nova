@@ -520,6 +520,7 @@ export function applyFormMutation(
 								(link as unknown as Record<string, unknown>)[key] = value;
 							}
 						}
+						if (link.target?.kind !== "expression") delete link.keepTargetId;
 						form.caseOperations = operations;
 						return;
 					}

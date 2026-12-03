@@ -52,7 +52,6 @@ import {
 	caseTypeChoiceRunConditionReason,
 	caseWriteKeyOf,
 	concreteCasePropertyWriterTypes,
-	dateRetypeOverwrite,
 	effectiveCaseTypes,
 	type Form,
 	fixedCaseTypeOf,
@@ -79,7 +78,6 @@ import {
 	ownCaseOperationHasEffects,
 	parentUserWriteCaseTypes,
 	placementIneligibilitySentence,
-	planCaseRetype,
 	prepareCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
@@ -960,45 +958,6 @@ function validateOperation(
 				),
 			);
 		}
-		const plan = planCaseRetype(ctx.doc, operation.caseType, operation.retype);
-		const calculatesInitialType =
-			operation.action === "create" && operation.typeExpression !== undefined;
-		if (!plan.safe && !calculatesInitialType) {
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} cannot complete because its source or destination schema is missing.`,
-				),
-			);
-		} else if (
-			!calculatesInitialType &&
-			!plan.wirePortable &&
-			dateRetypeOverwrite(ctx.doc, ctx.formUuid, operation, producer, plan) ===
-				undefined
-		) {
-			const consequences = [
-				...(plan.parked.length > 0
-					? [
-							`source-only values (${plan.parked.join(", ")}) would need parking`,
-						]
-					: []),
-				...(plan.conversions.length > 0
-					? [
-							`shared values (${plan.conversions.map((conversion) => `${conversion.property}: ${conversion.fromType} to ${conversion.toType}`).join(", ")}) would need conversion`,
-						]
-					: []),
-			];
-			errors.push(
-				opError(
-					ctx,
-					operation,
-					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Retyping ${operation.caseType} to ${operation.retype} is not portable: ${consequences.join(" and ")}. CommCare's case wire changes only case_type, so Nova admits authored retypes only when each existing JSON value can be kept unchanged.`,
-				),
-			);
-		}
 	}
 
 	const repeat = operation.forEach?.repeat;
@@ -1392,6 +1351,20 @@ function validateLinks(
 		}
 		linkIds.add(link.identifier);
 		validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.keepTargetId &&
+			(operation.placement?.kind !== "save-to-case" ||
+				link.target?.kind !== "expression")
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"A directly saved case ID needs a Save to Case expression.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (link.target !== null) {
 			if (link.target.kind === "new" || link.target.kind === "worker-record") {
 				errors.push(

@@ -3459,8 +3459,6 @@ export class PostgresCaseStore implements CaseStore {
 					copiedCaseLeaves,
 					executor: trx,
 				}),
-			declaredProperties: async (trx, appId, caseType) =>
-				(await this.getValidator(appId, caseType, trx)).declared,
 			insertCase: (trx, a, copiedCaseLeaves) =>
 				this.insertRowInTransaction(
 					trx,

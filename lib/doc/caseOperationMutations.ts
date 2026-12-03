@@ -783,6 +783,8 @@ function rebaseCaseOperationEdit(
 			if (deepEqual(prior[key], link[key])) continue;
 			currentLink[key] = structuredClone(link[key]) as never;
 		}
+		if (currentLink.target?.kind !== "expression")
+			delete currentLink.keepTargetId;
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -819,7 +821,19 @@ export function planCaseOperationUpdate(
 		};
 	}
 	const intentBase = base ?? current;
-	const normalizedDesired: CaseOperation = { ...desired };
+	const normalizedDesired: CaseOperation =
+		current.action === "create" &&
+		desired.action === "create" &&
+		current.ownerAfterCreate !== undefined &&
+		desired.ownerAfterCreate !== undefined
+			? {
+					...desired,
+					ownerAfterCreate: {
+						...current.ownerAfterCreate,
+						...desired.ownerAfterCreate,
+					},
+				}
+			: desired;
 	if (deepEqual(intentBase, normalizedDesired)) {
 		return { ok: true, mutations: [] };
 	}

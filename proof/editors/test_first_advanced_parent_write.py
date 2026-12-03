@@ -176,7 +176,8 @@ def test_an_unbound_index_uses_the_restored_target_and_refuses_a_missing_link(
         edge = ""
         for position in reversed(range(len(hops))):
             name = hops[position]
-            edge = "" if final_type is None else f'<{name} case_type="{final_type}">{final_id}</{name}>'
+            label = "district" if position == len(hops) - 1 else final_type
+            edge = "" if final_type is None else f'<{name} case_type="{label}">{final_id}</{name}>'
             if position:
                 final_id, final_type = f"linked-waypoint-{position}", "waypoint"
                 intermediates.append(_case(final_id, _create(final_type, "Waypoint")

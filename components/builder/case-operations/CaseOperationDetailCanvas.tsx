@@ -973,7 +973,7 @@ export function CaseOperationDetailCanvas({
 									});
 								commit({
 									...operation,
-									ownerAfterCreate: { value, condition },
+									ownerAfterCreate: { ...operation.ownerAfterCreate, value, condition },
 								});
 							}}
 							editorScope={editorScope}

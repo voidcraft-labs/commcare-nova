@@ -1034,7 +1034,7 @@ def _forms_variant_uses(found, held, entries):
                     if optional and OPTIONAL_DATE_RETYPE in wanted:
                         yield Decided(block, manifest_usage.HELD, (by_id[OPTIONAL_DATE_RETYPE],))
                     elif not required and not optional and RETYPE_CONVERTS in wanted:
-                        yield Decided(block, manifest_usage.HELD_NEW, (by_id[RETYPE_CONVERTS],))
+                        yield Decided(block, manifest_usage.HELD, (by_id[RETYPE_CONVERTS],))
         if (BASIC_WORKER_TEXT_OVERLAP in wanted and use.key == "vellum-markup:model/instance//*@vellum:role"
                 and save_to_case_before_optional_own_update(use, worker=True)):
             block = manifest_usage.Use("mug:SaveToCase", use.artifact, use.where.rsplit("/", 1)[0], at)

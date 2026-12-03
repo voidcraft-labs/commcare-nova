@@ -1041,40 +1041,29 @@ describe("case-operation action, catalog, and reserved vocabulary", () => {
 		expect(validateCandidate(built.doc).map((error) => error.code)).toEqual([]);
 	});
 
-	it("admits only retypes whose source values remain portable", () => {
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-			}),
-		]);
-		// Supplying a destination value cannot preserve the source-only
-		// `legacy` value, which would still remain on
-		// CommCare's schemaless case while Nova parks it. Keep that divergent
-		// retype dormant until a shared wire representation exists.
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [{ property: "enrolled", value: term(literal("yes")) }],
-			}),
-		]);
-		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
-			update({
-				caseType: "lead",
-				target: { kind: "expression", expr: term(literal("lead-id")) },
-				retype: "client",
-				writes: [
-					{
-						property: "enrolled",
-						value: term(literal("yes")),
-						condition: { kind: "match-all" },
-					},
-				],
-			}),
-		]);
+	it("admits case type changes with or without a new write, preserving older values", () => {
+		for (const writes of [
+			undefined,
+			[{ property: "enrolled", value: term(literal("yes")) }],
+			[
+				{
+					property: "enrolled",
+					value: term(literal("yes")),
+					condition: { kind: "match-all" as const },
+				},
+			],
+		]) {
+			expect(
+				codesFor([
+					update({
+						caseType: "lead",
+						target: { kind: "expression", expr: term(literal("lead-id")) },
+						retype: "client",
+						writes,
+					}),
+				]),
+			).toEqual([]);
+		}
 		expect(
 			codesFor([
 				update({
@@ -1864,15 +1853,13 @@ describe("case-operation target and dependency safety", () => {
 				],
 			}),
 		];
-		expect(validateCandidate(built.doc).map((error) => error.code)).toContain(
-			"CASE_OPERATION_EXPRESSION_TYPE",
-		);
+		expect(validateCandidate(built.doc)).toEqual([]);
 	});
 
-	it("rejects disagreement between operation writers before schema materialization", () => {
-		// A number and a date and time agree on no type, and text holds no
-		// date and time.
-		expectCode("CASE_OPERATION_EXPRESSION_TYPE", [
+	it("retains a number and a timestamp as text when both writers use one property", () => {
+		const built = fixture();
+		built.doc.forms[built.formUuid].caseOperations = [
+			...ownArms(built.doc.forms[built.formUuid]),
 			update({
 				writes: [{ property: "mixed", value: term(literal(7)) }],
 			}),
@@ -1890,7 +1877,13 @@ describe("case-operation target and dependency safety", () => {
 					},
 				],
 			}),
-		]);
+		];
+		expect(validateCandidate(built.doc)).toEqual([]);
+		const property = effectiveCaseTypes(built.doc)
+			.find((type) => type.name === "patient")
+			?.properties.find((candidate) => candidate.name === "mixed");
+		expect(property).toBeDefined();
+		expect(property?.data_type ?? "text").toBe("text");
 	});
 
 	it("saves operation writers that agree on no type as text where text holds each, a number beside text", () => {
