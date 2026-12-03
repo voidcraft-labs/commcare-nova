@@ -122,6 +122,53 @@ def test_undeclared_type_choice_submits_the_selected_record_type(hq, core_runner
                 assert applied.touched[create.get("case_id")].case.type == case_type
 
 
+@pytest.mark.parametrize("variant,conditional", [
+    ("save_to_case_create_without_text_guard", False),
+    ("save_to_case_open_condition", True),
+])
+def test_saved_create_keeps_its_conditional_and_guard_placement(
+    hq, core_runner, editor_driver, tmp_path, variant, conditional,
+):
+    from proof.editors.conftest import write_evidence
+
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        source = etree.fromstring(form.source.encode())
+        guards = source.xpath("//*[local-name()='nova_guard_make_household_text']")
+        assert bool(guards) == conditional
+        if guards:
+            assert etree.QName(guards[0].getparent()).localname == "nova_condition_make_household"
+        outcomes = []
+        with admitted(core_runner, arrange(built.files, tmp_path)) as application:
+            assert application["admitted"], application["problems"]
+            for age in ("4", "30"):
+                run = _survey_run(core_runner, application["app"], form, {
+                    "/data/age": age, "/data/full_name": "Saved household",
+                })
+                assert run["end"] == "submitted", run.get("refusal")
+                submitted, _ = unmarked_submission(run)
+                blocks = list(etree.fromstring(submitted).iter(f"{CASE}case"))
+                device = etree.fromstring(form_step(run)["caseDb"].encode())
+                if conditional and age == "4":
+                    assert not blocks and not device.xpath("case[@case_type='household']")
+                    outcomes.append({"age": age, "created": False})
+                    continue
+                create, = [block for block in blocks if block.find(f"{CASE}create") is not None]
+                assert len(blocks) == (2 if conditional else 1)
+                case_id = create.get("case_id")
+                applied = operations.process_case_blocks(state, submitted)
+                assert applied.refusal is None
+                stored = applied.touched[case_id].case
+                [restored] = device.xpath("case[@case_id=$id]", id=case_id)
+                assert stored.type == restored.get("case_type") == "household"
+                assert stored.name == restored.findtext("case_name") == "Saved household"
+                assert stored.case_json["head"] == restored.findtext("head") == "Saved household"
+                outcomes.append({"age": age, "created": True, "name": stored.name, "type": stored.type})
+        write_evidence(variant, outcomes)
+
+
 def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
     hq, core_runner, editor_driver, tmp_path,
 ):
@@ -223,8 +270,9 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [
     ("save_to_case_writes_a_fresh_case_as_another_type", "again", "visit", "household"),
+    ("save_to_case_writes_a_fresh_case_as_another_type", "again", "", "household"),
     ("save_to_case_conditionally_updates_under_earlier_type", "later", "patient", "visit"),
-], ids=["label-from-another-type", "conditional-write-after-retype"])
+], ids=["label-from-another-type", "blank-label-on-write", "conditional-write-after-retype"])
 def test_case_type_label_keeps_the_same_target_after_publish(
     hq, core_runner, editor_driver, tmp_path, variant, block_name, saved_type, actual_type,
 ):
@@ -246,10 +294,26 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         form_id, xmlns = form.unique_id, form.xmlns
+        if saved_type == "" or block_name == "later":
+            def distinguish_writes(source, _form):
+                if saved_type == "":
+                    [block] = source.xpath("//*[local-name()=$name]", name=block_name)
+                    block.set(f"{VELLUM}case_type", "")
+                else:
+                    for previous in ("mk", "again"):
+                        [write] = source.xpath(
+                            "//*[local-name()='bind' and @nodeset=$path]",
+                            path=f"/data/nova_operations/{previous}/case/update/kept",
+                        )
+                        write.set("calculate", "'Original value'")
+
+            ops.set_form_source(author, app_id, 0, 0, distinguish_writes, what="saved case label and distinct write values")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
         assert saved.loaded and saved.saved and not saved.page_errors
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             api_user = operations.seed_api_user(state, "case-target-label@example.invalid", edit_locations=True)
+
+        witness = f"{variant}-blank-label" if saved_type == "" else variant
 
         def read(stage, **extra):
             with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
@@ -261,13 +325,13 @@ def test_case_type_label_keeps_the_same_target_after_publish(
                 # question with its two editable fields.
                 source["declaration"] = {**source["declaration"], "splitDatetime": False}
             if stage == "source":
-                write_evidence(f"{variant}-reader-source", source)
+                write_evidence(f"{witness}-reader-source", source)
             [reading] = retain.run_bundle([{
-                "id": f"{variant}-{stage}", "mode": "first-read", "input": source,
+                "id": f"{witness}-{stage}", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
             }])
             if reading["kind"] != "read" and stage != "source":
-                write_evidence(f"{variant}-reader-{stage}", source)
+                write_evidence(f"{witness}-reader-{stage}", source)
             assert reading["kind"] == "read", {key: reading.get(key) for key in ("kind", "findings", "declaration", "offered")}
             return reading
 
@@ -310,8 +374,9 @@ def test_case_type_label_keeps_the_same_target_after_publish(
                     wanted = "yes" if block_name == "again" else "Kept earlier"
                     incoming = landed.findtext(f"{CASE}case/{CASE}update/{CASE}{key}")
                     assert incoming == (None if block_name == "later" and age == "17" else wanted)
-                    assert updated.case_json.get(key) == device.findtext(key) == wanted
-                    rows.append({"age": age, "type": actual_type, "property": key, "submitted": incoming, "value": wanted})
+                    expected_saved = "Original value" if incoming is None else wanted
+                    assert updated.case_json.get(key) == device.findtext(key) == expected_saved
+                    rows.append({"age": age, "type": actual_type, "property": key, "submitted": incoming, "value": expected_saved})
             write_evidence(f"{variant}-{stage}-effects", rows)
 
         worker("hq-source")

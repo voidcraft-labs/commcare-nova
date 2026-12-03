@@ -51,8 +51,8 @@ import {
 import { descendFormPathIntoField } from "@/lib/commcare/xform/formPath";
 import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import {
+	analyzeCaseOperationTargetOrder,
 	caseOperationConditionalGuardUuids,
-	caseOperationExpressionSnapshotTypes,
 	caseOperationsInSubmissionOrder,
 } from "@/lib/doc/caseOperationOrder";
 import {
@@ -996,15 +996,13 @@ export function buildCaseOperations(
 			);
 		return originalContextWirePath(targetPath, block.casePath.attr("case_id"));
 	};
-	const inheritedGuardUuids = caseOperationConditionalGuardUuids(
-		doc,
-		formUuid,
-		operations,
-	);
-	const expressionSnapshotTypes = caseOperationExpressionSnapshotTypes(
-		doc,
-		formUuid,
-		operations,
+	const {
+		guards: inheritedGuardUuids,
+		expressionSnapshotTypes,
+		allocatedTargetTypes,
+	} = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
+	const byOperationUuid = new Map(
+		operations.map((operation) => [operation.uuid, operation]),
 	);
 	const userPropertySlugs = userPropertySlugsByUuid(doc);
 	const organizationLevels = organizationLevelsOf(doc);
@@ -1413,19 +1411,22 @@ export function buildCaseOperations(
 				]),
 			);
 		}
-		// A close guarded at its own leaf can leave a childless case
-		// transaction. Do not turn that outcome into a device update.
-		const closeOnly =
-			operation.action === "close" &&
-			operation.closeCondition !== undefined &&
-			updateChildren.length === 0;
+		const producer =
+			operation.target?.kind === "op"
+				? byOperationUuid.get(operation.target.opUuid)
+				: undefined;
+		const directCaseTypeVaries =
+			producer?.typeExpression !== undefined ||
+			producer?.typeChoice !== undefined ||
+			allocatedTargetTypes.has(operation.uuid);
+		const omitsEmptyUpdate =
+			(operation.action === "close" &&
+				operation.closeCondition !== undefined) ||
+			(operation.placement?.kind === "save-to-case" &&
+				operation.placement.noImplicitUpdate) ||
+			(directCaseTypeVaries && (closesHere || links.length > 0));
 		const needsUpdate =
-			(!create && !closeOnly) ||
-			writes.length > 0 ||
-			rename !== undefined ||
-			operation.ownerAfterCreate !== undefined ||
-			operation.retype !== undefined ||
-			operation.retypeExpression !== undefined;
+			updateChildren.length > 0 || (!create && !omitsEmptyUpdate);
 		// HQ's parser treats an empty <update/> as absent when the block also has a
 		// close/index action, so an empty node alone cannot normalize its server
 		// sort key. Give an otherwise-empty non-create update an idempotent
