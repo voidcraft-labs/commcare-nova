@@ -71,6 +71,7 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
+import { X } from "../xform/claims";
 import {
 	ADVANCED_CLAIMS,
 	advancedCaseReading,
@@ -575,6 +576,50 @@ function readFields(xform: ReadXForm): DraftField[] {
 	return order;
 }
 
+/** Fold an automatic guard out only while an action still supplies that same
+ * guard. A builder can leave the old validation on a question after moving
+ * the case write, or keep the stronger nonblank check on an external ID. In
+ * either case, bind the saved constraint as ordinary question validation. */
+export function registerScalarConstraints(ctx: ReadContext): void {
+	const doc = provisionalDocument(ctx);
+	for (const menu of ctx.draft.modules) {
+		for (const form of menu.forms) {
+			const xform = form.xform;
+			if (xform === null || doc.forms[form.uuid] === undefined) continue;
+			const fields = readFields(xform).filter(
+				(field) => field.scalarConstraint,
+			);
+			if (fields.length === 0) continue;
+			const guards = caseScalarTextGuards(doc, form.uuid, {
+				placedBasic: placedBasic(doc, form.uuid),
+			});
+			for (const field of fields) {
+				const held = field.scalarConstraint;
+				const uuid = field.uuid;
+				if (!held || uuid === undefined) continue;
+				const derived =
+					guards.get(uuid) === field.scalarCheck &&
+					caseScalarTextGuardIsChecked(field.kind);
+				const text = derived ? held.authored : held.original;
+				const site = { element: held.element, attribute: "constraint" };
+				if (derived) held.foldedIntoWrite = true;
+				if (text === undefined) xform.cursor.take(site, X.scalarCheck).value;
+				else
+					ctx.pending.register(
+						{
+							ref: { entity: "field", uuid, slot: "validate" },
+							text,
+							mode: { target: "xform", constraint: true },
+							place: field.place,
+							key: "xform:model/bind@constraint",
+						},
+						site,
+					);
+			}
+		}
+	}
+}
+
 /** The scalar check part of each question's constraint, written back only
  *  where Nova's emitter writes the same check there. */
 function settleScalarChecks(
@@ -600,7 +645,8 @@ function settleScalarChecks(
 		...(basicCaseReading(form)?.refusedScalarFields ?? []),
 	]);
 	for (const field of readFields(xform)) {
-		if (field.scalarCheck === undefined || field.uuid === undefined) continue;
+		if (!field.scalarConstraint?.foldedIntoWrite || field.uuid === undefined)
+			continue;
 		if (refused.has(field) && !guards.has(field.uuid)) continue;
 		if (
 			guards.get(field.uuid) !== field.scalarCheck ||
