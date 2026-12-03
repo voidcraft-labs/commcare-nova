@@ -193,7 +193,12 @@ export function generatedWordingKeys(
 					);
 			}
 			if (list !== undefined)
-				for (const key of searchHeadingWordingKeys(list).keys())
+				for (const key of searchHeadingWordingKeys(list, {
+					activeValidationCaptions:
+						searchChecks === undefined
+							? undefined
+							: new Set(searchChecks.keys()),
+				}).keys())
 					register(
 						searchGroupLocaleId(menu, key),
 						moduleUuid,

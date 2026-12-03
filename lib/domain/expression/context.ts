@@ -46,6 +46,7 @@ import {
 	parentPathSearchRequestKey,
 	projectSearchOf,
 	SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES,
+	searchInputRequestKey,
 	searchInputRuntimeValueType,
 } from "../modules";
 import {
@@ -129,6 +130,7 @@ export interface SearchInputDecl {
 	readonly supplierId?: string;
 	readonly uuid: Uuid;
 	readonly name: string;
+	readonly wireName?: string;
 	readonly data_type?: CasePropertyDataType;
 }
 /** Whether the question can evaluate any of its three projection paths.
@@ -168,8 +170,10 @@ export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
 /** Predicates select a subset of the same XML nodes, including their attributes. */
 export function projectedNodeKind(
 	source: Expression,
-): "link" | "group-detail" | "value" {
+): "link" | "group-detail" | "value" | "lookup-count" | "lookup-value" {
 	while (source.kind === "filtered-nodes") source = source.of;
+	if (source.kind === "case-list-lookup-counts")
+		return source.includesOpeningValue ? "lookup-value" : "lookup-count";
 	const leaf =
 		source.kind === "project"
 			? source.value
@@ -1374,6 +1378,9 @@ export function slotContext(
 			)
 		)
 			return undefined;
+		const searchResultCalculation =
+			slot.slot === "case_list_column_expression" &&
+			slot.member.branch === "search-result";
 		const orderValue =
 			slot.slot === "case_list_sort_expression" ||
 			slot.slot === "case_list_mapping_condition" ||
@@ -1396,6 +1403,7 @@ export function slotContext(
 			"case_search_filter",
 			"case_list_column_expression",
 			"case_list_sort_expression",
+			"device_lookup_result_key",
 			"search_input_predicate",
 		].includes(slot.slot);
 		if (caseSlot && module.caseType === undefined) return undefined;
@@ -1428,31 +1436,38 @@ export function slotContext(
 			"search_input_validation_rule",
 		].includes(slot.slot);
 		const searchable = effectiveCaseSearchConfig(module) !== undefined;
+		const deviceLookup =
+			slot.slot === "device_lookup_result_key" ||
+			slot.slot === "device_lookup_extra_value";
 		const targets: readonly import("./profiles").ExpressionTarget[] =
-			slot.slot === "case_list_mapping_condition"
-				? ["SU", "HQ", "PG", "PV"]
-				: slot.slot === "case_detail_tab_rows" ||
-						slot.slot === "case_detail_tab_filter" ||
-						slot.slot === "case_detail_tab_condition" ||
-						slot.slot === "case_form_context_line"
-					? ["HQ", "SU", "PV", "PG"]
-					: slot.slot === "search_input_predicate" ||
-							slot.slot === "case_search_filter"
-						? ["CS", "PG"]
-						: slot.slot === "case_list_filter"
-							? searchable &&
-								module.caseListConfig?.searchCondition === undefined
-								? ["SU", "HQ", "CS", "PG"]
-								: ["SU", "HQ", "PG"]
-							: orderValue
-								? searchable
-									? ["SU", "HQ", "CS", "PG", "PV"]
-									: ["SU", "HQ", "PG", "PV"]
-								: slot.slot === "excluded_owner_ids"
-									? ["SU", "CS", "PG"]
-									: ["SU", "HQ", "PV"];
+			deviceLookup
+				? ["HQ", "SU"]
+				: slot.slot === "case_list_mapping_condition" || searchResultCalculation
+					? ["SU", "HQ", "PG", "PV"]
+					: slot.slot === "case_detail_tab_rows" ||
+							slot.slot === "case_detail_tab_filter" ||
+							slot.slot === "case_detail_tab_condition" ||
+							slot.slot === "case_form_context_line"
+						? ["HQ", "SU", "PV", "PG"]
+						: slot.slot === "search_input_predicate" ||
+								slot.slot === "case_search_filter"
+							? ["CS", "PG"]
+							: slot.slot === "case_list_filter"
+								? searchable &&
+									module.caseListConfig?.searchCondition === undefined
+									? ["SU", "HQ", "CS", "PG"]
+									: ["SU", "HQ", "PG"]
+								: orderValue
+									? searchable
+										? ["SU", "HQ", "CS", "PG", "PV"]
+										: ["SU", "HQ", "PG", "PV"]
+									: slot.slot === "excluded_owner_ids"
+										? ["SU", "CS", "PG"]
+										: ["SU", "HQ", "PV"];
+		// The companion's two formulas run directly in JavaRosa. They
+		// have no form answers. The result key alone has a current case row.
 		profile = slotProfile(
-			"record",
+			deviceLookup ? "form" : "record",
 			caseSlot ? "case" : "global",
 			targets,
 			condition ? { kind: "condition" } : { kind: "value" },
@@ -1460,12 +1475,29 @@ export function slotContext(
 				...(slot.slot === "module_badge" ||
 				slot.slot === "module_display_condition"
 					? { caseData: true }
-					: {}),
-				searchInputs: admitsInputs ? searchInputs : [],
+					: deviceLookup
+						? { formAnswers: false, caseData: true }
+						: {}),
+				searchInputs: searchResultCalculation
+					? (module.caseListConfig?.searchInputs ?? []).flatMap((input) =>
+							input.kind === "simple" || input.kind === "advanced"
+								? [
+										{
+											uuid: input.uuid,
+											name: input.name,
+											wireName: searchInputRequestKey(input),
+											data_type: searchInputRuntimeValueType(input),
+										},
+									]
+								: [],
+						)
+					: admitsInputs
+						? searchInputs
+						: [],
 				patternMatching:
 					slot.slot === "search_input_required_when" ||
 					slot.slot === "search_input_validation_rule",
-				here: orderValue,
+				here: orderValue || slot.slot === "device_lookup_result_key",
 			},
 		);
 		if (slot.slot === "excluded_owner_ids")
@@ -1476,7 +1508,8 @@ export function slotContext(
 					kind: "case",
 					root:
 						slot.slot === "search_input_predicate" ||
-						slot.slot === "case_search_filter"
+						slot.slot === "case_search_filter" ||
+						searchResultCalculation
 							? "results"
 							: "casedb",
 					caseType: module.caseType,
@@ -1490,7 +1523,10 @@ export function slotContext(
 				{ kind: "case", root: "casedb", caseType: tab.rowSource.caseType },
 			];
 		}
-		if (slot.slot === "case_list_column_expression") {
+		if (
+			slot.slot === "case_list_column_expression" &&
+			!searchResultCalculation
+		) {
 			const tab = detailTabForColumn(
 				module.caseListConfig,
 				slot.member.columnUuid,
@@ -1539,7 +1575,9 @@ export function slotContext(
 		// (`lib/domain/entryDatumSupplies.ts`).
 		if (
 			slot.slot === "case_list_filter" ||
-			slot.slot === "case_list_action_condition"
+			slot.slot === "case_list_action_condition" ||
+			slot.slot === "device_lookup_extra_value" ||
+			slot.slot === "device_lookup_result_key"
 		)
 			supplies = entryDatumSupplies(doc, {
 				kind: "case-list",

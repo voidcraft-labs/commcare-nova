@@ -1487,9 +1487,17 @@ function promptDifference(
 	}
 	// Group keys change with row placement in the Case List editor. The
 	// first pass already proved every field belongs to its preceding heading.
-
+	const addressInputSpelling =
+		(stored.appearance === "address" || BLANK(stored.appearance)) &&
+		stored.input_ === "address" &&
+		ours.appearance === "address" &&
+		BLANK(ours.input_);
 	for (const key of PROMPT_PLAIN_KEYS)
-		if (!(BLANK(stored[key]) && BLANK(ours[key])) && stored[key] !== ours[key])
+		if (
+			!(addressInputSpelling && key === "input_") &&
+			!(BLANK(stored[key]) && BLANK(ours[key])) &&
+			stored[key] !== ours[key]
+		)
 			return `schema:CaseSearchProperty.${key}`;
 	if (
 		(stored.appearance === "barcode_scan") !==

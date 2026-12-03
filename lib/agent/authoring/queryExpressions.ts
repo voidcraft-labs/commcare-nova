@@ -400,11 +400,17 @@ function compiler(bindings: QueryBindings) {
 					string(args[0]).split("/"),
 				);
 				if (name !== "search" || args[1] === undefined) return reference;
-				if (reference.kind !== "input" || string(args[1]) !== "current")
+				const context = string(args[1]);
+				if (
+					reference.kind !== "input" ||
+					!["current", "original"].includes(context)
+				)
 					throw new AuthoringInputError(
 						'Use search(field, "current") to validate the current Search answer.',
 					);
-				return { ...reference, relativeToAnswer: true };
+				return context === "original"
+					? { ...reference, originalSearchContext: true }
+					: { ...reference, relativeToAnswer: true };
 			}
 			if (name === "session") {
 				return { kind: "session-context", field: string(args[0]) };
@@ -648,11 +654,11 @@ function compiler(bindings: QueryBindings) {
 				interval: interval.endsWith("s") ? interval : `${interval}s`,
 			};
 		}
-		if (name === "numeric" || name === "string-length") {
+		if (name === "numeric" || name === "string-length" || name === "string") {
 			arity(name, args);
 			return {
 				kind: "call",
-				fn: name === "numeric" ? "number" : "string-length",
+				fn: name === "numeric" ? "number" : name,
 				args: [value(args[0])],
 			};
 		}
@@ -745,13 +751,17 @@ function compiler(bindings: QueryBindings) {
 		}
 		if (name === "count") {
 			arity(name, args);
+			const operand = args[0];
 			if (
-				args[0]?.kind === "call" &&
-				["device-records", "cases", "table-rows"].includes(args[0].name)
+				(operand.kind === "reference" && operand.namespace === "search") ||
+				(operand.kind === "call" &&
+					["device-records", "cases", "table-rows", "search"].includes(
+						operand.name,
+					))
 			) {
 				if (args.length !== 1)
 					throw new AuthoringInputError(
-						"Put the condition inside the records or table rows being counted.",
+						"Give count() one Search field or put the condition inside the records or table rows being counted.",
 					);
 				return { kind: "count", via: value(args[0]) };
 			}

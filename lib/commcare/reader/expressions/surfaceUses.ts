@@ -249,7 +249,7 @@ function sessionUse(
 	steps: readonly string[],
 	context: ExpressionContext,
 	facts: SurfaceUseFacts,
-	holdsLookupCount: boolean,
+	lookupCount: "scalar" | "ordered" | "mixed" | undefined,
 ): { readonly key: string; readonly valueClass?: string } | undefined {
 	const [root, group, next, field] = steps;
 	if (root !== "session" || next === undefined) return undefined;
@@ -259,13 +259,18 @@ function sessionUse(
 		if (next === "fingerprintquery")
 			return {
 				key: "session-path:session/data/fingerprintquery",
-				valueClass: holdsLookupCount
-					? "guarded-numeric-lookup-count-from-one-supplier"
-					: facts.bareLookupCountWithoutSupplier
-						? "bare-fingerprint-query-without-a-supplier"
-						: facts.guardedLookupCountWithoutSupplier
-							? "guarded-fingerprint-query-without-a-supplier"
-							: "count-outside-a-guarded-single-supplier",
+				valueClass:
+					lookupCount === "mixed"
+						? "opening-value-and-ordered-lookup-counts"
+						: lookupCount === "ordered"
+							? "ordered-lookup-counts"
+							: lookupCount === "scalar"
+								? "guarded-numeric-lookup-count-from-one-supplier"
+								: facts.bareLookupCountWithoutSupplier
+									? "bare-fingerprint-query-without-a-supplier"
+									: facts.guardedLookupCountWithoutSupplier
+										? "guarded-fingerprint-query-without-a-supplier"
+										: "count-outside-a-guarded-single-supplier",
 			};
 		return {
 			key: "session-path:session/data/*",
@@ -369,6 +374,13 @@ function instanceClass(
 				return "query-build";
 			// The legacy id is provided only while the query is built.
 			if (!id.includes(":")) return "legacy-after-query";
+			if (
+				id === "search-input:results" &&
+				context.slot.entity === "module" &&
+				context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch === "search-result"
+			)
+				return "scoped-results-detail";
 			if (inModule)
 				return facts.menu === "inline"
 					? "inline-search-list"
@@ -476,11 +488,14 @@ function xpathUses(
 	const expression = (name: string, valueClass?: string) =>
 		uses.add(`xpath-expr:${name}`, valueClass ?? OPERAND_CLASS);
 	const staticChoices = new Set<string>();
-	let holdsLookupCount = false;
+	let lookupCount: "scalar" | "ordered" | "mixed" | undefined;
 	if (candidate !== undefined)
 		walkExpression(candidate, {
 			visitExpression(node) {
-				if (node.kind === "case-list-lookup-count") holdsLookupCount = true;
+				if (node.kind === "case-list-lookup-counts" && lookupCount !== "mixed")
+					lookupCount = node.includesOpeningValue ? "mixed" : "ordered";
+				if (node.kind === "case-list-lookup-count" && lookupCount === undefined)
+					lookupCount = "scalar";
 				if (
 					node.kind === "choice-name" &&
 					context.facts.options.has(node.field)
@@ -627,12 +642,7 @@ function xpathUses(
 					classifiedInstanceId(path.id, facts.instanceSources.get(path.id)) ===
 						"commcaresession"
 				) {
-					const session = sessionUse(
-						path.steps,
-						context,
-						facts,
-						holdsLookupCount,
-					);
+					const session = sessionUse(path.steps, context, facts, lookupCount);
 					if (session !== undefined) uses.add(session.key, session.valueClass);
 				}
 				if (node.left !== undefined) visit(node.left, node);

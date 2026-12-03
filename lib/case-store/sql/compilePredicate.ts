@@ -59,8 +59,6 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
-import { reachedPropertyType } from "@/lib/domain/columnRelation";
-import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	DISTANCE_UNITS,
 	distanceToMeters,
@@ -81,6 +79,7 @@ import {
 	canonicalIntegerText,
 	coercedEquality,
 	type EqualityOperand,
+	readsRestoredCaseCount,
 	sameTypeRestoredThreshold,
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
@@ -420,44 +419,26 @@ function heldTruth(
  * one-row `exists(via, where: ...)` scope before SQL emission. Keeping this
  * defense at the compiler boundary prevents a future normalizer regression
  * from falling back to an arbitrary scalar subquery row or inventing
- * cross-product semantics that CommCare Core does not implement. The one
- * device equality on its directly indexed host has scalar text semantics
- * and a unique link per record; its exact left operand may keep that read.
+ * cross-product semantics that CommCare Core does not implement. A reached
+ * ancestor read follows one saved index at each step and remains scalar.
  */
 function assertNoUnnormalizedRelationPropertyRefs(
 	pred: DomainExpression,
 	ctx: PredicateCompileContext,
 ): void {
-	let hostReads: Set<string> | undefined;
-	function allowedHostReads(): Set<string> {
-		const reads = new Set<string>();
-		walkExpressionNodes(pred, (node, path) => {
-			const host = directHostTextEquality(node);
-			const origin = host?.caseType ?? ctx.currentCaseType;
-			if (
-				host?.via?.kind === "ancestor" &&
-				origin !== undefined &&
-				reachedPropertyType(
-					{ field: host.property, via: host.via.via },
-					origin,
-					[...ctx.caseTypeSchemas.values()],
-				) === "text"
-			)
-				reads.add(JSON.stringify([...path, "left"]));
-		});
-		return reads;
-	}
 	let survivingProperty: PropertyRef | undefined;
-	walkPropertyRefs(pred, (property, path) => {
+	walkPropertyRefs(pred, (property) => {
 		if (
 			survivingProperty === undefined &&
 			property.via !== undefined &&
 			property.via.kind !== "self"
 		) {
-			if (ctx.reading === "casedb" && property.readReached) {
-				hostReads ??= allowedHostReads();
-				if (hostReads.has(JSON.stringify(path))) return;
-			}
+			if (
+				ctx.reading === "casedb" &&
+				property.readReached &&
+				property.via.kind === "ancestor"
+			)
+				return;
 			survivingProperty = property;
 		}
 	});
@@ -625,7 +606,9 @@ function compileEquality(
 		const context = expressionContextFor(ctx);
 		if (
 			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context)
+			canReturnNumericCaseText(right, context) ||
+			(ctx.reading === "casedb" &&
+				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
 		) {
 			const operand = (value: DomainExpression) =>
 				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
@@ -2116,6 +2099,8 @@ function compilePropertyAbsenceCheck(
 	const isSelfVia = property.via === undefined || property.via.kind === "self";
 	const propertyName = property.property;
 	if (!isSelfVia) {
+		if (ctx.reading === "casedb" && property.readReached)
+			return blankText(compileStoredText(property, ctx));
 		throw new Error(
 			compilerBugMessage({
 				where: "compilePredicate.compilePropertyAbsenceCheck",

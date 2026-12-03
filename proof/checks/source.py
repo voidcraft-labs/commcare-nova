@@ -523,3 +523,21 @@ def differences(document, records) -> list[Difference]:
             suites,
         )
     return found
+
+
+
+def search_guard_sites(document, records):
+    """Pair each raw authored field with the exact query published for that menu."""
+    from proof.checks import changes, proof2
+
+    sites = []
+    for name in sorted(document.exports):
+        a = observations.api_reads(records, name, "a", "authored")
+        b = observations.api_reads(records, name, "b", "published")
+        if a is None or b is None:
+            continue
+        authored = _source(a, f"{document.id}'s {name}/a authored read")
+        published = _source(b, f"{document.id}'s {name}/b published read")
+        sites.append(proof2.build_sites({}, authored))
+        sites.append(proof2.published_search_query_sites(published))
+    return changes.merged_sites(*sites)
