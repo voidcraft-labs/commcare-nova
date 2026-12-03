@@ -28,6 +28,7 @@ import {
 	DEFAULT_SEARCH_MODE_KIND,
 	isParentPathSearchProperty,
 	isSearchAddressClearComponent,
+	isSearchAddressFieldName,
 	normalizeSharedSearchHeadingKeys,
 	type OrdinarySearchInputOptions,
 	SAVED_ADDRESS_WORKER_FIELDS,
@@ -231,6 +232,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
 		"schema:CaseSearchProperty.appearance",
 	),
+	addressLeadingDigit: refuse(
+		`${S}address-picker-name-begins-with-a-digit`,
+		"schema:CaseSearchProperty.appearance",
+	),
 	addressRequired: refuse(
 		`${S}appearance-address-with-required-or-validations`,
 		"schema:CaseSearchProperty.appearance",
@@ -331,11 +336,13 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}input-no-runtime-names`,
 		"schema:CaseSearchProperty.input_",
 	),
-	/** `input_: address`, which HQ's build writes as the prompt's `input` as it does an address
-	 *  appearance (`remote_requests.py::build_query_prompts`). */
+	addressDuplicateInput: drop(
+		`${S}address-picker-redundant-input`,
+		"schema:CaseSearchProperty.input_",
+	),
 	inputAddress: refuse(
-		`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-		"parser:QueryPromptParser/prompt@input",
+		`${S}legacy-address-input-without-address-appearance`,
+		"schema:CaseSearchProperty.input_",
 	),
 	itemsetRichLabel: take(
 		`${S}itemset-refs-to-item-attributes-attr-or-property-qualified`,
@@ -636,7 +643,7 @@ const RECEIVER_REFUSED_APPEARANCES = new Set([
 
 function receiverSelector(source: unknown): RegExpExecArray | null {
 	return typeof source === "string"
-		? /^([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/.exec(
+		? /^([A-Za-z0-9_\u0080-\u{10FFFF}]+)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?$/u.exec(
 				source,
 			)
 		: null;
@@ -1276,12 +1283,11 @@ function canReadAddressPrompt(prompt: JsonCursor): boolean {
 	const itemset = prompt.peek("itemset");
 	return (
 		typeof prompt.peek("name") === "string" &&
-		/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(prompt.peek("name"))) &&
+		isSearchAddressFieldName(String(prompt.peek("name"))) &&
 		prompt.peek("is_group") !== true &&
 		prompt.peek("appearance") === "address" &&
-		!prompt.peek("input_") &&
+		(!prompt.peek("input_") || prompt.peek("input_") === "address") &&
 		prompt.peek("hidden") !== true &&
-		prompt.peek("allow_blank_value") !== true &&
 		!prompt.peek("receiver_expression") &&
 		(!isJsonObject(required) || !required.test) &&
 		(!Array.isArray(validations) || validations.length === 0) &&
@@ -1645,7 +1651,7 @@ function readPrompt(
 	// second value (`case_search/models.py::SearchCriteria._validate_multiple_terms`), so a ticked
 	// box beside an answer stops the search ("Multiple values are only supported for simple text
 	// and range searches"), while the box alone searches every owner.
-	if (allowsBlank && !hidden && !exclude && name === "owner_id")
+	if (allowsBlank && !address && !hidden && !exclude && name === "owner_id")
 		refuseWith("allow_blank_value", P.allowBlankOwner);
 	if (hidden && checked) {
 		hiddenRefused = true;
@@ -1664,7 +1670,11 @@ function readPrompt(
 	} else if (appearance === "address" && !inputOverAddress && !address)
 		addressRefused = refuseWith(
 			"appearance",
-			checked ? P.addressRequired : P.address,
+			checked
+				? P.addressRequired
+				: /^[0-9]/.test(name)
+					? P.addressLeadingDigit
+					: P.address,
 		);
 	const validations = prompt.peek("validations");
 	// An address field's checks are the address finding's, which names them: HQ's Case List page
@@ -2045,11 +2055,19 @@ function readPrompt(
 				}
 			}
 		} else if (input === "address") {
-			// HQ's build writes it as the prompt's `input`, as it does an address appearance: the
-			// address field's finding, once where the appearance already gave it.
-			if (addressRefused !== undefined)
+			if (address) {
+				prompt.drop("input_", P.addressDuplicateInput);
+				sameState(
+					ctx,
+					P.addressDuplicateInput.entry,
+					`${prompt.pointer}/input_`,
+					"list-settings-respelled",
+				);
+			} else if (addressRefused !== undefined) {
 				cover(prompt, ["input_", "itemset"], addressRefused);
-			else cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			} else {
+				cover(prompt, ["itemset"], refuseWith("input_", P.inputAddress));
+			}
 		} else if (input === undefined || input === null)
 			prompt.takeDefault("input_", P.text);
 		else if (input !== "")
@@ -2450,6 +2468,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			...(hint !== "" && { hint }),
+			...(allowBlank && { allowBlank: true as const }),
 			...(exclude && { excludeFromRequest: true }),
 			...(defaultIndex !== undefined && {
 				default: pendingPlaceholder("value"),

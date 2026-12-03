@@ -343,7 +343,7 @@ def test_native_sort_and_address_markers_hold_only_the_supported_search_query(ma
     for attributes, order, expected_address, expected_order in [
         ('input="address"', "'+-name:exact,-@owner_id:date'", True, True),
         ('input="address" receive="other"', "concat('name', ':exact')", False, True),
-        ('input="address" allow_blank_value="true"', "'+location_id:exact'", False, True),
+        ('input="address" allow_blank_value="true"', "'+location_id:exact'", True, True),
     ]:
         xml = f"""
         <suite><remote-request><session><query>
@@ -4418,6 +4418,34 @@ def _search_and_menus():
                 ),
                 "schema:CaseSearchProperty.name",
                 f"{prompts}/name",
+            ),
+        ),
+        "case-search/legacy-address-input-without-address-appearance": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("place", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("place", appearance="address", input_="address")])),
+                "schema:CaseSearchProperty.input_",
+                f"{prompts}/input_",
+            ),
+        ),
+        "case-search/address-picker-name-begins-with-a-digit": (
+            refused(
+                "app",
+                search(_search_module(properties=[_prompt("1site", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
+            ),
+            accepted(
+                "app",
+                search(_search_module(properties=[_prompt("site1", input_="address", appearance="address")])),
+                "schema:CaseSearchProperty.appearance",
+                f"{prompts}/appearance",
             ),
         ),
         "case-search/appearance-address-with-required-or-validations": (
@@ -9524,6 +9552,8 @@ def _search_wire_shapes():
     return {
         "case-search/address-picker-on-a-search-screen": (
             refused("app", _app([_search_module(properties=[_prompt("place", appearance="address")])]),
+                    "prompt-appearance:address", "/properties/0/appearance"),
+            refused("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="address")])]),
                     "prompt-appearance:address", "/properties/0/appearance"),
             accepted("app", _app([_search_module(properties=[_prompt("place", appearance="address", input_="date")])]),
                      "prompt-appearance:address", "/properties/0/appearance", **outside),

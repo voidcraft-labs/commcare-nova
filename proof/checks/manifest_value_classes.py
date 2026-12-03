@@ -6148,6 +6148,31 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+def address_picker_name_begins_with_a_digit(use, manifest):
+    """The unescaped CSS ID cannot mount the Web Apps address widget."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None or at.key != "appearance" or at.value != "address":
+        return False
+    name = prompt.get("name")
+    return (isinstance(name, str) and bool(re.match(r"[0-9]", name))
+            and not prompt.get("is_group")
+            and prompt.get("input_") in (None, "", "address")
+            and not (prompt.get("required") or {}).get("test")
+            and not prompt.get("validations"))
+
+
+def legacy_address_input_without_appearance(use, manifest):
+    """The address input that the HQ Search editor saves as ordinary text."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    return (
+        at is not None and at.key == "input_" and prompt is not None
+        and not prompt.get("is_group") and prompt.get("input_") == "address"
+        and prompt.get("appearance") != "address"
+    )
+
+
 def ordinary_address_search_marker(use, manifest):
     """The editor's address widget, independently of its registered default expression and subscriptions."""
     if use.key == "prompt-input:address":
@@ -6166,6 +6191,7 @@ def _ordinary_address_source(prompt):
         return False
     itemset = prompt.get("itemset")
     return (prompt.get("appearance") == "address"
+            and prompt.get("input_") in (None, "", "address")
             and not any(prompt.get(key) for key in (
                 "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
             ))
@@ -16138,6 +16164,8 @@ VALUE_CLASSES = {
     ),
     "case-search/that-entry-together-with-blacklisted-owner-ids-expression": blacklisted_owner_ids_twice,
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
+    "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
+    "case-search/address-picker-name-begins-with-a-digit": address_picker_name_begins_with_a_digit,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,

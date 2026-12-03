@@ -832,7 +832,7 @@ const CASES: readonly Case[] = [
 		},
 		findings: [
 			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
+				`${S}legacy-address-input-without-address-appearance`,
 				"search",
 				"case_name",
 			],
@@ -853,22 +853,6 @@ const CASES: readonly Case[] = [
 				`${S}appearance-address-with-required-or-validations`,
 				"search",
 				"status",
-			],
-		],
-	},
-	{
-		title: "an address input type beside an address appearance",
-		edit: (body) => {
-			const prompt = first(body);
-			delete prompt.required;
-			prompt.appearance = "address";
-			prompt.input_ = "address";
-		},
-		findings: [
-			[
-				`${S}appearance-address-geocoder-broadcast-emitted-input-address`,
-				"search",
-				"case_name",
 			],
 		],
 	},
@@ -1583,6 +1567,45 @@ describe("a plain native parent Search field", () => {
 	);
 });
 
+it("emits the original Search context in the saved Android check", async () => {
+	const body = exportedBody({
+		...PROMPTS,
+		appSettings: { ...PROMPTS.appSettings, runsOnlyOn: "android" },
+	});
+	const test = "string-length(current()) <= 20";
+	first(body).validations = [
+		{ test, text: { en: "Use up to twenty characters" } },
+	];
+	const reading = readHqApp(await inputFor(body), { claims: "full" });
+	if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+	const doc = reading.draft.doc;
+	expect(unavailableUses(doc, ["web-apps"])).toContainEqual(
+		expect.objectContaining({ feature: "search-original-validation-context" }),
+	);
+	expect(unavailableUses(doc, ["android"])).not.toContainEqual(
+		expect.objectContaining({ feature: "search-original-validation-context" }),
+	);
+	expect(first(exportedBody(doc)).validations).toMatchObject([{ test }]);
+});
+
+it("keeps an address appearance when an old input spells the same widget", async () => {
+	const { doc, respelled } = await documentOf((body) => {
+		sharedAddress(body);
+		first(body).input_ = "address";
+	});
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0].kind,
+	).toBe("address");
+	const published = first(exportedBody(doc));
+	expect(published.appearance).toBe("address");
+	expect(published.input_).toBeFalsy();
+	expect(respelled).toContainEqual([
+		`${S}address-picker-redundant-input`,
+		"/modules/0/search_config/properties/0/input_",
+		"list-settings-respelled",
+	]);
+});
+
 describe("a Search field Nova cannot hold", () => {
 	it("is no finding where nothing was edited", async () => {
 		const outcome = readHqApp(await inputFor(exportedBody(PROMPTS)));
@@ -1655,6 +1678,13 @@ describe("a Search field Nova cannot hold", () => {
 		expect(address).toMatchObject({
 			kind: "address",
 			group: config?.searchInputGroups?.[0].uuid,
+			allowBlank: true,
+		});
+		expect(
+			promptsOf(exportedBody(doc)).find((prompt) => prompt.name === "home"),
+		).toMatchObject({
+			appearance: "address",
+			allow_blank_value: true,
 		});
 		expect(receiver).toMatchObject({
 			group: address?.group,

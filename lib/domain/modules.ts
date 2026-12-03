@@ -1803,10 +1803,20 @@ export const SEARCH_ADDRESS_PARTS = [
 	"country_short",
 ] as const;
 
+/** Web Apps puts the whole name in an unescaped CSS ID selector. */
+export function isSearchAddressFieldName(name: string): boolean {
+	return (
+		SEARCH_INPUT_NAME_PATTERN.test(name) &&
+		/^(?:--|-[A-Za-z_\u0080-\u{10FFFF}]|[A-Za-z_\u0080-\u{10FFFF}])[A-Za-z0-9_\u0080-\u{10FFFF}-]*$/u.test(
+			name,
+		)
+	);
+}
+
 /** A saved Web Apps subscription to one event name with no component separator.
  * An address picker on the same screen must not publish to this name. */
 export const UNMATCHED_ADDRESS_TOPIC_PATTERN =
-	/^[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*$/;
+	/^[A-Za-z0-9_\u0080-\u{10FFFF}]+(?:\|\|[A-Za-z0-9_\u0080-\u{10FFFF}]+)*$/u;
 
 // Web Apps splits at hyphens and at pairs of vertical bars. Inside the
 // quoted attribute selector it treats spaces, accents and punctuation as text.
@@ -1844,7 +1854,7 @@ export const searchAddressReceiverSchema = z.discriminatedUnion("kind", [
 	}),
 	z.strictObject({
 		kind: z.literal("unsubscribed"),
-		topic: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+		topic: z.string().regex(/^[A-Za-z0-9_\u0080-\u{10FFFF}]+$/u),
 		suffix: z.string().regex(ADDRESS_SUFFIX).optional(),
 		fields: z.string().regex(ADDRESS_FIELDS),
 	}),
@@ -1859,10 +1869,10 @@ export type SearchAddressReceiver = z.infer<typeof searchAddressReceiverSchema>;
 //
 // `name` is written as an attribute value (`<prompt key="X">`), a string
 // literal (`instance('search-input:results')/input/field[@name='X']`),
-// the last segment of a locale id (`search_property.m<N>.X`) and a
-// hashtag segment (`#search/X`), each of which takes a hyphen, so a name
-// can equal any case property's name. CommCare HQ checks no grammar on a
-// search property's name (`views/modules.py::_update_search_properties`).
+// and a locale key (`search_property.m<N>.X`). A key can hold interior
+// spaces, punctuation or non-ASCII text. Its case-matching path is separate.
+// HQ's Search editor preserves the literal key
+// (`views/modules.py::_update_search_properties`).
 const searchInputBase = z.strictObject({
 	uuid: uuidSchema,
 	name: z
@@ -2273,9 +2283,9 @@ export type SavedSearchAddressDefault = z.infer<
 export const addressSearchInputSchema = searchInputBase.extend({
 	name: z
 		.string()
-		.regex(
-			/^[A-Za-z_][A-Za-z0-9_]*$/,
-			"Use letters, numbers or underscores in an address field name.",
+		.refine(
+			isSearchAddressFieldName,
+			"Use a name that Web Apps can read as the address field's ID. A name like home_address works.",
 		),
 	kind: z.literal("address"),
 	type: z.literal("address"),
@@ -2289,7 +2299,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 
