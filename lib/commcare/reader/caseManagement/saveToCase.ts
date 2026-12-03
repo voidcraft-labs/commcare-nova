@@ -3448,6 +3448,7 @@ export function readSaveToCaseBlocks(
 		}
 		names.add(name);
 		if (!scopeOk(xform, block)) {
+            if (block.path.includes("nova_subcase_0")) console.warn("case-trace", "scope", JSON.stringify(block.path));
 			reading.failed.push({
 				block,
 				place,
@@ -3457,6 +3458,7 @@ export function readSaveToCaseBlocks(
 		}
 		const read = readBlock(ctx, form, xform, block, place, earlierCreates);
 		if (!read.ok || read.proposal === undefined) {
+            if (block.path.includes("nova_subcase_0")) console.warn("case-trace", "block", JSON.stringify([block.path, read.detail, read.claim?.entry, read.at?.attribute, read.at?.element.attribs]));
 			// The group a published placement keeps a child's block in holds no
 			// author's block: one it holds that Nova does not write today is of
 			// an earlier shape of Nova's own.
@@ -5629,7 +5631,10 @@ function blocksHold(
 				earlier,
 			)
 		)
-			failing.push(one);
+			{
+                 if (one.block.path.includes("nova_subcase_0")) console.warn("case-trace", "emission", JSON.stringify({shape, path: one.block.path, proposal: {name: one.name?.kind, owner: one.owner?.kind, target: one.target, links: one.links}, source: stored.binds.map(x=>x.attribs).filter(x=>x.nodeset?.includes("nova_subcase_0")), emitted: emitted?.binds.map(x=>x.attribs).filter(x=>x.nodeset?.includes("nova_subcase_0"))}));
+                 failing.push(one);
+             }
 	}
 	return failing;
 }
