@@ -419,6 +419,7 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, receiver_offers_blank,
 ):
     """Record the native checkbox state and the exact Search request it produces."""
+    from proof.matrix.search_address_publication import rebuild_reviewed_receivers
     from proof.observe.search_address import save_search_prompts
     from proof.webapps.test_search import BLANK_BOX
 
@@ -434,6 +435,9 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
         menu_id = save_search_prompts(project, change)
         save = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
         assert save.save and save.save.status == 200 and not save.refused, save.alerts
+        rebuild_reviewed_receivers(project, {"village": "home-us_state||city"}, evidence=evidence)
+        reopened = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
         app = operations.held_app(project.unit, project.app_id)
         fields = {field.name: field for field in app.get_module_by_unique_id(menu_id).search_config.properties}
         assert fields["home"].appearance == "address" and fields["home"].allow_blank_value
@@ -461,10 +465,142 @@ def test_address_blank_switch_and_its_receiver_in_signed_web_apps(
     assert not run.page_errors
     assert next(checked for key, _, checked in before if key == "home_allow_blank") is False
     assert next(checked for key, _, checked in after if key == "home_allow_blank") is True
-    request, = submitted
-    assert "home" not in request
-    receiver_checked = any(key == "village_allow_blank" and checked for key, _, checked in after)
-    if receiver_checked:
-        assert request.get("village", "").startswith("#,#") or request.get("village") == ""
-    else:
-        assert not request.get("village", "").startswith("#,#")
+    assert submitted == [{"village": "Example Town"}]
+    if receiver_offers_blank:
+        assert next(checked for key, _, checked in after if key == "village_allow_blank") is False
+
+
+@pytest.mark.parametrize("has_appearance", [False, True], ids=["legacy-input", "both-spellings"])
+def test_nova_publishes_the_legacy_address_as_the_same_hq_widget(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, has_appearance,
+):
+    from corehq import privileges
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import save_search_prompts
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "text")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        home = next(field for field in prompts if field["name"] == "home")
+        home["input_"] = "address"
+        if not has_appearance:
+            del home["appearance"]
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        menu_id = save_search_prompts(project, change)
+
+        def worker_widget():
+            with project.released(formplayer_runner, database=address_default_database(document)) as release:
+                opening = [
+                    {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    steps.SCREEN, TYPE_ADDRESS,
+                    {"until": "webapps/choose_address",
+                     "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"}, "within": 8000},
+                    steps.SETTLE,
+                    {"eval": """() => document.querySelector('input.query-field[id="Village"]').value"""},
+                ]
+                run = Session(release, editor_driver).run(opening)
+            assert not run.page_errors and not run.dialogs
+            return run.value(len(opening) - 1)
+
+        before = worker_widget()
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("legacy-address:api"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project_data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, project_data, media, registry.base("hq-search"), claims="full")
+            (result,) = retain.run_bundle([{
+                "id": "legacy-address-source", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+                "emitApplication": {"appId": app_id, "domain": unit.domain},
+            }])
+        assert result["kind"] == "read", result.get("findings")
+        payload = result["application"]
+        props = payload["modules"][0]["search_config"]["properties"]
+        [emitted] = [field for field in props if field["name"] == "home"]
+        assert emitted["appearance"] == "address" and not emitted.get("input_")
+        with author.step("normalize-legacy-address"):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+        assert uploaded.status == 200 and uploaded.response["app_id"] == app_id, uploaded
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        app = operations.held_app(project.unit, project.app_id)
+        home = next(field for field in app.get_module_by_unique_id(menu_id).search_config.properties
+                    if field.name == "home")
+        after = worker_widget()
+        evidence("legacy-address-widget", {"appearance": home.appearance, "input": home.input_,
+                                           "before": before, "after": after})
+        assert before == after == "Example Town"
+        assert not home.input_
+        assert home.appearance == "address"
+
+
+@pytest.mark.parametrize("clear_before", [False, True], ids=["picked", "cleared-picker"])
+def test_address_blank_checkbox_surfaces_when_lookup_receiver_refreshes(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, clear_before,
+):
+    from proof.observe.search_address import save_search_prompts, set_district_choices
+
+    document = webapps_documents["hq-search"]
+
+    def change(app):
+        _geocoder_fields(app, "single")
+        prompts = app["modules"][0]["search_config"]["properties"]
+        for field in prompts:
+            if field["name"] in ("home", "district"):
+                field["allow_blank_value"] = True
+
+    observe = {"eval": """() => ({
+        name: document.querySelector('#home_mapbox input')?.value,
+        picker: document.getElementById('home_allow_blank').checked,
+        district: document.getElementById('district_allow_blank').checked,
+    })"""}
+    opening = [
+        {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+        *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+        steps.SCREEN, TYPE_ADDRESS,
+        {"until": "webapps/choose_address",
+         "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"}, "within": 8000},
+        steps.SETTLE,
+        *([CLEAR_ADDRESS, steps.SETTLE] if clear_before else []),
+    ]
+    tick = steps.click("input#home_allow_blank")
+    refresh = [
+        {"mark": True}, *steps.fill('input.query-field[id="Village"]', "Example Town"),
+        {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
+        steps.SETTLE,
+    ]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        set_district_choices(project, (("0", "Plain"), ("1", "Upper valley")))
+        menu_id = save_search_prompts(project, change)
+        saved = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_SEARCH, project.app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        with project.released(formplayer_runner, database=address_default_database(document)) as release:
+            run = Session(release, editor_driver).run([
+                *opening, observe, *tick, observe, *refresh, observe,
+                *steps.run_search(), steps.SCREEN,
+            ])
+    start = len(opening)
+    before, ticked, refreshed = (run.value(index) for index in
+                                 (start, start + 1 + len(tick), start + 2 + len(tick) + len(refresh)))
+    submitted = [entry["inputs"] for request in _menu_requests(run) if request["searched"]
+                 for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
+    evidence("address-checkbox-refreshed-choice", {
+        "before": before, "ticked": ticked, "refreshed": refreshed, "submitted": submitted,
+    })
+    assert not run.page_errors
+    assert before == {"name": "" if clear_before else PLACE["place_name"], "picker": False, "district": False}
+    assert ticked == {"name": PLACE["place_name"], "picker": True, "district": False}
+    assert refreshed == {"name": PLACE["place_name"], "picker": True, "district": True}
+    assert submitted == [{"district": "" if clear_before else "#,#1", "village": "Example Town"}]

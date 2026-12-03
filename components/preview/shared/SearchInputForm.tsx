@@ -143,27 +143,50 @@ function AddressSearchRow({
 	input,
 	value,
 	onCommit,
+	onRestore,
 }: {
 	readonly input: Extract<SearchInputDef, { kind: "address" }>;
 	readonly value: string;
+	readonly onRestore: (value: string) => void;
 	readonly onCommit: (
 		value: string,
 		message?: QuestionMessage,
 	) => Promise<boolean>;
 }) {
 	const label = useId();
+	const [blankChecked, setBlankChecked] = useState(false);
+	const [renderVersion, setRenderVersion] = useState(0);
+	const selected = useRef<string | undefined>(undefined);
 	return (
 		<Field>
 			<FieldLabel id={label}>{input.label}</FieldLabel>
 			<AddressEntryField
+				key={renderVersion}
 				context="search"
 				field={input}
 				state={{ value, touched: false, valid: true }}
 				labelledBy={label}
-				onCommit={onCommit}
+				onCommit={async (next, message) => {
+					const accepted = await onCommit(next, message);
+					if (accepted && message) selected.current = next;
+					return accepted;
+				}}
 			/>
 			{input.hint !== undefined && (
 				<FieldDescription>{input.hint}</FieldDescription>
+			)}
+			{input.allowBlank && (
+				<SearchBlankCheckbox
+					input={input}
+					checked={blankChecked}
+					onChange={(checked) => {
+						setBlankChecked(checked);
+						if (selected.current !== undefined) {
+							onRestore(selected.current);
+							setRenderVersion((current) => current + 1);
+						}
+					}}
+				/>
 			)}
 		</Field>
 	);
@@ -797,6 +820,7 @@ export function SearchInputForm({
 						? (addressScope.values.get(input.uuid) ?? "")
 						: ""
 				}
+				onRestore={(value) => setAddress(input, value)}
 				onCommit={async (value, message) => {
 					setAddress(input, value, message);
 					return true;
@@ -971,29 +995,47 @@ interface SearchInputRowProps {
  */
 function SearchInputRow(props: SearchInputRowProps) {
 	const { input, draft, setKey, offerBlank } = props;
-	const { language } = useBuilderLanguage();
-	const blankId = useId();
 	const widget = <SearchInputWidget {...props} />;
 	if (!offerBlank || input.allowBlank !== true) return widget;
 	const blankKey = searchForBlankKey(input.name);
 	return (
 		<div className="flex flex-col gap-2">
 			{widget}
-			<label
-				htmlFor={blankId}
-				className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
-			>
-				<Checkbox
-					id={blankId}
-					data-search-for-blank={input.name}
-					checked={draft.get(blankKey) === "true"}
-					onCheckedChange={(next) => setKey(blankKey, next ? "true" : "")}
-				/>
-				{runtimeMessage(language, "searchForBlank", {
-					label: input.label || input.name,
-				})}
-			</label>
+			<SearchBlankCheckbox
+				input={input}
+				checked={draft.get(blankKey) === "true"}
+				onChange={(checked) => setKey(blankKey, checked ? "true" : "")}
+			/>
 		</div>
+	);
+}
+
+function SearchBlankCheckbox({
+	input,
+	checked,
+	onChange,
+}: {
+	readonly input: Pick<SearchInputDef, "name" | "label">;
+	readonly checked: boolean;
+	readonly onChange: (checked: boolean) => void;
+}) {
+	const { language } = useBuilderLanguage();
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
+		>
+			<Checkbox
+				id={id}
+				data-search-for-blank={input.name}
+				checked={checked}
+				onCheckedChange={onChange}
+			/>
+			{runtimeMessage(language, "searchForBlank", {
+				label: input.label || input.name,
+			})}
+		</label>
 	);
 }
 

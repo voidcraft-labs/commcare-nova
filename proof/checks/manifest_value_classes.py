@@ -6148,12 +6148,44 @@ def required_condition_counts_restored_cases(use, manifest):
     return contains_count(expression)
 
 
+def address_picker_name_begins_with_a_digit(use, manifest):
+    """The unescaped CSS ID cannot mount the Web Apps address widget."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    if prompt is None or at.key != "appearance" or at.value != "address":
+        return False
+    name = prompt.get("name")
+    return (isinstance(name, str) and bool(re.match(r"[0-9]", name))
+            and not prompt.get("is_group")
+            and prompt.get("input_") in (None, "", "address")
+            and not (prompt.get("required") or {}).get("test")
+            and not prompt.get("validations"))
+
+
+def legacy_address_input_without_appearance(use, manifest):
+    """Legacy input that cannot use the ordinary Geocoder Broadcast normalization."""
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    return (
+        at is not None and at.key == "input_" and prompt is not None
+        and not prompt.get("is_group") and prompt.get("input_") == "address"
+        and prompt.get("appearance") != "address" and not _ordinary_address_source(prompt)
+    )
+
+
+def legacy_address_input_kept_as_appearance(use, manifest):
+    at = _json(use)
+    prompt = at.nearest("CaseSearchProperty") if at is not None else None
+    return (at is not None and at.key == "input_" and _ordinary_address_source(prompt)
+            and prompt.get("appearance") in (None, "") and prompt.get("input_") == "address")
+
+
 def ordinary_address_search_marker(use, manifest):
     """The editor's address widget, independently of its registered default expression and subscriptions."""
     if use.key == "prompt-input:address":
         element = _suite_search_child(use, "prompt", "input")
         return element is not None and element.get("input") == "address" and not any(element.get(key) for key in (
-            "appearance", "hidden", "receive", "allow_blank_value",
+            "appearance", "receive",
         ))
     if use.key != "prompt-appearance:address":
         return True
@@ -6162,13 +6194,19 @@ def ordinary_address_search_marker(use, manifest):
 
 
 def _ordinary_address_source(prompt):
-    if prompt is None or not isinstance(prompt.get("name"), str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prompt["name"]):
+    name = prompt.get("name") if prompt is not None else None
+    if not isinstance(name, str) or re.fullmatch(
+        r"(?:--|-[A-Za-z_-􏿿]|[A-Za-z_-􏿿])[A-Za-z0-9_-􏿿-]*",
+        name + "_mapbox",
+    ) is None:
+        return False
+    if not name:
         return False
     itemset = prompt.get("itemset")
-    return (prompt.get("appearance") == "address"
-            and not any(prompt.get(key) for key in (
-                "is_group", "hidden", "input_", "allow_blank_value", "receiver_expression",
-            ))
+    appearance, input_type = prompt.get("appearance"), prompt.get("input_")
+    return ((appearance == "address" and input_type in (None, "", "address")
+             or appearance in (None, "") and input_type == "address")
+            and not any(prompt.get(key) for key in ("is_group", "receiver_expression"))
             and not _required(prompt) and not _validations(prompt)
             and not (isinstance(itemset, dict) and itemset.get("nodeset")))
 
@@ -6267,7 +6305,9 @@ receiver_on_another_appearance.__doc__ = """``case-search/receiver-expression-on
 field nor a lookup or Mobile UCR selection (``editor_appearance``); a blank one is no value, and on any other prompt
 the expression is ``case-search/receiver-expression``'s."""
 
-ADDRESS_RECEIVE_SELECTOR = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?')
+ADDRESS_TOPIC_PART = r"[A-Za-z0-9_-􏿿]+"
+ADDRESS_TOPIC = re.compile(rf"{ADDRESS_TOPIC_PART}(?:\|\|{ADDRESS_TOPIC_PART})*")
+ADDRESS_RECEIVE_SELECTOR = re.compile(rf'({ADDRESS_TOPIC_PART})-([^"\\\r\n\f-]*)(?:-([^"\\\r\n\f]*))?')
 ADDRESS_MESSAGE_PARTS = frozenset({
     "full", "geopoint", "street", "city", "district", "county", "zipcode", "postcode", "region",
     "state_long", "state_short", "us_state", "us_state_short", "country", "country_short",
@@ -6315,7 +6355,7 @@ def unmatched_address_receive_topic(use, manifest):
     if at.key != "receiver_expression" or prompt is None or _address_receiver_widget(prompt) not in ("text", "choice"):
         return False
     topic = prompt.get("receiver_expression")
-    if not isinstance(topic, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*", topic):
+    if not isinstance(topic, str) or not ADDRESS_TOPIC.fullmatch(topic):
         return False
     return not any(
         row.get("name") == topic and not row.get("is_group")
@@ -6399,7 +6439,7 @@ def address_receive_outside_selector(use, manifest):
     value = prompt.get("receiver_expression")
     return (isinstance(value, str) and bool(value)
             and ADDRESS_RECEIVE_SELECTOR.fullmatch(value) is None
-            and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\|\|[A-Za-z_][A-Za-z0-9_]*)*", value))
+            and not ADDRESS_TOPIC.fullmatch(value))
 
 
 def address_receiver_retains_suffix(use, manifest):
@@ -6422,7 +6462,7 @@ def address_receive_without_component(use, manifest):
         return False
     value = prompt.get("receiver_expression")
     return (isinstance(value, str)
-            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value) is not None
+            and re.fullmatch(ADDRESS_TOPIC_PART, value) is not None
             and _has_address_publisher(config, value))
 
 
@@ -7715,7 +7755,7 @@ def _standalone_result_list_text(use, *, web_apps):
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
         if (
-            isinstance(name, str) and SEARCH_INPUT_NAME.fullmatch(name)
+            isinstance(name, str) and _search_input_name(name) and "'" not in name
             and not prompt.get("hidden") and not prompt.get("appearance")
             and prompt.get("input_") in (None, "", "text")
         ):
@@ -7815,17 +7855,48 @@ def _supported_lookup_value(text):
     return _literal_lookup_text(tree) or _worker_lookup_value(tree)
 
 
+def _effective_lookup_arguments(extras):
+    """Core's callout parser replaces earlier values of each exact key."""
+    return {
+        row["key"]: row["value"]
+        for row in extras
+        if isinstance(row, dict) and isinstance(row.get("key"), str)
+        and isinstance(row.get("value"), str) and row["key"] != "force_xpath_parsing"
+    }
+
+
+def _checked_global_lookup_argument(tree):
+    if not tree:
+        return False
+    if tree[0] in ("text", "number") or _worker_lookup_value(tree):
+        return True
+    if tree[0] == "binary":
+        return tree[1] in {"+", "-", "*", "div", "mod"} and all(
+            _checked_global_lookup_argument(value) for value in tree[2:]
+        )
+    if tree[0] != "call":
+        return False
+    _, name, args = tree
+    return ((name == "concat" and len(args) >= 2)
+            or (name in {"substring-before", "substring-after"} and len(args) == 2)
+            or (name == "substr" and len(args) in {2, 3})
+            or (name in {"string", "number"} and len(args) == 1)) and all(
+                _checked_global_lookup_argument(arg) for arg in args
+            )
+
+
+def _recognized_lookup_argument(value):
+    return _supported_lookup_value(value) or _checked_global_lookup_argument(expression_tree(value))
+
+
 def lookup_with_nonliteral_arguments(use, manifest):
-    """Read the extra's XPath with HQ's parser independently of Nova's lookup reader."""
+    """Unrecognized active arguments, independently checked with HQ's parser."""
     detail = _short_lookup(use)
-    if (detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(detail)
-            or lookup_with_native_integer_sum(use, manifest) or lookup_with_forced_extras(use, manifest)):
+    if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(detail):
         return False
     return any(
-        isinstance(extra, dict)
-        and isinstance(value := extra.get("value"), str)
-        and not _supported_lookup_value(value)
-        for extra in detail["lookup_extras"]
+        not _recognized_lookup_argument(value)
+        for value in _effective_lookup_arguments(detail["lookup_extras"]).values()
     )
 
 
@@ -7835,11 +7906,8 @@ def _bare_relative_lookup_extra(detail):
         return False
     if not isinstance(detail.get("lookup_action"), str) or not isinstance(detail.get("lookup_name"), str):
         return False
-    for extra in extras:
-        if not isinstance(extra, dict) or not isinstance(extra.get("key"), str):
-            continue
-        value = extra.get("value")
-        tree = expression_tree(value) if isinstance(value, str) else None
+    for value in _effective_lookup_arguments(extras).values():
+        tree = expression_tree(value)
         if tree and tree[:2] == ["path", "relative"] and not tree[3]:
             steps = tree[4]
             if (
@@ -7916,7 +7984,7 @@ def _affixed_result_template(template):
 
 def _empty_lookup_result_header(detail):
     return (
-        not detail.get("case_tile_template") and detail.get("lookup_display_results") is True
+        detail.get("lookup_display_results") is True
         and detail.get("lookup_field_header") == {}
         and (_case_id_result_template(detail.get("lookup_field_template"))
              or _case_text_property_result_template(detail.get("lookup_field_template"))
@@ -7936,7 +8004,7 @@ def lookup_missing_case_id_result_header(use, manifest):
 def _named_row_lookup_result(use):
     detail = _short_lookup(use)
     if (detail is None or detail.get("lookup_display_results") is not True
-            or detail.get("case_tile_template") or _missing_lookup_arguments(detail)
+            or _missing_lookup_arguments(detail)
             or _bare_relative_lookup_extra(detail)):
         return None
     headings = detail.get("lookup_field_header")
@@ -7969,27 +8037,54 @@ def lookup_with_affixed_result_key(use, manifest):
     return kind == "id" or kind == "property" and _lookup_has_one_record_type(use)
 
 
+def lookup_with_computed_result_key(use, manifest):
+    """A row key built from supported Core string operations and case leaves."""
+    detail = _named_row_lookup_result(use)
+    if (detail is None or not _lookup_has_one_record_type(use)
+            or lookup_with_case_property_result(use, manifest) or lookup_with_affixed_result_key(use, manifest)):
+        return False
+    template = detail.get("lookup_field_template")
+    if not isinstance(template, str) or _case_id_result_template(template):
+        return False
+
+    def read(node):
+        if not node:
+            return False
+        if node[0] == "text":
+            return True
+        if node[:2] == ["path", "relative"] and node[3] == [] and len(node[4]) == 1:
+            axis, name, tests = node[4][0]
+            return not tests and ((axis == "child" and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", name)))
+                                  or (axis == "attribute" and name in {"case_id", "case_type", "owner_id", "status"}))
+        if node[0] != "call":
+            return False
+        _, name, args = node
+        return ((name == "concat" and len(args) >= 2)
+                or (name in {"substring-before", "substring-after"} and len(args) == 2)
+                or (name == "string" and len(args) == 1)) and all(read(arg) for arg in args)
+
+    return read(expression_tree(template))
+
+
 def lookup_with_result_column(use, manifest):
     """The active result columns outside the plain-list case-ID carrier."""
     detail = _short_lookup(use)
     if detail is None or detail.get("lookup_display_results") is not True:
         return False
     if (lookup_missing_case_id_result_header(use, manifest) or lookup_with_case_property_result(use, manifest)
-            or lookup_with_affixed_result_key(use, manifest)):
+            or lookup_with_affixed_result_key(use, manifest) or lookup_with_computed_result_key(use, manifest)):
         return False
     template, headings = detail.get("lookup_field_template"), detail.get("lookup_field_header")
     return bool(
-        detail.get("case_tile_template") or not _case_id_result_template(template)
+        not _case_id_result_template(template)
         or not isinstance(headings, dict)
         or not any(isinstance(value, str) and value.strip() for value in headings.values())
     )
 
 
-def _lookup_names(entries, keys):
-    if not all(isinstance(entry, dict) and entry.keys() == keys for entry in entries):
-        return False
-    names = [entry["key"] for entry in entries]
-    return all(_lookup_name(name) for name in names) and len(set(names)) == len(names)
+def _lookup_rows(entries, keys):
+    return all(isinstance(entry, dict) and entry.keys() == keys
+               and all(isinstance(value, str) for value in entry.values()) for entry in entries)
 
 
 def _lookup_name(value):
@@ -7997,16 +8092,45 @@ def _lookup_name(value):
 
 
 def _lookup_has_other_unsupported_setting(use, manifest, detail):
-    extras = detail["lookup_extras"]
     return (
         lookup_with_result_column(use, manifest)
         or (detail.get("lookup_image") is not None and not isinstance(detail["lookup_image"], str))
         or not _lookup_name(detail.get("lookup_action"))
         or not _lookup_name(detail.get("lookup_name"))
-        or not _lookup_names(detail["lookup_responses"], {"key"})
-        or not _lookup_names(extras, {"key", "value"})
-        or any(extra["key"] == "force_xpath_parsing" or not isinstance(extra["value"], str) for extra in extras)
+        or not _lookup_rows(detail["lookup_responses"], {"key"})
+        or any(not row["key"] for row in detail["lookup_responses"])
+        or not _lookup_rows(detail["lookup_extras"], {"key", "value"})
     )
+
+
+def _lookup_has_ordered_protocol_rows(extras):
+    controls = [row for row in extras if row["key"] == "force_xpath_parsing"]
+    if controls and not (len(controls) == 1 and controls[0] == extras[-1]
+                         and controls[0]["value"] == "yes"):
+        return True
+    names = [row["key"] for row in extras if row["key"] != "force_xpath_parsing"]
+    return len(set(names)) != len(names) or any(not _lookup_name(name) for name in names)
+
+
+def lookup_with_ordered_protocol_rows(use, manifest):
+    detail = _short_lookup(use)
+    if detail is None or _missing_lookup_arguments(detail) or _lookup_has_other_unsupported_setting(use, manifest, detail):
+        return False
+    extras = detail["lookup_extras"]
+    return _lookup_has_ordered_protocol_rows(extras) and all(
+        _recognized_lookup_argument(value) for value in _effective_lookup_arguments(extras).values()
+    )
+
+
+def lookup_with_generic_calculations(use, manifest):
+    detail = _short_lookup(use)
+    if detail is None or _missing_lookup_arguments(detail) or _lookup_has_other_unsupported_setting(use, manifest, detail):
+        return False
+    extras = detail["lookup_extras"]
+    values = _effective_lookup_arguments(extras).values()
+    return (not _lookup_has_ordered_protocol_rows(extras)
+            and all(_recognized_lookup_argument(value) for value in values)
+            and any(not (_supported_lookup_value(value) or _native_lookup_integer_sum(value)) for value in values))
 
 
 def _native_lookup_integer_sum(value):
@@ -8029,7 +8153,10 @@ def lookup_with_native_integer_sum(use, manifest):
     if any(detail.get(key) is not None and not isinstance(detail[key], bool)
            for key in ("lookup_autolaunch", "lookup_display_results")):
         return False
-    values = [extra["value"] for extra in detail["lookup_extras"]]
+    extras = detail["lookup_extras"]
+    if _lookup_has_ordered_protocol_rows(extras) or any(row["key"] == "force_xpath_parsing" for row in extras):
+        return False
+    values = [extra["value"] for extra in extras]
     sums = [_native_lookup_integer_sum(value) for value in values]
     return any(sums) and all(is_sum or _supported_lookup_value(value) for value, is_sum in zip(values, sums))
 
@@ -8040,7 +8167,9 @@ def lookup_with_forced_extras(use, manifest):
     if detail is None or _missing_lookup_arguments(detail):
         return False
     extras = detail["lookup_extras"]
-    if len(extras) < 2 or extras[-1] != {"key": "force_xpath_parsing", "value": "yes"}:
+    if (not _lookup_rows(extras, {"key", "value"}) or len(extras) < 2
+            or extras[-1] != {"key": "force_xpath_parsing", "value": "yes"}
+            or _lookup_has_ordered_protocol_rows(extras)):
         return False
     arguments = extras[:-1]
     return (
@@ -11238,7 +11367,8 @@ def guarded_lookup_count_in_one_frame(use, manifest):
     tree = expression_tree(text)
     if tree is None:
         return None
-    if not isinstance(document, Form) or _contains_unguarded_lookup_count(tree):
+    if (not isinstance(document, Form) or _contains_unguarded_lookup_count(tree)
+            or _opens_with_value_and_companion(document) is True):
         return False
     entries = _form_entries(document)
     if not entries:
@@ -11247,19 +11377,126 @@ def guarded_lookup_count_in_one_frame(use, manifest):
     for entry in entries:
         suite = entry.getparent()
         selected = [datum for _, datum in _session_ids(entry) if datum.get("nodeset")]
-        if len(selected) != 1:
-            return False
-        detail_id = selected[0].get("detail-select")
-        if not detail_id or not any(
-            _local(detail) == "detail" and detail.get("id") == detail_id
+        lookup_details = {
+            detail.get("id") for detail in _children(suite)
+            if _local(detail) == "detail"
             and any(_local(child) == "lookup" for child in _children(detail))
-            for detail in _children(suite)
-        ):
+        }
+        if sum(datum.get("detail-select") in lookup_details for datum in selected) != 1:
             return False
     for suite in document.entry_suites:
         if sum(entry.getparent() is suite for entry in entries) > 1:
             return False
     return True
+
+
+def _opens_with_value_and_companion(form):
+    entries = _form_entries(form)
+    if not entries:
+        return None
+    for entry in entries:
+        lookup_details = {
+            detail.get("id") for detail in _children(entry.getparent())
+            if _local(detail) == "detail" and any(_local(child) == "lookup" for child in _children(detail))
+        }
+        datums = _session_ids(entry)
+        if (
+            any(key == "fingerprintquery" and datum.get("function") for key, datum in datums)
+            and any(datum.get("detail-select") in lookup_details for _, datum in datums)
+        ):
+            return True
+    return False
+
+
+def opening_value_and_ordered_lookup_counts(use, manifest):
+    form, text = _expression_at(use)
+    if text is None or not isinstance(form, Form):
+        return None
+    path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
+
+    def reads_slot(node):
+        return isinstance(node, list) and (
+            (node[:2] == path[:2] and len(node[4]) == len(path[4])
+             and all(left[:2] == right[:2] for left, right in zip(node[4], path[4], strict=True)))
+            or any(reads_slot(child) for child in node)
+        )
+
+    if not reads_slot(expression_tree(text)):
+        return False
+    return _opens_with_value_and_companion(form)
+
+
+def ordered_lookup_counts(use, manifest):
+    """Count the returned nodes or read a position under a proven count guard."""
+    document, text = _expression_at(use)
+    if text is None:
+        return None
+    tree = expression_tree(text)
+    if tree is None:
+        return None
+    if not isinstance(document, Form):
+        return False
+    if (_opens_with_value_and_companion(document) is True
+            or guarded_lookup_count_in_one_frame(use, manifest) is True):
+        return False
+    path = expression_tree("instance('commcaresession')/session/data/fingerprintquery")
+    cardinality = ["call", "count", [path]]
+
+    def lower_bound(condition):
+        if condition[:1] != ["binary"]:
+            return 0, 0
+        op, left, right = condition[1:]
+        if left != cardinality and right == cardinality:
+            left, right = right, left
+            op = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(op, op)
+        if left != cardinality or right[:1] != ["number"] or type(right[1]) is not int:
+            return 0, 0
+        value = right[1]
+        if op == ">":
+            return value + 1, 0
+        if op == ">=":
+            return value, 0
+        if op == "<":
+            return 0, value
+        if op == "<=":
+            return 0, value + 1
+        return (value, 0) if op == "=" else (0, 0)
+
+    saw_lookup = False
+
+    def lookup_predicates(node):
+        if not isinstance(node, list) or node[:2] != path[:2] or len(node[4]) != len(path[4]):
+            return None
+        if node[4][:-1] != path[4][:-1] or node[4][-1][:2] != path[4][-1][:2]:
+            return None
+        return node[3][1:]
+
+    def valid(node, at_least=0):
+        nonlocal saw_lookup
+        if not isinstance(node, list):
+            return True
+        count = _call_of(node, "count", 1)
+        if count is not None:
+            predicates = lookup_predicates(count[0])
+            if predicates is not None:
+                saw_lookup = True
+                return all(valid(predicate, at_least) for predicate in predicates)
+        predicates = lookup_predicates(node)
+        if predicates is not None:
+            saw_lookup = True
+            # Core reads a missing position as empty once the base exists.
+            return (at_least > 0 and len(predicates) == 1 and predicates[0][0] == "number"
+                    and type(predicates[0][1]) is int and 1 <= predicates[0][1] <= 2_147_483_647)
+        branch = _call_of(node, "if", 3)
+        if branch is not None:
+            condition, when_true, when_false = branch
+            then, otherwise = lower_bound(condition)
+            return (valid(condition, at_least)
+                    and valid(when_true, max(at_least, then))
+                    and valid(when_false, max(at_least, otherwise)))
+        return all(valid(child, at_least) for child in node)
+
+    return valid(tree) and saw_lookup
 
 
 def _own_case_property(tree):
@@ -14797,12 +15034,34 @@ def basic_cyrillic_update_editor_refusal(use, manifest):
     )
 
 
+def _advanced_android_unicode_property(slot, key, property_name):
+    if slot not in ("load", "open") or not _non_ascii_core_name(property_name):
+        return False
+    if len(property_name) > MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH:
+        return False
+    _, android = _worker_name_ranges()
+    return all(
+        any(low <= ord(char) <= high
+            for intervals in (android["initial"], android["continuationOnly"])
+            for low, high in zip(intervals[::2], intervals[1::2]))
+        for char in property_name
+    )
+
+
+def advanced_android_unicode_key(use, manifest):
+    """The advanced editor and Android can keep this exact generated property key."""
+    at = _json(use)
+    written = _written_properties(at) if at is not None else None
+    return None if written is None else any(_advanced_android_unicode_property(*entry) for entry in written)
+
+
 def non_ascii_core_name_key(use, manifest):
     """Non-ASCII XML names outside the witnessed basic runtime refusal."""
     at = _json(use)
     written = _written_properties(at) if at is not None else None
     return None if written is None else any(
         _non_ascii_core_name(property_name)
+        and not _advanced_android_unicode_property(slot, key, property_name)
         and not _basic_update_has_unaddressable_letter(slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name)
         and not _basic_accented_update(at, slot, key, property_name, roman_numeral=True)
@@ -14840,7 +15099,7 @@ def _search_label_key(name):
 
 
 def _search_group_membership_key(name):
-    return bool(name) and not any(char in "\ufffe\uffff" or unicodedata.category(char) in ("Cc", "Cs") for char in name)
+    return bool(name) and not any(char in "\ufffe\uffff" or (ord(char) < 32 and char != "\t") or unicodedata.category(char) == "Cs" for char in name)
 
 
 def _search_input_name(name):
@@ -15131,17 +15390,6 @@ def large_maximum_on_android_only_app(use, manifest):
         return None
     app = _json(use).nearest("Application", "LinkedApplication") or {}
     return 101 < value <= 2_147_483_647 and app.get("cloudcare_enabled") is False
-
-
-def max_select_value_above_100(use, manifest):
-    """Above 500 needs the bounded follow-up topology. Retained parity judges smaller values separately."""
-    value = _basic_multi_select_maximum(use)
-    if value is None:
-        return None
-    if not 500 < value <= 2_147_483_647 or large_maximum_on_android_only_app(use, manifest):
-        return False
-    allows = bounded_flat_followup_maximum(use, manifest)
-    return None if allows is None else not allows
 
 
 def multi_select_maximum_exceeds_java_int(use, manifest):
@@ -16138,6 +16386,9 @@ VALUE_CLASSES = {
     ),
     "case-search/that-entry-together-with-blacklisted-owner-ids-expression": blacklisted_owner_ids_twice,
     "case-search/a-default-filter-and-a-search-property-sharing-one-name": shared_by_filter_and_prompt,
+    "case-search/legacy-address-input-without-address-appearance": legacy_address_input_without_appearance,
+    "case-search/legacy-address-input-kept-as-address-appearance": legacy_address_input_kept_as_appearance,
+    "case-search/address-picker-name-begins-with-a-digit": address_picker_name_begins_with_a_digit,
     "case-search/appearance-address-with-required-or-validations": address_with_required_or_validations,
     "case-search/hidden-together-with-required-or-validations": hidden_with_required_or_validations,
     "case-search/additional-record-type-without-menu": additional_record_type_without_menu,
@@ -16344,7 +16595,6 @@ VALUE_CLASSES = {
         lookup_with_result_column
     ),
     "menus-and-case-lists/detail-auto-select-true-on-a-single-select-basic-list": auto_select_on_a_single_basic_list,
-    "menus-and-case-lists/detail-max-select-value-above-100": max_select_value_above_100,
     "menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app": large_maximum_on_android_only_app,
     "menus-and-case-lists/detail-max-select-value-above-2147483647": multi_select_maximum_exceeds_java_int,
     "menus-and-case-lists/case-tile-group-identifier-starts-with-a-hyphen": tile_group_index_starts_with_hyphen,
@@ -16369,6 +16619,7 @@ VALUE_CLASSES = {
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
     "case-search/field-key-without-a-search-heading": nonempty_unmatched_search_heading,
+    "forms-and-case-writes/advanced-case-property-unicode-name": advanced_android_unicode_key,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,
     "case-search/address-receiver-shared-with-a-choice-field": address_receiver_shared_with_choice,
@@ -16380,9 +16631,11 @@ POSITIVE_VALUE_CLASSES = {
     ),
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
+    "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,
+    "menus-and-case-lists/lookup-extras-global-calculations": lookup_with_generic_calculations,
+    "menus-and-case-lists/lookup-case-row-result-expression": lookup_with_computed_result_key,
     "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text": direct_host_text_filter,
     "menus-and-case-lists/detail-max-select-value-for-flat-close": bounded_flat_close_maximum,
-    "menus-and-case-lists/detail-max-select-value-for-flat-followup": bounded_flat_followup_maximum,
     "case-search/address-picker-on-a-search-screen": ordinary_address_search_marker,
     "case-search/case-search-endpoint-id": configured_search_endpoint,
     "case-search/a-server-order-naming-a-property-nova-reserves": server_order_reserved_property,
@@ -16390,6 +16643,8 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/default-filter-orders-the-records-the-search-sends": named_search_order,
     "case-search/default-filter-resets-order-with-index-fallback": default_filter_index_fallback,
     "expressions-and-data/companion-lookup-count": guarded_lookup_count_in_one_frame,
+    "expressions-and-data/companion-lookup-counts": ordered_lookup_counts,
+    "expressions-and-data/companion-lookup-values": opening_value_and_ordered_lookup_counts,
     "expressions-and-data/guarded-fingerprint-query-without-a-supplier": guarded_fingerprint_query_without_supplier,
     "questions/android-app-callout-input-appearance-intent-id-bind-type-intent": held_android_app_payload,
 }

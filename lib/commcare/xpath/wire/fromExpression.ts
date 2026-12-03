@@ -694,6 +694,7 @@ function term(input: Term, ctx: Context): WireExpr {
 		}
 		case "input": {
 			const { slot } = ctx.types;
+			if (input.originalSearchContext) return w.current();
 			// The native query manager sets the current node to this answer.
 			// Preview's evaluators read the same node from their answer instance.
 			if (
@@ -1153,6 +1154,15 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				w.str(""),
 			]);
 		}
+		case "case-list-lookup-counts":
+			return w.instance(sessionInstance(), [
+				w.step("session"),
+				w.step("data"),
+				w.step(
+					CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+					expr.position === undefined ? [] : [w.num(expr.position)],
+				),
+			]);
 		case "case-list-search-text": {
 			// `if(count(P) > 0, P[1], '')`: Android can leave the same text on
 			// two frame steps, where a bare read of `P` throws.
