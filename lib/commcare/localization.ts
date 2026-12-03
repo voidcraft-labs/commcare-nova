@@ -28,10 +28,12 @@ import type { IconRef } from "@/lib/domain/builtinIcons";
 import type { SearchInputGroup } from "@/lib/domain/modules";
 import {
 	type Media,
+	type MediaAssetId,
 	type MediaValues,
 	storedFormMedia,
 } from "@/lib/domain/multimedia";
 import {
+	effectiveNavigationMediaLanguage,
 	type NavigationMedia,
 	navigationAudioAddress,
 	navigationFilesInLanguage,
@@ -70,6 +72,14 @@ export interface CommCareLocalization {
 		icon: ReturnType<typeof storedNavigationFile>;
 		audioLabel: ReturnType<typeof storedNavigationFile>;
 		audioAddress?: string;
+	};
+	ordinaryMenuMedia(
+		code: string,
+		carrier: NavigationMedia,
+	): {
+		readonly icon?: IconRef | "blank" | null;
+		readonly audioLabel?: MediaAssetId | "blank" | null;
+		readonly audioAddress?: string;
 	};
 	media(wireCode: string, bundle: Media | undefined): MediaValues | undefined;
 	/** The device language picker's label row for one wire code. */
@@ -225,6 +235,26 @@ export function commCareLocalization(
 				icon: storedNavigationFile(carrier, "icon", tag),
 				audioLabel: storedNavigationFile(carrier, "audioLabel", tag),
 				audioAddress: ordinaryNavigationAudioAddress(carrier, tag),
+			};
+		},
+		ordinaryMenuMedia(code, carrier) {
+			const tag = tagFor(code);
+			const icon = effectiveNavigationMediaLanguage(
+				carrier,
+				"icon",
+				tag,
+				effective,
+			);
+			const audio = effectiveNavigationMediaLanguage(
+				carrier,
+				"audioLabel",
+				tag,
+				effective,
+			);
+			return {
+				icon: storedNavigationFile(carrier, "icon", icon),
+				audioLabel: storedNavigationFile(carrier, "audioLabel", audio),
+				audioAddress: ordinaryNavigationAudioAddress(carrier, audio),
 			};
 		},
 		media(wireCode, bundle) {

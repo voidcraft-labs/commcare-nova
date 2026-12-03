@@ -633,8 +633,7 @@ export function* expandDocSteps(
 				"expandDoc form media",
 				localization,
 			);
-			formShellObj.media_image = formMedia.media_image;
-			formShellObj.media_audio = formMedia.media_audio;
+			Object.assign(formShellObj, formMedia);
 			if (form.shadowOf) {
 				if (formShellObj.doc_type !== "AdvancedForm")
 					throw new Error("A shared form entry needs an advanced menu.");
@@ -862,8 +861,7 @@ export function* expandDocSteps(
 					alwaysOffered.target?.kind === "chosen-parent"
 						? "case_list"
 						: "default",
-				media_image: media.media_image,
-				media_audio: media.media_audio,
+				...media,
 			};
 		}
 
@@ -877,8 +875,7 @@ export function* expandDocSteps(
 			"expandDoc module media",
 			localization,
 		);
-		shell.media_image = moduleMedia.media_image;
-		shell.media_audio = moduleMedia.media_audio;
+		Object.assign(shell, moduleMedia);
 		// `case_list.media_image` / `media_audio` are stamped below, with
 		// the case list menu entry: the only shape where CCHQ emits a
 		// case-list menu command for the icon to land on.
@@ -919,8 +916,7 @@ export function* expandDocSteps(
 				"expandDoc case-list media",
 				localization,
 			);
-			shell.case_list.media_image = caseListMedia.media_image;
-			shell.case_list.media_audio = caseListMedia.media_audio;
+			Object.assign(shell.case_list, caseListMedia);
 		}
 
 		// An advanced menu holds no `parent_select`: its forms load the

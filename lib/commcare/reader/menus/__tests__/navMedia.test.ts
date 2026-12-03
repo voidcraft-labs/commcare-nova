@@ -373,17 +373,17 @@ describe("a menu's and a form's media read as HQ shows them", () => {
 		});
 		expect(findings(outcome)).toEqual([]);
 		if (outcome.kind !== "read") throw new Error("The app did not read.");
-		expect(moduleNamed(outcome.draft.doc, "Visits").icon).toBe(
-			testMediaAssetId("menu-icon"),
+		const visits = moduleNamed(outcome.draft.doc, "Visits");
+		expect(visits.icon).toBe(testMediaAssetId("menu-icon"));
+		expect(visits.sharedMediaInAllLanguages).toEqual({ icon: true });
+		expect(visits.mediaByLanguage?.spa?.icon).toBe(
+			testMediaAssetId("other-icon"),
 		);
 		expect(
 			outcome.draft.facts.sameStateRewrites
 				.filter((one) => one.register === "media-maps-respelled")
 				.map((one) => one.path),
-		).toEqual([
-			"/modules/0/media_image",
-			"/modules/0/use_default_image_for_all",
-		]);
+		).toEqual([]);
 	});
 
 	it("reads a path no app language stores as no media", async () => {
@@ -548,17 +548,22 @@ describe("a case list menu item's and a Register button's media read as HQ shows
 		expect(registration?.kind === "always" && registration.icon).toBe(
 			testMediaAssetId("menu-icon"),
 		);
+		for (const carrier of [patients.caseListMenuItem, registration]) {
+			if (carrier && "mediaByLanguage" in carrier) {
+				expect(carrier.sharedMediaInAllLanguages).toEqual({ icon: true });
+				expect(carrier.mediaByLanguage?.spa?.icon).toBe(
+					testMediaAssetId("other-icon"),
+				);
+			} else {
+				throw new Error("The media carrier was dropped.");
+			}
+		}
 		expect(
 			outcome.draft.facts.sameStateRewrites
 				.filter((one) => one.register === "media-maps-respelled")
 				.map((one) => one.path)
 				.sort(),
-		).toEqual([
-			"/modules/1/case_list/media_image",
-			"/modules/1/case_list/use_default_image_for_all",
-			"/modules/1/case_list_form/media_image",
-			"/modules/1/case_list_form/use_default_image_for_all",
-		]);
+		).toEqual([]);
 	});
 
 	it("reads distinct files on a case list menu item", async () => {
@@ -1204,6 +1209,56 @@ describe("an override of a generated media key in `translations`", () => {
 		).toBeUndefined();
 	});
 
+	it("updates a module and form with only saved recording addresses", async () => {
+		const url = "https://media.example.invalid/visit.mp3";
+		const missing = "jr://file/commcare/audio/unmapped.mp3";
+		const key = "modules.m0.audio";
+		const formKey = "forms.m0f0.audio";
+		const outcome = await readWithMedia(app(), (json) => {
+			const menu = json.modules[0];
+			menu.media_audio = { en: missing };
+			(menu.forms[0] as Record<string, unknown>).media_audio = { en: missing };
+			json.translations = { en: { [key]: url, [formKey]: url } };
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The recording addresses did not read.");
+		const doc = outcome.draft.doc;
+		const uuid = doc.moduleOrder[0];
+		const form = doc.formOrder[uuid][0];
+		expect(doc.modules[uuid].mediaByLanguage?.eng?.audioAddressOverride).toBe(
+			url,
+		);
+		expect(doc.forms[form].mediaByLanguage?.eng?.audioAddressOverride).toBe(
+			url,
+		);
+		const clear = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "setModuleMedia",
+					uuid,
+					language: effectiveAppLocalization(doc.localization).sourceLanguage,
+					audioLabel: null,
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!clear.ok) throw new Error(JSON.stringify(clear.findings));
+		const assets = manifestFor(clear.nextDoc);
+		const output = expandDoc(clear.nextDoc, { assets });
+		expect(output.modules[0].media_audio.en).toBe(missing);
+		expect(output.translations?.en?.[formKey]).toBe(url);
+		const { tables } = compileCczParts(
+			output,
+			clear.nextDoc.appName,
+			clear.nextDoc,
+			{ assets },
+		);
+		expect(tables.en.get(key)).toBe(missing);
+		expect(tables.en.get(formKey)).toBe(url);
+	});
+
 	it("keeps a playable recording in one language beside a missing file and an override in another", async () => {
 		const recording = "jr://file/commcare/audio/unmapped.mp3";
 		const silent = "https://media.example.invalid/unavailable.mp3";
@@ -1228,6 +1283,50 @@ describe("an override of a generated media key in `translations`", () => {
 		expect(
 			navigationFilesInLanguage(menu, "spa", localization).audioAddress,
 		).toBe(silent);
+	});
+
+	it("uses translated audio before an unavailable ordinary recording in that language", async () => {
+		const missing = "jr://file/commcare/audio/unmapped.mp3";
+		const remote = "https://media.example.invalid/english.mp3";
+		const key = "modules.m0.audio";
+		const outcome = await readWithMedia(app(), (json) => {
+			const menu = json.modules[0];
+			menu.media_audio = { en: FORM_AUDIO, es: missing };
+			(menu.forms[0] as Record<string, unknown>).media_audio = {
+				es: OTHER_AUDIO,
+			};
+			json.translations = { en: { [key]: remote }, es: { [key]: OTHER_AUDIO } };
+		});
+		expect(findings(outcome)).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The menu did not read.");
+		const doc = outcome.draft.doc;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const spanish = testMediaAssetId("other-audio");
+		const languages = effectiveAppLocalization(doc.localization);
+		expect(navigationFilesInLanguage(menu, "spa", languages)).toMatchObject({
+			audioLabel: spanish,
+		});
+		expect(
+			navigationFilesInLanguage(menu, "spa", languages).audioAddress,
+		).toBeUndefined();
+		const assets = new Map(manifestFor(doc));
+		const recording = assets.get(spanish);
+		if (!recording)
+			throw new Error("Expected the translated asset to be packaged.");
+		const audioPath = jrFileRef(recording.wirePath);
+		const emitted = expandDoc(doc, { assets });
+		expect(emitted.modules[0].media_audio.es).toBe(missing);
+		expect(emitted.translations?.es?.[key]).toBe(audioPath);
+		const { tables } = compileCczParts(emitted, doc.appName, doc, {
+			assets,
+			runtimeTarget: {
+				server: "production",
+				domain: "media-proof",
+				appId: doc.appId,
+			},
+		});
+		expect(tables.default.get(key)).toBe(remote);
+		expect(tables.es.get(key)).toBe(audioPath);
 	});
 
 	it("hands an ordinary referenced path with a missing asset to the media plan", async () => {
