@@ -827,6 +827,16 @@ each repeat iteration. Multiple-selection submissions run form-level operations
 once, then session-targeted operations per selected case; choosing only one row
 does not change that mode. Both evaluate expressions before applying effects.
 
+A scalar condition can read an answer below a repeat when each unbound repeat
+on the path can supply at most one row. The checker considers both the
+opening value and every later calculation because CommCare keeps rows when
+the count falls. The submission builder resolves the answer under the
+operation's actual enclosing row. An absent repeat contributes an absent
+answer. Core can use an already resolved node for a scalar read and can
+raise a multiple-node error on a later read of the same path. An aggregate
+such as a count of answers matching a predicate gives the form a defined
+condition across several rows.
+
 A type change retains stored properties, including ones missing from the
 destination's declarations. A later write validates its submitted leaves
 against the destination that actually receives them. Copies of restored values
