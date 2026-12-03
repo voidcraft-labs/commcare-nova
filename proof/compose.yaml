@@ -9,7 +9,7 @@ services:
   postgres:
     # HQ's own Postgres major (commcare-hq scripts/docker, pg_version=14),
     # through Google's mirror of Docker Hub.
-    image: mirror.gcr.io/library/postgres:14@sha256:c2427de38f998489d36de7ca3553db2134872c400f2b08be4b824e5c50e4d619
+    image: docker.io/library/postgres:14@sha256:c2427de38f998489d36de7ca3553db2134872c400f2b08be4b824e5c50e4d619
     environment:
       POSTGRES_USER: commcarehq
       POSTGRES_PASSWORD: commcarehq
