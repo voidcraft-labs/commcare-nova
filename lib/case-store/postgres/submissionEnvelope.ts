@@ -4486,7 +4486,8 @@ async function applyMutationEffect(
 	if (
 		operation.retype !== undefined &&
 		(operation.retype !== operation.caseType ||
-			operation.retypeExpression !== undefined)
+			operation.retypeExpression !== undefined ||
+			targetsCaseIdWithoutTypeAssertion(operation))
 	) {
 		// A retyping operation applies its writes, rename, and the type
 		// change as ONE unit — the wire emits them in a single <update>

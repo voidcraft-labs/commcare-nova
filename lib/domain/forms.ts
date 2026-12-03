@@ -919,8 +919,9 @@ export function isOwnCaseOperation(
 }
 
 /**
- * A close, rename or owner change routed by a selected or allocated ID needs
- * the row itself. It neither reads a typed write schema nor changes the type.
+ * A close or a fixed-column change routed by a selected or allocated ID
+ * needs the row itself. A type assignment with no property writes does not
+ * depend on which type a previous row left on that same case.
  */
 export function targetsCaseIdWithoutTypeAssertion(
 	operation: CaseOperation,
@@ -931,12 +932,12 @@ export function targetsCaseIdWithoutTypeAssertion(
 		(operation.target.kind === "op" || operation.target.kind === "session") &&
 		!operation.writes?.length &&
 		!operation.links?.length &&
-		operation.retype === undefined &&
-		operation.retypeExpression === undefined &&
 		(operation.action === "close" ||
 			operation.closeAfter === true ||
 			operation.rename !== undefined ||
-			operation.owner !== undefined)
+			operation.owner !== undefined ||
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined)
 	);
 }
 

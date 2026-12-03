@@ -105,6 +105,7 @@ const typeFormulaCases: {
 	statusChoice?: string;
 	savedName?: string;
 	selected?: true;
+	rounds?: number;
 }[] = [
 	{
 		fixture: "open-case-type-from-answer",
@@ -343,6 +344,16 @@ const typeFormulaCases: {
 		explicitId: "selected-before-type-change",
 		existingType: "case",
 	},
+	{
+		fixture: "selected-repeat-retype-rename",
+		answer: "  Reviewed visit  ",
+		storedType: "visit",
+		savedName: "  Reviewed visit  ",
+		selected: true,
+		explicitId: "selected-before-type-change",
+		existingType: "case",
+		rounds: 2,
+	},
 ];
 it.each(typeFormulaCases)(
 	"runs an HQ type formula in signed Preview and keeps the received spelling ($fixture, result=$storedType)",
@@ -368,6 +379,7 @@ it.each(typeFormulaCases)(
 		statusChoice,
 		savedName = "Case from calculation",
 		selected,
+		rounds,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic computed type signed opening");
 		const input = JSON.parse(
@@ -516,6 +528,19 @@ it.each(typeFormulaCases)(
 				expect(
 					await engine.setValueAtAsync("/data/status_choice", statusChoice),
 				).toBe(true);
+			if (rounds !== undefined) {
+				expect(
+					await engine.setValueAtAsync("/data/row_count", String(rounds)),
+				).toBe(true);
+				for (let row = 0; row < rounds; row++) {
+					expect(
+						await engine.setValueAtAsync(
+							`/data/changes[${row}]/row_note`,
+							`Round ${row + 1} completed`,
+						),
+					).toBe(true);
+				}
+			}
 			if (answerLinkType !== undefined)
 				expect(
 					await engine.setValueAtAsync(
