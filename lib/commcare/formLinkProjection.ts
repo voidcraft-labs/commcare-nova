@@ -1331,6 +1331,11 @@ export function entryDatumIds(
 					.newCaseDatums(formUuid)
 					.map((created) => [created.id, created] as const),
 	);
+	const childTypes = new Map<string, number>();
+	for (const { ref } of newCaseRefs.values())
+		if (ref.kind === "new-child-case")
+			childTypes.set(ref.caseType, (childTypes.get(ref.caseType) ?? 0) + 1);
+
 	const form = formUuid === undefined ? undefined : doc.forms[formUuid];
 	const selections = form
 		? explicitFormCaseSelections(doc, form.uuid)
@@ -1375,6 +1380,11 @@ export function entryDatumIds(
 			const created = newCaseRefs.get(datum.id);
 			if (created !== undefined) {
 				refs.push(created.ref);
+				if (
+					created.ref.kind === "new-child-case" &&
+					(childTypes.get(created.ref.caseType) ?? 0) > 1
+				)
+					refs.push({ ...created.ref, operation: created.operationUuid });
 				caseCreationOperationUuid = created.operationUuid;
 			}
 		}

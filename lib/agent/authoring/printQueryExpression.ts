@@ -251,6 +251,15 @@ export function queryPrinter(context: QueryPrintContext) {
 					quote(value.ownerCaseType),
 				);
 			case "session-datum": {
+				if (value.datum.kind === "new-case") return call("new-case-id");
+				if (value.datum.kind === "new-child-case")
+					return call(
+						"new-case-id",
+						quote(value.datum.caseType),
+						...(value.datum.operation === undefined
+							? []
+							: [identity("operation", value.datum.operation)]),
+					);
 				const chosen = readChosenCaseId(value);
 				if (chosen === undefined)
 					throw new Error(

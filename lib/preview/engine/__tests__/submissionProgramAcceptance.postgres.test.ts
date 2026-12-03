@@ -413,6 +413,176 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it("uses the retained registration's allocated extension ID in signed Preview", async () => {
+		const source = JSON.parse(
+			readFileSync(
+				"proof/hq-reads/worker-choice-journeys/legacy-extension-reader-source.json",
+				"utf8",
+			),
+		) as LaneReadInput;
+		const reading = await readForLane({ ...source, claims: "counts" });
+		if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+		const original = { ...reading.doc, appId: APP_ID };
+		const question = Object.values(original.fields).find(
+			(field) => field.id === "episode_name",
+		);
+		if (question?.kind !== "text")
+			throw new Error("Expected the retained Episode name.");
+		const edit = mutationCommitVerdict(
+			original,
+			[
+				{
+					kind: "updateField",
+					uuid: question.uuid,
+					targetKind: "text",
+					patch: { label: proseText("Episode name reviewed in Nova") },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		const doc = edit.nextDoc;
+		const module = doc.moduleOrder[0];
+		const form = doc.formOrder[module][0];
+		const catalog = buildCaseTypeMap(doc);
+		const store = makeStore(true);
+		for (const caseType of catalog.keys())
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType,
+				caseTypeSchemas: catalog,
+			});
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: SESSION_CASE,
+				case_type: "patient",
+				case_name: "Unrelated patient",
+				status: "open",
+				properties: {},
+			},
+		});
+		const restore = () =>
+			store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+		const snapshot = await restore();
+		const device = webAppsDevice();
+		const ready = entrySessionData(doc, form, {
+			appId: APP_ID,
+			entryKey: ENTRY_KEY,
+			caseDatabase: snapshot,
+			session: IDENTITY.session,
+			boundCases: [],
+			menuSelections: {},
+		});
+		const patientId = ready.data.case_id_new_patient_0;
+		const episodeId = ready.data.case_id_new_episode_1;
+		const contactId = ready.data.case_id_new_contact_2;
+		expect(new Set([patientId, episodeId, contactId]).size).toBe(3);
+		expect([patientId, episodeId, contactId]).not.toContain(undefined);
+		const input = buildEngineInput(doc, form, null);
+		if (!input) throw new Error("Expected the retained registration.");
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			IDENTITY,
+			null,
+			snapshot,
+			{ device, sessionData: ready.data, captureOpeningCaseIds: true },
+		);
+		const audience = {
+			app: APP_ID,
+			project: PROJECT,
+			actor: ACTOR,
+			worker: ACTOR,
+			session: "session",
+			persona: null,
+			device,
+			module,
+			form,
+			entry: ENTRY_KEY,
+			run: ENTRY_KEY,
+			revision: 0,
+			blueprintDigest: "0".repeat(64),
+		};
+		const secret = "legacy extension registration opening";
+		const opening = await signFormOpening(secret, audience, {
+			cases: openingCaseData(snapshot),
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+			choices: [],
+			primaryCaseIds: [],
+			datums: { ...ready.datumsByRef },
+			resolvedEntries: { ...ready.resolvedEntryValues },
+			sessionData: { ...ready.data },
+			caseCreateIds: engine.initialCreateIds(),
+			complete: true,
+		});
+		engine.setValue("/data/patient_name", "New patient");
+		engine.setValue("/data/episode_name", "  First Visit  ");
+		engine.setValue("/data/contact_name", "Family contact");
+		const mutation = engine.computeSubmissionMutation({
+			entryKey: ENTRY_KEY,
+		});
+		const projection = validateCaptureSubmissionProjection(mutation);
+		const args = submissionEnvelopeArgs(mutation, APP_ID, {
+			...buildCaseOperationProgramFromDoc({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, opening),
+			}),
+			submissionReceipt: {
+				...buildSubmissionReceiptIdentity({
+					appId: APP_ID,
+					identity: IDENTITY,
+					mutation,
+					projection,
+				}),
+				expectedAppMutationSeq: 0,
+				blueprintDigest: audience.blueprintDigest,
+			},
+		});
+		await store.applySubmission(args);
+		await store.applySubmission(args);
+		const after = await restore();
+		expect(after.rows).toHaveLength(4);
+		for (const [caseId, type, name] of [
+			[patientId, "patient", "New patient"],
+			[episodeId, "episode", "First Visit"],
+			[contactId, "contact", "Family contact"],
+			[SESSION_CASE, "patient", "Unrelated patient"],
+		])
+			expect(after.rows.find((row) => row.case_id === caseId)).toMatchObject({
+				case_type: type,
+				case_name: name,
+				owner_id: ACTOR,
+				status: "open",
+			});
+		expect(after.indices).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					case_id: episodeId,
+					ancestor_id: patientId,
+					target_case_type: "patient",
+					identifier: "parent",
+					relationship: "extension",
+				}),
+				expect.objectContaining({
+					case_id: contactId,
+					ancestor_id: patientId,
+					target_case_type: "patient",
+					identifier: "parent",
+					relationship: "child",
+				}),
+			]),
+		);
+	});
+
 	const modes = ["always", "edit", "case-name", "case-property"] as const;
 	it.each(modes)(
 		"%s keeps the signed case facet's calendar day",

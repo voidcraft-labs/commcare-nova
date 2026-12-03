@@ -133,6 +133,8 @@ export const datumRefSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("new-child-case"),
 		caseType: caseTypeNameSchema,
+		/** Distinguishes two IDs allocated for the same case type. */
+		operation: uuidSchema.optional(),
 	}),
 	z.strictObject({ kind: z.literal("worker-record") }),
 	z.strictObject({ kind: z.literal("tile-group-parents"), module: uuidSchema }),
@@ -163,7 +165,9 @@ export function datumRefKey(datum: DatumRef): string {
 		case "tile-group-parents":
 			return `${datum.kind}:${datum.module}`;
 		case "new-child-case":
-			return `${datum.kind}:${datum.caseType}`;
+			return datum.operation === undefined
+				? `${datum.kind}:${datum.caseType}`
+				: `${datum.kind}:${datum.caseType}:${datum.operation}`;
 		case "new-case":
 		case "worker-record":
 			return datum.kind;

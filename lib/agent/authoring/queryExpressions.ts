@@ -813,6 +813,29 @@ function compiler(bindings: QueryBindings) {
 			arity(name, args);
 			return chosenCaseId(bindings.chosenCaseMenu(string(args[0])).module);
 		}
+		if (name === "new-case-id") {
+			arity(name, args);
+			return {
+				kind: "term",
+				term: {
+					kind: "session-datum",
+					datum:
+						args[0] === undefined
+							? { kind: "new-case" }
+							: {
+									kind: "new-child-case",
+									caseType: string(args[0]),
+									...(args[1] === undefined
+										? {}
+										: {
+												operation: uuidSchema.parse(
+													bindings.identity("operation", string(args[1])),
+												),
+											}),
+								},
+				},
+			};
+		}
 		if (name === "opening-record" || name === "opening-value") {
 			arity(name, args);
 			return {
