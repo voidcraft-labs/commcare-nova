@@ -1034,17 +1034,18 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
 
 
 @pytest.mark.parametrize(
-    ("utc_type", "canonical_first", "parent_detour"),
+    ("utc_type", "canonical_first", "link_path"),
     [
-        pytest.param("family", False, False, id="family-two-spellings"),
-        pytest.param("member", False, False, id="member-two-spellings"),
-        pytest.param("family", True, False, id="family-canonical-first"),
-        pytest.param("member", True, False, id="member-canonical-first"),
-        pytest.param("family", False, True, id="unsupported-parent-detour"),
+        pytest.param("family", False, "absolute", id="family-two-spellings"),
+        pytest.param("member", False, "absolute", id="member-two-spellings"),
+        pytest.param("family", True, "absolute", id="family-canonical-first"),
+        pytest.param("member", True, "absolute", id="member-canonical-first"),
+        pytest.param("family", False, "relative", id="leading-relative-link"),
+        pytest.param("family", False, "detour", id="unsupported-parent-detour"),
     ],
 )
 def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
-    hq, core_runner, editor_driver, tmp_path, utc_type, canonical_first, parent_detour,
+    hq, core_runner, editor_driver, tmp_path, utc_type, canonical_first, link_path,
 ):
     from dataclasses import replace
 
@@ -1065,7 +1066,11 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                  else ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z"))
     witness = f"{utc_type}-canonical-first" if canonical_first else utc_type
     config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
-    parent_path = "/data/full_name/../utc_time/case/@case_id" if parent_detour else "/data/utc_time/case/@case_id"
+    parent_path = {
+        "absolute": "/data/utc_time/case/@case_id",
+        "relative": "../../../../utc_time/case/@case_id",
+        "detour": "/data/full_name/../utc_time/case/@case_id",
+    }[link_path]
     with hq_check(config) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
@@ -1109,7 +1114,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                 })
 
         ops.set_form_source(author, app_id, 0, 0, add_cases, what="create a case for each written clock spelling")
-        if parent_detour:
+        if link_path == "detour":
             saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
             assert saved.loaded and saved.saved and not saved.page_errors, saved
             assert parent_path in saved.stored_source
