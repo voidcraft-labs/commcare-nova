@@ -2613,6 +2613,42 @@ def translation_key_not_its_own(use, manifest):
     return False
 
 
+
+def generated_navigation_audio_without_local_reference(use, manifest):
+    """A navigation locale wins over a configured audio map, but Android
+    cannot use the value as the pathname of an installed recording."""
+    at = _json(use)
+    if at is None or at.key != "translations" or not isinstance(at.value, dict):
+        return None
+    document = at.app.doc
+    languages = set(document.get("langs") or [])
+    navigation = {}
+    for menu_index, menu in enumerate(document.get("modules") or []):
+        if not isinstance(menu, dict):
+            continue
+        navigation[f"modules.m{menu_index}.audio"] = menu
+        for property_name, prefix in (("case_list", "case_lists"), ("case_list_form", "case_list_form")):
+            if isinstance(carrier := menu.get(property_name), dict):
+                navigation[f"{prefix}.m{menu_index}.audio"] = carrier
+        for form_index, form in enumerate(menu.get("forms") or []):
+            if isinstance(form, dict):
+                navigation[f"forms.m{menu_index}f{form_index}.audio"] = form
+    for code, translations in at.value.items():
+        if code not in languages or not isinstance(translations, dict):
+            continue
+        for key, value in translations.items():
+            carrier = navigation.get(key)
+            if carrier is None or not isinstance(value, str) or not value.strip():
+                continue
+            if value.startswith("./") or any(char in value for char in ("\x00", "\r", "\n")):
+                continue
+            if "://" in value and not value.startswith(("http://", "https://")):
+                continue
+            audio = carrier.get("media_audio")
+            if isinstance(audio, dict) and any(audio.values()) and value != audio.get(code):
+                return True
+    return False
+
 def generated_menu_icon_without_mapping(use, manifest):
     """A real module icon locale whose local file is not mapped in the app."""
     return _generated_menu_icon_with_no_package_file(use, mapped=False)
@@ -16987,6 +17023,9 @@ VALUE_CLASSES = {
 POSITIVE_VALUE_CLASSES = {
     "forms-and-case-writes/subcases-condition-never": subcase_never,
     "forms-and-case-writes/subcases-reference-id-any-other-value": custom_index_name,
+    "application-and-settings/translations-generated-navigation-audio-without-local-reference": (
+        generated_navigation_audio_without_local_reference
+    ),
     "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": standalone_result_detail_without_prompt,
     "case-search/legacy-address-input-kept-as-address-appearance": legacy_address_input_kept_as_appearance,
     "case-search/address-picker-redundant-input": redundant_address_input,

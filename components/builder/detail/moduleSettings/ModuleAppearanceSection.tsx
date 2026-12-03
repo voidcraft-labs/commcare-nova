@@ -92,6 +92,7 @@ export function ModuleAppearanceSection({
 						<SingleAssetSlot
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
+							emptyReading={lens.emptyAudioReading}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`module:${moduleUuid}:audioLabel:${lens.language}`}

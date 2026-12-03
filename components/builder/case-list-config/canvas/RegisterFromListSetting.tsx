@@ -434,6 +434,7 @@ export function RegisterFromListSetting({
 										<SingleAssetSlot
 											value={lens.audioLabel}
 											reading={lens.reading("audioLabel")}
+											emptyReading={lens.emptyAudioReading}
 											removalLabel={lens.removalLabel("audioLabel")}
 											kind="audio"
 											slotKey={`register:${moduleUuid}:audioLabel:${lens.language}`}
