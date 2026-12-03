@@ -265,6 +265,97 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
             assert not run.page_errors and not run.dialogs
 
 
+def test_default_search_filters_on_an_ordinary_property_with_the_commcare_prefix(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from corehq import privileges
+    from corehq.apps.app_manager.models import DefaultCaseSearchProperty
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+
+    document = webapps_documents["hq-search"]
+    factory = casedata.database_of_restore(
+        (Path(__file__).with_name("fixtures") / "restore-search-filter.xml").read_bytes()
+    )
+    key = "x_commcare_service_region"
+    database = dataclasses.replace(factory, cases=tuple(
+        dataclasses.replace(factory.cases[0], case_id=case_id, name=case_id, properties=(
+            ("district", "d1"), ("standing", "active"), (key, value),
+        ))
+        for case_id, value in [("coastal-client", "coastal"), ("inland-client", "inland")]
+    ))
+    with webapps_hq.authored_project(document, "A") as project:
+        unit = project.unit
+        app_id = project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        with author.step("add-default-search-filter"):
+            app = operations.held_app(unit, app_id)
+            app.cloudcare_enabled = True
+            app.modules[1].search_config.default_properties.append(
+                DefaultCaseSearchProperty(property=key, defaultValue="'coastal'"),
+            )
+            app.save()
+        identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+        module_id = app.modules[1].unique_id
+
+        def run_worker(region):
+            with project.released(
+                formplayer_runner, driver=editor_driver, database=database,
+                saves=((pages.CASE_SEARCH, module_id),), label=f"service-criterion-{region}",
+            ) as release:
+                [filter_row] = [row for row in release.doc["modules"][1]["search_config"]["default_properties"]
+                                if row["property"] == key]
+                assert filter_row["defaultValue"] == f"'{region}'"
+                release.hq.capture_search_fixtures = True
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Active clients"),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                [request] = [search for search in release.hq.searches if search.values(key)]
+                returned = etree.fromstring(request.fixture).xpath("//*[local-name()='case']/@case_id")
+                observed = {"parameters": request.params, "returned": returned, "screen": run.screens}
+                evidence(f"service-criterion-{region}", observed)
+                assert not run.page_errors and not run.dialogs, observed
+                assert request.values(key) == (region,)
+                assert returned == [f"{region}-client"]
+                assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == [f"row-{region}-client"]
+
+        run_worker("coastal")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            credential = operations.seed_api_user(unit, f"api-{project.domain}@example.com", edit_locations=True)
+            answers = retain.app_reads(author, app_id, credential)
+            project_answers, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(answers, project_answers, media, registry.base(document.id), claims="full")
+        source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+        request = {"id": "service-region-default-filter", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading
+        doc = reading["held"][0]["found"]
+        menu = doc["moduleOrder"][1]
+        [filter_row] = [row for row in doc["modules"][menu]["caseListConfig"]["searchFilters"]
+                        if row.get("target") == {"kind": "property", "property": key}]
+        [published] = retain.run_bundle([{**request, "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "setCaseListMeta", "uuid": menu,
+                "patch": {"searchFilterEdit": {"operation": "edit", "uuid": filter_row["uuid"], "patch": {
+                    "value": {"kind": "term", "term": {"kind": "literal", "value": "inland"}},
+                }}},
+            }],
+        }}])
+        application = published["application"]
+        with author.step("publish-service-region-default-filter"):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        current = operations.held_app(unit, app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in current.modules] == identities
+        run_worker("inland")
+
+
 def test_retained_guarded_name_search_messages(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence
 ):

@@ -209,10 +209,6 @@ export const SEARCH_CLAIMS = defineClaims("search", {
 		`${S}default-order-with-an-unmapped-comparison`,
 		"schema:DefaultCaseSearchProperty.property",
 	),
-	sortKey: refuse(
-		`${S}default-properties-entry-keyed-commcare-sort-x-commcare-custom`,
-		"schema:DefaultCaseSearchProperty.property",
-	),
 	runtimeKey: take(
 		`${S}a-commcare-sort-x-commcare-custom-related-case-property-or-case`,
 		"schema:DefaultCaseSearchProperty.property",
@@ -372,7 +368,6 @@ function keyFinding(
 		return undefined;
 	if (key === "x_commcare_endpoint_id") return C.endpointKey;
 	if (key === "x_commcare_data_registry") return C.registryKey;
-	if (key.startsWith("x_commcare_")) return C.sortKey;
 	return undefined;
 }
 
