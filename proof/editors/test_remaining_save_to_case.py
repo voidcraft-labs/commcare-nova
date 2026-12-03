@@ -1093,7 +1093,8 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
         ops.set_form_source(author, app_id, 0, 0, add_cases, what="create a case for each written clock spelling")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors, saved
-        live = operations.held_app(state, app_id).get_module(0).get_form(form.unique_id)
+        live = operations.held_app(state, app_id).get_module(0).get_form(0)
+        assert (live.unique_id, live.xmlns) == (form.unique_id, form.xmlns)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as app:
