@@ -157,7 +157,7 @@ test("keeps the explicit offset in device reads and compares Time leaves as text
 		{ kind: "property", value: "wall" },
 	] as const) {
 		const matches = (property: string) =>
-			restoredTypeRows(ctx, "visit", { property, comparison: "eq", match })
+			restoredTypeRows(ctx, "visit", undefined, { property, comparison: "eq", match })
 				.select("restored_type_case.case_id")
 				.execute();
 		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
