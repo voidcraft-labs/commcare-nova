@@ -628,6 +628,12 @@ def test_retained_two_step_lookup_extra_depends_on_worker_mode(hq, editor_driver
 
 @pytest.mark.parametrize(("mode", "value", "expected"), [
     ("ordinary", "1 + 2", "3"),
+    ('ordinary', '2147483647 + 1', '2.147483648E9'),
+    ('ordinary', '1.0 + 2', '3'),
+    ('ordinary', '1+ 2', '3'),
+    ('ordinary', "('scan')", 'scan'),
+    ('ordinary', 'concat("Worker", "\'s ", \'"visit"\')', 'Worker\'s "visit"'),
+    ('plain', 'concat("Worker", "\'s ", \'"visit"\')', 'concat("Worker", "\'s ", \'"visit"\')'),
     ("ordinary", "'3'", "3"),
     ("plain", "1 + 2", "1 + 2"),
     ("plain", "'3'", "'3'"),
@@ -641,7 +647,8 @@ def test_retained_two_step_lookup_extra_depends_on_worker_mode(hq, editor_driver
     ("ordinary", "concat('visit-', substring('north', 1, 2))", None),
     ("forced", "concat('visit-', substring('north', 1, 2))", None),
     ("plain", "concat('visit-', substring('north', 1, 2))", "concat('visit-', substring('north', 1, 2))"),
-], ids=["ordinary-calculation", "ordinary-text", "plain-calculation", "plain-text", "plain-forced",
+], ids=["ordinary-calculation", "above-int-argument", "decimal-argument", "one-sided-spacing-argument",
+        "parenthesized-argument", "fixed-concat-argument", "legacy-fixed-concat-argument", "ordinary-text", "plain-calculation", "plain-text", "plain-forced",
         "ordinary-product", "forced-product", "plain-product",
         "ordinary-text-calculation", "forced-text-calculation", "plain-text-calculation",
         "ordinary-unknown-function", "forced-unknown-function", "plain-unknown-function"])
