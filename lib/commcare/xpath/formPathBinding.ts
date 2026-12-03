@@ -1264,6 +1264,24 @@ function bindFormNodePath(
 	const row = activeRowScope(context);
 	if (
 		path.root === undefined &&
+		path.steps.length === 1 &&
+		first?.node.kind === "self" &&
+		first.where.length === 0 &&
+		row === undefined &&
+		context.projectedNode === undefined &&
+		context.slot.entity === "module" &&
+		context.slot.slot === "search_input_validation_rule"
+	)
+		return binder.term(
+			{
+				kind: "input",
+				searchInputUuid: context.slot.member.searchInputUuid,
+				relativeToAnswer: true,
+			},
+			whole,
+		);
+	if (
+		path.root === undefined &&
 		(context.projectedNode ||
 			(context.slot.slot !== "choice_rows" &&
 				isQueriedChoiceSlot(context.slot.slot)))

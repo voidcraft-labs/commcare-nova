@@ -412,6 +412,10 @@ function printWith(
 				emit(caseReferenceText(term.caseType, term.property));
 				break;
 			case "input": {
+				if (term.relativeToAnswer) {
+					emit(".");
+					break;
+				}
 				const name = named(
 					ctx.searchInputName?.(term.searchInputUuid, term.supplier),
 					path,

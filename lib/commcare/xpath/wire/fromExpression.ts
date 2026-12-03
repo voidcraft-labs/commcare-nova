@@ -693,6 +693,20 @@ function term(input: Term, ctx: Context): WireExpr {
 			}
 		}
 		case "input": {
+			const { slot } = ctx.types;
+			// The native query manager sets the current node to this answer.
+			// Preview's evaluators read the same node from their answer instance.
+			if (
+				input.relativeToAnswer &&
+				ctx.target !== "preview" &&
+				input.supplier === undefined &&
+				slot.entity === "module" &&
+				slot.slot === "search_input_validation_rule" &&
+				slot.member.searchInputUuid === input.searchInputUuid &&
+				activeRowScope(ctx.types) === undefined &&
+				ctx.types.projectedNode === undefined
+			)
+				return w.context();
 			if (
 				ctx.types.profile.searchInputs.some(
 					(field) => field.uuid === input.searchInputUuid && field.matchingOnly,
