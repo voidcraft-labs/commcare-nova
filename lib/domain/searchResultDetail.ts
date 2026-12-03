@@ -89,8 +89,6 @@ export function resolveSearchResultDetailRoute(
 	);
 	if (
 		(prompt?.kind !== "simple" && prompt?.kind !== "advanced") ||
-		(prompt.hidden &&
-			(onList || prompt.kind !== "simple" || prompt.type !== "text")) ||
 		!canPrint(branch.prefix) ||
 		!canPrint(branch.suffix)
 	)

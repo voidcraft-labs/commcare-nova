@@ -809,6 +809,23 @@ def test_search_value_guards_keep_legacy_source_extensions_and_certify_new_autho
     assert allowed == [partial, certified]
     assert ids == {"search-value-guards"}
 
+    # The compiled query independently witnesses a guard on a computed
+    # value. A second condition or a neighbouring field still needs its
+    # own witness in the same published query.
+    extra_condition = f"""contains(concat({field}, '"'), "'") and contains(concat({field}, '"'), '"')"""
+    query = f"if(({extra_condition}), 'match-none()', 'match-all()')"
+    query_sites = changes.merged_sites(sites, proof2.published_search_query_sites({
+        "modules": [{"search_config": {"default_properties": [
+            {"property": "_xpath_query", "defaultValue": query},
+        ]}}],
+    }))
+    computed = replace(certified, after=f"({authored}) and ({another_guard})")
+    unproven = replace(computed, after=f"({computed.after}) and (not(contains({field}, '!')))")
+    moved = replace(computed, path=source_path, at=path.replace("properties/0", "properties/1"))
+    assert changes.declared(document, "source", [computed, unproven, moved], sites=query_sites) == (
+        [computed], {"search-value-guards"},
+    )
+
 
 
 def test_the_first_publish_register_loads_and_refuses_what_the_judge_cannot_hold():
