@@ -1,0 +1,125 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+	canOpenAndroidCompanion,
+	openAndroidCompanion,
+} from "../androidCompanion";
+import type {
+	AndroidCompanionFrame,
+	AndroidCompanionLaunch,
+	AndroidCompanionResult,
+} from "../engine/androidCompanionProtocol";
+import type { Uuid } from "@/lib/domain/uuid";
+
+type OpenRequest = Awaited<ReturnType<typeof openAndroidCompanion>>;
+
+interface Attempt {
+	readonly controller: AbortController;
+	opened?: OpenRequest;
+}
+
+function waitForPoll(signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const finish = () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", finish);
+			resolve();
+		};
+		const timer = setTimeout(finish, document.hidden ? 3_000 : 1_000);
+		if (signal.aborted) finish();
+		else signal.addEventListener("abort", finish, { once: true });
+	});
+}
+
+async function retire(attempt: Attempt) {
+	attempt.controller.abort();
+	try {
+		await attempt.opened?.retire();
+	} catch {
+		// The bounded server expiry also retires a closed or offline tab.
+	}
+}
+
+export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
+	const [available, setAvailable] = useState(false);
+	const [link, setLink] = useState<string>();
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+	const current = useRef<Attempt | undefined>(undefined);
+	const frameKey = frame && JSON.stringify(frame);
+	useEffect(
+		() => setAvailable(canOpenAndroidCompanion(navigator.userAgent)),
+		[],
+	);
+	useEffect(
+		() => () => {
+			const previous = current.current;
+			current.current = undefined;
+			if (previous) void retire(previous);
+		},
+		[frameKey],
+	);
+
+	async function start(
+		owner: Uuid,
+		request: AndroidCompanionLaunch,
+		receive: (
+			result: AndroidCompanionResult,
+			signal: AbortSignal,
+		) => Promise<void>,
+	): Promise<void> {
+		if (!frame || !available || current.current) return;
+		const attempt: Attempt = { controller: new AbortController() };
+		current.current = attempt;
+		const signal = attempt.controller.signal;
+		setPending(true);
+		setLink(undefined);
+		setError(undefined);
+		try {
+			const opened = await openAndroidCompanion(frame, owner, request, signal);
+			attempt.opened = opened;
+			if (signal.aborted) return;
+			setLink(opened.link);
+			while (!signal.aborted) {
+				await waitForPoll(signal);
+				if (signal.aborted) break;
+				const read = await opened.read(signal);
+				if (signal.aborted) break;
+				if (read.kind === "pending") continue;
+				if (read.kind === "expired")
+					throw new Error(
+						"This Android request expired. You can open the app again.",
+					);
+				await receive(read.result, signal);
+				break;
+			}
+		} catch (failure) {
+			if (!signal.aborted)
+				setError(
+					failure instanceof Error
+						? failure.message
+						: "The Android result could not reach Preview.",
+				);
+		} finally {
+			if (current.current === attempt) {
+				current.current = undefined;
+				if (!signal.aborted) {
+					setLink(undefined);
+					setPending(false);
+				}
+			}
+			await retire(attempt);
+		}
+	}
+
+	function cancel() {
+		const attempt = current.current;
+		current.current = undefined;
+		setLink(undefined);
+		setPending(false);
+		if (attempt) void retire(attempt);
+	}
+
+	return { available, start, cancel, link, pending, error };
+}

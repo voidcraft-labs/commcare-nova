@@ -1,3 +1,5 @@
+import { javaTrim } from "../xpath/javaString";
+
 /** The native host decodes the Android result before passing it into Preview.
  * Presence of `primary` carries Intent.hasExtra("odk_intent_data"), even when
  * the parcel's declared value is null. Identity providers send their matches
@@ -23,13 +25,7 @@ export function androidListLookupResult(
 	if (result === null) return { kind: "unchanged" };
 	if (Object.hasOwn(result, "primary")) {
 		if (typeof result.primary === "string") {
-			// Android's String.trim removes boundary code units through U+0020.
-			// A non-breaking space and other Unicode space are kept.
-			return {
-				kind: "text",
-				// biome-ignore lint/suspicious/noControlCharactersInRegex: Java trim uses this exact range.
-				text: result.primary.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, ""),
-			};
+			return { kind: "text", text: javaTrim(result.primary) };
 		}
 		for (const key of responseKeys) {
 			const value = result.extras?.get(key);
