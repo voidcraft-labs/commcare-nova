@@ -16,6 +16,7 @@ import { computeSchemaDrift } from "../../../../scripts/lib/schemaDrift";
 // repeat expansion).
 
 import { readFileSync } from "node:fs";
+import { findOne } from "domutils";
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -42,6 +43,8 @@ import {
 } from "@/lib/commcare/__tests__/advancedPlacementFixture";
 import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
 import { planPlacements } from "@/lib/commcare/placement";
+import { serializeXml } from "@/lib/commcare/serializeXml";
+import { parseXml } from "@/lib/commcare/xmlParse";
 import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
@@ -274,7 +277,36 @@ describe("engine → builder → executor acceptance", () => {
 					"utf8",
 				),
 			) as LaneReadInput;
-			const reading = await readForLane({ ...source, claims: "counts" });
+			const sourceApplication = blankCaseName
+				? (() => {
+						const application = JSON.parse(source.source.body) as {
+							_attachments: Record<string, string>;
+						};
+						const [attachment] = Object.keys(application._attachments);
+						const xml = parseXml(application._attachments[attachment]);
+						const name = findOne(
+							(node) =>
+								node.name === "bind" &&
+								node.attribs.nodeset === "/data/patient_name",
+							xml.children,
+						);
+						if (!name) throw new Error("Expected the original HQ name bind.");
+						const lengthCheck =
+							"string-length(replace(., '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')) <= 255";
+						expect(name.attribs.constraint).toContain(lengthCheck);
+						// A builder kept the length check and added a different validation.
+						name.attribs.constraint = `${lengthCheck} and . != 'blocked'`;
+						application._attachments[attachment] = serializeXml(xml);
+						return {
+							...source,
+							source: { ...source.source, body: JSON.stringify(application) },
+						};
+					})()
+				: source;
+			const reading = await readForLane({
+				...sourceApplication,
+				claims: "counts",
+			});
 			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
 			const original = { ...reading.doc, appId: APP_ID };
 			const departure = Object.values(original.fields).find(
@@ -439,6 +471,15 @@ describe("engine → builder → executor acceptance", () => {
 			shared: true,
 		},
 		{
+			fixture: "",
+			episodeSlot: "case_id_new_episode_1",
+			contactSlot: "case_id_new_contact_2",
+			contactType: "contact",
+			index: "parent",
+			shared: false,
+			blankCaseName: true,
+		},
+		{
 			fixture: "-external-id-required",
 			episodeSlot: "case_id_new_episode_1",
 			contactSlot: "case_id_new_contact_2",
@@ -448,7 +489,7 @@ describe("engine → builder → executor acceptance", () => {
 			externalId: true,
 		},
 	])(
-		"uses the retained registration's allocated extension ID in signed Preview ($fixture)",
+		"uses the retained registration's allocated extension ID in signed Preview ($fixture, blank case name $blankCaseName)",
 		async ({
 			fixture,
 			episodeSlot,
@@ -457,6 +498,7 @@ describe("engine → builder → executor acceptance", () => {
 			index,
 			shared,
 			externalId,
+			blankCaseName,
 		}) => {
 			const source = JSON.parse(
 				readFileSync(
@@ -566,7 +608,10 @@ describe("engine → builder → executor acceptance", () => {
 				caseCreateIds: engine.initialCreateIds(),
 				complete: true,
 			});
-			engine.setValue("/data/patient_name", "New patient");
+			engine.setValue(
+				"/data/patient_name",
+				blankCaseName ? "  " : "New patient",
+			);
 			engine.setValue("/data/contact_name", "Family contact");
 			if (externalId) {
 				expect(question.required).toMatchObject({ kind: "neq" });
@@ -577,7 +622,7 @@ describe("engine → builder → executor acceptance", () => {
 				engine.setValue("/data/patient_name", "New patient");
 			}
 			engine.setValue("/data/episode_name", "  First Visit  ");
-			if (externalId) expect(engine.validateAll()).toBe(true);
+			if (externalId || blankCaseName) expect(engine.validateAll()).toBe(true);
 			const mutation = engine.computeSubmissionMutation({
 				entryKey: ENTRY_KEY,
 			});
@@ -613,7 +658,7 @@ describe("engine → builder → executor acceptance", () => {
 					external_id: "First Visit",
 				});
 			for (const [caseId, type, name] of [
-				[patientId, "patient", "New patient"],
+				[patientId, "patient", blankCaseName ? "" : "New patient"],
 				...(shared ? [] : [[episodeId, "episode", "First Visit"]]),
 				[contactId, contactType, "Family contact"],
 				[SESSION_CASE, "patient", "Unrelated patient"],

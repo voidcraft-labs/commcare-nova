@@ -1,5 +1,5 @@
 import { lookupReadSteps } from "@/lib/commcare/lookup/read";
-import { questionChecksTrimmedCaseText } from "@/lib/domain/caseScalarTextGuard";
+import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
 import { declaresWebApps } from "@/lib/domain/platforms";
 import {
 	availableCasesNodeset,
@@ -1304,7 +1304,7 @@ function buildFieldParts(
 	const checksScalar =
 		scalarGuard !== undefined &&
 		caseScalarTextGuardIsChecked(field.kind) &&
-		!questionChecksTrimmedCaseText(field);
+		(scalarGuard !== "reject" || !caseNameUsesSavedValidation(field));
 	// A label or a help text shown as typed writes no markdown form; a hint
 	// and a validation message never write one.
 	const labelMarkdown = !labelShowsAsTyped(

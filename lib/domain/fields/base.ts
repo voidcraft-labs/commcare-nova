@@ -193,6 +193,8 @@ export const inputFieldBaseSchema = fieldBaseSchema.extend({
  * be checked by an expression when the worker leaves the screen. */
 export const checkedInputFieldBaseSchema = inputFieldBaseSchema.extend({
 	validate: formLogicSchema.optional(),
+	/** An imported case name is checked by the saved question validation. */
+	caseNameUsesSavedValidation: z.literal(true).optional(),
 	validate_msg: proseTemplateSchema.optional(),
 	extended_validate_msg: proseTemplateSchema.optional(),
 	default_value: formLogicSchema.optional(),

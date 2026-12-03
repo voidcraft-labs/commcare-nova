@@ -17,7 +17,7 @@ import {
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import {
 	caseCreateNameFields,
-	questionChecksTrimmedCaseText,
+	caseNameUsesSavedValidation,
 } from "@/lib/domain/caseScalarTextGuard";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
@@ -105,9 +105,12 @@ export function buildEngineInput(
 				...caseScalarTextGuards(doc, formUuid, {
 					placedBasic: basicPlacement,
 				}),
-			].filter(([uuid]) => {
+			].filter(([uuid, guard]) => {
 				const field = doc.fields[uuid];
-				return field !== undefined && !questionChecksTrimmedCaseText(field);
+				return (
+					field !== undefined &&
+					(guard !== "reject" || !caseNameUsesSavedValidation(field))
+				);
 			}),
 		),
 		caseCreateNames: caseCreateNameFields(doc, formUuid, {
