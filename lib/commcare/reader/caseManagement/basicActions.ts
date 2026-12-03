@@ -18,6 +18,7 @@ import {
 	captureFieldKinds,
 	type Expression,
 	type FormType,
+	isCaseOperationLinkIdentifier,
 	isCaseScalarTextProperty,
 	MAX_AUTHORED_CASE_PROPERTY_NAME_LENGTH,
 	ownCaseOperationId,
@@ -30,6 +31,7 @@ import {
 	formatDate,
 	formField,
 	matchAll,
+	matchNone,
 	term,
 } from "@/lib/domain/expression/builders";
 import { clockKeepingJoin } from "@/lib/domain/expression/datePattern";
@@ -467,8 +469,16 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-relationship-extension`,
 		"schema:OpenSubCaseAction.relationship",
 	),
+	subcaseInactiveRelationship: take(
+		`${F}/subcases-condition-never`,
+		"schema:OpenSubCaseAction.relationship",
+	),
 	subcaseReference: take(
 		`${F}/subcases-reference-id-null-parent`,
+		"schema:OpenSubCaseAction.reference_id",
+	),
+	subcaseNamedReference: take(
+		`${F}/basic-subcase-named-index`,
 		"schema:OpenSubCaseAction.reference_id",
 	),
 	subcaseReferenceOther: refuse(
@@ -479,7 +489,7 @@ export const BASIC_CLAIMS = defineClaims("caseManagement.basicActions", {
 		`${F}/subcases-condition-if`,
 		"schema:OpenSubCaseAction.condition",
 	),
-	subcaseNever: refuse(
+	subcaseNever: take(
 		`${F}/subcases-condition-never`,
 		"schema:OpenSubCaseAction.condition",
 	),
@@ -688,7 +698,9 @@ export interface ProposedOperation {
 	readonly forEach?: DraftField;
 	/** A child case's one link, to the form's own case. */
 	readonly linksOwn?: boolean;
+	readonly linkIdentifier?: string;
 	readonly placement?: CasePlacement;
+	readonly inactive?: true;
 	/** A close: the create it closes. */
 	readonly closes?: Uuid;
 	readonly target?: "worker-record";
@@ -2797,36 +2809,10 @@ function readSubcases(
 		const subcase = stored[index] as Record<string, unknown>;
 		const conditionStored = S.peek("condition");
 		const type = conditionType(conditionStored);
-		// A child case that never opens is one cause, whatever else the entry
-		// holds: HQ's build reads every entry (`FormActions.get_subcases` keeps
-		// it, `Form.active_actions` drops no entry of a non-empty list) and
-		// writes its block with a create whose relevance is `false()`
-		// (`xform.py::XForm._create_casexml`, `action_relevance`), which Nova
-		// writes in no shape. Removing the child case on HQ's Case Management
-		// page removes all of it, so the entry is refused once, whole.
-		if (type === "never") {
-			S.refuseWhole(BASIC_CLAIMS.subcaseNever);
-			// The check Nova's emitter conjoins onto the question that names the
-			// child, and onto the one its external id reads, stands under this
-			// finding too.
-			const properties = isJsonObject(subcase.case_properties)
-				? subcase.case_properties
-				: NO_ENTRIES;
-			const scalars: [unknown, string][] = [
-				[subcase.name_update, "name"],
-				[properties.external_id, "external_id"],
-			];
-			for (const [update, property] of scalars) {
-				const path = isJsonObject(update) ? update.question_path : undefined;
-				const read =
-					typeof path === "string" && path !== ""
-						? questionValue(ctx, form, path, property)
-						: undefined;
-				if (read?.kind === "value")
-					r.refusedScalarFields.push(read.value.field);
-			}
-			return;
-		}
+		// HQ still writes a block and can supply its opening ID, although
+		// the block itself is irrelevant for every submission.
+		const inactive = type === "never";
+
 		let ok = true;
 		const caseType = S.peek("case_type");
 		if (typeof caseType !== "string" || !moduleTypes.has(caseType)) {
@@ -2834,9 +2820,20 @@ function readSubcases(
 			ok = false;
 		} else
 			consume(S.take("case_type", BASIC_CLAIMS.subcaseType, (value) => value));
-		if (S.peek("relationship") === "extension") {
-			S.refuse("relationship", BASIC_CLAIMS.subcaseExtension);
-			ok = false;
+		const extension = S.peek("relationship") === "extension";
+		if (extension) {
+			if (inactive)
+				consume(
+					S.take(
+						"relationship",
+						BASIC_CLAIMS.subcaseInactiveRelationship,
+						(value) => value,
+					),
+				);
+			else {
+				S.refuse("relationship", BASIC_CLAIMS.subcaseExtension);
+				ok = false;
+			}
 		}
 		const reference = S.peek("reference_id");
 		if (
@@ -2854,13 +2851,26 @@ function readSubcases(
 					BASIC_CLAIMS.subcaseReference.entry,
 					`${S.pointer}/reference_id`,
 				);
-		} else {
+		} else if (
+			typeof reference === "string" &&
+			isCaseOperationLinkIdentifier(reference)
+		)
+			consume(
+				S.take(
+					"reference_id",
+					BASIC_CLAIMS.subcaseNamedReference,
+					(value) => value,
+				),
+			);
+		else {
 			S.refuse("reference_id", BASIC_CLAIMS.subcaseReferenceOther);
 			ok = false;
 		}
-		const conditionClaim = conditionReadsAnswerAlone(form, conditionStored)
-			? ANSWER_ALONE_CLAIMS.subcaseCondition
-			: BASIC_CLAIMS.subcaseCondition;
+		const conditionClaim = inactive
+			? BASIC_CLAIMS.subcaseNever
+			: conditionReadsAnswerAlone(form, conditionStored)
+				? ANSWER_ALONE_CLAIMS.subcaseCondition
+				: BASIC_CLAIMS.subcaseCondition;
 		consume(S.take("condition", conditionClaim, (value) => value));
 		noteConditionQuestion(
 			r,
@@ -3039,10 +3049,12 @@ function readSubcases(
 					? subcase.repeat_context
 					: "",
 			) ?? 0) > 1;
+		const inactiveExtension =
+			inactive && extension ? { inactiveExtension: true as const } : {};
 		const placement: CasePlacement =
 			repeat === undefined || shared
-				? { kind: "basic", slot: "subcase", index }
-				: { kind: "basic", slot: "subcase-row" };
+				? { kind: "basic", slot: "subcase", index, ...inactiveExtension }
+				: { kind: "basic", slot: "subcase-row", ...inactiveExtension };
 		const place: CaseOperationPlaceKey =
 			placement.kind === "basic" && placement.slot === "subcase-row"
 				? ["basic", "subcase-row", fieldIds(repeat as DraftField)]
@@ -3071,6 +3083,9 @@ function readSubcases(
 			...(condition !== undefined && { condition }),
 			...(repeat !== undefined && { forEach: repeat }),
 			linksOwn: ownUuid !== undefined || r.type !== "registration",
+			...(typeof reference === "string" &&
+				reference !== "" && { linkIdentifier: reference }),
+			...(inactive && { inactive: true }),
 			placement,
 		});
 		if (condition !== undefined)
@@ -3113,6 +3128,8 @@ function claimCreateNameRequired(r: FormReading): void {
 	dropCreateNameRequired(r.ctx, r.form, r.createNames);
 }
 
+const claimedCreateNameBinds = new WeakMap<ReadXForm, Set<Element>>();
+
 /**
  * Drops the `required` of each visible question in `names`, the questions that
  * name a case the form creates, wherever the create is kept (a basic slot, an
@@ -3127,13 +3144,23 @@ export function dropCreateNameRequired(
 ): void {
 	const xform = form.xform;
 	if (xform === null) return;
+	let claimed = claimedCreateNameBinds.get(xform);
+	if (claimed === undefined) {
+		claimed = new Set();
+		claimedCreateNameBinds.set(xform, claimed);
+	}
 	const seen = new Set<DraftField>();
 	for (const field of names) {
 		if (seen.has(field)) continue;
 		seen.add(field);
 		if (field.kind === "hidden") continue;
 		const bind = xform.binds.get(field.node);
-		if (bind?.element.attribs.required === undefined) continue;
+		if (
+			bind?.element.attribs.required === undefined ||
+			claimed.has(bind.element)
+		)
+			continue;
+		claimed.add(bind.element);
 		xform.cursor.drop(
 			{ element: bind.element, attribute: "required" },
 			BASIC_CLAIMS.createNameRequired,
@@ -3212,8 +3239,9 @@ export function writeBasicOperations(
 				...(write.onlyIfChanged !== undefined && { onlyIfChanged: true }),
 			});
 		}
-		const condition =
-			proposal.condition === undefined
+		const condition = proposal.inactive
+			? matchNone()
+			: proposal.condition === undefined
 				? undefined
 				: conditionExpression(form, proposal.condition);
 		const forEach =
@@ -3263,7 +3291,7 @@ export function writeBasicOperations(
 				...(proposal.linksOwn === true && {
 					links: [
 						{
-							identifier: "parent",
+							identifier: proposal.linkIdentifier ?? "parent",
 							targetType: ctx.draft.modules.find((one) =>
 								one.forms.includes(form),
 							)?.module.caseType as string,
