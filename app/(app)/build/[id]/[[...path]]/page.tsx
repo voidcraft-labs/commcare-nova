@@ -126,7 +126,9 @@ export default async function BuilderPage({
 			role: snapshot.role,
 			canEdit: snapshot.canEdit,
 			baseSeq: snapshot.baseSeq,
-			recordedHolds: snapshot.recordedHolds,
+			// Placement receipts use protected records in the database reader.
+			// Flight needs a plain copy, just as it does for the blueprint.
+			recordedHolds: structuredClone(snapshot.recordedHolds),
 			publishedQuestions: snapshot.publishedQuestions,
 		};
 	} catch (err) {

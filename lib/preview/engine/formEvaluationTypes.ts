@@ -70,6 +70,7 @@ export interface FormEvaluationEntry {
 }
 
 export interface FormEvaluationContext {
+	readonly aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 	/** Internal app-test continuation. Ordinary form checks omit both. */
 	entry?: FormEvaluationEntry;
 	captureEntry?: boolean;

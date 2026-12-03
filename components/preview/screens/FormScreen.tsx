@@ -504,6 +504,7 @@ interface SubmissionContextSnapshot {
 interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 	readonly run: string;
 	readonly receiptRun: string;
+	readonly journalGeneration: string;
 	/** One immutable authoring revision. Links, printing, datum projection, and
 	 * target routing must never mix it with a collaborator's later edit. */
 	readonly doc: BlueprintDoc;
@@ -1982,17 +1983,8 @@ function ReadyFormScreen({
 		readonly announceWrite: () => void;
 	}): Promise<void> => {
 		const { submitted, result, isCurrent, settleAttempt } = args;
-		/* The device now holds what the entry wrote until it syncs, a case it
-		 * closed among it; each later signed opening of this run reads it
-		 * (`formOpeningAction.ts`). */
 		const post = session.getState();
 		const listReturn = post.previewEntryPointLaunch?.listIconReturn;
-		if (
-			submitted.entryKey !== undefined &&
-			!result.receiptOutsideRun &&
-			submitted.run === post.previewSessionId
-		)
-			post.notePreviewSubmission(submitted.receiptRun, submitted.entryKey);
 		/* The searches as the submission found them, which a landing that
 		 * keys a menu's search to the registered case carries on. */
 		const searchesAtSubmit = session.getState().previewSearchStates;
@@ -3045,6 +3037,7 @@ function ReadyFormScreen({
 				...submittedBase,
 				run: submittedRun,
 				receiptRun,
+				journalGeneration: start.previewJournalGeneration,
 				formType: submittedForm?.type,
 				destination:
 					submittedBase.formUuid === undefined
@@ -3279,6 +3272,7 @@ function ReadyFormScreen({
 						: undefined,
 					submitted.run,
 					receiptTransition,
+					submitted.journalGeneration,
 				);
 			};
 			const result = await runFormAttachmentBarrier(
@@ -3289,6 +3283,22 @@ function ReadyFormScreen({
 						controller.attachmentPathDisposition(instancePath),
 				},
 			);
+			if (
+				typeof result !== "string" &&
+				"deviceJournal" in result &&
+				result.deviceJournal &&
+				!result.receiptOutsideRun
+			) {
+				const state = session.getState();
+				if (submitted.run === state.previewSessionId)
+					state.notePreviewSubmission(
+						submitted.receiptRun,
+						submitted.journalGeneration,
+						submittedEntryKey,
+						result.deviceJournal,
+					);
+			}
+
 			if (!isCurrent()) {
 				if (
 					result !== "stale" &&

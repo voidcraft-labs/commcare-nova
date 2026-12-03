@@ -2715,9 +2715,13 @@ it("carries the submission into its continuing device run even when the signed e
 	).not.toBe("followup");
 	const result = await submit(continuingRun, resumed);
 	expect(result.kind).toBe("followup");
+	if (result.kind !== "followup")
+		throw new Error("The receipt did not record a follow-up.");
+	expect(result.deviceJournal).toEqual({ order: "1" });
 	expect(await submit(continuingRun, resumed)).toEqual(result);
+	const { deviceJournal: _journal, ...beforeTransition } = result;
 	expect(await submit(request.run)).toEqual({
-		...result,
+		...beforeTransition,
 		receiptOutsideRun: true,
 	});
 	// The case leaves this worker's restore, as a case the entry closed does;
