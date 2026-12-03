@@ -1621,7 +1621,11 @@ async function advanceAppTestOnScreen(
 						kind: "details",
 						moduleUuid: recordsScreen.moduleUuid,
 						caseId: selected[0].case_id,
-						source: recordsScreen,
+						source: screen.kind === "records" && screen.resultDetails?.some(
+							({ caseId }) => caseId === selected[0].case_id,
+						)
+							? { ...recordsScreen, resultDetails: screen.resultDetails }
+							: recordsScreen,
 					},
 					history: [
 						...state.history,

@@ -1363,14 +1363,14 @@ export class PostgresCaseStore implements CaseStore {
 	async querySearchResults(
 		args: QueryArgs,
 		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
-		capture?: true | "offered-primary-ids",
+		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
 		return this.withCaseSelect(args, async (built, tx, response) => {
 			if (response === undefined)
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
-				capture === true
+				capture === true || capture === "instance-and-offered-primary-ids"
 					? await this.readSearchInstanceByIds(
 							response.tx,
 							args.appId,
@@ -1379,7 +1379,8 @@ export class PostgresCaseStore implements CaseStore {
 						)
 					: undefined;
 			const primary =
-				capture === "offered-primary-ids"
+				capture === "offered-primary-ids" ||
+				capture === "instance-and-offered-primary-ids"
 					? new Set(response.primary)
 					: undefined;
 			const receiptData = (rows: readonly CaseRowWithCalculated[]) => ({

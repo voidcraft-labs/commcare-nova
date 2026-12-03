@@ -48,6 +48,7 @@ import { searchForBlankKey } from "../runtimeBindings";
 import {
 	keepSearchResultDetail,
 	readKeptSearchResultDetail,
+	readKeptSearchResultDetailFrame,
 	SearchDetailFrameTooLarge,
 } from "../searchResultReceipt";
 import {
@@ -410,6 +411,34 @@ it("opens a form on the same search response that supplied Results", async () =>
 		}),
 	).rejects.toBeInstanceOf(SearchDetailFrameTooLarge);
 	expect(await countReceipts()).toBe(beforeOverflow);
+
+	const rows = Array.from({ length: 100 }, (_, index) => ({
+		caseId: `page-case-${index}`,
+		values: [{ columnUuid: prompt, value: `${index}:${"🟦".repeat(800)}` }],
+	}));
+	expect(Buffer.byteLength(JSON.stringify(rows))).toBeGreaterThan(256 * 1024);
+	const largePage = await keepSearchResultDetail(resultScope, context, {
+		visibleCaseIds: rows.map((row) => row.caseId),
+		answers: frame.answers,
+		calculations: rows,
+	});
+	const last = rows[99];
+	expect(
+		await readKeptSearchResultDetailFrame(
+			resultScope,
+			context,
+			largePage,
+			last.caseId,
+		),
+	).toMatchObject({ calculations: [last] });
+	expect(
+		await readKeptSearchResultDetailFrame(
+			resultScope,
+			context,
+			largePage,
+			"not-on-this-page",
+		),
+	).toBeUndefined();
 
 	frame.answers[0].answer = "later draft";
 	frame.visibleCaseIds.push("filtered-by-device");
