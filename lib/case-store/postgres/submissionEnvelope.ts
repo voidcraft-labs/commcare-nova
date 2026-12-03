@@ -221,6 +221,7 @@ export interface SubmissionEnvelopeHost {
 			patch: CaseUpdate;
 			preserveExistingProperties?: boolean;
 			allowBlankName?: true;
+			keepNameText?: true;
 			neutralTextProperties?: ReadonlySet<string>;
 		},
 	): Promise<void>;
@@ -3180,6 +3181,10 @@ async function resolveOperationProgram(
 							? "native-raw"
 							: undefined,
 					);
+		const savedRename =
+			operation.placement?.kind === "save-to-case"
+				? operation.placement
+				: undefined;
 		let preparedRename =
 			operation.rename === undefined ||
 			(instance.envelope.blankSavesNothing &&
@@ -3194,9 +3199,15 @@ async function resolveOperationProgram(
 						"rename",
 						evaluatedText(bag?.rename),
 						instance.envelope.basicOwnNameDay ||
-							instance.envelope.blankSavesNothing
+							instance.envelope.blankSavesNothing ||
+							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
+						savedRename?.rawRename
+							? savedRename.noRenameGuard
+								? "native-raw"
+								: "guarded-raw"
+							: undefined,
 					);
 
 		// Executing writes, storage-converted against the operation's
@@ -4399,12 +4410,18 @@ async function applyMutationEffect(
 			entry.preparedRename !== undefined ||
 			Object.keys(scalars).length > 0
 		) {
+			const savedRename =
+				operation.placement?.kind === "save-to-case"
+					? operation.placement
+					: undefined;
 			await host.updateCase(trx, {
 				appId,
 				caseId: entry.caseId,
-				...(entry.instance.envelope.basicOwnNameDay && {
+				...((entry.instance.envelope.basicOwnNameDay ||
+					savedRename?.noRenameGuard) && {
 					allowBlankName: true,
 				}),
+				...(savedRename?.rawRename && { keepNameText: true }),
 				patch: {
 					...(entry.preparedRename === undefined
 						? {}

@@ -536,6 +536,8 @@ function authoredCasePlacement(
 			...(held.noImplicitUpdate !== undefined && {
 				noImplicitUpdate: held.noImplicitUpdate,
 			}),
+			...(held.rawRename && { rawRename: true as const }),
+			...(held.noRenameGuard && { noRenameGuard: true as const }),
 			...(held.noRetypeKeyGuard !== undefined && {
 				noRetypeKeyGuard: held.noRetypeKeyGuard,
 			}),
