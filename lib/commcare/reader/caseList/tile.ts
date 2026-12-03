@@ -33,7 +33,6 @@ import {
 } from "@/lib/domain/modules";
 import { recordFromEntries } from "@/lib/domain/records";
 import { readNamedTileSlot } from "../../suite/case-list/namedTile";
-import { parseTileGroupSourceIdentifier } from "../../suite/case-list/tileGroup";
 import { TILE_VERTICAL_ALIGN_WIRE } from "../../suite/case-list/tileStyle";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
 import { withCandidate } from "../candidate";
@@ -45,6 +44,8 @@ import { isJsonObject, type JsonCursor } from "../jsonCursor";
 import { storedColumnKind } from "./columnIdentity";
 import { type JoinedDetails, persistHeldByExternalPullDown } from "./details";
 import { claimRestUnderFinding } from "./refusedWhole";
+
+import { parseTileGroupSourceIdentifier } from "./tileGroupingSyntax";
 
 const A = "menus-and-case-lists/";
 
@@ -111,6 +112,10 @@ export const TILE_CLAIMS = defineClaims("caseList.tile", {
 	),
 	groupIndexAttribute: take(
 		`${A}case-tile-group-by-connected-case-type`,
+		"schema:CaseTileGroupConfig.index_identifier",
+	),
+	groupTest: take(
+		`${A}case-tile-group-by-filtered-connection`,
 		"schema:CaseTileGroupConfig.index_identifier",
 	),
 	groupRows: take(
@@ -695,9 +700,11 @@ export function readTile(
 				config.grouping = {
 					...cursor.take(
 						"index_identifier",
-						groupKey.key === undefined
-							? T.groupIdentifier
-							: T.groupIndexAttribute,
+						groupKey.test !== undefined
+							? T.groupTest
+							: groupKey.key === undefined
+								? T.groupIdentifier
+								: T.groupIndexAttribute,
 						() => groupKey,
 					).value,
 					headerRows: cursor.take("header_rows", T.groupRows, Number).value,

@@ -39,6 +39,7 @@ import {
 	type Uuid,
 	usercaseCaseType,
 } from "@/lib/domain";
+import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
 import type {
 	CaseFilterReading,
@@ -584,8 +585,9 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	 * storage-side reading of the wire's `string(./index/<id>)`.
 	 */
 	readonly indexIdentifier: string;
-	/** The recorded connection attribute supplies the group key when selected. */
+	/** The type recorded on the connection is the group key when selected. */
 	readonly indexGroupKey?: "case-type" | "relationship";
+	readonly indexTest?: CaseTileConnectionTest;
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -674,6 +676,7 @@ export type CountArgs =
 			 * agree with the row list its caller pairs it with. */
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
 			/**
 			 * Same restore contract as `QueryArgs.restoreScope`, and for the same
 			 * reason as `includeHeld`: a count that saw a different population
@@ -707,6 +710,7 @@ export type CountArgs =
 			predicate?: never;
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
+			missingIndexTest?: never;
 	  }
 	| {
 			/**
@@ -731,6 +735,7 @@ export type CountArgs =
 			appId: string;
 			caseType: string;
 			missingIndexIdentifier: string;
+			missingIndexTest?: CaseTileConnectionTest;
 			ownerId?: never;
 			parentCases?: never;
 			automationCriteria?: never;
@@ -1224,7 +1229,10 @@ export interface CaseStore extends SchemaCaseStore {
 	 * indices those rows held in the same authorized database snapshot. */
 	querySearchResults(
 		args: QueryArgs,
-		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
+		grouping?: Pick<
+			GroupedQueryArgs,
+			"indexIdentifier" | "indexGroupKey" | "indexTest"
+		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
