@@ -564,12 +564,9 @@ function buildCaseBlocks(
 	// each gets its own `<subcase_N>` wrapper; when a single subcase lives
 	// inside a repeat, the `<case>` element splices DIRECTLY into the
 	// repeat (the `subcase-repeat.xml` shape) with no wrapper.
-	//
-	// Counts only ACTIVE subcases (condition is always/if) — inactive ones
-	// don't emit anyway, so they don't tip the nest decision.
+	// An inactive action still has a block and participates in nesting.
 	const subcasesPerRepeatCtx = new Map<string, number>();
 	for (const sc of subcases) {
-		if (sc.condition.type !== "always" && sc.condition.type !== "if") continue;
 		const ctx = sc.repeat_context ?? "";
 		if (!ctx) continue;
 		subcasesPerRepeatCtx.set(ctx, (subcasesPerRepeatCtx.get(ctx) ?? 0) + 1);
@@ -584,9 +581,6 @@ function buildCaseBlocks(
 	// `<case>` element directly inside the repeat with no wrapper).
 	for (let sIdx = 0; sIdx < subcases.length; sIdx++) {
 		const sc = subcases[sIdx];
-		if (sc.condition.type !== "always" && sc.condition.type !== "if") {
-			continue;
-		}
 
 		// `repeat_context` arrives as the wire-format XPath string emitted by
 		// `formActions.ts::buildFormActions` (e.g. `/data/children` for
@@ -752,17 +746,23 @@ function buildCaseBlocks(
 
 		// Conditional subcase create — `<bind relevant>` on the subcase case
 		// element.
-		if (sc.condition.type === "if" && sc.condition.question) {
+		if (
+			sc.condition.type === "never" ||
+			(sc.condition.type === "if" && sc.condition.question)
+		) {
 			binds.push(
 				xel(
 					"bind",
 					{
 						xpath: {
 							nodeset: subcaseCasePath.toWire(),
-							relevant: conditionToRelevantXPath(
-								sc.condition,
-								context.mode.formRootName,
-							),
+							relevant:
+								sc.condition.type === "never"
+									? w.call("false")
+									: conditionToRelevantXPath(
+											sc.condition,
+											context.mode.formRootName,
+										),
 						},
 					},
 					context,

@@ -611,7 +611,10 @@ function buildPlan(
 				close === undefined || subcase.inSource
 					? neverCondition()
 					: condition(close.condition, { own: false, repeat }),
-			condition: condition(op.condition, { own: false, repeat }),
+			condition:
+				op.condition?.kind === "match-none"
+					? neverCondition()
+					: condition(op.condition, { own: false, repeat }),
 		};
 	});
 
