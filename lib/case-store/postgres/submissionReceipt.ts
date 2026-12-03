@@ -1,4 +1,4 @@
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { lockFormSubmissionEntry } from "@/lib/db/formAttachmentLocks";
 import { CaptureSubmissionRejectedError } from "../errors";
 import type { Database } from "../sql/database";
@@ -141,9 +141,26 @@ export async function completeSubmissionReceipt(
 		readonly result: SubmissionEnvelopeResult;
 	},
 ): Promise<void> {
+	const scope = args.receipt.openingCarryScope;
+	// Every submission completing a receipt already holds the app's
+	// relationship write lock. A retried receipt keeps its original order.
+	const journalOrder =
+		scope === undefined
+			? null
+			: sql<number>`(
+		select coalesce(max(device_journal_order), 0) + 1
+		from form_submission_intents
+		where app_id = ${args.appId} and project_id = ${args.projectId}
+		  and created_by = ${args.actorUserId}
+		  and result->>'openingCarryScope' = ${scope}
+		  and device_journal_order is not null
+	)`;
 	const updated = await trx
 		.updateTable("form_submission_intents")
-		.set({ result: JSON.stringify(args.result) })
+		.set({
+			result: JSON.stringify(args.result),
+			device_journal_order: journalOrder,
+		})
 		.where("app_id", "=", args.appId)
 		.where("project_id", "=", args.projectId)
 		.where("created_by", "=", args.actorUserId)

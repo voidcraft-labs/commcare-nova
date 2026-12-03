@@ -190,6 +190,7 @@ export function resolveContextPath(
 	node: FormSyntax,
 	context: readonly string[],
 	root: string,
+	options?: { readonly leadingParentsOnly: true },
 ): string[] | undefined {
 	const steps: string[] = [];
 	let start: "root" | "current" | undefined;
@@ -233,14 +234,17 @@ export function resolveContextPath(
 		at = [];
 		rest = steps.slice(1);
 	} else at = [...context];
+	let descended = start === "root";
 	for (const step of rest) {
 		if (step === ".") continue;
 		if (step === "..") {
-			if (at.length === 0) return undefined;
+			if (at.length === 0 || (options?.leadingParentsOnly && descended))
+				return undefined;
 			at.pop();
 			continue;
 		}
 		at.push(step);
+		descended = true;
 	}
 	return at;
 }

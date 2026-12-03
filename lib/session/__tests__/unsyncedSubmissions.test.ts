@@ -2,13 +2,10 @@
  * The submissions a Preview run's device holds until it syncs, which every
  * later signed opening of the run lays over the restore. The plausible
  * failures: an entry kept past a sync, another run's entries read as this
- * run's, or the list growing past what an opening takes.
+ * run's, or a long run losing its first submission.
  */
 import { describe, expect, it } from "vitest";
-import {
-	createBuilderSessionStore,
-	MAX_UNSYNCED_ENTRIES,
-} from "@/lib/session/store";
+import { createBuilderSessionStore } from "@/lib/session/store";
 
 describe("a Preview run's unsynced submissions", () => {
 	it("keeps each entry of its run once, in order, until the device syncs", () => {
@@ -19,24 +16,36 @@ describe("a Preview run's unsynced submissions", () => {
 		store.getState().notePreviewSubmission(run, "first");
 		expect(store.getState().previewUnsyncedEntries).toEqual({
 			run,
-			keys: ["first", "second"],
+			first: "first",
+			last: "second",
 		});
 		store.getState().markPreviewDeviceSynced(Date.now());
 		expect(store.getState().previewUnsyncedEntries).toBeUndefined();
+		store.getState().notePreviewSubmission(run, "first");
+		expect(store.getState().previewUnsyncedEntries).toBeUndefined();
+		store.getState().notePreviewSubmission(run, "after-sync");
+		expect(store.getState().previewUnsyncedEntries).toEqual({
+			run,
+			first: "after-sync",
+			last: "after-sync",
+		});
 	});
 
-	it("starts afresh for another run and keeps the newest an opening takes", () => {
+	it("keeps a fixed-size receipt range for a long run", () => {
 		const store = createBuilderSessionStore();
 		store.getState().notePreviewSubmission("earlier-run", "old");
 		store.getState().notePreviewSubmission("this-run", "new");
 		expect(store.getState().previewUnsyncedEntries).toEqual({
 			run: "this-run",
-			keys: ["new"],
+			first: "new",
+			last: "new",
 		});
-		for (let i = 0; i < MAX_UNSYNCED_ENTRIES + 3; i++)
+		for (let i = 0; i < 65; i++)
 			store.getState().notePreviewSubmission("this-run", `entry-${i}`);
-		const keys = store.getState().previewUnsyncedEntries?.keys ?? [];
-		expect(keys).toHaveLength(MAX_UNSYNCED_ENTRIES);
-		expect(keys.at(-1)).toBe(`entry-${MAX_UNSYNCED_ENTRIES + 2}`);
+		expect(store.getState().previewUnsyncedEntries).toEqual({
+			run: "this-run",
+			first: "new",
+			last: "entry-64",
+		});
 	});
 });
