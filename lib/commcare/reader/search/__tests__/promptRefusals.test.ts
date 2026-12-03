@@ -1297,20 +1297,99 @@ describe("a check CommCare HQ holds with no message in any language", () => {
 		expect(printed).toEqual({ test: source, text: {} });
 	});
 
+	it("keeps the builder's message before and after an added transport guard", async () => {
+		const text = {
+			en: "Use an uppercase initial",
+			es: "Escriba una inicial mayúscula",
+		};
+		const test = typedRule("status", "^[A-Z].*$");
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [{ test, text }];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringContaining(`contains(${answer("status")}`),
+			text,
+		});
+		expect(rewrites).toContainEqual(
+			expect.objectContaining({ id: "search-value-guards" }),
+		);
+
+		const returned = await documentOf((body) => {
+			third(body).validations = [published];
+		});
+		expect(third(exportedBody(returned.doc)).validations).toEqual([published]);
+		expect(
+			returned.rewrites.filter((row) => row.id === "search-value-guards"),
+		).toEqual([]);
+		const input = Object.values(returned.doc.modules)
+			.flatMap((module) => module.caseListConfig?.searchInputs ?? [])
+			.find((field) => field.name === "status");
+		expect(input).toMatchObject({
+			validation: { keepMessage: true, message: text.en },
+		});
+	});
+
+	it("keeps the native message when an always-true check gains a guard", async () => {
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [{ test: "true()", text: {} }];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringContaining(`contains(${answer("status")}`),
+			text: {},
+		});
+		expect(rewrites).toContainEqual(
+			expect.objectContaining({ id: "search-value-guards" }),
+		);
+	});
+
+	it("keeps the authored clauses when a saved group spans the transport guard", async () => {
+		const upper = typedRule("status", "^[A-Z].*$");
+		const length = `string-length(${answer("status")}) < 20`;
+		const guard = `not(count(${answer("status")}) and contains(${answer("status")}, "'") and contains(${answer("status")}, '"'))`;
+		const { doc, rewrites } = await documentOf((body) => {
+			third(body).validations = [
+				{
+					test: `${upper} and (${length} and ${guard})`,
+					text: {},
+				},
+			];
+		});
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published.test).toContain(upper);
+		expect(published.test).toContain(
+			`string-length(if(count(instance('search-input:results')/input/field) > 0, ${answer("status")}, '')) < 20`,
+		);
+		expect(rewrites.map(({ id }) => id)).toContain("empty-rows-guard");
+		expect(published.test).toContain(guard);
+		expect(rewrites.filter((row) => row.id === "search-value-guards")).toEqual(
+			[],
+		);
+	});
+
 	it.each([
 		["a different field's lowercase check", typedRule("case_name", "^[a-z]+$")],
 		["a rule allowing both quote kinds", typedRule("status", "^.+$")],
-	])("keeps the refusal for %s", async (_, test) => {
-		const found = await account((body) => {
+		[
+			"several authored conditions",
+			`(${typedRule("status", "^.+$")} or ${typedRule("case_name", "^[a-z]+$")}) and ${typedRule("status", "^.{1,20}$")}`,
+		],
+	])("keeps %s and reports the added transport guard", async (_, test) => {
+		const { doc, rewrites } = await documentOf((body) => {
 			third(body).validations = [{ test, text: {} }];
 		});
-		expect(found).toEqual([
-			[
-				`${S}a-check-with-no-message-on-a-field-nova-s-search-guards`,
-				"search",
-				"status",
-			],
+		const [published] = third(exportedBody(doc)).validations as JsonObject[];
+		expect(published).toEqual({
+			test: expect.stringContaining(`contains(${answer("status")}`),
+			text: {},
+		});
+		expect(rewrites.filter((one) => one.id === "search-value-guards")).toEqual([
+			expect.objectContaining({
+				pointer: "/modules/0/search_config/properties/2/validations",
+			}),
 		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 });
 

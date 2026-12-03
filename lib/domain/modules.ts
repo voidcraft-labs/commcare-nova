@@ -1771,6 +1771,7 @@ export const SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN =
 
 /** Core places each Search answer key inside single quotes when it opens the prompt. */
 export const SEARCH_INPUT_NAME_PATTERN =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: Exclude XML control characters while retaining an interior tab.
 	/^(?![\s\S]*(?<!\\)#)[^='\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF]*[^='\p{White_Space}\u0000-\u0008\u000A-\u001F\p{Cs}\uFFFE\uFFFF](?![\s\S])/u;
 
 /** The sentence a Search field's name outside the pattern is refused with. */
@@ -1958,6 +1959,8 @@ export type SearchInputRequired = z.infer<typeof searchInputRequiredSchema>;
 export const searchInputValidationSchema = z.strictObject({
 	rule: conditionSchema,
 	message: z.string().min(1).optional(),
+	/** Read HQ's existing message when a transport guard shares the check. */
+	keepMessage: z.literal(true).optional(),
 });
 export type SearchInputValidation = z.infer<typeof searchInputValidationSchema>;
 
