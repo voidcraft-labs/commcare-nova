@@ -337,9 +337,9 @@ export function BreadcrumbStrip() {
 				const caseListMenu = item.holdsCaseListMenu;
 				return () => {
 					letGo(item);
-					if (caseListMenu !== undefined && caseListMenu.length > 0) {
+					if (caseListMenu !== undefined) {
 						navigate.reopenPreviewHeldMenu(
-							{ moduleUuid: holder, cases: caseListMenu },
+							caseListMenu,
 							sessionApi.getState().previewSessionId,
 						);
 						return;

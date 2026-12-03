@@ -39,7 +39,10 @@ import {
 	type Uuid,
 	usercaseCaseType,
 } from "@/lib/domain";
-import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
 import type {
 	CaseFilterReading,
@@ -114,6 +117,26 @@ export interface SearchClaimSelection {
 	readonly prerequisite?: true;
 	readonly query: QueryArgs;
 	readonly caseIds: readonly string[];
+}
+
+/** The order and membership of a larger Search selection come from its
+ * sealed worker selection. The claim rechecks the search in its transaction. */
+export interface SealedSearchClaimSelection {
+	readonly prerequisite?: true;
+	readonly audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience;
+	readonly id: Uuid;
+	readonly revision: Uuid;
+	readonly maximum: number;
+	readonly query: QueryArgs;
+}
+
+export interface ClaimCasesArgs {
+	readonly appId: string;
+	readonly caseIds: readonly string[];
+	/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
+	readonly fromSearches?: readonly SearchClaimSelection[];
+	readonly sealedSearches?: readonly SealedSearchClaimSelection[];
+	readonly expectedAppMutationSeq?: number;
 }
 
 /**
@@ -569,6 +592,7 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	/** The type recorded on the connection is the group key when selected. */
 	readonly indexGroupKey?: "case-type" | "relationship";
 	readonly indexTest?: CaseTileConnectionTest;
+	readonly indexPredicates?: readonly CaseTileConnectionPredicate[];
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -658,6 +682,7 @@ export type CountArgs =
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
 			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 			/**
 			 * Same restore contract as `QueryArgs.restoreScope`, and for the same
 			 * reason as `includeHeld`: a count that saw a different population
@@ -692,6 +717,7 @@ export type CountArgs =
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
 			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 	  }
 	| {
 			/**
@@ -717,6 +743,7 @@ export type CountArgs =
 			caseType: string;
 			missingIndexIdentifier: string;
 			missingIndexTest?: CaseTileConnectionTest;
+			missingIndexPredicates?: readonly CaseTileConnectionPredicate[];
 			ownerId?: never;
 			parentCases?: never;
 			automationCriteria?: never;
@@ -1212,7 +1239,7 @@ export interface CaseStore extends SchemaCaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest"
+			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
@@ -1268,6 +1295,7 @@ export interface CaseStore extends SchemaCaseStore {
 		audience: import("./postgres/previewCaseSelections").PreviewSelectionAudience,
 		maximum: number,
 		selectAll: boolean,
+		snapshotOf?: import("./postgres/previewCaseSelections").PreviewSelectionDraft,
 	): Promise<
 		| import("./postgres/previewCaseSelections").PreviewSelectionStatus
 		| undefined
@@ -1409,16 +1437,11 @@ export interface CaseStore extends SchemaCaseStore {
 	 * with its index through the submission envelope's row and index writer.
 	 *
 	 * `caseIds` is 1 to 1,000 distinct ids of 1 to 255 characters, else
-	 * `ClaimCasesInputError`. `created` and `alreadyClaimed` are host ids, in
-	 * case id order.
+	 * `ClaimCasesInputError`. A sealed Search selection can also supply the
+	 * set; only its unheld cases are claimed. `created` and `alreadyClaimed`
+	 * are host ids, in case id order.
 	 */
-	claimCases(args: {
-		readonly appId: string;
-		readonly caseIds: readonly string[];
-		/** Supplied by every search consumer. A separately authorized entry point has its own admission. */
-		readonly fromSearches?: readonly SearchClaimSelection[];
-		readonly expectedAppMutationSeq?: number;
-	}): Promise<{
+	claimCases(args: ClaimCasesArgs): Promise<{
 		readonly created: readonly string[];
 		readonly alreadyClaimed: readonly string[];
 	}>;
