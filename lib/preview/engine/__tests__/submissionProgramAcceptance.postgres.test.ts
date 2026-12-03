@@ -4135,6 +4135,32 @@ describe("engine → builder → executor acceptance", () => {
 				deviceCasePatch: registered,
 			});
 			expect(parent.map((row) => row.case_id)).toEqual([utcId]);
+			const fixedInstant = new Date("2026-12-03T04:00:00Z");
+			const weekdayRows = registered.rows.map((row) => ({
+				...row,
+				opened_on: fixedInstant,
+				modified_on: fixedInstant,
+			}));
+			const parentDays = ["date_opened", "last_modified"] as const;
+			for (const property of parentDays) {
+				const predicate = eq(
+					prop(
+						utcType,
+						property,
+						ancestorPath(relationStep("parent", utcType)),
+					),
+					dateLiteral("2026-12-02"),
+				);
+				const matching = await store.query({
+					...list,
+					reading: CASEDB_READING,
+					bindings: { viewerTimeZone: "America/Los_Angeles" },
+					predicate,
+					deviceCasePatch: { ...registered, rows: weekdayRows },
+				});
+				expect(matching.map((row) => row.case_id)).toEqual([visitId]);
+			}
+
 			const beforeSession = read(initial, SESSION_CASE);
 			const afterSession = read(await fresh(), SESSION_CASE);
 			// Basic Case Management sends its usual modified timestamp for the

@@ -15,6 +15,7 @@ import {
 	coalesce,
 	count,
 	dateAdd,
+	dateLiteral,
 	datetimeLiteral,
 	eq,
 	formatDate,
@@ -23,6 +24,7 @@ import {
 	ifExpr,
 	isIn,
 	literal,
+	multiSelectAll,
 	prop,
 	relationStep,
 	selfPath,
@@ -47,6 +49,7 @@ import {
 } from "../compileExpression";
 import { compilePredicate } from "../compilePredicate";
 import { restoredTypeRows } from "../compileRelationPath";
+import { compileStoredText } from "../compileTerm";
 import { expect, makeCaseRow, test } from "./setup";
 
 const APP = "app-expression-compiler";
@@ -163,6 +166,98 @@ test("keeps the explicit offset in device reads and compares Time leaves as text
 		expect(await matches("legacy")).toEqual([{ case_id: CHILD }]);
 		expect(await matches("explicit")).toEqual([]);
 	}
+});
+
+test("reads retained choice, text, date and decimal values using the restored type", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values([
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: " visit ",
+				properties: JSON.stringify({
+					choices: " red  blue ",
+					former_choices: ["red", "blue"],
+					seen_on: "unknown",
+					decimal_value: 1,
+				}),
+			}),
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: SECOND,
+				case_type: "visit",
+				properties: JSON.stringify({
+					choices: ["red", "blue"],
+					former_choices: "red blue",
+					seen_on: "2024-02-29",
+					decimal_value: "01",
+				}),
+			}),
+		])
+		.execute();
+	const properties = [
+		["choices", "multi_select"],
+		["former_choices", "text"],
+		["seen_on", "date"],
+		["decimal_value", "decimal"],
+	] as const;
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: properties.map(([name, data_type]) => ({
+						name,
+						data_type,
+						label: proseText(name),
+					})),
+				},
+			],
+		]),
+	};
+	const formerChoices = prop("visit", "former_choices");
+	const seenOn = prop("visit", "seen_on");
+	const rows = await db
+		.selectFrom("cases as c")
+		.select([
+			"c.case_id",
+			compileExpression(term(formerChoices), ctx).as("former_choices"),
+			sql`${compilePredicate(multiSelectAll(prop("visit", "choices"), literal("red"), literal("blue")), ctx)}`.as(
+				"selected",
+			),
+			sql`${compilePredicate(eq(seenOn, dateLiteral("2024-02-29")), ctx)}`.as(
+				"valid_date",
+			),
+			compileStoredText(prop("visit", "decimal_value"), ctx).as(
+				"decimal_spelling",
+			),
+		])
+		.where("c.app_id", "=", APP)
+		.orderBy("c.case_id")
+		.execute();
+	expect(rows).toEqual([
+		{
+			case_id: CHILD,
+			former_choices: "red blue",
+			selected: true,
+			valid_date: false,
+			decimal_spelling: "1.0",
+		},
+		{
+			case_id: SECOND,
+			former_choices: "red blue",
+			selected: true,
+			valid_date: true,
+			decimal_spelling: "01",
+		},
+	]);
 });
 
 async function seed(db: ExpressionCompileContext["db"]) {
