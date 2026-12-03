@@ -21,6 +21,7 @@
 "use server";
 
 import { z } from "zod";
+import { getPreviewSession } from "@/lib/auth/androidPreviewSession";
 import { getSession } from "@/lib/auth-utils";
 import {
 	buildCaseTypeMap,
@@ -2779,7 +2780,7 @@ export async function submitFormAction(
 					"This app changed before the form could submit. Wait for it to finish saving, then try again.",
 			};
 		}
-		const session = await getSession();
+		const session = await getPreviewSession(appId);
 		if (!session) return { kind: "unauthenticated" };
 		const journalRun = requestedReceiptRun(receiptRunTransition, previewRun);
 		const journalScope = (
