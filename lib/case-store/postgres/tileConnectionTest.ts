@@ -2,7 +2,10 @@ import { type RawBuilder, sql } from "kysely";
 import {
 	type CaseTileConnectionPredicate,
 	type CaseTileConnectionTest,
-	planTileConnectionSelection,
+	type CaseTilePositionOperand,
+	isTilePositionTest,
+	tileConnectionPosition,
+	tileConnectionPredicates,
 } from "@/lib/domain/caseTileConnectionTest";
 
 const INDEX_COLUMNS = {
@@ -11,9 +14,27 @@ const INDEX_COLUMNS = {
 	relationship: "grouping_index.relationship",
 } as const;
 
+const POSITION_OPERATORS = {
+	"=": sql`=`,
+	"!=": sql`<>`,
+	"<": sql`<`,
+	"<=": sql`<=`,
+	">": sql`>`,
+	">=": sql`>=`,
+} as const;
+
+function positionRead(operand: CaseTilePositionOperand) {
+	if (operand === "position")
+		return sql.ref("grouping_index.connection_position");
+	if (operand === "last") return sql.ref("grouping_index.connection_count");
+	return sql`${operand}::double precision`;
+}
+
 /** Read the same direct edge in query grouping and in the builder's count. */
 function tileConnectionTest(test: CaseTileConnectionTest): RawBuilder<boolean> {
 	switch (test.kind) {
+		case "compare-position":
+			return sql<boolean>`${positionRead(test.left)} ${POSITION_OPERATORS[test.operation]} ${positionRead(test.right)}`;
 		case "is":
 			return sql<boolean>`${sql.ref(INDEX_COLUMNS[test.field])} = ${test.value}`;
 		case "is-not":
@@ -41,25 +62,33 @@ export function tileConnectionRows(
 	predicates?: readonly CaseTileConnectionPredicate[],
 	test?: CaseTileConnectionTest,
 ) {
-	const { before, position, after } = planTileConnectionSelection(
-		predicates,
-		test,
-	);
 	const name =
 		identifier === "*"
 			? sql``
 			: sql`and grouping_index.identifier = ${identifier}`;
-	const condition = (tests: readonly CaseTileConnectionTest[]) =>
-		sql.join(
-			tests.map((test) => sql`and (${tileConnectionTest(test)})`),
-			sql` `,
-		);
-	const matching = sql`select grouping_index.* from case_indices as grouping_index
-		where grouping_index.case_id = c.case_id and grouping_index.depth = 1 ${name} ${condition(before)}`;
-	if (position === undefined) return matching;
-	return sql`select grouping_index.* from (
-		${matching}
-		order by grouping_index.identifier collate "C", grouping_index.ancestor_id
-		limit ${position === 0 ? 0 : 1} offset ${Math.max(0, position - 1)}
-	) as grouping_index where true ${condition(after)}`;
+	const byIdentifier = sql`grouping_index.identifier collate "C", grouping_index.ancestor_id`;
+	const reverseIdentifier = sql`grouping_index.identifier collate "C" desc, grouping_index.ancestor_id desc`;
+	const columns = sql`grouping_index.case_id, grouping_index.ancestor_id,
+		grouping_index.identifier, grouping_index.relationship, grouping_index.target_case_type,
+		grouping_index.depth`;
+	let query = sql`select grouping_index.* from case_indices as grouping_index
+		where grouping_index.case_id = c.case_id and grouping_index.depth = 1 ${name}`;
+	for (const step of tileConnectionPredicates(predicates, test)) {
+		if (step.kind === "each-position") continue;
+		const input = sql`(${query}) as grouping_index`;
+		if (step.kind === "position") {
+			const position = tileConnectionPosition(step.position);
+			query = sql`select grouping_index.* from ${input} order by ${byIdentifier}
+				limit ${position === 0 ? 0 : 1} offset ${Math.max(0, position - 1)}`;
+		} else if (step.kind === "last-position") {
+			query = sql`select grouping_index.* from ${input} order by ${reverseIdentifier} limit 1`;
+		} else {
+			const ranked = isTilePositionTest(step)
+				? sql`(select grouping_index.*, row_number() over (order by ${byIdentifier}) as connection_position,
+					count(*) over () as connection_count from ${input}) as grouping_index`
+				: input;
+			query = sql`select ${columns} from ${ranked} where ${tileConnectionTest(step)}`;
+		}
+	}
+	return query;
 }

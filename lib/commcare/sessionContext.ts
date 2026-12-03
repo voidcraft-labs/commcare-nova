@@ -1,5 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { entrySelections } from "@/lib/domain/entryDatumSupplies";
+import { companionLookupSelections } from "@/lib/domain/caseListLookupCount";
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import type { Uuid } from "@/lib/domain/uuid";
 
@@ -53,12 +53,10 @@ export function companionOpeningCanHaveResults(
 	module: Uuid,
 	form: Uuid,
 ): boolean {
-	return formRouteUuids(doc, module, form).some((route) =>
-		entrySelections(doc, { kind: "form", module: route, form }).some(
-			(selection) =>
-				doc.modules[selection.module]?.caseListConfig?.deviceLookup !==
-				undefined,
-		),
+	return formRouteUuids(doc, module, form).some(
+		(route) =>
+			companionLookupSelections(doc, { kind: "form", module: route, form })
+				.length > 0,
 	);
 }
 

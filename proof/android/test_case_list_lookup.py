@@ -1224,11 +1224,13 @@ def test_hq_custom_tile_filters_by_the_saved_lookup_key(hq, editor_driver):
     write_evidence("hq-custom-tile-lookup-key", {"matching": matches, "nonmatching": does_not_match})
 
 
-def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, editor_driver):
+@pytest.mark.parametrize("advanced", [False, True], ids=["basic", "advanced"])
+def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, editor_driver, advanced):
     """Each actual selector contributes only when it holds an identification result."""
     import json
 
     from corehq import privileges
+    from corehq.apps.app_manager.models import CaseIndex, LoadUpdateAction
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     from proof.android.test_form_reads import _app, _child, _completed_walk
@@ -1241,6 +1243,7 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
     from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import _pages, lookups
+    from proof.matrix.bases.hq_advanced import new_advanced_module
 
     parent = _case("companion-parent", "Cedar")
     child = replace(_case("companion-child", "Juniper"), case_type="member",
@@ -1301,8 +1304,20 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
     with hq_check(CONFIGURATION) as (state, _):
         app_id, parent_menu_id = _lookup_case_list(state, editor_driver)
         author = Authoring(state, {}, registry.base("hq-case-lists").id, operation=state.operation, driver=editor_driver)
-        _pages.new_case_module(author, app_id, name="Visit members", case_type="member")
-        _pages.delete_form(author, app_id, 1, 0)
+        if advanced:
+            def loads(app):
+                menu = app.get_module(1)
+                menu.case_type = "member"
+                menu.get_form(0).actions.load_update_cases = [
+                    LoadUpdateAction(case_type="visit", case_tag="load_visit0", details_module=parent_menu_id),
+                    LoadUpdateAction(case_type="member", case_tag="load_member1", details_module=menu.unique_id,
+                                     case_index=CaseIndex(tag="load_visit0", reference_id="parent", relationship="child")),
+                ]
+            new_advanced_module(author, app_id, "Visit members")
+            _pages.change_app_model(author, app_id, "choose both records in an advanced form", loads)
+        else:
+            _pages.new_case_module(author, app_id, name="Visit members", case_type="member")
+            _pages.delete_form(author, app_id, 1, 0)
         child_menu = operations.held_app(state, app_id).get_module(1)
         columns = [{"header": {"en": "Name"}, "model": "case", "field": "name", "format": "plain"}]
         _hq(state, "edit_module_detail_screens", app_id, child_menu.unique_id, data=[
@@ -1312,9 +1327,10 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
             ("short", json.dumps(columns)),
             ("case_list_lookup", json.dumps({**LOOKUP, "lookup_name": "Find a member"})),
         ])
-        ops.set_json(author, app_id, "/modules/1/parent_select", {
-            "active": True, "module_id": parent_menu_id, "relationship": "parent", "doc_type": "ParentSelect",
-        })
+        if not advanced:
+            ops.set_json(author, app_id, "/modules/1/parent_select", {
+                "active": True, "module_id": parent_menu_id, "relationship": "parent", "doc_type": "ParentSelect",
+            })
         ops.upload_form_source(author, app_id, 1, 0, source, "companion-sequence-source")
         reopened = ops.builder_save(author, app_id, 1, 0)
         assert not reopened.question_errors(), reopened.question_errors()
@@ -1379,41 +1395,45 @@ def test_parent_and_child_companions_supply_an_ordered_sequence_of_counts(hq, ed
                 lookups.declare_instance(form, "commcaresession", "jr://instance/session")
                 return form.tostring(xml_declaration=True).decode()
 
-            def disable_parent(app):
-                app.get_module_by_unique_id(parent_menu_id).case_details.short.lookup_enabled = False
+            for supplier, supplier_index, key in (
+                ("parent", 0, parent.case_id), ("child", 1, child.case_id),
+            ):
+                def choose_lookup(app):
+                    app.get_module_by_unique_id(parent_menu_id).case_details.short.lookup_enabled = supplier == "parent"
+                    app.get_module_by_unique_id(child_menu.unique_id).case_details.short.lookup_enabled = supplier == "child"
 
-            _pages.change_app_model(author, app_id, "disable earlier companion lookup", disable_parent)
-            ops.upload_form_source(author, app_id, 1, 0, one_source, "companion-count-one-supplier")
-            reopened = ops.builder_save(author, app_id, 1, 0)
-            assert not reopened.question_errors()
-            source = retain.reading_input(
-                retain.app_reads(author, app_id, credential), tables, media,
-                registry.base("hq-case-lists"), claims="full",
-            )
-            [singleton] = retain.run_bundle([{
-                "id": "lookup-count-sequence-one-supplier", **options, "input": source,
-            }])
-            assert singleton["kind"] == "read", singleton.get("findings")
-            single_doc = singleton["held"][0]["found"]
-            [held_count] = [field["calculate"] for field in single_doc["fields"].values() if field["id"] == "report"]
-            assert held_count == {
-                "kind": "case-list-lookup-count", "module": single_doc["moduleOrder"][1],
-            }
-            with formplayer.serve(state, None, app_id, database=database, label="lookup-count-sole-child") as served:
-                archive = observe.release_archive(served)
-                with ZipFile(BytesIO(archive)) as files:
-                    suite = etree.fromstring(files.read("suite.xml"))
-                [detail] = suite.xpath(".//detail[lookup]/@id")
-                installed, sent = _app(
-                    served, archive, "lookup-count-one-supplier", commands=["m1-f0"],
-                    case_lookup_returns_by_detail={detail: [{"identifyKeys": [child.case_id]}]},
-                    questions={"/data/note": "Checked"},
+                _pages.change_app_model(author, app_id, f"enable the {supplier} lookup alone", choose_lookup)
+                ops.upload_form_source(author, app_id, 1, 0, one_source, f"companion-count-{supplier}-supplier")
+                reopened = ops.builder_save(author, app_id, 1, 0)
+                assert not reopened.question_errors()
+                source = retain.reading_input(
+                    retain.app_reads(author, app_id, credential), tables, media,
+                    registry.base("hq-case-lists"), claims="full",
                 )
-                _completed_walk(installed, "m1-f0")
-                [submission] = sent
-                assert _child(etree.fromstring(submission), "report").text == "1"
-                results["soleSupplier"] = "1"
-    write_evidence("android-companion-counts-multiple-frames", results)
+                [singleton] = retain.run_bundle([{
+                    "id": f"lookup-count-sequence-{supplier}-supplier", **options, "input": source,
+                }])
+                assert singleton["kind"] == "read", singleton.get("findings")
+                single_doc = singleton["held"][0]["found"]
+                [held_count] = [field["calculate"] for field in single_doc["fields"].values() if field["id"] == "report"]
+                assert held_count == {
+                    "kind": "case-list-lookup-count", "module": single_doc["moduleOrder"][supplier_index],
+                }
+                with formplayer.serve(state, None, app_id, database=database, label=f"lookup-count-sole-{supplier}") as served:
+                    archive = observe.release_archive(served)
+                    with ZipFile(BytesIO(archive)) as files:
+                        suite = etree.fromstring(files.read("suite.xml"))
+                    [detail] = suite.xpath(".//detail[lookup]/@id")
+                    installed, sent = _app(
+                        served, archive, f"lookup-count-{supplier}-supplier", commands=["m1-f0"],
+                        case_lookup_returns_by_detail={detail: [{"identifyKeys": [key]}]},
+                        questions={"/data/note": "Checked"},
+                    )
+                    _completed_walk(installed, "m1-f0")
+                    [submission] = sent
+                    assert _child(etree.fromstring(submission), "report").text == "1"
+                    results[f"soleSupplier-{supplier}"] = "1"
+    write_evidence(f"android-companion-counts-{'advanced' if advanced else 'basic'}-frames", results)
 
 
 def test_android_companion_argument_reads_explicit_case_instance_before_selection(hq, editor_driver):

@@ -38,7 +38,10 @@ import { w } from "@/lib/commcare/xpath/wire/builders";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import type { CaseTileGrouping } from "@/lib/domain";
-import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionTest,
+	CaseTilePositionOperand,
+} from "@/lib/domain/caseTileConnectionTest";
 
 type GroupingKey = Pick<
 	CaseTileGrouping,
@@ -52,6 +55,11 @@ const INDEX_ATTRIBUTES = {
 
 function conditionWire(test: CaseTileConnectionTest): WireExpr {
 	switch (test.kind) {
+		case "compare-position": {
+			const operand = (value: CaseTilePositionOperand) =>
+				typeof value === "number" ? w.num(value) : w.call(value);
+			return w.cmp(test.operation, operand(test.left), operand(test.right));
+		}
 		case "is":
 		case "is-not":
 			return w.cmp(
@@ -76,9 +84,18 @@ function conditionWire(test: CaseTileConnectionTest): WireExpr {
 
 /** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
-	const tests = (grouping.predicates ?? []).map((step) =>
-		step.kind === "position" ? w.num(step.position) : conditionWire(step),
-	);
+	const tests = (grouping.predicates ?? []).map((step) => {
+		switch (step.kind) {
+			case "position":
+				return w.num(step.position);
+			case "last-position":
+				return w.call("last");
+			case "each-position":
+				return w.call("position");
+			default:
+				return conditionWire(step);
+		}
+	});
 	if (grouping.test !== undefined) tests.push(conditionWire(grouping.test));
 	return [
 		w.step("index"),

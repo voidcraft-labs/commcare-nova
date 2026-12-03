@@ -11472,6 +11472,7 @@ def guarded_lookup_count_in_one_frame(use, manifest):
     if not entries:
         # An editor-only carrier can prove the guard, but not its entry frame.
         return None
+    supplier_by_suite = {}
     for entry in entries:
         suite = entry.getparent()
         selected = [datum for _, datum in _session_ids(entry) if datum.get("nodeset")]
@@ -11480,11 +11481,18 @@ def guarded_lookup_count_in_one_frame(use, manifest):
             if _local(detail) == "detail"
             and any(_local(child) == "lookup" for child in _children(detail))
         }
-        if sum(datum.get("detail-select") in lookup_details for datum in selected) != 1:
+        suppliers = [datum.get("detail-select") for datum in selected
+                     if datum.get("detail-select") in lookup_details]
+        if len(suppliers) != 1:
             return False
-    for suite in document.entry_suites:
-        if sum(entry.getparent() is suite for entry in entries) > 1:
+        # HQ can use its case detail or its search copy for one menu.
+        # Built IDs start m<menu index>_; an unfamiliar spelling has no alias.
+        detail = suppliers[0]
+        menu = re.match(r"^m[0-9]+_", detail) if detail else None
+        supplier = menu.group() if menu else detail
+        if suite in supplier_by_suite and supplier_by_suite[suite] != supplier:
             return False
+        supplier_by_suite[suite] = supplier
     return True
 
 
@@ -15743,7 +15751,7 @@ def _custom_short_tile_group(use, templates=("custom",)):
 
 
 def _tile_group_connection_name(identifier):
-    return _index_is_xml_name(identifier) and all(_worker_name_acceptance(identifier))
+    return _index_is_xml_name(identifier) and _worker_name_acceptance(identifier)[0]
 
 
 def _tile_group_connection_attribute(identifier):
@@ -15785,6 +15793,8 @@ def _tile_selector_field(node):
 
 
 def _tile_selector_test(node):
+    if node[0] in ("EQ", "NEQ", "LT", "LTE", "GT", "GTE") and all(_tile_position(side) for side in node[1:]):
+        return True
     if node[0] in ("EQ", "NEQ"):
         left, right = node[1:]
         return (_tile_selector_field(left) and _tile_selector_text(right)
@@ -15821,7 +15831,8 @@ def _tile_filtered_connection(identifier):
 
 
 def _tile_position(node):
-    return node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+    return (node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+            or node[0] == "call" and node[1] in ("last", "position") and not node[2])
 
 
 def _tile_wildcard_or_position(identifier):

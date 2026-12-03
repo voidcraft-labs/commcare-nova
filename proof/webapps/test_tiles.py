@@ -489,7 +489,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     observed = {}
     with webapps_hq.project(document, "maximum") as project:
         unit = project.unit
-        for identifier in ("my-parent", "my.parent", "café", "_Δ-2.7", "-my-parent", "my parent", "亲属", "café"):
+        for identifier in ("my-parent", "my.parent", "café", "_Δ-2.7", "ʰ", "-my-parent", "my parent", "亲属", "café"):
             posted = _edit_tile_group_identifier(project, editor_driver, identifier)
             assert json.loads(posted["case_tile_group"])["index_identifier"] == identifier
             reopened = pages.fresh_section_save(
@@ -508,7 +508,7 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
             assert companions and all(f"]/index/{identifier}))" in fn for fn in companions)
             parsed = core_runner.request("xpathParse", deadline=30, expressions=[function, *companions])["results"]
             admission = admit(core_runner, arrange(built.files, tmp_path / identifier))
-            if identifier in {"my-parent", "my.parent", "café", "_Δ-2.7"}:
+            if identifier in {"my-parent", "my.parent", "café", "_Δ-2.7", "ʰ"}:
                 assert all("error" not in result for result in parsed), parsed
                 assert admission["admitted"], admission["problems"]
             else:
@@ -524,9 +524,10 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
 
 @pytest.mark.parametrize("identifier", [
     "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship",
-    "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship", "café/@relationship",
+    "my.parent[@relationship = 'child']", "*[@relationship = 'child'][1]/@relationship",
+    "*[last()]/@relationship", "*[position() = last()]/@relationship", "café/@relationship", "ʰ/@relationship",
 ], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "filtered-connection", "wildcard-position",
-        "unicode-index"])
+        "wildcard-last", "wildcard-position-equals-last", "unicode-index", "jvm-index"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -547,6 +548,8 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     filtered_connection = "[" in identifier
     wildcard = identifier.startswith("*")
     connection = "my.parent" if wildcard else identifier.split("/", 1)[0].split("[", 1)[0]
+    jvm_name = connection == "ʰ"
+    evidence_slug = "jvm-index" if jvm_name else "portable-index"
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     kijiji = "targeted-kijiji-household"
     riverside = "targeted-riverside-household"
@@ -622,19 +625,29 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                 data, media = retain.project_data_reads(authoring, app_id, credential)
             source = retain.reading_input(responses, data, media, registry.base("hq-case-lists"), claims="full")
             source["appId"] = GROUP_FILTER
-            source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
-            evidence("grouped-connection-reader-source", source)
+            if not jvm_name:
+                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+            evidence(f"grouped-connection-reader-source-{evidence_slug}", source)
             request = {"id": "grouped-connection-reader", "mode": "first-read", "input": source,
                        "holds": [{"key": "app", "pointer": "", "value": None}]}
             [reading] = retain.run_bundle([request])
             assert reading["kind"] == "read", reading.get("findings")
             doc = reading["held"][0]["found"]
+            if jvm_name:
+                assert doc["appSettings"]["runsOnlyOn"] == "web-apps"
             module_uuid = doc["moduleOrder"][0]
-            assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == {
-                "identifier": "*" if wildcard else connection, "key": "relationship", "headerRows": 1,
-                **({"predicates": [{"kind": "is", "field": "relationship", "value": "child"},
-                                   {"kind": "position", "position": 1}]} if wildcard else {}),
-            }
+            grouping = {"identifier": connection, "key": "relationship", "headerRows": 1}
+            if wildcard:
+                grouping["identifier"] = "*"
+                if identifier.startswith("*[last()"):
+                    grouping["predicates"] = [{"kind": "last-position"}]
+                elif identifier.startswith("*[position()"):
+                    grouping["test"] = {"kind": "compare-position", "operation": "=", "left": "position",
+                                        "right": "last"}
+                else:
+                    grouping["predicates"] = [{"kind": "is", "field": "relationship", "value": "child"},
+                                               {"kind": "position", "position": 1}]
+            assert doc["modules"][module_uuid]["caseListConfig"]["tile"]["grouping"] == grouping
             [updated] = retain.run_bundle([{**request, "id": "grouped-connection-edit", "emitApplication": {
                 "appId": app_id, "domain": unit.domain, "mutations": [{
                     "kind": "renameForm", "uuid": doc["formOrder"][module_uuid][0], "newId": "Review the visit",
@@ -655,7 +668,10 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         "my.parent/@relationship": "connection-kind",
         "my.parent[@relationship = 'child']": "filtered-connection",
         "*[@relationship = 'child'][1]/@relationship": "wildcard-position",
+        "*[last()]/@relationship": "wildcard-last",
+        "*[position() = last()]/@relationship": "wildcard-position-equals-last",
         "café/@relationship": "unicode-index",
+        "ʰ/@relationship": "jvm-index",
     }.get(identifier, identifier)
     evidence(f"tile-grouping-{label}", {
         "screens": run.screens,
@@ -778,9 +794,17 @@ def test_tile_index_selector_cardinality(hq, formplayer_runner, editor_driver, w
     ("*[2]/@relationship", True, 2, False, False),
     ("*[1.9]/@relationship", True, 1, False, False),
     ("*[0]/@relationship", True, 0, False, False),
+    ("*[last()]/@relationship", True, -1, False, False),
+    ("*[position() = last()]/@relationship", True, -1, False, False),
+    ("*[position() < 1.5]/@relationship", True, 1, False, False),
+    ("*[position()][last()]/@relationship", True, -1, False, False),
+    ("*[@relationship = 'child'][last()]/@relationship", True, -1, True, False),
+    ("*[position() = last()][@relationship = 'child']/@relationship", True, -1, False, True),
     ("*[@relationship = 'child'][1]/@relationship", True, 1, True, False),
     ("*[1][@relationship = 'child']/@relationship", True, 1, False, True),
-], ids=["first-child", "first-extension", "second", "fractional", "zero", "filter-then-position", "position-then-filter"])
+], ids=["first-child", "first-extension", "second", "fractional", "zero",
+        "last", "position-equals-last", "fractional-comparison", "each-then-last",
+        "filter-then-last", "last-then-filter", "filter-then-position", "position-then-filter"])
 def test_tile_index_position_uses_device_connection_order(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, selector, reverse, position,
     filter_first, filter_last,
@@ -818,7 +842,8 @@ def test_tile_index_position_uses_device_connection_order(
         kinds = [connection[3] for connection in connections]
         if filter_first:
             kinds = [kind for kind in kinds if kind == "child"]
-        result = kinds[position - 1] if 0 < position <= len(kinds) else ""
+        index = len(kinds) - 1 if position == -1 else position - 1
+        result = kinds[index] if 0 <= index < len(kinds) else ""
         return "" if filter_last and result != "child" else result
 
     groups = {}

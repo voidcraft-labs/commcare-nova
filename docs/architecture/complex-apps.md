@@ -2363,6 +2363,11 @@ form session read the same index attribute when a key is selected. Grouping live
 layout, so "a group on a detail with no tile" is unrepresentable rather than
 merely rejected, and turning the tile off clears the grouping in the same write.
 
+A connection name can use a Unicode letter the pinned worker accepts.
+Web Apps and Android use different character tables. If the name is
+available only in Web Apps, the app needs a Web Apps declaration. Android
+still parses the grouping even when it displays each case as a separate tile.
+
 Nova emits `<group function="string(./index/<id>)" header-rows="N"/>` on both
 short details, `m{N}_case_short` and the deep-copied
 `m{N}_search_short`, because

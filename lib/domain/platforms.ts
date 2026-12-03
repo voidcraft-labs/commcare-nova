@@ -284,6 +284,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"raw-custom-tile-field",
 	"raw-grouped-tile-body-field",
 	"tile-grouping",
+	"web-tile-connection-name",
 	"case-list-empty-text",
 	"case-list-continue-label",
 	"case-list-faster-loading",
@@ -1190,6 +1191,22 @@ export const PLATFORM_FEATURES: Readonly<
 		android: {
 			reading: "ignored",
 			note: "the list shows every case as its own tile",
+		},
+	},
+	"web-tile-connection-name": {
+		label: "A grouped tile’s connection name",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "the worker cannot read this connection name",
+		},
+		refusal: {
+			what: "groups tiles by a connection name Android cannot read",
+			why: "Android parses the grouping when it reads the app's case list.",
+			alternative: "choose a connection name Android can read",
+			pickerLine:
+				"This connection name is available in Web Apps. You can change where the app runs in App settings.",
 		},
 	},
 	"tile-alignment": {
