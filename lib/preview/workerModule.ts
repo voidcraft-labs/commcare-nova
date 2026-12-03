@@ -207,10 +207,6 @@ function projectSearchWordingKeys(
 		share(key, input.label, (text) => {
 			input.label = text;
 		});
-		if (input.kind === "hidden") {
-			share(`${key}.hint`, "");
-			continue;
-		}
 		const hint = input.hint;
 		readOverride(`${key}.hint`, generatedWordingId(input.uuid, "promptHint"));
 		share(
@@ -222,6 +218,7 @@ function projectSearchWordingKeys(
 						input.hint = text;
 					},
 		);
+		if (input.kind === "hidden") continue;
 		const required = input.required;
 		if (required) {
 			readOverride(

@@ -230,7 +230,7 @@ export const externalKey = {
 	projectSearch(endpointId: number): ExternalKey {
 		return { kind: "projectSearch", parts: [endpointId] };
 	},
-	/** Populated groups retain identity when the Case List editor renumbers their keys. */
+	/** The first physical field follows a heading when the Case List editor renumbers its keys. */
 	searchInputGroup(
 		moduleUniqueId: string,
 		inputNames: readonly string[],

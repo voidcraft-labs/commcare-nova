@@ -302,7 +302,7 @@ export function searchPromptWire(
 		source: makeTranslationUnitId("search-input", input.uuid, "label"),
 	};
 	const hint =
-		input.kind !== "hidden" && input.hint !== undefined
+		input.hint !== undefined
 			? {
 					text: input.hint,
 					source: makeTranslationUnitId("search-input", input.uuid, "hint"),

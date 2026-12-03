@@ -1,4 +1,3 @@
-import { searchInputGroupsWithMembers } from "@/lib/domain";
 import {
 	type LookupRead,
 	lookupReadType,
@@ -51,6 +50,7 @@ import {
 	parentPathSearchRequestKey,
 	projectSearchOf,
 	searchInputRequestKey,
+	searchInputRowsInSavedOrder,
 } from "@/lib/domain/modules";
 import type { LookupTableId } from "@/lib/lookup/types";
 import { moduleExpressionContexts } from "../expressionContext";
@@ -410,17 +410,20 @@ export function externalIdentityMap(
 					filter.uuid,
 				);
 			}
-			for (const [position, group] of searchInputGroupsWithMembers(
-				config,
-			).entries())
+			let headingPosition = 0;
+			const rows = searchInputRowsInSavedOrder(config);
+			for (const [position, row] of rows.entries()) {
+				if (row.kind !== "heading") continue;
+				const next = rows[position + 1];
 				add(
 					externalKey.searchInputGroup(
 						uniqueId,
-						group.inputs.map(({ name }) => name),
-						position,
+						next?.kind === "field" ? [searchInputRequestKey(next.input)] : [],
+						headingPosition++,
 					),
-					group.uuid,
+					row.group.uuid,
 				);
+			}
 			for (const input of config.searchInputs)
 				add(
 					externalKey.searchInput(uniqueId, searchInputRequestKey(input)),

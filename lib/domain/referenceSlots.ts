@@ -2689,6 +2689,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputGroups[].savedLabelKey": "wire-token",
 	"caseListConfig.searchInputs[].savedGroupKey": "wire-token",
 	"caseListConfig.searchInputGroups[].afterInput": "search-input-connection",
+	"caseListConfig.searchInputGroups[].validationCaptionInput":
+		"search-input-connection",
 	"caseListConfig.searchInputGroups[].sharedLabelWith":
 		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",

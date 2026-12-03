@@ -764,6 +764,7 @@ function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
 	const last = new Map<string, JsonCursor>();
 	const members = new Map<JsonCursor, JsonCursor[]>();
 	const afterPrompt = new Map<JsonCursor, JsonCursor | null>();
+	const leadingField = new Map<JsonCursor, JsonCursor>();
 	let previousField: JsonCursor | null = null;
 	let previousHeading: JsonCursor | undefined;
 	let differs = false;
@@ -776,6 +777,8 @@ function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
 			continue;
 		}
 		previousField = row;
+		if (previousHeading !== undefined && !leadingField.has(previousHeading))
+			leadingField.set(previousHeading, row);
 		const heading =
 			typeof key === "string" ? (last.get(key) ?? first.get(key)) : undefined;
 		if (heading === undefined) {
@@ -787,7 +790,11 @@ function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
 		if (rows === undefined) members.set(heading, [row]);
 		else rows.push(row);
 	}
-	return { members, afterPrompt: differs ? afterPrompt : undefined };
+	return {
+		members,
+		leadingField,
+		afterPrompt: differs ? afterPrompt : undefined,
+	};
 }
 
 function readSearchGroups(
@@ -806,18 +813,53 @@ function readSearchGroups(
 	const groupKeys = new Map<Uuid, string>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
 	const headingsByKey = new Map<string, { uuid: Uuid; index: number }>();
+	const savedHeadings = prompts.filter((row) => row.peek("is_group") === true);
 	const fixedKeys = new Set(
-		prompts.flatMap((row) => {
+		savedHeadings.flatMap((row) => {
 			const key = row.peek("group_key");
 			const labelKey = row.peek("name");
-			return row.peek("is_group") === true &&
-				typeof key === "string" &&
+			return typeof key === "string" &&
 				typeof labelKey === "string" &&
 				labelKey !== key
 				? [key, labelKey]
 				: [];
 		}),
 	);
+	// A heading's label and hint can share a locale key with another row's
+	// wording. Preserve the heading name wherever moving it would break this
+	// alias, including a heading that supplies another heading's caption.
+	const lookupKeys = new Set([
+		...fieldNames,
+		...savedHeadings.flatMap((row) => [
+			row.peek("group_key"),
+			row.peek("name"),
+		]),
+	]);
+	const fieldWordingKeys = new Set(
+		fields.flatMap((row) => {
+			const name = row.peek("name");
+			if (typeof name !== "string") return [];
+			const required = row.peek("required");
+			const validations = row.peek("validations");
+			return [
+				`${name}.hint`,
+				...(isJsonObject(required) && required.test
+					? [`${name}.required.text`]
+					: []),
+				...(Array.isArray(validations) && validations.length
+					? [`${name}.validation.0.text`]
+					: []),
+			];
+		}),
+	);
+	for (const row of savedHeadings) {
+		const name = row.peek("name");
+		if (
+			typeof name === "string" &&
+			(lookupKeys.has(`${name}.hint`) || fieldWordingKeys.has(name))
+		)
+			fixedKeys.add(name);
+	}
 	let refused = false;
 	for (const [index, row] of prompts.entries()) {
 		if (row.peek("is_group") !== true) continue;
@@ -850,10 +892,11 @@ function readSearchGroups(
 			refused = true;
 			continue;
 		}
-		const names = members.flatMap((member) => {
-			const name = member.peek("name");
-			return typeof name === "string" ? [name] : [];
-		});
+		// HQ reassigns fields by physical position when the Case List editor
+		// changes the row array. Membership is therefore no identity for the
+		// heading, even when the native build used that membership.
+		const firstField = placement.leadingField.get(row)?.peek("name");
+		const names = typeof firstField === "string" ? [firstField] : [];
 		const uuid = ctx.accounting.identity(
 			ctx.identities.claim(
 				externalKey.searchInputGroup(module.uniqueId, names, groups.length),
@@ -1089,6 +1132,11 @@ export function readSearchPrompts(
 			occupiedNames.add(previous);
 		}
 	}
+	const liveCaptionKeys = new Set(
+		prompts.map((prompt) =>
+			prompt.peek(prompt.peek("is_group") === true ? "group_key" : "name"),
+		),
+	);
 	const out: PromptReading[] = [];
 	for (const prompt of prompts) {
 		if (prompt.peek("is_group") === true) continue;
@@ -1105,6 +1153,7 @@ export function readSearchPrompts(
 			groupReading.grouped && headingRefusal === undefined,
 			groupReading.memberships.get(prompt),
 			savedGroupKey,
+			liveCaptionKeys.has(`${prompt.peek("name")}.hint`),
 			suiteSources,
 			projectService,
 			addressDefaults.get(prompt),
@@ -1323,6 +1372,7 @@ function readPrompt(
 	grouped: boolean,
 	group: Uuid | undefined,
 	savedGroupKey: string | undefined,
+	keepHiddenHint: boolean,
 	suiteSources: ReadonlyMap<string, string>,
 	projectService: boolean,
 	storedAddressDefault: SavedSearchAddressDefault | undefined,
@@ -2135,14 +2185,12 @@ function readPrompt(
 	};
 	claimText(prompt, "label", P.label, labelRead);
 	respelled(prompt, "label", P.label.entry, labelRead.held);
-	// A hidden prompt's hint is shown nowhere: Web Apps hides the prompt (`query.js`, `d-none`) and
-	// Android shows a prompt's label alone (`QueryRequestUiController.getLabel`). Nova's hidden
-	// field holds none, and the first publish writes none. A hint the gate admits no spelling of,
-	// or one holding a carriage return, whose rest a device reads as a line of the app strings
-	// HQ's build writes it into, is read as any prompt's is.
+	// The hidden row itself does not show its hint. Keep the text when the
+	// same locale key also supplies a caption elsewhere in the Search screen.
 	const storedHint = prompt.peek("hint");
 	if (
 		hidden &&
+		!keepHiddenHint &&
 		hintRead.held !== undefined &&
 		!(
 			isJsonObject(storedHint) &&
@@ -2325,7 +2373,7 @@ function readPrompt(
 		"text",
 		translatedTexts(ctx, label),
 	);
-	const hint = hidden ? "" : sourceText(ctx, hintMap);
+	const hint = hidden && !keepHiddenHint ? "" : sourceText(ctx, hintMap);
 	if (hint !== "")
 		ctx.translations.set(
 			makeTranslationUnitId("search-input", uuid, "hint"),
@@ -2367,6 +2415,7 @@ function readPrompt(
 			label: common.label,
 			...(group !== undefined && { group }),
 			kind: "hidden",
+			...(hint !== "" && { hint }),
 			...(addressReceiver !== undefined && { addressReceiver }),
 			...(allowBlank && { allowBlank: true as const }),
 			...((projectService || settingsPrompt) &&
