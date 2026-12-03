@@ -567,7 +567,14 @@ async function emptyCaseResult(
  */
 export async function readCases(
 	store: Pick<CaseStore, "query" | "count" | "queryGrouped"> &
-		Partial<Pick<CaseStore, "querySearchResults" | "queryAutomaticSelection">>,
+		Partial<
+			Pick<
+				CaseStore,
+				| "querySearchResults"
+				| "queryAutomaticSelection"
+				| "queryAndroidCalloutMatches"
+			>
+		>,
 	args: {
 		appId: string;
 		caseType: string;
@@ -580,6 +587,10 @@ export async function readCases(
 		 *  pages it by groups, Android draws an ordinary list in sort order,
 		 *  paged and counted by cases. */
 		tileGrouping: "grouped" | "flat";
+		androidMatches?: {
+			readonly recordKey?: import("@/lib/case-store/store").AndroidCalloutRecordKey;
+			readonly values: ReadonlyMap<string, string>;
+		};
 		caseIds?: readonly string[];
 		caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 		caseListConfig?: CaseListConfig;
@@ -637,6 +648,38 @@ export async function readCases(
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
 	const page = normalizeCaseListPage(args.page);
+	if (args.androidMatches !== undefined) {
+		if (!store.queryAndroidCalloutMatches)
+			throw new Error("This case store has no Android companion reader.");
+		const matched = await store.queryAndroidCalloutMatches(
+			{
+				...runningCaseSelectionQuery(args),
+				calculated: runtimeCalculatedColumns(
+					args.caseListConfig,
+					args.order?.locale,
+					args.searchPopulation?.request ? "completed-search" : "record",
+					args.resultSearchAnswers,
+				),
+				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
+				limit: page?.limit,
+				offset: page?.offset,
+			},
+			args.androidMatches.recordKey,
+			args.androidMatches.values,
+		);
+		if (matched.totalCount === 0)
+			return {
+				kind: "empty",
+				constraintSource: composedQuery.constraintSource,
+			};
+		return {
+			kind: "rows",
+			rows: matched.rows,
+			totalCount: matched.totalCount,
+			...(page && { pageSize: page.limit, pageOffset: matched.offset }),
+			constraintSource: composedQuery.constraintSource,
+		};
+	}
 	// Grouping is a property of a BOUNDED running-list read. An unpaged
 	// caller (the form auto-selection candidate read) wants the complete
 	// candidate set and has no list to draw, so it stays on the flat path
@@ -3694,8 +3737,15 @@ export function schemaHealingCaseStore(
 	const heal = <T>(run: () => Promise<T>): Promise<T> =>
 		withSchemaHeal(args, run);
 	const createPreviewSelection = store.createPreviewSelection?.bind(store);
+	const queryAndroidCalloutMatches =
+		store.queryAndroidCalloutMatches?.bind(store);
 	return {
 		query: (a) => heal(() => store.query(a)),
+		...(queryAndroidCalloutMatches && {
+			queryAndroidCalloutMatches: (
+				...input: Parameters<typeof queryAndroidCalloutMatches>
+			) => heal(() => queryAndroidCalloutMatches(...input)),
+		}),
 		readFlatCloseSelection: (a) => heal(() => store.readFlatCloseSelection(a)),
 		...(createPreviewSelection && {
 			createPreviewSelection: (

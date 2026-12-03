@@ -1,3 +1,4 @@
+import { CASE_LIST_LOOKUP_COUNT_DATA_NAME } from "@/lib/commcare/sessionContext";
 import type { CaseIndexRow } from "@/lib/case-store";
 import {
 	restoredCasePropertyText,
@@ -652,6 +653,7 @@ export function caseDatabaseXPathInstance(
 export function commcareSessionXPathInstance(
 	session: PreviewSearchSessionValues,
 	data: Readonly<Record<string, string>> = {},
+	lookupCounts: readonly number[] = [],
 ): XPathInstance {
 	const children = (record: Readonly<Record<string, string | undefined>>) =>
 		Object.entries(record).flatMap(([name, value]) =>
@@ -675,7 +677,17 @@ export function commcareSessionXPathInstance(
 					},
 				],
 			},
-			{ name: "data", childTemplates: ["*"], children: children(data) },
+			{
+				name: "data",
+				childTemplates: ["*"],
+				children: [
+					...children(data),
+					...lookupCounts.map((count) => ({
+						name: CASE_LIST_LOOKUP_COUNT_DATA_NAME,
+						value: String(count),
+					})),
+				],
+			},
 		],
 	});
 }
@@ -1149,6 +1161,7 @@ export function secondaryXPathInstances(args: {
 	readonly lookupData: PreviewLookupData | null;
 	readonly caseDatabase: CaseDatabaseSnapshot | null;
 	readonly caseTypes?: readonly CaseType[];
+	readonly caseListLookupCounts?: readonly number[];
 	readonly sessionData?: Readonly<Record<string, string>>;
 	/** Present only for an admitted no-matches registration form. */
 	readonly searchAnswers?: ReadonlyMap<string, string>;
@@ -1174,7 +1187,11 @@ export function secondaryXPathInstances(args: {
 	return new Map<string, XPathInstance>([
 		[
 			"commcaresession",
-			commcareSessionXPathInstance(args.session, args.sessionData),
+			commcareSessionXPathInstance(
+				args.session,
+				args.sessionData,
+				args.caseListLookupCounts,
+			),
 		],
 		[
 			"casedb",

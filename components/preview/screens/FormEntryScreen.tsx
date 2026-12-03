@@ -277,6 +277,25 @@ function ConfiguredFormEntry({
 		}
 		return chosen;
 	}, [doc, selectingMenu, selections]);
+	const androidLookup = useMemo(
+		() =>
+			[
+				...Object.keys(parentChoices).flatMap((menu) =>
+					(selections[menu]?.cases ?? []).flatMap((row) =>
+						row.androidLookup ? [row.androidLookup] : [],
+					),
+				),
+				...(bound ?? []).flatMap((row) =>
+					"androidLookup" in row && row.androidLookup
+						? [row.androidLookup]
+						: [],
+				),
+			].filter(
+				(lookup, index, all) =>
+					all.findIndex((other) => other.receipt === lookup.receipt) === index,
+			),
+		[parentChoices, selections, bound],
+	);
 	const token = useMemo(
 		() => ({
 			app,
@@ -291,6 +310,7 @@ function ConfiguredFormEntry({
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
+			androidLookup,
 		}),
 		[
 			app,
@@ -305,6 +325,7 @@ function ConfiguredFormEntry({
 			firstMenuSupplier,
 			recordSelection,
 			linkedChoices,
+			androidLookup,
 		],
 	);
 	const initial = useReloadableResource<RequestResult>({
@@ -350,6 +371,7 @@ function ConfiguredFormEntry({
 											: { bound: bound?.map((choice) => choice.caseId) }),
 										firstMenuSupplier,
 										parentChoices,
+										...(androidLookup.length && { androidLookup }),
 										carried: linkedChoices?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
@@ -507,7 +529,11 @@ function ConfiguredFormEntry({
 						blueprintDigest: opening.blueprintDigest,
 						persona,
 						previous: opening.binding.evidence,
-						choice: { selection: next.selectionUuid, caseId: row.caseId },
+						choice: {
+							selection: next.selectionUuid,
+							caseId: row.caseId,
+							androidLookup: row.androidLookup,
+						},
 					},
 					device,
 				);

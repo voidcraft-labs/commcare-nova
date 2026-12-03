@@ -6,6 +6,7 @@ import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { readSealedPreviewSelection } from "@/lib/case-store/postgres/previewCaseSelections";
 import { restoreRetainedCaseClocks } from "@/lib/case-store/restoredCaseValue";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
+import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	hydratePersistedBlueprint,
@@ -40,6 +41,11 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "../caseSelectionNavigation";
 import { previewPlatformRules } from "../platform";
 import { workerListDocument } from "../workerModule";
+import {
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "./androidCompanionProtocol";
+import { androidListLookupResult } from "./androidListLookup";
 import { loadCasesAction } from "./caseDataBinding";
 import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
 import type { ParentCaseSelection } from "./caseDataBindingTypes";
@@ -84,9 +90,15 @@ import {
 } from "./webFormActivityOpening";
 import { workerLocationFixture, workerPlaceIds } from "./workerLocationFixture";
 
+const lookupChoiceSchema = z.strictObject({
+	moduleUuid: uuidSchema,
+	receipt: uuidSchema,
+});
+
 const manualChoiceSchema = z.strictObject({
 	selection: uuidSchema,
 	caseId: z.string().min(1),
+	androidLookup: lookupChoiceSchema.optional(),
 });
 
 const requestSchema = z.strictObject({
@@ -102,6 +114,7 @@ const requestSchema = z.strictObject({
 	firstMenuSupplier: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
+	androidLookup: z.array(lookupChoiceSchema).optional(),
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
@@ -754,6 +767,74 @@ async function readOpening(
 			)
 				return unavailable;
 		} else if (args.bound) return reopen;
+		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
+		const runId = uuidSchema.parse(args.run);
+		const observeLookup = async (
+			receipt: z.infer<typeof lookupChoiceSchema>,
+			chosen: Readonly<Record<string, string>>,
+		) => {
+			const lookup =
+				doc.modules[receipt.moduleUuid]?.caseListConfig?.deviceLookup;
+			if (!lookup || context.device.platform !== "android") return false;
+			const frame = await androidCompanionListFrame(
+				...androidCompanionListFrameTexts(
+					receipt.moduleUuid,
+					context.identity.personaUuid,
+					chosen,
+					lookup,
+				),
+			);
+			const returned = await readAndroidPreviewCallout(
+				{
+					appId: args.app,
+					projectId: audience.project,
+					actorId: audience.actor,
+					sessionId: audience.session,
+					previewRun: runId,
+					frame,
+				},
+				receipt.receipt,
+				receipt.moduleUuid,
+			);
+			if (returned.kind !== "ready" || returned.result.kind !== "case-list")
+				return false;
+			const result = androidListLookupResult(
+				{
+					...returned.result,
+					extras: new Map(returned.result.extras),
+				},
+				lookup.responses,
+			);
+			if (result.kind !== "matches") return false;
+			lookupCounts.push(result.values.size);
+			return true;
+		};
+		if (args.androidLookup?.length) {
+			if (args.previous) return unavailable;
+			const listOrder = [
+				...chain.filter((menu) => parentChoices[menu]?.length),
+				...(bound.length > 0 ? [selectingMenu] : []),
+			];
+			const receipts = new Map(
+				args.androidLookup.map((receipt) => [receipt.moduleUuid, receipt]),
+			);
+			if (
+				receipts.size !== args.androidLookup.length ||
+				[...receipts.keys()].some((menu) => !listOrder.includes(menu))
+			)
+				return unavailable;
+			for (const menu of listOrder) {
+				const receipt = receipts.get(menu);
+				if (!receipt) continue;
+				const earlier = caseListStepSession(doc, menu, {
+					menuSelections,
+					caseDatabase: snapshot,
+					session,
+				});
+				if (!(await observeLookup(receipt, earlier.chosenCaseIds)))
+					return unavailable;
+			}
+		}
 		const resolve = (choices: FormOpeningProjection["choices"]) =>
 			entrySessionData(doc, args.form, {
 				appId: args.app,
@@ -766,6 +847,7 @@ async function readOpening(
 					caseName: rows.get(caseId)?.case_name ?? "",
 				})),
 				menuSelections,
+				caseListLookupCounts: lookupCounts,
 				heldEntryValues: prior.resolvedEntries,
 				entryChoices: choices.map((choice) => ({
 					selectionUuid: choice.selection,
@@ -775,7 +857,7 @@ async function readOpening(
 			});
 		let choices = prior.choices;
 		let reached = resolve(choices);
-		const carried = new Map(
+		const carried = new Map<Uuid, z.infer<typeof manualChoiceSchema>>(
 			(args.carried ?? prior.carried ?? []).map((choice) => [
 				choice.selection,
 				choice,
@@ -819,7 +901,16 @@ async function readOpening(
 				))
 			)
 				return reopen;
-			choices = [...choices, choice];
+			if (
+				choice.androidLookup &&
+				(choice.androidLookup.moduleUuid !== next.moduleUuid ||
+					!(await observeLookup(choice.androidLookup, next.chosenCaseIds)))
+			)
+				return unavailable;
+			choices = [
+				...choices,
+				{ selection: choice.selection, caseId: choice.caseId },
+			];
 			carried.delete(choice.selection);
 			manual = undefined;
 			prior = {
@@ -877,6 +968,7 @@ async function readOpening(
 			// The session keeps its records without a prototype; a Server
 			// Action answers only with plain objects, so each is copied into one.
 			sessionData: { ...reached.data },
+			...(lookupCounts.length && { caseListLookupCounts: lookupCounts }),
 			datums: { ...reached.datumsByRef },
 			resolvedEntries: { ...reached.resolvedEntryValues },
 			complete: !reached.nextSelection,

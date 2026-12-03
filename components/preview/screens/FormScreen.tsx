@@ -1319,6 +1319,7 @@ function ReadyFormScreen({
 							heldEntryValues,
 							openedEntryKey: opening?.entry,
 							openingLookup: openedLookup,
+							caseListLookupCounts: opening?.projection.caseListLookupCounts,
 							searches,
 							entryChoices,
 							menuSelections: menuCaseSelections,
@@ -1336,6 +1337,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			opening?.projection.caseListLookupCounts,
 			draft,
 			resumedOpening,
 			openedLookup,
@@ -2363,6 +2365,7 @@ function ReadyFormScreen({
 					result.kind === "registration" ? result.caseId : undefined,
 				),
 				caseDatabase: refreshedCaseDatabase,
+				caseListLookupCounts: submitted.entrySession?.caseListLookupCounts,
 				lookupData: controller.previewLookupDataSnapshot,
 				...(submitted.entrySession?.searches === undefined
 					? {}

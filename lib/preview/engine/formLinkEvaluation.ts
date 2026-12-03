@@ -144,6 +144,7 @@ export interface FormLinkEvaluationInput {
 	/** The source entry's session map once its submission landed
 	 *  (`entrySessionData.ts::afterSubmitSessionDatums`). */
 	readonly sessionDatums: ReadonlyMap<string, SessionDatumValue>;
+	readonly caseListLookupCounts?: readonly number[];
 	/** The entry-captured device snapshot with the committed submission patch
 	 * applied. A fresh restore is not equivalent: it can omit a case the local
 	 * device just closed or reassigned and still retains until sync. */
@@ -426,6 +427,7 @@ function formLinkSecondaryInstances(
 ): ReadonlyMap<string, XPathInstance> {
 	return secondaryXPathInstances({
 		session: input.session,
+		caseListLookupCounts: input.caseListLookupCounts,
 		lookupData: input.lookupData ?? null,
 		caseDatabase: input.caseDatabase ?? null,
 		caseTypes: materializableCaseTypes(input.doc),

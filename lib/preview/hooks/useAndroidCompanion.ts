@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { Uuid } from "@/lib/domain/uuid";
 import {
 	canOpenAndroidCompanion,
 	openAndroidCompanion,
@@ -10,13 +11,13 @@ import type {
 	AndroidCompanionLaunch,
 	AndroidCompanionResult,
 } from "../engine/androidCompanionProtocol";
-import type { Uuid } from "@/lib/domain/uuid";
 
 type OpenRequest = Awaited<ReturnType<typeof openAndroidCompanion>>;
 
 interface Attempt {
 	readonly controller: AbortController;
 	opened?: OpenRequest;
+	keep?: boolean;
 }
 
 function waitForPoll(signal: AbortSignal): Promise<void> {
@@ -35,7 +36,7 @@ function waitForPoll(signal: AbortSignal): Promise<void> {
 async function retire(attempt: Attempt) {
 	attempt.controller.abort();
 	try {
-		await attempt.opened?.retire();
+		if (!attempt.keep) await attempt.opened?.retire();
 	} catch {
 		// The bounded server expiry also retires a closed or offline tab.
 	}
@@ -52,14 +53,16 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 		() => setAvailable(canOpenAndroidCompanion(navigator.userAgent)),
 		[],
 	);
-	useEffect(
-		() => () => {
+	useEffect(() => {
+		setLink(undefined);
+		setPending(false);
+		setError(undefined);
+		return () => {
 			const previous = current.current;
 			current.current = undefined;
 			if (previous) void retire(previous);
-		},
-		[frameKey],
-	);
+		};
+	}, [frameKey]);
 
 	async function start(
 		owner: Uuid,
@@ -67,7 +70,8 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 		receive: (
 			result: AndroidCompanionResult,
 			signal: AbortSignal,
-		) => Promise<void>,
+			id: Uuid,
+		) => Promise<boolean | void>,
 	): Promise<void> {
 		if (!frame || !available || current.current) return;
 		const attempt: Attempt = { controller: new AbortController() };
@@ -91,7 +95,7 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 					throw new Error(
 						"This Android request expired. You can open the app again.",
 					);
-				await receive(read.result, signal);
+				attempt.keep = (await receive(read.result, signal, opened.id)) === true;
 				break;
 			}
 		} catch (failure) {

@@ -425,6 +425,14 @@ export interface SelectedParentCases {
  * projections, but consumers should keep the count proportional to
  * the case list's authored shape.
  */
+export type AndroidCalloutRecordKey =
+	| {
+			readonly kind: "record-id";
+			readonly prefix?: string;
+			readonly suffix?: string;
+	  }
+	| { readonly kind: "expression"; readonly expression: DomainExpression };
+
 export interface QueryArgs {
 	appId: string;
 	caseType: string;
@@ -831,6 +839,8 @@ export type CalculatedValue = JsonValue | Date;
  *      byte-length check that throws a `compilerBugMessage`
  *      naming the over-cap alias.
  */
+export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
+
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
 	/** Whether the searching worker's restore holds this row; present only
@@ -1277,6 +1287,18 @@ export interface CaseStore extends SchemaCaseStore {
 	 * regardless of whether the query carried calc projections.
 	 */
 	query(args: QueryArgs): Promise<CaseRowWithCalculated[]>;
+
+	/** An Android companion's ranked matches over the same authorized list
+	 * population, before its page. Multiple eligible rows can share a key. */
+	queryAndroidCalloutMatches?(
+		args: QueryArgs,
+		key: AndroidCalloutRecordKey | undefined,
+		values: ReadonlyMap<string, string>,
+	): Promise<{
+		readonly rows: readonly CaseRowWithCalculated[];
+		readonly totalCount: number;
+		readonly offset: number;
+	}>;
 
 	/** The selected records a flat close opens on. No full device restore. */
 	readFlatCloseSelection(args: {
