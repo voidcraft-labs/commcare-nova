@@ -54,12 +54,18 @@ import {
 	targetWireIdentity,
 } from "@/lib/commcare/wireIdentity";
 import type { FormParseIssueCode } from "@/lib/commcare/xpath/formParseIssues";
-import type { Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	authoredCaseIdPrefix,
+	sharedCaseIdOriginPrefix,
+} from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { isMediaKind } from "@/lib/domain/multimedia";
+import type { KeyedCaseScope } from "@/lib/domain/placements";
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import type { Finding } from "@/lib/publish/hqFindings";
+import { keyedCaseIdPrefixesFor } from "../adoption";
 import type { HqMediaPath } from "../hqMedia";
 import {
 	hqSourceBaselineText,
@@ -82,12 +88,42 @@ import {
 	readingMediaIndex,
 } from "../reading/projectData/media";
 import type { TargetIdentity } from "../targetIdentity";
+
 import {
 	alignedFromSource,
 	inStoredKeyOrder,
 	sourceFromBaseline,
 } from "./baselineSource";
 import type { ReferenceDocument } from "./reference";
+
+/** Recover the Preview namespace from the exact prefix this target received. */
+function keyedCaseOriginsForTarget(doc: BlueprintDoc, target: TargetIdentity) {
+	const overrides = keyedCaseIdPrefixesFor(doc, target.keyedCaseIds);
+	const origins = new Map<string, string>();
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			if (
+				operation.action !== "create" ||
+				operation.placement?.kind !== "save-to-case"
+			)
+				continue;
+			const origin = operation.placement.keyedCaseOrigin;
+			const retained = sharedCaseIdOriginPrefix(origin, operation.caseType);
+			if (retained === undefined) continue;
+			const targetPrefix =
+				overrides.get(operation.uuid) ??
+				authoredCaseIdPrefix({
+					appId: doc.appId,
+					formUuid: form.uuid,
+					operationUuid: operation.uuid,
+					caseType: operation.caseType,
+					retainedPrefix: retained,
+				});
+			origins.set(targetPrefix, retained);
+		}
+	}
+	return origins;
+}
 
 export interface HqChangeReadings {
 	/** The reading of the baseline's source. */
@@ -376,6 +412,7 @@ export function* makeHqChangeReadingsSteps(
 	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
+		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(reference.doc, target),
 		knownSharedCaseKeys: new Map(
 			Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
 				(caseOperations ?? []).flatMap(({ placement }) => {
@@ -438,7 +475,7 @@ export function* makeHqChangeReadingsSteps(
 	};
 	const nowSource = inStoredKeyOrder(input.now.source);
 	yield;
-	const nowInput: ReaderInput = {
+	const nextSourceInput: ReaderInput = {
 		...shared,
 		// A legacy preload must come back in its observed position. The old
 		// document may have represented it by a field default.
@@ -497,6 +534,21 @@ export function* makeHqChangeReadingsSteps(
 					? "base-needs-project-data"
 					: "base-unreadable",
 		};
+	// A single block can move to a different form or path while keeping its
+	// case ID prefix. Read the previous identities from the baseline as well
+	// as the persisted placement, since older documents did not hold origins.
+	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
+		shared.knownSharedCaseKeys,
+	);
+	for (const { prefix, formUuid, operationUuid, caseType } of base.draft
+		.identities.keyedCreates) {
+		const origin = shared.knownKeyedCaseOrigins.get(prefix) ?? prefix;
+		knownSharedCaseKeys.set(origin, [
+			...(knownSharedCaseKeys.get(origin) ?? []),
+			{ formUuid, operationUuid, caseType },
+		]);
+	}
+	const nowInput: ReaderInput = { ...nextSourceInput, knownSharedCaseKeys };
 	const now = yield* readHqAppSteps(nowInput, options);
 	yield;
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);

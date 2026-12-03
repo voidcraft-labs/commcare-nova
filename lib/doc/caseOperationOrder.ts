@@ -21,6 +21,9 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
+import { isConditionArm } from "@/lib/domain/expression/types";
+import { walkExpression } from "@/lib/domain/expression/walk";
+import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { firstModuleListingForm } from "@/lib/domain/formMembership";
 import { CASE_SCALAR_PROPERTY_NAMES } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
@@ -367,6 +370,7 @@ export function caseOperationWireOrderViolationDetails(
 		]),
 	);
 	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
+	const rootFields = fieldsOutsideRepeats(doc, formUuid);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
 	const earlierNonCreates: TargetedCaseOperation[] = [];
@@ -403,7 +407,12 @@ export function caseOperationWireOrderViolationDetails(
 				continue;
 			if (
 				earlierNonCreates.some((earlier) =>
-					keyedCreateOrderMatters(operation, earlier, createsByUuid),
+					keyedCreateOrderMatters(
+						operation,
+						earlier,
+						createsByUuid,
+						rootFields,
+					),
 				)
 			) {
 				broken.push({
@@ -423,7 +432,7 @@ export function caseOperationWireOrderViolationDetails(
 					producer.forEach?.repeat,
 					operation.forEach?.repeat,
 				) ||
-				!keyedCreateOrderMatters(producer, operation, createsByUuid)
+				!keyedCreateOrderMatters(producer, operation, createsByUuid, rootFields)
 			) {
 				continue;
 			}
@@ -490,6 +499,7 @@ function keyedCreateOrderMatters(
 	create: TargetedCaseOperation,
 	operation: TargetedCaseOperation,
 	creates: ReadonlyMap<Uuid, CaseOperation>,
+	rootFields: ReadonlySet<Uuid>,
 ): boolean {
 	if (operation.target.kind === "new") return false;
 	// HQ provisions the managed worker's case with a fresh hex UUID. A
@@ -548,14 +558,82 @@ function keyedCreateOrderMatters(
 			return true;
 		const createdValue = createdProperties.get(property);
 		if (createdValue === undefined) return false;
-		// Two repeat instances need not evaluate the same expression to
-		// the same value. A literal is invariant across the iterations.
 		return !(
-			value.kind === "term" &&
-			value.term.kind === "literal" &&
-			deepEqual(createdValue, value)
+			deepEqual(createdValue, value) && repeatInvariantValue(value, rootFields)
 		);
 	});
+}
+
+function fieldsOutsideRepeats(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+): ReadonlySet<Uuid> {
+	const fields = new Set<Uuid>();
+	const visit = (parent: Uuid) => {
+		for (const uuid of orderedFieldUuids(doc, parent)) {
+			const field = doc.fields[uuid];
+			if (field === undefined || field.kind === "repeat") continue;
+			fields.add(uuid);
+			if (doc.fieldOrder[uuid] !== undefined) visit(uuid);
+		}
+	};
+	visit(formUuid);
+	return fields;
+}
+
+/** One submitted answer outside all repeats is shared by every row. Pure
+ * calculations of those answers and constants are shared as well. */
+function repeatInvariantValue(
+	value: Expression,
+	rootFields: ReadonlySet<Uuid>,
+): boolean {
+	let invariant = true;
+	walkExpression(value, {
+		visitExpression(node) {
+			if (!invariant) return;
+			if (node.kind === "call") {
+				invariant =
+					FUNCTION_REGISTRY.get(node.fn)?.volatile !== true &&
+					node.fn !== "position" &&
+					node.fn !== "encrypt-string" &&
+					node.fn !== "depend";
+				return;
+			}
+			if (isConditionArm(node)) {
+				invariant =
+					node.kind !== "exists" &&
+					node.kind !== "missing" &&
+					node.kind !== "when-input-present";
+				return;
+			}
+			invariant =
+				node.kind === "term" ||
+				node.kind === "if" ||
+				node.kind === "switch" ||
+				node.kind === "concat" ||
+				node.kind === "coalesce" ||
+				node.kind === "arith" ||
+				node.kind === "negate" ||
+				node.kind === "double" ||
+				node.kind === "value-list" ||
+				node.kind === "date-add" ||
+				node.kind === "date-coerce" ||
+				node.kind === "datetime-coerce" ||
+				node.kind === "format-date" ||
+				node.kind === "choice-name";
+		},
+		visitTerm(term) {
+			invariant &&=
+				term.kind === "literal" ||
+				term.kind === "choice" ||
+				term.kind === "case-type" ||
+				(term.kind === "field" &&
+					term.role === undefined &&
+					term.filters === undefined &&
+					rootFields.has(term.uuid));
+		},
+	});
+	return invariant;
 }
 
 /** Repeat scopes whose runtime iterations enclose each operation scope,

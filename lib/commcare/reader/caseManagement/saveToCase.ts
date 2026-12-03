@@ -4727,6 +4727,7 @@ function operationOf(
 	byPath: ReadonlyMap<string, Uuid>,
 	ownerChoice: "absent" | "acting-user",
 	sharedKeys: ReadonlyMap<string, KeyedCaseScope[]>,
+	knownOrigins: ReadonlyMap<string, string> | undefined,
 ): CaseOperation | undefined {
 	const repeat = one.block.repeat?.uuid;
 	const scopeLength =
@@ -4736,10 +4737,12 @@ function operationOf(
 		string,
 		...string[],
 	];
-	const legacyScopes =
+	const sourcePrefix =
 		one.target.kind === "new" && one.target.idPrefix !== undefined
-			? sharedKeys.get(one.target.idPrefix)
+			? (knownOrigins?.get(one.target.idPrefix) ?? one.target.idPrefix)
 			: undefined;
+	const legacyScopes =
+		sourcePrefix === undefined ? undefined : sharedKeys.get(sourcePrefix);
 	const placement = {
 		kind: "save-to-case" as const,
 		...(repeat !== undefined && { repeat }),
@@ -4764,11 +4767,10 @@ function operationOf(
 		}),
 		...(one.retypeIndex !== undefined && { retypeIndex: one.retypeIndex }),
 		...(one.action === "create" &&
-			one.target.kind === "new" &&
-			one.target.idPrefix !== undefined && {
+			sourcePrefix !== undefined && {
 				keyedCaseOrigin: {
 					caseType: one.caseType,
-					prefix: one.target.idPrefix,
+					prefix: sourcePrefix,
 					...(legacyScopes !== undefined && { legacyScopes }),
 				},
 			}),
@@ -5013,7 +5015,13 @@ export function writeSaveToCaseOperations(
 	const byPath = createPaths(form, reading);
 	const operations: CaseOperation[] = [];
 	for (const one of reading.proposals) {
-		const operation = operationOf(one, byPath, "absent", sharedKeys);
+		const operation = operationOf(
+			one,
+			byPath,
+			"absent",
+			sharedKeys,
+			ctx.input.knownKeyedCaseOrigins,
+		);
 		if (operation === undefined) {
 			ctx.accounting.finding(SAVE_TO_CASE_CLAIMS.outsideShape, one.place);
 			continue;
@@ -5090,11 +5098,15 @@ export function readSharedKeyedCaseScopes(
 		for (const form of module.forms)
 			for (const one of READINGS.get(form)?.proposals ?? [])
 				if (one.target.kind === "new" && one.target.idPrefix !== undefined)
-					add(one.target.idPrefix, {
-						formUuid: form.uuid,
-						operationUuid: one.uuid,
-						caseType: one.caseType,
-					});
+					add(
+						ctx.input.knownKeyedCaseOrigins?.get(one.target.idPrefix) ??
+							one.target.idPrefix,
+						{
+							formUuid: form.uuid,
+							operationUuid: one.uuid,
+							caseType: one.caseType,
+						},
+					);
 	const shared = new Map<string, KeyedCaseScope[]>();
 	for (const [prefix, scopes] of groups)
 		if (scopes.size > 1)
