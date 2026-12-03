@@ -48,7 +48,14 @@ import {
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { eq, formField, input, literal, term } from "@/lib/domain/expression";
+import {
+	eq,
+	formField,
+	input,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseText } from "@/lib/domain/prose";
 import { createEvaluationApp } from "../../engine/__tests__/evaluationFixture";
@@ -2187,109 +2194,151 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
-it("shows the exact submitted optional Search answer on the chosen result's Details", async () => {
-	const inputUuid = testUuid("app-test-result-detail-input");
-	const columnUuid = testUuid("app-test-result-detail-column");
-	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc({
-		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-		caseTypes: [{ name: "person", properties: [] }],
-		modules: [
-			{
-				name: "People",
-				caseType: "person",
-				caseListConfig: {
-					columns: [
-						...list.columns,
-						{
-							...calculatedColumn(
-								columnUuid,
-								"Submitted name",
-								term(literal("Local")),
-								{
-									notOnList: true,
-									visibleInList: false,
-								},
-							),
-							searchResultDetail: {
-								inputUuid,
-								prefix: "Entered [",
-								suffix: "]",
+it.each(["text", "compound"] as const)(
+	"shows the submitted optional Search answer in App Test (%s)",
+	async (mode) => {
+		const inputUuid = testUuid("app-test-result-detail-input");
+		const columnUuid = testUuid("app-test-result-detail-column");
+		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc({
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						columns: [
+							...list.columns,
+							{
+								...calculatedColumn(
+									columnUuid,
+									"Submitted name",
+									term(literal("Local")),
+									{
+										...(mode === "text" && {
+											notOnList: true,
+											visibleInList: false,
+										}),
+									},
+								),
+								...(mode === "text"
+									? {
+											searchResultDetail: {
+												inputUuid,
+												prefix: "Entered [",
+												suffix: "]",
+											},
+										}
+									: {
+											searchResultCalculation: {
+												expression: {
+													kind: "concat" as const,
+													parts: [
+														term(prop("person", "case_name")),
+														term(literal(" Entered [")),
+														{
+															kind: "call" as const,
+															fn: "string",
+															args: [term(input(inputUuid))],
+														},
+														term(literal("]")),
+													],
+												},
+											},
+										}),
 							},
-						},
-					],
-					listColumnOrder: [...list.listColumnOrder, columnUuid],
-					detailColumnOrder: [...list.detailColumnOrder, columnUuid],
-					searchInputs: [
-						simpleSearchInputDef(
-							inputUuid,
-							"person_name",
-							"Name",
-							"text",
-							"case_name",
-						),
-					],
-				},
-				forms: [
-					{
-						name: "Visit",
-						type: "followup",
-						fields: [f({ id: "note", kind: "text" })],
+						],
+						listColumnOrder: [...list.listColumnOrder, columnUuid],
+						detailColumnOrder: [...list.detailColumnOrder, columnUuid],
+						searchInputs: [
+							simpleSearchInputDef(
+								inputUuid,
+								"person_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
 					},
-				],
-			},
-		],
-	});
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(doc, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	for (const answer of ["Maya", undefined]) {
-		let current = await startAppTest(scope, {
-			requestId: answer ?? "without-answer",
-			expectedBlueprintSeq: 0,
-			input: {
-				purpose: "Show the submitted prompt from the settled result",
-				scenario: {
-					records: [
+					forms: [
 						{
-							id: "maya-person",
-							caseType: "person",
-							name: "Maya",
-							properties: {},
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
 						},
 					],
 				},
-			},
+			],
 		});
-		const act = async (action: AppTestAction) => {
-			current = await continueAppTest(scope, {
-				testId: current.testId,
-				expectedStep: current.step,
-				requestId: `step-${current.step}`,
-				action,
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		for (const answer of ["Maya", undefined]) {
+			let current = await startAppTest(scope, {
+				requestId: answer ?? "without-answer",
+				expectedBlueprintSeq: 0,
+				input: {
+					purpose: "Show the submitted prompt from the settled result",
+					scenario: {
+						records: [
+							{
+								id: "maya-person",
+								caseType: "person",
+								name: "Maya",
+								properties: {},
+							},
+						],
+					},
+				},
 			});
-			return current.observation;
-		};
-		expect(
-			await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] }),
-		).toMatchObject({ screen: "search" });
-		expect(
-			await act({
-				kind: "search",
-				answers: answer ? [{ name: "person_name", value: answer }] : [],
-			}),
-		).toMatchObject({ screen: "results", results: { kind: "rows" } });
-		expect(
-			await act({ kind: "select", caseIds: ["maya-person"] }),
-		).toMatchObject({
-			screen: "details",
-			record: { calculated: { [columnUuid]: `Entered [${answer ?? ""}]` } },
-		});
-	}
-});
+			const act = async (action: AppTestAction) => {
+				current = await continueAppTest(scope, {
+					testId: current.testId,
+					expectedStep: current.step,
+					requestId: `step-${current.step}`,
+					action,
+				});
+				return current.observation;
+			};
+			expect(
+				await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] }),
+			).toMatchObject({ screen: "search" });
+			expect(
+				await act({
+					kind: "search",
+					answers: answer ? [{ name: "person_name", value: answer }] : [],
+				}),
+			).toMatchObject({
+				screen: "results",
+				results: {
+					kind: "rows",
+					...(mode === "compound" && {
+						rows: [
+							{
+								case_id: "maya-person",
+								calculated: { [columnUuid]: `Maya Entered [${answer ?? ""}]` },
+							},
+						],
+					}),
+				},
+			});
+			expect(
+				await act({ kind: "select", caseIds: ["maya-person"] }),
+			).toMatchObject({
+				screen: "details",
+				record: {
+					calculated: {
+						[columnUuid]: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`,
+					},
+				},
+			});
+		}
+	},
+);
 
 it.each([
 	{ literalKey: false, formRead: false },
@@ -6223,15 +6272,47 @@ it("automatically opens and atomically closes the whole ordered case datum", {
 });
 
 it.each([
-	{ type: "close", automatic: false, maximum: 101, count: 101 },
-	{ type: "close", automatic: true, maximum: 101, count: 101 },
-	{ type: "followup", automatic: true, maximum: 501, count: 2 },
-] as const)(
-	"opens a bounded $type App Test with automatic selection $automatic and an authored limit of $maximum",
 	{
-		timeout: 30_000,
+		type: "close",
+		automatic: false,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
 	},
-	async ({ type, automatic, maximum, count }) => {
+	{
+		type: "close",
+		automatic: true,
+		maximum: 101,
+		count: 101,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 2,
+		writesNote: false,
+	},
+	{
+		type: "followup",
+		automatic: true,
+		maximum: 501,
+		count: 101,
+		writesNote: true,
+	},
+	{
+		type: "followup",
+		automatic: false,
+		maximum: 501,
+		count: 501,
+		writesNote: true,
+	},
+] as const)(
+	"opens a bounded $type App Test with automatic selection $automatic, a limit of $maximum and writes $writesNote",
+	{
+		timeout: 60_000,
+	},
+	async ({ type, automatic, maximum, count, writesNote }) => {
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -6239,7 +6320,14 @@ it.each([
 		);
 		const doc = buildDoc({
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-			caseTypes: [{ name: "person", properties: [] }],
+			caseTypes: [
+				{
+					name: "person",
+					properties: writesNote
+						? [{ name: "visit_note", label: "Visit note" }]
+						: [],
+				},
+			],
 			modules: [
 				{
 					name: "Close records",
@@ -6260,7 +6348,16 @@ it.each([
 							name: "Close these records",
 							type,
 							postSubmit: "app_home",
-							fields: [f({ kind: "hidden", id: "done", calculate: "'yes'" })],
+							fields: [
+								f({
+									kind: "hidden",
+									id: "done",
+									calculate: "'yes'",
+									...(writesNote && {
+										caseWrite: { caseType: "person", property: "visit_note" },
+									}),
+								}),
+							],
 						},
 					],
 				},
@@ -6274,7 +6371,8 @@ it.each([
 			name: `Name ${count - index}`,
 		}));
 		const caseIds = records.map(({ id }) => id);
-		const ordered = automatic ? caseIds : caseIds.toReversed();
+		const staged = !automatic && count > 200;
+		let ordered = automatic ? caseIds : caseIds.toReversed();
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
@@ -6286,7 +6384,7 @@ it.each([
 			expectedBlueprintSeq: 0,
 			input: {
 				purpose: "Submit the form for all chosen records together",
-				scenario: { records },
+				...(!staged && { scenario: { records } }),
 			},
 		});
 		let request = 0;
@@ -6300,14 +6398,50 @@ it.each([
 			return current.observation;
 		};
 		try {
+			if (staged) {
+				// The normal seed input is limited to 200 rows. Only this isolated
+				// namespace supplies the larger worker population for the test.
+				const cases = sql.id(appTestNamespace(current.testId), "cases");
+				await sql`INSERT INTO ${cases}
+					(app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+					SELECT ${scope.appId}, ${scope.projectId}, record.id, 'person', record.name,
+						'open', ${scope.actorUserId}, '{}'::jsonb
+					FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS record(id text, name text)
+				`.execute(h.db());
+				await step({ kind: "sync" });
+			}
 			expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
 				screen: automatic ? "menu" : "browse",
 			});
-			if (!automatic)
+			if (staged) {
+				ordered = [];
+				for (let offset = 0; offset < count; offset += 50) {
+					const page = await step({ kind: "page", offset });
+					const rendered = page.renderedResults as {
+						rows: readonly { recordId: string }[];
+					};
+					const displayed = rendered.rows.map(({ recordId }) => recordId);
+					const checked = displayed.toReversed();
+					ordered.push(...checked);
+					expect(
+						await step({
+							kind: "checkRecords",
+							caseIds: checked,
+							checked: true,
+						}),
+					).toMatchObject({ checkedCount: ordered.length });
+				}
+				expect(new Set(ordered).size).toBe(count);
+				expect(await step({ kind: "continueSelection" })).toMatchObject({
+					screen: "menu",
+					selectedCount: count,
+				});
+			} else if (!automatic) {
 				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
 					screen: "menu",
 					selected: ordered.map((id) => expect.objectContaining({ id })),
 				});
+			}
 			expect(await step({ kind: "form", formUuid })).toMatchObject({
 				screen: "form",
 			});
@@ -6322,6 +6456,14 @@ it.each([
 			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
 				type === "close" ? caseIds : [],
 			);
+			if (writesNote) {
+				const noted = await sql<{ case_id: string }>`
+					SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
+					WHERE case_type = 'person' AND properties->>'visit_note' = 'yes'
+					ORDER BY case_id
+				`.execute(h.db());
+				expect(noted.rows.map(({ case_id }) => case_id)).toEqual(caseIds);
+			}
 		} finally {
 			await step({ kind: "finish" });
 		}

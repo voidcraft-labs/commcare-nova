@@ -15,6 +15,7 @@ import {
 	getFormOpeningData,
 	type OpeningDataKey,
 	putFormOpeningData,
+	putFormOpeningDataBatch,
 } from "@/lib/db/formOpeningData";
 import { withAppTx } from "@/lib/db/pg";
 import { previewSearchCatalogIn } from "@/lib/deployment/previewSearchSettings";
@@ -181,71 +182,71 @@ export async function keepSearchResult(
 	return keepSearchResponse({ kind: "form", scope }, context, instance);
 }
 
-/** A result Detail keeps only the offered case IDs and the referenced prompts. */
+type EncodedCalculation = SearchResultDetailCalculation["values"][number] & {
+	readonly date?: true;
+};
+type DetailReceiptPart = { readonly caseId: string; readonly digest: string };
+type EncodedDetailFrame = Omit<SearchResultDetailFrame, "calculations"> & {
+	readonly resultParts?: readonly DetailReceiptPart[];
+	// Recognize receipts produced by a session that was already open.
+	readonly calculations?: readonly {
+		readonly caseId: string;
+		readonly values: readonly EncodedCalculation[];
+	}[];
+};
+
+/** Keep the offered roster and submitted answers once. Each case has its own
+ * calculation part, so opening Details reads at most that case's values. */
 export async function keepSearchResultDetail(
 	scope: SearchResultDetailScope,
 	context: Context,
 	frame: SearchResultDetailFrame,
 ): Promise<string> {
-	return keepSearchResponse(
-		{ kind: "detail", scope },
+	const audience = { kind: "detail", scope } as const;
+	const key = await withCurrentAudience(
+		audience,
 		context,
-		encodeSearchResultDetail(frame),
+		(current) => current,
 	);
+	if (key === undefined) throw new Error("Search response scope is missing.");
+	const parts = new Map<string, Buffer>();
+	const resultParts: DetailReceiptPart[] = [];
+	const visible = new Set(frame.visibleCaseIds);
+	for (const { caseId, values } of frame.calculations ?? []) {
+		if (!visible.has(caseId)) continue;
+		const bytes = await compress(
+			JSON.stringify(
+				values.map(({ columnUuid, value }) => ({
+					columnUuid,
+					value,
+					...(value instanceof Date && { date: true }),
+				})),
+			),
+		);
+		const digest = bytesDigest(bytes);
+		resultParts.push({ caseId, digest });
+		parts.set(digest, bytes);
+	}
+	const root = await compress(
+		encodeSearchResultDetail({
+			visibleCaseIds: frame.visibleCaseIds,
+			answers: frame.answers,
+			...(resultParts.length > 0 && { resultParts }),
+		}),
+	);
+	const digest = bytesDigest(root);
+	parts.set(digest, root);
+	await putFormOpeningDataBatch(key, parts);
+	return digest;
 }
 
-/** Count the exact UTF-8 JSON size, including escaping, before allocating
- * the complete value or compressing it for durable opening storage. */
-function encodeSearchResultDetail(frame: SearchResultDetailFrame): string {
-	const prefix = '{"visibleCaseIds":[';
-	const middle = '],"answers":[';
-	const calculationPrefix =
-		frame.calculations === undefined ? "" : '],"calculations":[';
-	const suffix = "]}";
-	let bytes =
-		prefix.length + middle.length + calculationPrefix.length + suffix.length;
-	const add = (chunk: string, index: number) => {
-		bytes += Buffer.byteLength(chunk, "utf8") + (index === 0 ? 0 : 1);
-		if (bytes > MAX_SEARCH_DETAIL_FRAME_BYTES)
-			throw new SearchDetailFrameTooLarge();
-		return chunk;
-	};
-	const encodeId = (id: string, index: number) => {
-		if (id.length > MAX_SEARCH_DETAIL_FRAME_BYTES)
-			throw new SearchDetailFrameTooLarge();
-		return add(JSON.stringify(id), index);
-	};
-	const ids = frame.visibleCaseIds.map(encodeId);
-	const answers = frame.answers.map(({ inputUuid, answer }, index) => {
-		if ((answer?.length ?? 0) > MAX_SEARCH_DETAIL_FRAME_BYTES)
-			throw new SearchDetailFrameTooLarge();
-		return add(JSON.stringify({ inputUuid, answer }), index);
-	});
-	const calculations =
-		frame.calculations
-			?.map(({ caseId, values }, index) =>
-				add(
-					JSON.stringify({
-						caseId,
-						values: values.map(({ columnUuid, value }) => ({
-							columnUuid,
-							value,
-							...(value instanceof Date && { date: true }),
-						})),
-					}),
-					index,
-				),
-			)
-			.join(",") ?? "";
-	return (
-		prefix +
-		ids.join(",") +
-		middle +
-		answers.join(",") +
-		calculationPrefix +
-		calculations +
-		suffix
-	);
+/** Bound the common metadata, including JSON escaping. Calculation parts
+ * are written separately and do not consume this frame's metadata budget. */
+function encodeSearchResultDetail(frame: EncodedDetailFrame): string {
+	const json = JSON.stringify(frame);
+	if (Buffer.byteLength(json, "utf8") > MAX_SEARCH_DETAIL_FRAME_BYTES)
+		throw new SearchDetailFrameTooLarge();
+	return json;
 }
 
 async function keepSearchResponse(
@@ -317,36 +318,60 @@ export async function readKeptSearchResultDetailFrame(
 	receipt: string | undefined,
 	caseId: string,
 ): Promise<SearchResultDetailFrame | undefined> {
-	type EncodedFrame = Omit<SearchResultDetailFrame, "calculations"> & {
-		readonly calculations?: readonly {
-			readonly caseId: string;
-			readonly values: readonly (SearchResultDetailCalculation["values"][number] & {
-				readonly date?: true;
-			})[];
-		}[];
-	};
-	const frame = (await readKeptSearchResponse(
+	const key = digestKey.safeParse(receipt);
+	if (!key.success) return;
+	return withCurrentAudience(
 		{ kind: "detail", scope },
 		context,
-		receipt,
-	)) as EncodedFrame | undefined;
-	if (!frame?.visibleCaseIds.includes(caseId)) return undefined;
-	const calculation = frame.calculations?.find((row) => row.caseId === caseId);
-	return {
-		visibleCaseIds: frame.visibleCaseIds,
-		answers: frame.answers,
-		...(calculation && {
-			calculations: [
-				{
-					caseId,
-					values: calculation.values.map(({ columnUuid, value, date }) => ({
-						columnUuid,
-						value: date && typeof value === "string" ? new Date(value) : value,
-					})),
-				},
-			],
-		}),
-	};
+		async (audience, tx) => {
+			const frame = await decodeKeptValue<EncodedDetailFrame>(
+				{ ...audience, contentDigest: key.data },
+				tx,
+				MAX_SEARCH_DETAIL_FRAME_BYTES,
+			);
+			if (
+				!Array.isArray(frame?.visibleCaseIds) ||
+				!frame.visibleCaseIds.includes(caseId)
+			)
+				return;
+			const part = frame.resultParts?.find((row) => row.caseId === caseId);
+			const values = part
+				? await decodeKeptValue<readonly EncodedCalculation[]>(
+						{ ...audience, contentDigest: part.digest },
+						tx,
+					)
+				: frame.calculations?.find((row) => row.caseId === caseId)?.values;
+			if (part && values === undefined) return;
+			return {
+				visibleCaseIds: frame.visibleCaseIds,
+				answers: frame.answers,
+				...(values && {
+					calculations: [
+						{
+							caseId,
+							values: values.map(({ columnUuid, value, date }) => ({
+								columnUuid,
+								value:
+									date && typeof value === "string" ? new Date(value) : value,
+							})),
+						},
+					],
+				}),
+			};
+		},
+	);
+}
+
+/** Only producer-owned, content-verified bytes are decoded. */
+async function decodeKeptValue<T>(
+	key: OpeningDataKey,
+	tx: QueryExecutorProvider,
+	maxOutputLength?: number,
+): Promise<T | undefined> {
+	const bytes = await getFormOpeningData(key, tx);
+	if (bytes === undefined || bytesDigest(bytes) !== key.contentDigest) return;
+	const json = await decompress(bytes, { maxOutputLength });
+	return JSON.parse(json.toString("utf8")) as T;
 }
 
 async function readKeptSearchResponse(
@@ -356,15 +381,7 @@ async function readKeptSearchResponse(
 ): Promise<unknown> {
 	const parsed = digestKey.safeParse(receipt);
 	if (!parsed.success) return;
-	const bytes = await withCurrentAudience(audience, context, (key, tx) =>
-		getFormOpeningData({ ...key, contentDigest: parsed.data }, tx),
+	return withCurrentAudience(audience, context, (key, tx) =>
+		decodeKeptValue({ ...key, contentDigest: parsed.data }, tx),
 	);
-	if (bytes === undefined || bytesDigest(bytes) !== parsed.data) return;
-	const json =
-		audience.kind === "detail"
-			? await decompress(bytes, {
-					maxOutputLength: MAX_SEARCH_DETAIL_FRAME_BYTES,
-				})
-			: await decompress(bytes);
-	return JSON.parse(json.toString("utf8"));
 }

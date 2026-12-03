@@ -25,6 +25,11 @@ type ResolvedResultText = { readonly localText: string } & (
 	  }
 );
 
+function startsWithSearch(module: Module): boolean {
+	const workflow = moduleSearchWorkflow(module);
+	return workflow === "searchFirst" || workflow === "skipToResults";
+}
+
 function literalText(column: CalculatedColumn): string | undefined {
 	const expr = column.expression;
 	return expr.kind === "term" &&
@@ -56,7 +61,7 @@ export function resolveSearchResultDetailRoute(
 	const onList = "onList" in branch && branch.onList === true;
 	if (
 		config === undefined ||
-		moduleSearchWorkflow(module) !== "searchFirst" ||
+		!startsWithSearch(module) ||
 		moduleFormsReadSearch(module) ||
 		projectSearchOf(module) !== undefined ||
 		config.selection !== undefined ||
@@ -141,12 +146,20 @@ export function searchResultCalculationCanRun(
 		return false;
 	return (
 		!result.searchOnly ||
-		(moduleSearchWorkflow(module) === "searchFirst" &&
+		(startsWithSearch(module) &&
 			module.caseListMenuItem === undefined &&
 			column.visibleInDetail === false &&
 			column.visibleInList !== false &&
 			column.notOnList !== true)
 	);
+}
+
+export function showsSearchResultOnDetail(
+	column: ResolvedResultText | ResolvedResultCalculation,
+): boolean {
+	return "onDetail" in column
+		? column.onDetail
+		: !("onList" in column && column.onList);
 }
 
 type ResolvedResultCalculation = {

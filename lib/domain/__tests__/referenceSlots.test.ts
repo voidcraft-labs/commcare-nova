@@ -360,7 +360,7 @@ describe("registry shape invariants", () => {
 	it("slot ids and paths are unique within each entity", () => {
 		// The otherwise link takes a destination's target and carried-value
 		// slots at its own paths, and a second entry's choices take a form's
-		// choice slot at theirs; no other slot id is held twice.
+		// choice slot at theirs. A column’s Search branch shares the calculation slot.
 		const sharedLinkSlots = new Set([
 			"form_link_target",
 			"form_link_datum_name",
@@ -374,6 +374,10 @@ describe("registry shape invariants", () => {
 						!(
 							s.slot === "form_selection_source" &&
 							s.path.startsWith("shadowOf.")
+						) &&
+						!(
+							s.slot === "case_list_column_expression" &&
+							s.path.endsWith(".searchResultCalculation.expression")
 						),
 				)
 				.map((s) => s.slot);
