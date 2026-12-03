@@ -788,12 +788,12 @@ def test_search_value_guards_keep_legacy_source_extensions_and_certify_new_autho
     field = "instance('search-input:results')/input/field[@name = 'client_name']"
     guard = f"""not(count({field}) and contains({field}, "'") and contains({field}, '"'))"""
     another_guard = f"""not(contains(concat({field}, '"'), "'") and contains(concat({field}, '"'), '"'))"""
-    authored = f"regex({field}, '^[a-z]+$')"
+    authored = f"regex({field}, '^.+$')"
     source_path = "/modules/*/search_config/properties/*/validations/*/test"
     path = "/modules/0/search_config/properties/0/validations/0/test"
     partial = Difference("source", "search-source", "app.json", source_path, path, "changed", guard, f"({guard}) and ({another_guard})")
     certified = replace(partial, before=authored, after=f"({authored}) and ({guard})")
-    changed_rule = replace(certified, after=certified.after.replace("^[a-z]+$", "^.+$"))
+    changed_rule = replace(certified, after=certified.after.replace("^.+$", "^[a-z]+$"))
     document = SimpleNamespace(
         id="search-source", hq_authored=True,
         first_publish_places={"search-value-guards": ("/menu/0/search_config/properties/0/validations",)},
