@@ -2788,6 +2788,7 @@ export class PostgresCaseStore implements CaseStore {
 			ownerId?: string;
 			allowEmptyName?: true;
 			keepNameText?: true;
+			submittedScalars?: true;
 			parentRelationship?: CaseIndicesTable["relationship"];
 			parentIdentifier?: string;
 			caseIdTaken?: () => never;
@@ -2836,20 +2837,24 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.row.external_id === null || args.row.external_id === undefined
 				? { external_id: null }
 				: {
-						external_id: normalizedCaseScalar(
-							"external_id",
-							args.row.external_id,
-							"allow",
-						),
+						external_id: args.submittedScalars
+							? args.row.external_id
+							: normalizedCaseScalar(
+									"external_id",
+									args.row.external_id,
+									"allow",
+								),
 					}),
 			...(args.row.location_id === null || args.row.location_id === undefined
 				? { location_id: null }
 				: {
-						location_id: normalizedCaseScalar(
-							"location_id",
-							args.row.location_id,
-							"allow",
-						),
+						location_id: args.submittedScalars
+							? args.row.location_id
+							: normalizedCaseScalar(
+									"location_id",
+									args.row.location_id,
+									"allow",
+								),
 					}),
 			...(args.caseId === undefined ? {} : { case_id: args.caseId }),
 			app_id: args.appId,
@@ -3336,6 +3341,7 @@ export class PostgresCaseStore implements CaseStore {
 					...(a.ownerId === undefined ? {} : { ownerId: a.ownerId }),
 					...(a.allowEmptyName && { allowEmptyName: true as const }),
 					...(a.keepNameText && { keepNameText: true as const }),
+					submittedScalars: true,
 					...(a.neutralTextProperties !== undefined && {
 						neutralTextProperties: a.neutralTextProperties,
 					}),
@@ -3692,20 +3698,24 @@ export class PostgresCaseStore implements CaseStore {
 			...(args.patch.external_id === undefined
 				? {}
 				: {
-						external_id: normalizedCaseScalar(
-							"external_id",
-							args.patch.external_id,
-							"allow",
-						),
+						external_id: submitted
+							? args.patch.external_id
+							: normalizedCaseScalar(
+									"external_id",
+									args.patch.external_id,
+									"allow",
+								),
 					}),
 			...(args.patch.location_id === undefined
 				? {}
 				: {
-						location_id: normalizedCaseScalar(
-							"location_id",
-							args.patch.location_id,
-							"allow",
-						),
+						location_id: submitted
+							? args.patch.location_id
+							: normalizedCaseScalar(
+									"location_id",
+									args.patch.location_id,
+									"allow",
+								),
 					}),
 		};
 		await trx
