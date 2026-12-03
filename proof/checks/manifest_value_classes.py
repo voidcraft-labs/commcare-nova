@@ -6829,7 +6829,7 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
         identifier = grouping.get("index_identifier")
         template = detail.get("case_tile_template")
         if (template in ("custom", "icon_text_grid") and isinstance(identifier, str)
-                and (TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is not None
+                and (_tile_group_connection_attribute(identifier)
                      or _tile_filtered_connection(identifier) or _tile_wildcard_or_position(identifier))):
             if template == "icon_text_grid":
                 assigned = {value for col in _columns(detail) if isinstance(value := col.get("case_tile_field"), str)}
@@ -7302,8 +7302,8 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
         return False
     identifier, header_rows = group.get("index_identifier"), group.get("header_rows", 2)
     if not isinstance(identifier, str) or (
-        TILE_GROUP_CONNECTION.fullmatch(identifier) is None
-        and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
+        not _tile_group_connection_name(identifier)
+        and not _tile_group_connection_attribute(identifier)
         and not _tile_filtered_connection(identifier)
         and not _tile_wildcard_or_position(identifier)
     ):
@@ -15742,9 +15742,19 @@ def _custom_short_tile_group(use, templates=("custom",)):
     return at, (group, detail)
 
 
-TILE_GROUP_CONNECTION = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
-TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]* [A-Za-z_][A-Za-z0-9_.-]*")
-TILE_GROUP_CONNECTION_ATTRIBUTE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*/@(?:case_type|relationship)")
+def _tile_group_connection_name(identifier):
+    return _index_is_xml_name(identifier) and all(_worker_name_acceptance(identifier))
+
+
+def _tile_group_connection_attribute(identifier):
+    parts = identifier.split("/")
+    return (len(parts) == 2 and _tile_group_connection_name(parts[0])
+            and parts[1] in {"@case_type", "@relationship"})
+
+
+def _tile_group_connection_with_interior_space(identifier):
+    parts = identifier.split(" ")
+    return len(parts) == 2 and all(_tile_group_connection_name(part) for part in parts)
 
 
 def tile_group_by_connection_attribute(use, manifest):
@@ -15757,7 +15767,7 @@ def tile_group_by_connection_attribute(use, manifest):
     group, detail = tile
     identifier = group.get("index_identifier")
     return (isinstance(identifier, str)
-            and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is not None
+            and _tile_group_connection_attribute(identifier)
             and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
@@ -15798,7 +15808,7 @@ def _tile_connection_step(identifier):
     if not steps:
         return None
     kind, axis, name, tests = steps[0]
-    if (kind == "step" and axis == "child" and (name == "*" or TILE_GROUP_CONNECTION.fullmatch(name) is not None)
+    if (kind == "step" and axis == "child" and (name == "*" or _tile_group_connection_name(name))
             and (len(steps) == 1 or len(steps) == 2 and steps[1] in (
                 ("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ()),
             ))):
@@ -15846,7 +15856,7 @@ def tile_group_by_filtered_connection(use, manifest):
 
 def _tile_group_index_starts_with_hyphen(identifier):
     return (identifier.startswith("-")
-            and TILE_GROUP_CONNECTION.fullmatch(identifier[1:]) is not None)
+            and _tile_group_connection_name(identifier[1:]))
 
 
 def tile_group_index_starts_with_hyphen(use, manifest):
@@ -15868,13 +15878,13 @@ def tile_group_index_has_interior_space(use, manifest):
     if tile is None:
         return False
     identifier = tile[0].get("index_identifier")
-    return isinstance(identifier, str) and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is not None
+    return isinstance(identifier, str) and _tile_group_connection_with_interior_space(identifier)
 
 
 def _tile_group_index_has_two_steps(identifier):
     steps = identifier.split("/")
-    return (len(steps) == 2 and TILE_GROUP_CONNECTION.fullmatch(steps[0]) is not None
-            and (steps[1] == "*" or TILE_GROUP_CONNECTION.fullmatch(steps[1]) is not None))
+    return (len(steps) == 2 and _tile_group_connection_name(steps[0])
+            and (steps[1] == "*" or _tile_group_connection_name(steps[1])))
 
 
 def tile_group_index_traverses_scalar(use, manifest):
@@ -15897,11 +15907,11 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
         return False
     identifier = tile[0].get("index_identifier")
     return (isinstance(identifier, str) and identifier != ""
-            and TILE_GROUP_CONNECTION.fullmatch(identifier) is None
-            and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
+            and not _tile_group_connection_name(identifier)
+            and not _tile_group_connection_attribute(identifier)
             and not _tile_filtered_connection(identifier)
             and not _tile_wildcard_or_position(identifier)
-            and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is None
+            and not _tile_group_connection_with_interior_space(identifier)
             and not _tile_group_index_has_two_steps(identifier)
             and not _tile_group_index_starts_with_hyphen(identifier))
 
@@ -15916,8 +15926,8 @@ def tile_group_header_covers_all_cells(use, manifest):
     group, detail = tile
     name = group.get("index_identifier")
     return (isinstance(name, str)
-            and (TILE_GROUP_CONNECTION.fullmatch(name) is not None
-                 or TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(name) is not None
+            and (_tile_group_connection_name(name)
+                 or _tile_group_connection_attribute(name)
                  or _tile_filtered_connection(name) or _tile_wildcard_or_position(name))
             and _tile_header_covers_all_cells(group, detail))
 

@@ -277,11 +277,10 @@ describe("tiles", () => {
 		},
 	);
 
-	it("keeps successive tests on one connection with its chosen group key", async () => {
-		const source =
-			"my.parent[not(. = 'one')][@case_type = 'visit']/@relationship";
+	it.each(["my.parent", "_Δ-2.7"])("keeps successive tests on %s with its chosen group key", async (identifier) => {
+		const source = `${identifier}[not(. = 'one')][@case_type = 'visit']/@relationship`;
 		const grouping = {
-			identifier: "my.parent",
+			identifier,
 			headerRows: 1,
 			key: "relationship",
 			test: {

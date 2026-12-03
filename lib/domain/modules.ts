@@ -3391,9 +3391,9 @@ export function multiSelectSearchInputRefusal(
  * path step in the group function and the selected-record companion. */
 export const caseTileGroupingIdentifierSchema = z
 	.string()
-	.regex(
-		/^[A-Za-z_][A-Za-z0-9_.-]*$/,
-		"Start with a letter or underscore. Use letters, numbers, underscores, hyphens, or periods.",
+	.refine(
+		isAdvancedCaseIndexIdentifier,
+		"Use one connection name that Web Apps and Android can read. Start with a supported letter or underscore.",
 	);
 
 /** Core reads header-rows with Integer.parseInt. Web Apps treats negative
