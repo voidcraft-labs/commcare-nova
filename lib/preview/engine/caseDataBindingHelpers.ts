@@ -688,6 +688,7 @@ export async function readCases(
 		const groupBy = grouping && {
 			indexIdentifier: grouping.identifier,
 			indexGroupKey: grouping.key,
+			indexTest: grouping.test,
 		};
 		const capture = retainSearchResult?.keepInstance
 			? retainSearchResult.keepDetail
@@ -931,6 +932,7 @@ async function readGroupedCases(
 			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
 			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
+			...(grouping.test !== undefined && { indexTest: grouping.test }),
 			groupOffset,
 			groupLimit: page.limit,
 		});

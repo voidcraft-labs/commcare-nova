@@ -72,6 +72,7 @@ export function createLocalizationWorkspace(
 
 export {
 	effectiveWordingValue,
+	generatedSearchChecks,
 	wordingSourceUnit,
 } from "@/lib/commcare/generatedSearchWording";
 export { searchRowsWire } from "@/lib/commcare/suite/case-search/searchGroups";

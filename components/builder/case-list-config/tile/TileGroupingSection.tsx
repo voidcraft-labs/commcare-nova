@@ -60,8 +60,10 @@ import {
 	tileGroupHeaderRowChoices,
 	type Uuid,
 } from "@/lib/domain";
+import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
 import { useMissingConnectionCount } from "@/lib/preview/hooks/useCaseDataBinding";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
+import { TileConnectionTest } from "./TileConnectionTest";
 import { groupingReopenNotice } from "./tileModel";
 
 /** What a new grouping starts as: the connection nearly every case list
@@ -157,6 +159,7 @@ export function TileGroupingSection({
 								onGroupingChange({
 									identifier: grouping.identifier,
 									headerRows: grouping.headerRows,
+									...(grouping.test && { test: grouping.test }),
 									...(key !== "case" && { key }),
 								});
 							}}
@@ -181,6 +184,10 @@ export function TileGroupingSection({
 							</SelectContent>
 						</Select>
 					</Field>
+					<TileConnectionTest
+						value={grouping.test}
+						onChange={(test) => onGroupingChange({ ...grouping, test })}
+					/>
 					<HeadingDepthField
 						value={grouping.headerRows}
 						choices={choices}
@@ -194,13 +201,14 @@ export function TileGroupingSection({
 					</p>
 					<div className="text-[13px] leading-relaxed text-nova-text-muted">
 						<p>
-							Cases with no {grouping.identifier} connection appear together in
-							one group.
+							Cases with no {grouping.test ? "matching " : ""}
+							{grouping.identifier} connection appear together in one group.
 						</p>
 						<MissingConnectionCount
 							appId={appId}
 							caseType={caseType?.name}
 							identifier={grouping.identifier}
+							test={grouping.test}
 						/>
 					</div>
 					<PlatformNoteRow features={noteFeatures} />
@@ -363,18 +371,26 @@ function MissingConnectionCount({
 	appId,
 	caseType,
 	identifier,
+	test,
 }: {
 	readonly appId: string;
 	readonly caseType: string | undefined;
 	readonly identifier: string;
+	readonly test?: CaseTileConnectionTest;
 }) {
-	const { state } = useMissingConnectionCount({ appId, caseType, identifier });
+	const { state } = useMissingConnectionCount({
+		appId,
+		caseType,
+		identifier,
+		test,
+	});
+	const connection = test ? `matching ${identifier}` : identifier;
 	if (state.kind === "count") {
 		return (
 			<p className="mt-1">
 				{state.count === 0
-					? `Every case has a ${identifier} connection right now.`
-					: `${state.count.toLocaleString()} ${state.count === 1 ? "case has" : "cases have"} no ${identifier} connection right now.`}
+					? `Every case has a ${connection} connection right now.`
+					: `${state.count.toLocaleString()} ${state.count === 1 ? "case has" : "cases have"} no ${connection} connection right now.`}
 			</p>
 		);
 	}
@@ -390,7 +406,7 @@ function MissingConnectionCount({
 	) {
 		return (
 			<p className="mt-1">
-				How many cases have no {identifier} connection is not available right
+				How many cases have no {connection} connection is not available right
 				now.
 			</p>
 		);
