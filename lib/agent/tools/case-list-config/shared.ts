@@ -562,13 +562,16 @@ export const caseTileLayoutInputSchema = caseTileLayoutSchema.extend({
 	grouping: z
 		.strictObject({
 			identifier: caseTileGroupingSchema.shape.identifier.describe(
-				"The name of the case connection to group by, often `parent`. The heading is drawn from the first case in the group, so use heading fields that the members share.",
+				"The name of the case connection to group by, often `parent`. Use `*` to consider all direct connections. Each case needs at most one matching connection for Web Apps to show the list.",
 			),
 			key: caseTileGroupingSchema.shape.key.describe(
 				"Use case-type to group by the connected case type, or relationship to group by the connection kind. Omit this to group by the connected case.",
 			),
 			test: caseTileGroupingSchema.shape.test.describe(
 				"An optional test on the connection. Compare its connected case ID, case type, or kind with explicit text. Combine tests with all, any, or not. Cases without a matching connection share the empty group.",
+			),
+			predicates: caseTileGroupingSchema.shape.predicates.describe(
+				"Ordered connection tests and positions. A position uses {kind: 'position', position: 1} for the first connection remaining after the preceding filters, in case restore order. Later tests narrow that choice. The separate test, if given, runs last.",
 			),
 			headerRows: caseTileGroupingSchema.shape.headerRows.describe(
 				`How many of the tile's top rows form the group heading. Rows above the line are drawn ONCE per group, from the group's first case; the rows below are drawn for every case. The line must be a clean cut: at least one field above it, at least one below it, and no field crossing it (a crossing field is drawn wholly in the heading, so every other case's value in it disappears).`,

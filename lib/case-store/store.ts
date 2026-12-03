@@ -39,7 +39,10 @@ import {
 	type Uuid,
 	usercaseCaseType,
 } from "@/lib/domain";
-import type { CaseTileConnectionTest } from "@/lib/domain/caseTileConnectionTest";
+import type {
+	CaseTileConnectionPredicate,
+	CaseTileConnectionTest,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
 import type {
 	CaseFilterReading,
@@ -588,6 +591,7 @@ export interface GroupedQueryArgs extends Omit<QueryArgs, "limit" | "offset"> {
 	/** The type recorded on the connection is the group key when selected. */
 	readonly indexGroupKey?: "case-type" | "relationship";
 	readonly indexTest?: CaseTileConnectionTest;
+	readonly indexPredicates?: readonly CaseTileConnectionPredicate[];
 	/** Groups to skip. */
 	readonly groupOffset: number;
 	/** Groups to return. Every returned group is whole. */
@@ -677,6 +681,7 @@ export type CountArgs =
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
 			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 			/**
 			 * Same restore contract as `QueryArgs.restoreScope`, and for the same
 			 * reason as `includeHeld`: a count that saw a different population
@@ -711,6 +716,7 @@ export type CountArgs =
 			includeHeld?: boolean;
 			missingIndexIdentifier?: never;
 			missingIndexTest?: never;
+			missingIndexPredicates?: never;
 	  }
 	| {
 			/**
@@ -736,6 +742,7 @@ export type CountArgs =
 			caseType: string;
 			missingIndexIdentifier: string;
 			missingIndexTest?: CaseTileConnectionTest;
+			missingIndexPredicates?: readonly CaseTileConnectionPredicate[];
 			ownerId?: never;
 			parentCases?: never;
 			automationCriteria?: never;
@@ -1231,7 +1238,7 @@ export interface CaseStore extends SchemaCaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest"
+			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;

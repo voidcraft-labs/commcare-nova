@@ -35,6 +35,7 @@ import {
 	type RestoreScope,
 	SEARCH_READING,
 } from "@/lib/case-store";
+import { TileGroupingAmbiguityError } from "@/lib/case-store/errors";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import {
 	editPreviewSelection,
@@ -87,13 +88,15 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
-	caseTileConnectionTestSchema,
-	type CaseTileConnectionTest,
-} from "@/lib/domain/caseTileConnectionTest";
-import {
 	previewCaseSelectionMaximum,
 	STANDARD_CASE_SELECTION_MAXIMUM,
 } from "@/lib/domain/caseSelectionLimits";
+import {
+	type CaseTileConnectionPredicate,
+	type CaseTileConnectionTest,
+	caseTileConnectionPredicateSchema,
+	caseTileConnectionTestSchema,
+} from "@/lib/domain/caseTileConnectionTest";
 import type { Expression } from "@/lib/domain/expression";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { caseQueryReadingFor } from "@/lib/domain/expression/temporalType";
@@ -1230,6 +1233,8 @@ export async function loadCasesAction(
 		// `error` arm WITHOUT alerting (`reportUnexpectedActionError`).
 		if (err instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };
+		if (err instanceof TileGroupingAmbiguityError)
+			return { kind: "error", message: err.message };
 		// Editable date-range drafts are validated in the running form, but the
 		// action repeats the gate for stale/tampered callers. This is a repairable
 		// input error, not an observability fault.
@@ -1447,11 +1452,19 @@ export async function loadMissingConnectionCountAction(args: {
 	caseType: string;
 	identifier: string;
 	test?: CaseTileConnectionTest;
+	predicates?: readonly CaseTileConnectionPredicate[];
 }): Promise<LoadCaseCountResult> {
 	const test = caseTileConnectionTestSchema.optional().safeParse(args.test);
-	if (!test.success)
+	const predicates = z
+		.array(caseTileConnectionPredicateSchema)
+		.optional()
+		.safeParse(args.predicates);
+	if (!test.success || !predicates.success)
 		return { kind: "error", message: "Check the connection filter." };
-	if (!isAdvancedCaseIndexIdentifier(args.identifier)) {
+	if (
+		args.identifier !== "*" &&
+		!isAdvancedCaseIndexIdentifier(args.identifier)
+	) {
 		return {
 			kind: "error",
 			message:
@@ -1467,6 +1480,7 @@ export async function loadMissingConnectionCountAction(args: {
 			caseType: args.caseType,
 			missingIndexIdentifier: args.identifier,
 			missingIndexTest: test.data,
+			missingIndexPredicates: predicates.data,
 		});
 		return { kind: "count", count };
 	} catch (err) {

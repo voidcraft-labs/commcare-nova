@@ -98,6 +98,7 @@ import {
 	ParkedValueNotFoundError,
 	requireClaimCaseIds,
 	SchemaNotSyncedError,
+	TileGroupingAmbiguityError,
 } from "../errors";
 import { resolveNativeSearchCriteria } from "../nativeSearchCriteria";
 import {
@@ -192,8 +193,8 @@ import {
 	completeSubmissionReceipt,
 	prepareSubmissionReceipt,
 } from "./submissionReceipt";
+import { tileConnectionRows } from "./tileConnectionTest";
 import { ajvErrorToCaseFailure } from "./validationFailure";
-import { tileConnectionTest } from "./tileConnectionTest";
 
 /**
  * Construction arguments. Production callers go through
@@ -484,6 +485,8 @@ function automationDateCriterionClause(criterion: {
  * has to remember.
  */
 const GROUP_KEY_ALIAS = "__nova_group_key";
+const GROUP_CONNECTIONS_ALIAS = "__nova_group_connections";
+const GROUP_AMBIGUITY_ALIAS = "__nova_group_ambiguity";
 
 /**
  * The index of the first of `values` that `deviceText` holds as a token, as
@@ -604,6 +607,8 @@ const TOTAL_ROWS_ALIAS = "__nova_total_rows";
 const HELD_ON_DEVICE_ALIAS = "__nova_held_on_device";
 const GROUPED_ROW_ALIASES = [
 	GROUP_KEY_ALIAS,
+	GROUP_CONNECTIONS_ALIAS,
+	GROUP_AMBIGUITY_ALIAS,
 	ROW_ORDINAL_ALIAS,
 	GROUP_FIRST_ALIAS,
 	GROUP_ORDINAL_ALIAS,
@@ -1361,7 +1366,7 @@ export class PostgresCaseStore implements CaseStore {
 		args: QueryArgs,
 		grouping?: Pick<
 			GroupedQueryArgs,
-			"indexIdentifier" | "indexGroupKey" | "indexTest"
+			"indexIdentifier" | "indexGroupKey" | "indexTest" | "indexPredicates"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage> {
@@ -2038,7 +2043,7 @@ export class PostgresCaseStore implements CaseStore {
 							),
 						)
 						.orderBy("ci.case_id", "asc")
-						.orderBy("ci.identifier", "asc")
+						.orderBy(sql`ci.identifier collate "C"`, "asc")
 						.orderBy("ci.ancestor_id", "asc");
 		const indices = !indicesQuery
 			? []
@@ -2138,7 +2143,7 @@ export class PostgresCaseStore implements CaseStore {
 			.where("ci.depth", "=", 1)
 			.where(sql<boolean>`ci.case_id = ANY(${sql.val(sourceIds)}::text[])`)
 			.orderBy("ci.case_id", "asc")
-			.orderBy("ci.identifier", "asc")
+			.orderBy(sql`ci.identifier collate "C"`, "asc")
 			.orderBy("ci.ancestor_id", "asc")
 			.execute();
 	}
@@ -2289,20 +2294,8 @@ export class PostgresCaseStore implements CaseStore {
 		}: ReturnType<PostgresCaseStore["buildCaseSelect"]>,
 		db: Kysely<Database>,
 	): Promise<GroupedQueryResult> {
-		// The group key, as the device computes it. `string(./index/<id>)`
-		// takes the FIRST node of a node-set, and Nova's writers keep one
-		// target per `(case_id, identifier)` — `submissionEnvelope.ts`
-		// deletes by that exact pair before inserting, and the parent-edge
-		// re-derivation does the same — so the ordering here is
-		// determinism insurance rather than a real fan-out. It is spelled
-		// out anyway, for the same reason `automationRelationIndexFilter`
-		// spells out its own tie-break: a storage-order-dependent answer
-		// is one that changes under VACUUM.
-		//
-		// `coalesce(…, '')` is not a null-safety flourish. It IS the
-		// empty-key contract: a case with no such index evaluates to the
-		// empty string on device and clusters with every other such case
-		// into one group.
+		// Two selected edges are enough to detect Core's cardinality error;
+		// zero edges give the empty key used by the device.
 		const indexGroupKey = sql.ref(
 			args.indexGroupKey === "case-type"
 				? "grouping_index.target_case_type"
@@ -2310,10 +2303,17 @@ export class PostgresCaseStore implements CaseStore {
 					? "grouping_index.relationship"
 					: "grouping_index.ancestor_id",
 		);
-		const condition = args.indexTest
-			? sql`and ${tileConnectionTest(args.indexTest)}`
-			: sql``;
-		const groupKey = sql<string>`coalesce((select ${indexGroupKey} from case_indices as grouping_index where grouping_index.case_id = c.case_id and grouping_index.identifier = ${args.indexIdentifier} and grouping_index.depth = 1 ${condition} order by grouping_index.ancestor_id limit 1), '')`;
+		const connections = tileConnectionRows(
+			args.indexIdentifier,
+			args.indexPredicates,
+			args.indexTest,
+		);
+		const selectedKeys = sql<
+			string[]
+		>`array(select ${indexGroupKey} from (${connections}) as grouping_index limit 2)`;
+		const keyArray = sql.ref(GROUP_CONNECTIONS_ALIAS);
+		const groupKey = sql<string>`coalesce(${keyArray}[1], '')`;
+		const ambiguous = sql<boolean>`cardinality(${keyArray}) > 1`;
 
 		// The user's sort, as a window ORDER BY. `row_number()` is
 		// evaluated after WHERE, so this ordinal is the position the row
@@ -2333,8 +2333,8 @@ export class PostgresCaseStore implements CaseStore {
 					);
 		const rowOrdinal = sql<number>`row_number() over (order by ${sql.join(orderBy, sql`, `)})`;
 
-		const matched = base
-			.select(groupKey.as(GROUP_KEY_ALIAS))
+		const selected = base
+			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS))
 			.select(rowOrdinal.as(ROW_ORDINAL_ALIAS));
 
 		// One statement, four window levels:
@@ -2350,7 +2350,8 @@ export class PostgresCaseStore implements CaseStore {
 		// `max(group ordinal)` is the group count precisely because the
 		// rank is dense; Postgres has no `count(distinct …) over ()`.
 		const paged = await sql<Record<string, unknown>>`
-	with matched as (${matched}),
+	with selected as (${selected}),
+	matched as (select *, ${groupKey} as ${sql.ref(GROUP_KEY_ALIAS)} from selected),
 	clustered as (
 		select *, min(${sql.ref(ROW_ORDINAL_ALIAS)}) over (partition by ${sql.ref(GROUP_KEY_ALIAS)}) as ${sql.ref(GROUP_FIRST_ALIAS)}
 		from matched
@@ -2362,7 +2363,8 @@ export class PostgresCaseStore implements CaseStore {
 	totals as (
 		select *,
 			max(${sql.ref(GROUP_ORDINAL_ALIAS)}) over () as ${sql.ref(TOTAL_GROUPS_ALIAS)},
-			count(*) over () as ${sql.ref(TOTAL_ROWS_ALIAS)}
+			count(*) over () as ${sql.ref(TOTAL_ROWS_ALIAS)},
+			bool_or(${ambiguous}) over () as ${sql.ref(GROUP_AMBIGUITY_ALIAS)}
 		from ordinal
 	)
 	select * from totals
@@ -2382,12 +2384,14 @@ export class PostgresCaseStore implements CaseStore {
 			const empty = await sql<{
 				total_groups: string | number | null;
 				total_rows: string | number | null;
+				ambiguous: boolean | null;
 			}>`
-		with matched as (${matched})
-		select count(distinct ${sql.ref(GROUP_KEY_ALIAS)}) as total_groups, count(*) as total_rows
-		from matched
+		with selected as (${selected})
+		select count(distinct ${groupKey}) as total_groups, count(*) as total_rows, bool_or(${ambiguous}) as ambiguous
+		from selected
 	`.execute(db);
 			const totals = empty.rows[0];
+			if (totals?.ambiguous) throw new TileGroupingAmbiguityError();
 			return {
 				groups: [],
 				listOrder: [],
@@ -2395,6 +2399,9 @@ export class PostgresCaseStore implements CaseStore {
 				totalRows: Number(totals?.total_rows ?? 0),
 			};
 		}
+
+		if (rows[0]?.[GROUP_AMBIGUITY_ALIAS] === true)
+			throw new TileGroupingAmbiguityError();
 
 		// Rows arrive already clustered and already in member order, so
 		// one linear pass on adjacent keys rebuilds the groups — the same
@@ -2448,29 +2455,18 @@ export class PostgresCaseStore implements CaseStore {
 			// with the named identifier. Held rows are included because this
 			// answers a question about the stored data an author governs, not
 			// about what the running app can currently reach.
-			const identifier = args.missingIndexIdentifier;
-			const condition =
-				args.missingIndexTest && tileConnectionTest(args.missingIndexTest);
+			const connections = tileConnectionRows(
+				args.missingIndexIdentifier,
+				args.missingIndexPredicates,
+				args.missingIndexTest,
+			);
 			const missing = await this.db
 				.selectFrom("cases as c")
 				.select((eb) => eb.fn.countAll<string>().as("total"))
 				.where("c.app_id", "=", args.appId)
 				.where("c.case_type", "=", args.caseType)
 				.where("c.project_id", "=", this.requireProjectId())
-				.where(({ not, exists, selectFrom }) =>
-					not(
-						exists(
-							selectFrom("case_indices as grouping_index")
-								.select("grouping_index.ancestor_id")
-								.whereRef("grouping_index.case_id", "=", "c.case_id")
-								.where("grouping_index.identifier", "=", identifier)
-								.where("grouping_index.depth", "=", 1)
-								.$if(condition !== undefined, (query) =>
-									query.where(condition ?? sql<boolean>`true`),
-								),
-						),
-					),
-				)
+				.where(sql<boolean>`not exists (${connections})`)
 				.executeTakeFirst();
 			return Number(missing?.total ?? 0);
 		}
