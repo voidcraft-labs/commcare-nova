@@ -50,6 +50,7 @@ import {
 	type PropertyRef,
 	type RelationPath,
 	restoredCasePosition,
+	submittedAnswerOperand,
 	type SessionContextField,
 	type Term,
 } from "@/lib/domain/expression/types";
@@ -1119,7 +1120,16 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 	switch (expr.kind) {
 		case "negate":
 			return w.neg(emit(expr.value));
-		case "call":
+		case "call": {
+			const slot = ctx.types.slot;
+			if (
+				expr.fn === "string" &&
+				submittedAnswerOperand(expr) !== undefined &&
+				slot.entity === "module" &&
+				slot.slot === "case_list_column_expression" &&
+				slot.member.branch === "search-result"
+			)
+				return w.call("string", [emitExpression(expr.args[0], ctx, "nodes")]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [
@@ -1131,6 +1141,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						w.str(""),
 					])
 				: emitCall(expr.fn, expr.args, ctx, use);
+		}
 		case "here":
 			return w.call("here");
 		case "case-list-lookup-count": {

@@ -1103,6 +1103,14 @@ const calculatedColumnSchema = columnBase.extend({
 		),
 	expression: valueSchema,
 	searchResultDetail: searchResultDetailTextSchema.optional(),
+	/** Results can read submitted prompts. The ordinary expression runs only
+	 * for a local case. A Results-only calculation has no local route. */
+	searchResultCalculation: z
+		.strictObject({
+			expression: valueSchema,
+			searchOnly: z.literal(true).optional(),
+		})
+		.optional(),
 	/** Keep the native spelling of a property read from its own inline result. */
 	inlineResultProperty: z.literal(true).optional(),
 	loadBehavior: columnLoadBehaviorSchema.optional(),

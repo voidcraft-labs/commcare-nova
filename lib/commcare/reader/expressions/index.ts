@@ -374,6 +374,14 @@ function slotHolder(
 	if (owner === undefined) return undefined;
 	for (const entry of REGISTRY) {
 		if (entry.entity !== ref.entity || entry.slot !== ref.slot) continue;
+		if (
+			ref.entity === "module" &&
+			ref.slot === "case_list_column_expression" &&
+			(ref.member.branch === "search-result") !==
+				(entry.path ===
+					"caseListConfig.columns[].searchResultCalculation.expression")
+		)
+			continue;
 		const segments = entry.path.split(".");
 		let holder: unknown = owner;
 		for (const segment of segments.slice(0, -1)) {

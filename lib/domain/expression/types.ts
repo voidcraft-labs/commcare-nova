@@ -307,6 +307,27 @@ export type FormFieldRef = {
 	spelling?: FieldSpelling;
 	filters?: [FormStepFilter, ...FormStepFilter[]];
 };
+/** A named submitted value is one node when present, with its original text. */
+export function submittedAnswerOperand(
+	expression: Expression,
+): Extract<Term, { kind: "input" }> | undefined {
+	const value =
+		expression.kind === "count"
+			? expression.via
+			: expression.kind === "call" &&
+					expression.fn === "string" &&
+					expression.args.length === 1
+				? expression.args[0]
+				: undefined;
+	return value?.kind === "term" &&
+		value.term.kind === "input" &&
+		!value.term.relativeToAnswer &&
+		!value.term.originalSearchContext &&
+		value.term.supplier === undefined
+		? value.term
+		: undefined;
+}
+
 export const formFieldRefSchema = z
 	.strictObject({
 		kind: z.literal("field"),
@@ -1390,7 +1411,10 @@ export type ModuleExpressionSlotRef =
 			readonly entity: "module";
 			readonly uuid: Uuid;
 			readonly slot: "case_list_column_expression";
-			readonly member: { readonly columnUuid: Uuid };
+			readonly member: {
+				readonly columnUuid: Uuid;
+				readonly branch?: "search-result";
+			};
 	  }
 	| {
 			readonly entity: "module";

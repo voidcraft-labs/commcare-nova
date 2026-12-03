@@ -92,7 +92,10 @@ import {
 import { readInlineResultProperty } from "./inlineResultProperty";
 import { literalText } from "./literalText";
 import { claimRestOfRefusedColumn } from "./refusedWhole";
-import { readResultDetailText } from "./resultDetailText";
+import {
+	readResultDetailText,
+	readSearchResultFormula,
+} from "./resultDetailText";
 
 const A = "menus-and-case-lists/";
 
@@ -126,6 +129,10 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 	),
 	inlineResultOwnPropertyUnavailable: refuse(
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
+		"schema:DetailColumn.field",
+	),
+	searchResultCalculation: take(
+		`${A}standalone-search-result-calculation`,
 		"schema:DetailColumn.field",
 	),
 	searchResultList: take(
@@ -743,6 +750,7 @@ export interface ColumnProposal {
 	readonly texts: Readonly<Record<string, Readonly<Record<string, string>>>>;
 	/** A calculated column's expression, registered by the join once the column is minted. */
 	readonly expression?: ColumnExpressionSource;
+	readonly resultFormula?: ColumnExpressionSource;
 	readonly resultDetailText?: NonNullable<
 		ReturnType<typeof readResultDetailText>
 	>;
@@ -1886,7 +1894,12 @@ function readColumn(
 		extra: Partial<
 			Pick<
 				ColumnProposal,
-				"texts" | "expression" | "invisible" | "conditions" | "resultDetailText"
+				| "texts"
+				| "expression"
+				| "invisible"
+				| "conditions"
+				| "resultDetailText"
+				| "resultFormula"
 			>
 		> = {},
 	): ColumnProposal | undefined =>
@@ -1909,6 +1922,9 @@ function readColumn(
 					...(extra.conditions && { conditions: extra.conditions }),
 					...(extra.expression !== undefined && {
 						expression: extra.expression,
+					}),
+					...(extra.resultFormula !== undefined && {
+						resultFormula: extra.resultFormula,
 					}),
 					...(extra.resultDetailText !== undefined && {
 						resultDetailText: extra.resultDetailText,
@@ -2020,6 +2036,53 @@ function readColumn(
 			},
 			{ resultDetailText },
 		);
+	}
+	if (
+		field.xpath &&
+		options.standaloneResultDetailText &&
+		format === "plain" &&
+		!options.inTile &&
+		!options.dataRows &&
+		!options.fixtureRow &&
+		loadBehavior === undefined
+	) {
+		const result = readSearchResultFormula(field.text, {
+			roster: "results",
+			inputInstance: "search-input:results",
+			searchOnly: screen === "short",
+		});
+		if (result) {
+			column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
+			column.take("format", C.plain, String).value;
+			const expressionSource = (text: string): ColumnExpressionSource => ({
+				text,
+				at: { json: column, key: "field" },
+				mode: { target: "hq-json", interpolation: "none" },
+				place,
+				key: "schema:DetailColumn.field",
+				readerClaimed: true,
+			});
+			return proposal(
+				{
+					kind: "calculated",
+					...base,
+					expression:
+						result.local === undefined
+							? term(literal(""))
+							: pendingPlaceholder("value"),
+					searchResultCalculation: {
+						expression: pendingPlaceholder("value"),
+						...(result.local === undefined && { searchOnly: true }),
+					},
+				},
+				{
+					resultFormula: expressionSource(result.result),
+					...(result.local !== undefined && {
+						expression: expressionSource(result.local),
+					}),
+				},
+			);
+		}
 	}
 	if (field.xpath) {
 		const tree = parse(field.text);
