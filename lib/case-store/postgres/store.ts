@@ -3365,7 +3365,7 @@ export class PostgresCaseStore implements CaseStore {
 		write: LinkedPropertyWrite,
 		effect: "lookup" | "save",
 	): Promise<CasePropertyDataType> {
-		const { appId, caseType, caseId, property, answerType, catalog } = write;
+		const { appId, caseType, property, answerType, catalog } = write;
 		const row = await trx
 			.selectFrom("case_type_schemas")
 			.select(["schema", "is_active", "linked_properties"])
@@ -3391,21 +3391,7 @@ export class PostgresCaseStore implements CaseStore {
 				throw new CaptureSubmissionRejectedError(
 					"The linked record's property takes a different kind of answer.",
 				);
-			if (effect !== "lookup") {
-				const prior = await trx
-					.selectFrom("cases")
-					.select(sql<unknown>`properties -> ${property}::text`.as("value"))
-					.where("app_id", "=", appId)
-					.where("project_id", "=", this.requireProjectId())
-					.where("case_id", "=", caseId)
-					.where("case_type", "=", caseType)
-					.where(sql<boolean>`properties ? ${property}`)
-					.executeTakeFirst();
-				if (prior && !castConformance(existing)(prior.value))
-					throw new CaptureSubmissionRejectedError(
-						"The linked property already holds a value of a different kind.",
-					);
-			}
+
 			return existing;
 		}
 		if (effect === "lookup") return answerType;
@@ -3470,6 +3456,8 @@ export class PostgresCaseStore implements CaseStore {
 			// create-time owner are what a device would record, and on a device
 			// that is whoever is logged in.
 			actingUserId: this.requireOwnerId(),
+			readPropertyTypes: (trx, appId, caseTypes) =>
+				this.readCaseDatabasePropertyTypes(trx, appId, caseTypes),
 			linkedPropertyType: (trx, write, effect) =>
 				this.linkedPropertyType(trx, write, effect),
 			validateProperties: (trx, a) =>
