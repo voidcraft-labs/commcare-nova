@@ -106,7 +106,9 @@ function writeReadTexts(
 				current.role === "form-submit-label" ||
 				current.role === "form-submission-confirmation";
 			const read =
-				((current.generated || current.role === "search-input-group-label") &&
+				((current.generated ||
+					current.role === "search-input-group-label" ||
+					current.role === "search-input-group-hint") &&
 					own.has(language)) ||
 				sparseFormWording
 					? ownWordingEntryFor(current.valueKind, fallback, value, source, {

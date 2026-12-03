@@ -43,19 +43,26 @@ import {
 
 type GroupingKey = Pick<CaseTileGrouping, "identifier" | "key">;
 
-/** The case index supplies either its target ID or its target case type. */
+const INDEX_ATTRIBUTES = {
+	"case-type": "case_type",
+	relationship: "relationship",
+} as const;
+
+/** Read the same selected index in the group and in its form's session. */
 export function tileGroupIndexSteps(grouping: GroupingKey) {
 	return [
 		w.step("index"),
 		w.step(grouping.identifier),
-		...(grouping.key === "case-type" ? [w.attr("case_type")] : []),
+		...(grouping.key === undefined
+			? []
+			: [w.attr(INDEX_ATTRIBUTES[grouping.key])]),
 	];
 }
 
 export function tileGroupSourceIdentifier(grouping: GroupingKey): string {
-	return grouping.key === "case-type"
-		? `${grouping.identifier}/@case_type`
-		: grouping.identifier;
+	return grouping.key === undefined
+		? grouping.identifier
+		: `${grouping.identifier}/@${INDEX_ATTRIBUTES[grouping.key]}`;
 }
 
 /** HQ stores the suffix as part of the free-text index identifier. */

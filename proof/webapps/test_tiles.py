@@ -393,8 +393,10 @@ def test_current_editor_saves_a_tile_group_whose_path_core_may_reject(
     evidence("tile-grouping-locator-syntax", observed)
 
 
-@pytest.mark.parametrize("identifier", ["my-parent", "my.parent", "my.parent/@case_type"],
-                         ids=["hyphen", "dot", "connected-case-type"])
+@pytest.mark.parametrize("identifier", [
+    "my-parent", "my.parent", "my.parent/@case_type", "my.parent/@relationship", "*",
+    "my.parent[@relationship = 'child']",
+], ids=["hyphen", "dot", "connected-case-type", "connection-kind", "first-connection", "filtered-connection"])
 def test_tile_connection_survives_editor_grouping_and_selection(
     hq, core_runner, formplayer_runner, editor_driver, webapps_documents, evidence, identifier
 ):
@@ -406,7 +408,10 @@ def test_tile_connection_survives_editor_grouping_and_selection(
 
     document = webapps_documents[GROUP_FILTER]
     group_by_type = identifier.endswith("/@case_type")
-    connection = identifier.split("/", 1)[0]
+    group_by_relationship = identifier.endswith("/@relationship")
+    first_connection = identifier == "*"
+    filtered_connection = "[" in identifier
+    connection = identifier.split("/", 1)[0].split("[", 1)[0] if not first_connection else "my.parent"
     database = casedata.database_of_restore((document.root / "restore.xml").read_bytes())
     kijiji = "targeted-kijiji-household"
     riverside = "targeted-riverside-household"
@@ -419,7 +424,9 @@ def test_tile_connection_survives_editor_grouping_and_selection(
     database = replace(database, cases=tuple(
         replace(case, indices=(
             ("parent", "household", kijiji, "child"),
-            *(((connection, "household", targets[case.name], "child"),) if case.name in targets else ()),
+            *(((connection, "household", targets[case.name],
+                "extension" if (group_by_relationship or filtered_connection) and case.name in ("Ben", "Dot") else "child"),)
+              if case.name in targets else ()),
         )) if case.case_type == "visit" else case
         for case in database.cases
     ))
@@ -453,7 +460,12 @@ def test_tile_connection_survives_editor_grouping_and_selection(
                 steps.SCREEN,
             ])
     listed, selected, opened = run.screens
-    label = "connected-case-type" if group_by_type else identifier
+    label = {
+        "my.parent/@case_type": "connected-case-type",
+        "my.parent/@relationship": "connection-kind",
+        "*": "first-connection",
+        "my.parent[@relationship = 'child']": "filtered-connection",
+    }.get(identifier, identifier)
     evidence(f"tile-grouping-{label}", {"listed": listed, "selected": selected, "opened": opened})
     assert run.page_errors == []
     assert listed["list"]["tiles"] is True
@@ -463,13 +475,18 @@ def test_tile_connection_survives_editor_grouping_and_selection(
         ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen", "Cal", "Referred"]),
         ("row-targeted-ben-visit", ["Nurse Chiku", "Ben", "Referred", "Dot", "Referred"]),
     ]
-    assert [_card(row) for row in listed["list"]["rows"]] == [
-        *groups,
-        ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"]),
-    ]
+    expected_cards = [*groups, ("row-targeted-eve-visit", ["Nurse Imani", "Eve", "Seen"])]
+    if first_connection:
+        expected_cards = [
+            ("row-targeted-ada-visit", ["Nurse Amani", "Ada", "Seen", "Ben", "Referred",
+                                                 "Cal", "Referred", "Dot", "Referred", "Eve", "Seen"]),
+        ]
+    if filtered_connection:
+        expected_cards = [groups[0], ("row-targeted-ben-visit", [*groups[1][1], "Eve", "Seen"])]
+    assert [_card(row) for row in listed["list"]["rows"]] == expected_cards
     assert selected["breadcrumbs"][-1] == "Ada"
     assert opened["form"]["title"] == "Follow up"
-    expected = "household" if group_by_type else riverside
+    expected = ("household" if group_by_type else "child" if group_by_relationship else kijiji if first_connection else riverside)
     assert [question["label"] for question in opened["form"]["questions"]] == [f"Grouping target {expected}"]
 
 
