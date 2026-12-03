@@ -318,6 +318,36 @@ describe("tiles", () => {
 		expect(listOf(reading).tile?.grouping).toEqual(grouping);
 	});
 
+	it("keeps filters on either side of a wildcard connection position", async () => {
+		const grouping = {
+			identifier: "*",
+			headerRows: 1,
+			key: "relationship",
+			predicates: [
+				{ kind: "is", field: "case-type", value: "visit" },
+				{ kind: "position", position: 1.9 },
+				{ kind: "is", field: "relationship", value: "child" },
+			],
+		} satisfies NonNullable<
+			NonNullable<ReturnType<typeof listOf>["tile"]>["grouping"]
+		>;
+		const doc = patients(
+			[
+				plainColumn(uuid(1), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+				}),
+				plainColumn(uuid(2), "notes", "Notes", { tile: tileCell(0, 1, 12, 1) }),
+			],
+			{ list: { tile: { grouping } } },
+		);
+		const reading = await readLists(doc, { firstPassOnly: false });
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).tile?.grouping).toEqual(grouping);
+		expect(reading.app.modules[0].case_details.short.case_tile_group).toMatchObject({
+			index_identifier: "*[@case_type = 'visit'][1.9][@relationship = 'child']/@relationship",
+		});
+	});
+
 	it("points to the heading when there is no body under a valid connection", async () => {
 		const name = plainColumn(uuid(1), "case_name", "Name", {
 			tile: tileCell(0, 0, 12, 1),

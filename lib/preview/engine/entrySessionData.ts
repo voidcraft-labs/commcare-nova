@@ -31,7 +31,11 @@ import {
 	explicitFormCaseSelections,
 	formCaseSelections,
 } from "@/lib/domain/advancedEntryDatums";
-import { caseTileConnectionMatches } from "@/lib/domain/caseTileConnectionTest";
+import {
+	type CaseTileConnectionField,
+	caseTileConnectionMatches,
+	planTileConnectionSelection,
+} from "@/lib/domain/caseTileConnectionTest";
 import { entryCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	entryDatumCaseId,
@@ -673,11 +677,16 @@ function groupedParentIds(
 	const grouping = doc.modules[moduleUuid]?.caseListConfig?.tile?.grouping;
 	if (grouping === undefined) return "";
 	const chosen = new Set(cases.map((choice) => choice.caseId));
-	const targets = new Map<string, string>();
+	const selection = planTileConnectionSelection(
+		grouping.predicates,
+		grouping.test,
+	);
+	const targets = new Map<string, Record<CaseTileConnectionField, string>[]>();
 	for (const index of caseDatabase?.indices ?? []) {
 		if (
 			index.depth !== 1 ||
-			index.identifier !== grouping.identifier ||
+			(grouping.identifier !== "*" &&
+				index.identifier !== grouping.identifier) ||
 			!chosen.has(index.case_id)
 		)
 			continue;
@@ -687,17 +696,30 @@ function groupedParentIds(
 			relationship: index.relationship,
 		};
 		if (
-			grouping.test &&
-			!caseTileConnectionMatches(grouping.test, (field) => values[field])
+			!selection.before.every((test) =>
+				caseTileConnectionMatches(test, (field) => values[field]),
+			)
 		)
 			continue;
-		targets.set(index.case_id, values[grouping.key ?? "connected-case"]);
+		const connections = targets.get(index.case_id) ?? [];
+		connections.push(values);
+		targets.set(index.case_id, connections);
 	}
-	const distinct: string[] = [];
+	const distinct = new Set<string>();
 	for (const row of caseDatabase?.rows ?? []) {
-		const target = targets.get(row.case_id);
-		if (target !== undefined && !distinct.includes(target))
-			distinct.push(target);
+		const connections = targets.get(row.case_id) ?? [];
+		const position = selection.position;
+		const candidates =
+			position === undefined
+				? connections
+				: connections.slice(position - 1, position);
+		for (const values of candidates)
+			if (
+				selection.after.every((test) =>
+					caseTileConnectionMatches(test, (field) => values[field]),
+				)
+			)
+				distinct.add(values[grouping.key ?? "connected-case"]);
 	}
-	return distinct.join(" ");
+	return [...distinct].join(" ");
 }

@@ -6777,7 +6777,7 @@ def _unusable_clickable_icon(at, column, detail, kind, module):
         template = detail.get("case_tile_template")
         if (template in ("custom", "icon_text_grid") and isinstance(identifier, str)
                 and (TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is not None
-                     or _tile_filtered_connection(identifier))):
+                     or _tile_filtered_connection(identifier) or _tile_wildcard_or_position(identifier))):
             if template == "icon_text_grid":
                 assigned = {value for col in _columns(detail) if isinstance(value := col.get("case_tile_field"), str)}
                 if not NAMED_TILE_FIELDS <= assigned:
@@ -7252,6 +7252,7 @@ def _width_zero_field_in_web_apps_grouped_tile_body(use, format):
         TILE_GROUP_CONNECTION.fullmatch(identifier) is None
         and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
         and not _tile_filtered_connection(identifier)
+        and not _tile_wildcard_or_position(identifier)
     ):
         return False
     if type(header_rows) is not int or header_rows < 1:
@@ -15420,19 +15421,48 @@ def _tile_selector_test(node):
     return False
 
 
-def _tile_filtered_connection(identifier):
+def _tile_connection_step(identifier):
     from proof.checks.xpath_tree import tree
 
     parsed = tree(identifier)
     if parsed is None or parsed[:3] != ("path", None, None):
-        return False
+        return None
     steps = parsed[3]
+    if not steps:
+        return None
     kind, axis, name, tests = steps[0]
-    return (kind == "step" and axis == "child" and TILE_GROUP_CONNECTION.fullmatch(name) is not None
-            and bool(tests) and all(_tile_selector_test(test) for test in tests)
+    if (kind == "step" and axis == "child" and (name == "*" or TILE_GROUP_CONNECTION.fullmatch(name) is not None)
             and (len(steps) == 1 or len(steps) == 2 and steps[1] in (
                 ("step", "attribute", "case_type", ()), ("step", "attribute", "relationship", ()),
-            )))
+            ))):
+        return (name, tests)
+
+
+def _tile_filtered_connection(identifier):
+    step = _tile_connection_step(identifier)
+    return bool(step and step[0] != "*" and step[1] and all(_tile_selector_test(test) for test in step[1]))
+
+
+def _tile_position(node):
+    return node[0] == "num" or node[0] == "neg" and node[1][0] == "num"
+
+
+def _tile_wildcard_or_position(identifier):
+    step = _tile_connection_step(identifier)
+    return bool(step and (step[0] == "*" or any(_tile_position(test) for test in step[1]))
+                and all(_tile_position(test) or _tile_selector_test(test) for test in step[1]))
+
+
+def tile_group_by_wildcard_or_position(use, manifest):
+    at, tile = _custom_short_tile_group(use, ("custom", "icon_text_grid"))
+    if at is None:
+        return None
+    if tile is None:
+        return False
+    group, detail = tile
+    identifier = group.get("index_identifier")
+    return (isinstance(identifier, str) and _tile_wildcard_or_position(identifier)
+            and (detail.get("case_tile_template") != "custom" or not _tile_header_covers_all_cells(group, detail)))
 
 
 def tile_group_by_filtered_connection(use, manifest):
@@ -15503,6 +15533,7 @@ def tile_group_identifier_outside_supported_connections(use, manifest):
             and TILE_GROUP_CONNECTION.fullmatch(identifier) is None
             and TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(identifier) is None
             and not _tile_filtered_connection(identifier)
+            and not _tile_wildcard_or_position(identifier)
             and TILE_GROUP_CONNECTION_WITH_INTERIOR_SPACE.fullmatch(identifier) is None
             and not _tile_group_index_has_two_steps(identifier)
             and not _tile_group_index_starts_with_hyphen(identifier))
@@ -15520,7 +15551,7 @@ def tile_group_header_covers_all_cells(use, manifest):
     return (isinstance(name, str)
             and (TILE_GROUP_CONNECTION.fullmatch(name) is not None
                  or TILE_GROUP_CONNECTION_ATTRIBUTE.fullmatch(name) is not None
-                 or _tile_filtered_connection(name))
+                 or _tile_filtered_connection(name) or _tile_wildcard_or_position(name))
             and _tile_header_covers_all_cells(group, detail))
 
 
@@ -16489,6 +16520,7 @@ POSITIVE_VALUE_CLASSES = {
     "case-search/allow-blank-value-on-a-hidden-prompt": allow_blank_on_a_hidden_prompt,
     "menus-and-case-lists/case-tile-group-by-connected-case-type": tile_group_by_connection_attribute,
     "menus-and-case-lists/case-tile-group-by-filtered-connection": tile_group_by_filtered_connection,
+    "menus-and-case-lists/case-tile-group-by-wildcard-or-position": tile_group_by_wildcard_or_position,
     "forms-and-case-writes/advanced-open-relationship-from-constrained-text": (
         open_relationship_from_constrained_text
     ),

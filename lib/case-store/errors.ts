@@ -26,6 +26,16 @@
 
 const INDENT = "    ";
 
+/** CommCare expects the selected tile connection to yield one value. */
+export class TileGroupingAmbiguityError extends Error {
+	readonly name = "TileGroupingAmbiguityError";
+	constructor() {
+		super(
+			"A case in this list has more than one connection matching its tile grouping. Refine the connection selection so each case has at most one match.",
+		);
+	}
+}
+
 /**
  * Thrown by an automation-scoped `CaseStore.count` when its target population
  * contains an open case with more than one distinct extension host. CommCare
