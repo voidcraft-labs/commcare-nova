@@ -1153,8 +1153,7 @@ function validateOperation(
 	validateLinks(ctx, operation, priorCreates, errors);
 }
 
-/** The accepted constraint exhaustively limits a text answer to the
- * relationship tokens. The root question is also the required case name. */
+/** A required answer can supply either or both native relationship tokens. */
 function guardedRelationshipAnswer(
 	expression: Expression | undefined,
 	field: Uuid,
@@ -1164,38 +1163,41 @@ function guardedRelationshipAnswer(
 		term.uuid === field &&
 		term.filters === undefined &&
 		term.role === undefined;
-	if (
-		expression?.kind === "in" &&
-		expression.left.kind === "term" &&
-		source(expression.left.term)
-	) {
-		const tokens = expression.values.flatMap((value) =>
-			value.kind === "literal" ? [value.value] : [],
-		);
-		return (
-			expression.values.length === 2 &&
-			tokens.includes("child") &&
-			tokens.includes("extension")
-		);
-	}
-	if (expression?.kind !== "or" || expression.clauses.length !== 2)
-		return false;
-	const values = new Set<string>();
-	for (const one of expression.clauses) {
-		if (
-			one.kind !== "eq" ||
-			one.left.kind !== "term" ||
-			one.right.kind !== "term"
-		)
+	const allowed = (term: Term) =>
+		term.kind === "literal" &&
+		(term.value === "child" || term.value === "extension");
+	if (expression === undefined) return false;
+	switch (expression.kind) {
+		case "in":
+			return (
+				expression.left.kind === "term" &&
+				source(expression.left.term) &&
+				expression.values.length > 0 &&
+				expression.values.every(allowed)
+			);
+		case "and":
+			return expression.clauses.some((clause) =>
+				guardedRelationshipAnswer(clause, field),
+			);
+		case "or":
+			return (
+				expression.clauses.length > 0 &&
+				expression.clauses.every((clause) =>
+					guardedRelationshipAnswer(clause, field),
+				)
+			);
+		case "eq": {
+			const { left, right } = expression;
+			return (
+				left.kind === "term" &&
+				right.kind === "term" &&
+				((source(left.term) && allowed(right.term)) ||
+					(source(right.term) && allowed(left.term)))
+			);
+		}
+		default:
 			return false;
-		const left = one.left.term;
-		const right = one.right.term;
-		const literal = source(left) ? right : source(right) ? left : undefined;
-		if (literal?.kind !== "literal" || typeof literal.value !== "string")
-			return false;
-		values.add(literal.value);
 	}
-	return values.has("child") && values.has("extension");
 }
 
 function validateLinks(

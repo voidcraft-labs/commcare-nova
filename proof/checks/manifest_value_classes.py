@@ -3867,6 +3867,20 @@ def _open_relationship_from_unrestricted_text(at, form, loads, opens, action, in
 open_relationship_from_unrestricted_text = _advanced_reader(_open_relationship_from_unrestricted_text)
 
 
+def _limits_relationship_values(tree, paths):
+    if not tree or tree[0] != "binary":
+        return False
+    _, op, left, right = tree
+    if op == "and":
+        return _limits_relationship_values(left, paths) or _limits_relationship_values(right, paths)
+    if op == "or":
+        return _limits_relationship_values(left, paths) and _limits_relationship_values(right, paths)
+    return op == "=" and (
+        (left in paths and right in (["text", "child"], ["text", "extension"]))
+        or (right in paths and left in (["text", "child"], ["text", "extension"]))
+    )
+
+
 def _open_relationship_from_constrained_text(at, form, loads, opens, action, index):
     if _is_load(action, loads) or not loads or _auto_selected(loads[0]) or _from_fixture(loads[0]):
         return False
@@ -3901,7 +3915,9 @@ def _open_relationship_from_constrained_text(at, form, loads, opens, action, ind
         and node is not None and not (node.text or "").strip()
         and not bind.get("relevant")
         and (bind.get("required") is None or expression_tree(bind.get("required")) == expression_tree("true()"))
-        and expression_tree(bind.get("constraint") or "") == expression_tree(". = 'child' or . = 'extension'")
+        and _limits_relationship_values(
+            expression_tree(bind.get("constraint") or ""), (expression_tree("."), expression_tree(path)),
+        )
         and _vellum_type(bind.get("type") or "string") == "string"
         and len(controls) == 1 and _local(controls[0]) == "input"
     )
