@@ -94,6 +94,8 @@ export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({
 	kind: z.literal("input"),
 	searchInputUuid: uuidSchema,
+	/** The worker's current answer node in this field's Search validation. */
+	relativeToAnswer: z.literal(true).optional(),
 	/** Present when the answer belongs to another menu whose search ran for this form. */
 	supplier: uuidSchema.optional(),
 });

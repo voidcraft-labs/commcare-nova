@@ -3914,6 +3914,20 @@ function inferTerm(
 			);
 		}
 		case "input": {
+			if (
+				term.relativeToAnswer &&
+				!("bindings" in ctx) &&
+				(term.supplier !== undefined ||
+					ctx.slot.entity !== "module" ||
+					ctx.slot.slot !== "search_input_validation_rule" ||
+					ctx.slot.member.searchInputUuid !== term.searchInputUuid ||
+					activeRowScope(ctx) !== undefined ||
+					ctx.projectedNode !== undefined)
+			)
+				return fail(
+					"unknown-search-input",
+					"A current Search answer is available in that field's validation. To read it from another field, use its Search field reference.",
+				);
 			const inputs =
 				"bindings" in ctx ? ctx.bindings.knownInputs : ctx.profile.searchInputs;
 			const input = inputs.find(
