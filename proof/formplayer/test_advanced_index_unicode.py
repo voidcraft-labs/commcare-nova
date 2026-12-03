@@ -334,6 +334,7 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
             action.close_condition = FormActionCondition(type="always")
         if mode == "repeat":
             action.repeat_context = "/data/rounds"
+            action.name_update.question_path = "/data/rounds/detail"
         if other_link:
             action.case_indices.append(CaseIndex(
                 tag=form.actions.load_update_cases[1].case_tag, reference_id="attached_member",
@@ -345,11 +346,13 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         saved = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
         form = operations.held_app(state, app_id).get_form(form_id)
-        [link, *additional] = form.actions.open_cases[0].case_indices
+        action = form.actions.open_cases[0]
+        [link, *additional] = action.case_indices
         assert (link.reference_id, link.relationship, link.relationship_question) == (
             "attached_household", "question", "/data/connection",
         )
         assert [index.relationship for index in additional] == ([other_link] if other_link else [])
+        assert (action.repeat_context or "") == ("/data/rounds" if mode == "repeat" else "")
         database = casedata.database_of_restore(_restore())
         original = operations.held_app(state, app_id)
         identities = [(module.unique_id, [(entry.unique_id, entry.xmlns) for entry in module.forms])
@@ -383,10 +386,16 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                     questions = {question["caption"]: question for question in _questions(form["tree"])}
                     connection = questions["Connection"]
                     submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
+                    row_answers = {}
+                    if mode == "repeat":
+                        rows = [question for question in _questions(form["tree"]) if question["caption"] == "Row detail"]
+                        assert len(rows) == 2, form["tree"]
+                        row_answers = {question["ix"]: f"Repeat member {index}" for index, question in enumerate(rows, 1)}
                     reply = web.submit(form["session_id"], {
                         questions["Visited on"]["ix"]: "2026-01-30",
                         questions[notes_label]["ix"]: "New member",
                         connection["ix"]: submitted,
+                        **row_answers,
                         **({questions["Secondary connection"]["ix"]: "1"} if other_link == "question" else {}),
                     })
                     assert reply["status"] == "success", reply
@@ -402,15 +411,19 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                     assert None not in created_ids and len(created_ids) == expected_count
                     for index in indices:
                         assert (index.text, index.get("relationship")) == (HOUSEHOLD, answer)
+                    names = set()
                     for case_id in created_ids:
                         created = CommCareCase.objects.get_case(case_id, state.domain)
-                        assert (created.name, created.owner_id, created.closed) == (
-                            "New member", expected_owner, mode == "close",
+                        names.add(created.name)
+                        assert (created.owner_id, created.closed) == (
+                            expected_owner, mode == "close",
                         )
                         assert {index.identifier: (index.referenced_id, index.relationship) for index in created.indices} == {
                             "attached_household": (HOUSEHOLD, answer),
                             **({"attached_member": (MEMBER, "child")} if other_link else {}),
                         }
+                    assert names == (set(row_answers.values()) if mode == "repeat" else
+                                     {"New member"} if expected_count else set())
                     evidence(f"dynamic-relationship-from-separate-field-{stage}", {
                         "source": source_kind, "mode": mode, "relationship": answer, "target": HOUSEHOLD,
                         "owner": expected_owner, "created": len(created_ids),
