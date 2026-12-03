@@ -2776,10 +2776,18 @@ function readOrdinaryAdvancedActions(
 							? index.relationship_question
 							: "";
 					const field = question === "" ? undefined : fieldAt(form, question);
+					const sourceRepeat =
+						field === undefined ? undefined : repeatOfField(field);
+					const sourceInScope =
+						sourceRepeat === undefined ||
+						(repeat !== undefined &&
+							sourceRepeat.node.path.every(
+								(step, index) => repeat.node.path[index] === step,
+							));
 					if (
 						(field?.kind === "text" || field?.kind === "single_select") &&
 						!field.standIn &&
-						repeatOfField(field) === undefined &&
+						sourceInScope &&
 						!namesOpen &&
 						!earlierOpenIndex &&
 						!own &&
@@ -2815,7 +2823,7 @@ function readOrdinaryAdvancedActions(
 					const claim =
 						question === ""
 							? ADVANCED_CLAIMS.openIndexQuestion
-							: field !== undefined && repeatOfField(field) !== undefined
+							: field !== undefined && !sourceInScope
 								? ADVANCED_CLAIMS.questionInRepeat
 								: namesOpen
 									? ADVANCED_CLAIMS.questionToOpen

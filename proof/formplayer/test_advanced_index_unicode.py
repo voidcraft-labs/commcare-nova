@@ -272,9 +272,10 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
     ("select1", "extension", None, "conditional-off"),
     ("text", "extension", None, "close"),
     ("select1", "extension", "child", "repeat"),
+    ("select1", "mixed", "child", "row-answer"),
 ], ids=["text-child", "text-extension", "select1-child", "select1-extension",
         "second-fixed-link", "second-dynamic-link", "conditional-on", "conditional-off",
-        "create-and-close", "two-rows-one-answer"])
+        "create-and-close", "two-rows-one-answer", "two-rows-different-answers"])
 def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
     hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link, mode,
 ):
@@ -296,6 +297,11 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
     from proof.matrix.bases.hq_advanced import BASE
     from proof.observe import casedata
 
+    in_repeat = mode in ("repeat", "row-answer")
+    row_answer = mode == "row-answer"
+    choices = {"child": "Child", "extension": "Extension"}
+    relationship_path = "/data/rounds/connection" if row_answer else "/data/connection"
+
     def source(name):
         xform = XFormBuilder(name)
         xform.new_question("visited_on", "Visited on", "date")
@@ -303,14 +309,17 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         xform.new_question("notes", "Notes", "string")
         if source_kind == "text":
             xform.new_question("connection", "Connection", "string", required="true()")
-        else:
+        elif not row_answer:
             xform.new_question("connection", "Connection", "select1", required="true()",
-                               choices={"child": "Child", "extension": "Extension"})
+                               choices=choices)
         if other_link == "question":
             xform.new_question("secondary", "Secondary connection", "select1", required="true()",
                                choices={"child": "Child", "extension": "Extension"})
-        if mode == "repeat":
-            xform.new_group("rounds", "Rounds", "repeatGroup").new_question("detail", "Row detail")
+        if in_repeat:
+            rows = xform.new_group("rounds", "Rounds", "repeatGroup")
+            rows.new_question("detail", "Row detail")
+            if row_answer:
+                rows.new_question("connection", "Row connection", "select1", choices=choices, required="true()")
         return xform.tostring(xml_declaration=True).decode()
 
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
@@ -326,13 +335,13 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         form = app.modules[1].forms[0]
         action = form.actions.open_cases[0]
         link = action.case_indices[0]
-        link.relationship_question = "/data/connection"
+        link.relationship_question = relationship_path
         link.reference_id = "attached_household"
         if mode.startswith("conditional"):
             action.open_condition = FormActionCondition(type="if", question="/data/connection", answer="child")
         if mode == "close":
             action.close_condition = FormActionCondition(type="always")
-        if mode == "repeat":
+        if in_repeat:
             action.repeat_context = "/data/rounds"
             action.name_update.question_path = "/data/rounds/detail"
         if other_link:
@@ -349,10 +358,10 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         action = form.actions.open_cases[0]
         [link, *additional] = action.case_indices
         assert (link.reference_id, link.relationship, link.relationship_question) == (
-            "attached_household", "question", "/data/connection",
+            "attached_household", "question", relationship_path,
         )
         assert [index.relationship for index in additional] == ([other_link] if other_link else [])
-        assert (action.repeat_context or "") == ("/data/rounds" if mode == "repeat" else "")
+        assert (action.repeat_context or "") == ("/data/rounds" if in_repeat else "")
         database = casedata.database_of_restore(_restore())
         original = operations.held_app(state, app_id)
         identities = [(module.unique_id, [(entry.unique_id, entry.xmlns) for entry in module.forms])
@@ -376,7 +385,7 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                     member = web.navigate([*map(str, household["selections"]), MEMBER])
                     form = _open_command(web, member, "Untitled Form") if screen_kind(member) == "commands" else member
                     assert screen_kind(form) == "form", form
-                    if mode == "repeat":
+                    if in_repeat:
                         session = form["session_id"]
                         for _ in range(2):
                             button, = [item for item in form_nodes(form["tree"])
@@ -384,49 +393,60 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                             form = web.form_request("new-repeat", session, ix=button["ix"])
                         form["session_id"] = session
                     questions = {question["caption"]: question for question in _questions(form["tree"])}
-                    connection = questions["Connection"]
-                    submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
-                    row_answers = {}
-                    if mode == "repeat":
+                    entered = {}
+                    if not row_answer:
+                        connection = questions["Connection"]
+                        submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
+                        entered[connection["ix"]] = submitted
+                    expected_relations = {}
+                    if in_repeat:
                         rows = [question for question in _questions(form["tree"]) if question["caption"] == "Row detail"]
                         assert len(rows) == 2, form["tree"]
-                        row_answers = {question["ix"]: f"Repeat member {index}" for index, question in enumerate(rows, 1)}
+                        for index, question in enumerate(rows, 1):
+                            name = f"Repeat member {index}"
+                            entered[question["ix"]] = name
+                            expected_relations[name] = ("child" if index == 1 else "extension") if row_answer else answer
+                        if row_answer:
+                            links = [question for question in _questions(form["tree"]) if question["caption"] == "Row connection"]
+                            assert len(links) == 2, form["tree"]
+                            for link, selected in zip(links, expected_relations.values(), strict=True):
+                                entered[link["ix"]] = str(link["choices"].index(selected.title()) + 1)
+                    elif mode != "conditional-off":
+                        expected_relations["New member"] = answer
                     reply = web.submit(form["session_id"], {
                         questions["Visited on"]["ix"]: "2026-01-30",
                         questions[notes_label]["ix"]: "New member",
-                        connection["ix"]: submitted,
-                        **row_answers,
+                        **entered,
                         **({questions["Secondary connection"]["ix"]: "1"} if other_link == "question" else {}),
                     })
                     assert reply["status"] == "success", reply
                     submission, = served.hq.submissions
                     root = etree.fromstring(submission.instance)
                     indices = root.xpath("//*[local-name()='index']/*[local-name()='attached_household']")
-                    expected_count = 0 if mode == "conditional-off" else 2 if mode == "repeat" else 1
+                    expected_count = len(expected_relations)
                     assert len(indices) == expected_count, submission.instance
                     worker_id = root.xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
                     assert worker_id
-                    expected_owner = "-" if answer == "extension" and other_link != "question" else worker_id
                     created_ids = {index.getparent().getparent().get("case_id") for index in indices}
                     assert None not in created_ids and len(created_ids) == expected_count
-                    for index in indices:
-                        assert (index.text, index.get("relationship")) == (HOUSEHOLD, answer)
                     names = set()
-                    for case_id in created_ids:
-                        created = CommCareCase.objects.get_case(case_id, state.domain)
+                    for index in indices:
+                        created = CommCareCase.objects.get_case(index.getparent().getparent().get("case_id"), state.domain)
                         names.add(created.name)
+                        expected = expected_relations[created.name]
+                        expected_owner = "-" if expected == "extension" and other_link != "question" else worker_id
+                        assert (index.text, index.get("relationship")) == (HOUSEHOLD, expected)
                         assert (created.owner_id, created.closed) == (
                             expected_owner, mode == "close",
                         )
                         assert {index.identifier: (index.referenced_id, index.relationship) for index in created.indices} == {
-                            "attached_household": (HOUSEHOLD, answer),
+                            "attached_household": (HOUSEHOLD, expected),
                             **({"attached_member": (MEMBER, "child")} if other_link else {}),
                         }
-                    assert names == (set(row_answers.values()) if mode == "repeat" else
-                                     {"New member"} if expected_count else set())
+                    assert names == set(expected_relations)
                     evidence(f"dynamic-relationship-from-separate-field-{stage}", {
                         "source": source_kind, "mode": mode, "relationship": answer, "target": HOUSEHOLD,
-                        "owner": expected_owner, "created": len(created_ids),
+                        "relationships": expected_relations, "created": len(created_ids),
                     })
 
         native_submit("hq-source", "Notes")

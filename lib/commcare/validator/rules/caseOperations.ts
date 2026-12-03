@@ -1172,6 +1172,9 @@ function validateLinks(
 	for (const link of links) {
 		if (link.relationshipQuestion !== undefined) {
 			const field = ctx.doc.fields[link.relationshipQuestion];
+			const scope = ctx.fields.get(link.relationshipQuestion);
+			const repeat =
+				operation.action === "own" ? undefined : operation.forEach?.repeat;
 			const allowed =
 				link.relationship === "child" &&
 				operation.action === "create" &&
@@ -1187,14 +1190,19 @@ function validateLinks(
 				) &&
 				chainLoadOfTarget(ctx.doc, ctx.formUuid, link.target) !== undefined &&
 				(field?.kind === "text" || field?.kind === "single_select") &&
-				ctx.fields.get(field.uuid)?.repeatPath.length === 0;
+				scope !== undefined &&
+				operationCanReadFormField(
+					scope.repeat,
+					repeat,
+					repeat === undefined ? undefined : ctx.fields.get(repeat)?.repeatPath,
+				);
 			if (!allowed)
 				errors.push(
 					opError(
 						ctx,
 						operation,
 						"CASE_OPERATION_LINK_INVALID",
-						"Choose a Text or Single choice question outside a repeat to set the relationship for this case change.",
+						"Choose a Text or Single choice question from the same row or an outer scope to set the relationship for this case change.",
 						{
 							reason: "relationship-question" satisfies LinkInvalidReason,
 							linkIdentifier: link.identifier,
