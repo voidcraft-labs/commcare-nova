@@ -201,6 +201,7 @@ async function readDisplayRow(
 				withSearchInputExpressionValues(
 					config.searchInputs,
 					new Map(answers?.map((row) => [row.name, row.value])),
+					"tool",
 				),
 				context.clock.timeZone,
 			),
