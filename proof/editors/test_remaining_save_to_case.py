@@ -416,13 +416,17 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         }
 
 
-@pytest.mark.parametrize(("repeated", "write_note", "only_first_row", "write_after_repeat"), [
-    (False, False, False, False), (True, False, False, False), (True, True, False, False),
-    (True, False, True, False), (True, True, True, False), (True, False, False, True),
+@pytest.mark.parametrize(("repeated", "write_note", "first_row_position", "write_after_repeat"), [
+    (False, False, None, False), (True, False, None, False), (True, True, None, False),
+    (True, False, "current()/../../../..", False), (True, True, "current()/../../../..", False),
+    (True, True, "/data/changes", False), (True, True, "current()/../../../../..", False),
+    (True, False, None, True), (True, False, "before", False), (True, False, "after", False),
 ], ids=["one-write", "rows-share-the-selected-id", "rows-retype-and-save-to-the-selected-id",
-        "only-the-first-row-retypes", "all-rows-write-but-only-the-first-retypes", "write-after-optional-repeat"])
+        "only-the-first-row-retypes", "all-rows-write-but-only-the-first-retypes", "position-of-an-absolute-repeat-node", "position-of-an-enclosing-repeat-node",
+        "write-after-optional-repeat", "write-before-conditional-retype-in-each-row",
+        "write-after-unconditional-retype-in-each-row"])
 def test_selected_case_keeps_a_later_rename_after_its_type_changes(
-    hq, core_runner, editor_driver, tmp_path, repeated, write_note, only_first_row, write_after_repeat,
+    hq, core_runner, editor_driver, tmp_path, repeated, write_note, first_row_position, write_after_repeat,
 ):
     from dataclasses import replace
 
@@ -443,13 +447,21 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
         witness = {
-            (False, False, False, False): "selected-retype-rename",
-            (True, False, False, False): "selected-repeat-retype-rename",
-            (True, True, False, False): "selected-repeat-write-retype",
-            (True, False, True, False): "selected-repeat-first-retype",
-            (True, True, True, False): "selected-repeat-write-conditional-retype",
-            (True, False, False, True): "selected-repeat-then-property",
-        }[repeated, write_note, only_first_row, write_after_repeat]
+            (False, False, None, False): "selected-retype-rename",
+            (True, False, None, False): "selected-repeat-retype-rename",
+            (True, True, None, False): "selected-repeat-write-retype",
+            (True, False, "current()/../../../..", False): "selected-repeat-first-retype",
+            (True, True, "current()/../../../..", False): "selected-repeat-write-conditional-retype",
+            (True, True, "/data/changes", False): "selected-repeat-absolute-position-retype",
+            (True, True, "current()/../../../../..", False): "selected-repeat-enclosing-position-retype",
+            (True, False, None, True): "selected-repeat-then-property",
+            (True, False, "before", False): "selected-repeat-write-before-retype",
+            (True, False, "after", False): "selected-repeat-write-after-retype",
+        }[repeated, write_note, first_row_position, write_after_repeat]
+
+        nested = first_row_position == "current()/../../../../.."
+        row_write = first_row_position if first_row_position in {"before", "after"} else None
+        position = "current()/../../../.." if row_write == "before" else None if row_write else first_row_position
 
         def form_source(name):
             source = XFormBuilder(name)
@@ -458,6 +470,8 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
                 count = source.new_question("row_count", "How many rounds?", "int")
                 repeat = source.new_group("changes", "Rounds", "repeatGroup", repeat_count=count)
                 repeat.new_question("row_note", "Round note", "string")
+                if nested:
+                    repeat.new_group("visits", "Visits", "repeatGroup", repeat_count=count)
             return source.tostring(xml_declaration=True).decode("utf-8")
 
         ops.upload_form_source(author, app_id, 0, 1, form_source, "write-visit-name")
@@ -468,24 +482,32 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             xf = "{" + etree.QName(model).namespace + "}"
             session = etree.Element(f"{xf}instance", src="jr://instance/session", id="commcaresession")
             model.insert(1, session)
-            for block, saved_type, leaf, expression in (
-                ("new_type", "case", "case_type", "calculate=\"'visit'\""),
-                ("rename", "visit", "case_name", 'calculate="/data/visit_name"'),
-            ):
-                rows = repeated and block == "new_type"
+            blocks = [("new_type", "case", "case_type", "calculate=\"'visit'\"")]
+            if row_write:
+                note = ("row_write", "case" if row_write == "before" else "visit",
+                        "source_note" if row_write == "before" else "visit_note",
+                        'calculate="current()/../../../../row_note"')
+                blocks.insert(0 if row_write == "before" else 1, note)
+            blocks.append(("rename", "visit", "case_name", 'calculate="/data/visit_name"'))
+            for block, saved_type, leaf, expression in blocks:
+                rows = repeated and block != "rename"
                 parent = data.find("{*}changes") if rows else data
+                if nested and rows:
+                    parent = parent.find("{*}visits")
                 writes = f"<{leaf}/>"
-                if rows and only_first_row:
-                    expression += ' relevant="position(current()/../../../..) = 0"'
+                if block == "new_type" and position:
+                    expression += f' relevant="position({position}) = 0"'
                 calculates = [(f"update/{leaf}", expression)]
                 if rows and write_note:
                     writes += "<source_note/>"
-                    calculates.append(("update/source_note", 'calculate="current()/../../../../row_note"'))
+                    note = "current()/../../../../../row_note" if nested else "current()/../../../../row_note"
+                    calculates.append(("update/source_note", f'calculate="{note}"'))
                 if block == "rename" and write_after_repeat:
                     writes += "<source_note/>"
                     calculates.append(("update/source_note", 'calculate="/data/visit_name"'))
+                group = ("/data/changes/visits" if nested else "/data/changes") if rows else "/data"
                 content, binds = _block(block, saved_type, f"<update>{writes}</update>", MENU_CASE,
-                                        calculates, group="/data/changes" if rows else "/data")
+                                        calculates, group=group)
                 data_xml = f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'
                 parent.extend(etree.fromstring(data_xml.encode())[:])
                 bind_xml = f'<nodes xmlns="{etree.QName(model).namespace}">{binds}</nodes>'
@@ -526,15 +548,25 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             payload, _ = unmarked_submission(run)
             submitted = etree.fromstring(payload)
             effects = [(etree.QName(wrapper).localname, wrapper.find(f"{CASE}case"))
-                       for wrapper in submitted.xpath("//*[local-name()='new_type' or local-name()='rename']")]
-            assert [kind for kind, _ in effects] == ["new_type"] * (row_count if repeated else 1) + ["rename"]
-            for index, (kind, case) in enumerate(effects):
+                       for wrapper in submitted.xpath("//*[local-name()='new_type' or local-name()='rename' or local-name()='row_write']")]
+            repeated_effects = row_count ** 2 if nested else row_count if repeated else 1
+            in_row = {"before": ["row_write", "new_type"], "after": ["new_type", "row_write"]}.get(
+                row_write, ["new_type"],
+            )
+            assert [kind for kind, _ in effects] == in_row * repeated_effects + ["rename"]
+            retype_index = 0
+            for kind, case in effects:
                 assert case.get("case_id") == chosen_id
                 if kind == "new_type":
-                    expected_type = None if only_first_row and index == 1 else "visit"
+                    changed_rows = row_count if nested else 1
+                    expected_type = None if position and retype_index >= changed_rows else "visit"
+                    retype_index += 1
                     assert case.findtext(f"{CASE}update/{CASE}case_type") == expected_type
                     if write_note:
                         assert case.findtext(f"{CASE}update/{CASE}source_note") == "Round completed"
+                elif kind == "row_write":
+                    leaf = "source_note" if row_write == "before" else "visit_note"
+                    assert case.findtext(f"{CASE}update/{CASE}{leaf}") == "Round completed"
                 else:
                     assert case.findtext(f"{CASE}update/{CASE}case_name") == "  Reviewed visit  "
                     assert case.find(f"{CASE}update/{CASE}case_type") is None
@@ -550,6 +582,9 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
             assert server.name == "  Reviewed visit  "
             assert row.findtext("{*}case_name") == "Reviewed visit"
             assert server.case_json["legacy_value"] == row.findtext("legacy_value") == "007"
+            if row_write and row_count:
+                leaf = "source_note" if row_write == "before" else "visit_note"
+                assert server.case_json[leaf] == row.findtext(leaf) == "Round completed"
             if write_note:
                 assert server.case_json["source_note"] == row.findtext("source_note") == "Round completed"
             if write_after_repeat:
