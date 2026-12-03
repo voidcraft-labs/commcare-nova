@@ -66,6 +66,25 @@ const addressUuid = testUuid("search-address");
 const addressPicker = new URLSearchParams(window.location.search).has(
 	"address",
 );
+const repeatedHeadings = new URLSearchParams(window.location.search).has(
+	"repeated-headings",
+);
+const firstHeading = testUuid("first-search-heading");
+const searchInputGroups = repeatedHeadings
+	? [
+			{
+				uuid: firstHeading,
+				label: "Visit details",
+				sharedHeadingKey: firstHeading,
+			},
+			{ uuid: testUuid("middle-search-heading"), label: "Patient details" },
+			{
+				uuid: testUuid("last-search-heading"),
+				label: "Visit details",
+				sharedHeadingKey: firstHeading,
+			},
+		]
+	: undefined;
 const inputs: SearchInputDef[] = [
 	...(addressPicker
 		? [
@@ -151,7 +170,11 @@ const inputs: SearchInputDef[] = [
 				),
 			]
 		: []),
-];
+].map((input, index) =>
+	searchInputGroups === undefined
+		? input
+		: { ...input, group: searchInputGroups[index]?.uuid },
+);
 const caseType = {
 	name: "patient",
 	properties: [
@@ -183,6 +206,7 @@ const doc = buildDoc({
 					plainColumn(testUuid("native-search-name"), "case_name", "Name"),
 				],
 				searchInputs: inputs,
+				...(searchInputGroups !== undefined && { searchInputGroups }),
 			},
 			forms: [
 				{
@@ -268,6 +292,7 @@ function Surface({ revision }: { revision: number }) {
 				platformRules={platformRules}
 				caseType={caseType}
 				searchInputs={inputs}
+				searchInputGroups={searchInputGroups}
 				environment={environment}
 				value={run.draft}
 				onChange={run.changeDraft}

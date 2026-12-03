@@ -4,6 +4,33 @@ import { componentPeer } from "../../lib/componentPeer";
 import { expect, test } from "../../lib/fixtures";
 import type {} from "../../lib/preview-search-client";
 
+test("Search headings using one saved key collapse together and keep their answers", async ({
+	page,
+}) => {
+	const peer = await componentPeer("e2e/lib/preview-search-client.tsx");
+	try {
+		await page.goto(`${peer.origin}/?platform=web-apps&repeated-headings`);
+		const headings = page.getByRole("button", { name: "Visit details" });
+		const barcode = page.getByLabel("Barcode", { exact: true });
+		await barcode.fill("90210");
+		await headings.first().click();
+		await expect(barcode).toBeHidden();
+		await expect(page.getByLabel("Registered from")).toBeHidden();
+		await expect(page.getByLabel("Patient name")).toBeVisible();
+		await headings.last().press("Enter");
+		await expect(page.getByLabel("Registered from")).toBeVisible();
+		await expect(barcode).toHaveValue("90210");
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.previewSearchAudit?.dispose());
+		} finally {
+			await page.close();
+			await peer.close();
+		}
+	}
+});
+
 test("Search calendars follow the worker language while authoring defaults and date answers remain intact", async ({
 	page,
 }, testInfo) => {

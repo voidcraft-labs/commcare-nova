@@ -54,7 +54,10 @@ import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
-import { caseListColumnTextShows } from "@/lib/domain/modules";
+import {
+	caseListColumnTextShows,
+	searchHeadingWordingKeys,
+} from "@/lib/domain/modules";
 import { PLATFORM_FEATURES } from "@/lib/domain/platforms";
 import type { PlatformFeatureUse } from "@/lib/domain/platformUses";
 import { isPortableName } from "@/lib/domain/portableName";
@@ -1609,17 +1612,49 @@ function sourceSearchGroupKeys(
 	);
 	if (saved.length !== emitted.length) return [];
 	return saved.flatMap(({ row, index }, ordinal) => {
-		if (typeof row.name !== "string" || row.name !== row.group_key) return [];
+		if (typeof row.name !== "string") return [];
 		const group = emitted[ordinal];
 		return [
 			{
 				key: searchGroupLocaleId(`m${module.index}`, row.name),
-				destination: searchGroupLocaleId(`m${position}`, group.key),
+				destination: searchGroupLocaleId(`m${position}`, group.labelKey),
 				owner: `${module.json.pointer}/search_config/properties/${index}/group_key`,
 				unit: generatedWordingId(group.uuid, "searchGroupHeading"),
 			},
 		];
 	});
+}
+
+/** The platform declaration depends on whether Formplayer can resolve each
+ * saved heading key. Supply its app-level wording before judging platforms.
+ * The regular generated wording pass still accounts for the source slots. */
+function primeSearchHeadingWording(ctx: ReadContext, doc: BlueprintDoc): void {
+	const reading = applicationReading(ctx);
+	if (!reading?.generatedKeys.length) return;
+	const groups = new Map<string, TranslationUnitId>();
+	for (const module of ctx.draft.modules) {
+		const list = doc.modules[module.uuid]?.caseListConfig;
+		if (list === undefined) continue;
+		for (const key of searchHeadingWordingKeys(list).keys())
+			groups.set(
+				searchGroupLocaleId(`m${module.index}`, key),
+				generatedWordingId(module.uuid, "searchGroupLookupWording", key),
+			);
+	}
+	for (const held of reading.generatedKeys) {
+		const unit = groups.get(held.key);
+		const tag = reading.languages.tagOf.get(held.language);
+		if (
+			unit === undefined ||
+			tag === undefined ||
+			typeof held.value !== "string"
+		)
+			continue;
+		const value = holdText(held.value);
+		if (value === undefined || value === "") continue;
+		ctx.translations.set(unit, "text", new Map([[tag, value]]));
+		ctx.translations.own(unit, tag);
+	}
 }
 
 /** Whether what a key names read: its menu and its form have drafts. A key naming a position
@@ -2387,7 +2422,11 @@ export function* assembleDocumentSteps(
 
 	// 2. The declaration, over the document as it stands, in every reading.
 	const working = ctx.doc ?? provisionalDocument(ctx);
-	const declaration = judgeDeclaration(ctx, working);
+	primeSearchHeadingWording(ctx, working);
+	const declaration = judgeDeclaration(
+		ctx,
+		withReadTexts(working, ctx.translations),
+	);
 	if (ctx.doc !== undefined)
 		settleMenuFrames(
 			ctx,

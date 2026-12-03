@@ -2718,6 +2718,10 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.searchInputGroups[].labelFallbacks": "display-text",
 	"caseListConfig.searchInputGroups[].hintFallbacks": "display-text",
 	"caseListConfig.searchInputGroups[].sharedHeadingKey": "config",
+	"caseListConfig.searchInputGroups[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].savedLabelKey": "wire-token",
+	"caseListConfig.searchInputs[].savedGroupKey": "wire-token",
+	"caseListConfig.searchInputGroups[].afterInput": "search-input-connection",
 	"caseListConfig.searchInputGroups[].sharedLabelWith":
 		"search-input-connection",
 	"caseListConfig.searchFilters[].uuid": "identity",

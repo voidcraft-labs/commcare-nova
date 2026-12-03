@@ -1999,6 +1999,68 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"caseListConfig.searchInputGroups",
 		),
 	},
+	"search-unmatched-heading": {
+		with: () =>
+			caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), savedGroupKey: "ungrouped" }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{ uuid: testUuid("unmatched-heading"), label: "Personal details" },
+					];
+				},
+			}),
+		without: () =>
+			caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), savedGroupKey: "ungrouped" }],
+			}),
+		use: slotUse(
+			"search-unmatched-heading",
+			MODULE_OWNER,
+			"caseListConfig.searchInputGroups",
+		),
+	},
+	"search-missing-heading-wording": {
+		with: () => {
+			const group = testUuid("heading-without-wording");
+			return caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), group }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{
+							uuid: group,
+							label: "Personal details",
+							savedGroupKey: "heading_association",
+							savedLabelKey: "heading_caption",
+						},
+					];
+				},
+			});
+		},
+		without: () => {
+			const group = testUuid("heading-with-wording");
+			return caseApp({
+				module: { caseSearchConfig: {} },
+				searchInputs: [{ ...input("text"), group }],
+				list: (config) => {
+					config.searchInputGroups = [
+						{
+							uuid: group,
+							label: "Personal details",
+							savedGroupKey: "heading_association",
+						},
+					];
+				},
+			});
+		},
+		use: slotUse(
+			"search-missing-heading-wording",
+			MODULE_OWNER,
+			"caseListConfig.searchInputGroups",
+		),
+	},
 	"search-for-blank": {
 		with: () =>
 			caseApp({
