@@ -41,6 +41,7 @@ import {
 	lt,
 	match,
 	now,
+	or,
 	ownerLocationAtLevel,
 	prop,
 	subcasePath,
@@ -780,6 +781,56 @@ describe("case-operation activation and identity", () => {
 });
 
 describe("distinct targets of keyed creates", () => {
+	it("keeps overlapping effects in separate branches of a shared text answer", () => {
+		const { doc, formUuid } = fixture();
+		const rootChoice = eq(formField(TEXT), literal("new"));
+		const alsoCreate = eq(literal("register"), formField(TEXT));
+		const createCase = create({
+			condition: or(rootChoice, alsoCreate),
+			target: { kind: "new", expr: term(literal("shared-record")) },
+		});
+		const renameCase = update({
+			caseType: createCase.caseType,
+			condition: eq(formField(TEXT), literal("edit")),
+			target: { kind: "expression", expr: term(literal("shared-record")) },
+			rename: term(literal("Changed name")),
+		});
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				renameCase,
+				createCase,
+			]),
+		).toEqual([]);
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				{ ...renameCase, condition: alsoCreate },
+				createCase,
+			]),
+		).toContainEqual({
+			operationUuid: CREATE,
+			kind: "authored-create-after-noncreate",
+		});
+		// Different conditions on a repeated answer can both run for one form.
+		const sameRepeat = { repeat: REPEAT_A };
+		expect(
+			caseOperationWireOrderViolationDetails(doc, formUuid, [
+				{
+					...renameCase,
+					forEach: sameRepeat,
+					condition: eq(formField(REPEAT_A_TEXT), literal("edit")),
+				},
+				{
+					...createCase,
+					forEach: sameRepeat,
+					condition: eq(formField(REPEAT_A_TEXT), literal("register")),
+				},
+			]),
+		).toContainEqual({
+			operationUuid: CREATE,
+			kind: "authored-create-after-noncreate",
+		});
+	});
+
 	it("keeps a later keyed create after an update of a disjoint literal or its own root key", () => {
 		for (const expr of [
 			term(literal("existing-visit")),
