@@ -185,6 +185,7 @@ export function buildLongDetail(args: {
 	const caseProperties =
 		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
 	const ctx: CaseListEmitContext = {
+		searchResultModule: mod,
 		detailBindings: detailBindings(args.doc, mod),
 		resultDetailText: (column) => {
 			const branch = column.searchResultDetail;

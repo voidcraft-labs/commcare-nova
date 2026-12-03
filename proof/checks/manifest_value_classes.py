@@ -7772,6 +7772,57 @@ def standalone_result_detail_without_prompt(use, manifest):
             and not standalone_result_detail_fixed_text(use, manifest))
 
 
+def standalone_result_calculation(use, manifest):
+    """Check the worker scope and the actual answer paths of a result calculation."""
+    at, detail, kind, module = _detail_of(use)
+    if at is None or at.key != "field" or not isinstance(at.value, str):
+        return False
+    if (standalone_result_detail_text(use, manifest) or standalone_result_list_text(use, manifest)
+            or standalone_result_detail_fixed_text(use, manifest)):
+        return False
+    search = module.get("search_config")
+    if (not isinstance(search, dict) or search.get("inline_search") is True or search.get("case_search_endpoint_id")
+            or (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
+            or at.owner.get("format", "plain") != "plain" or not at.owner.get("useXpathExpression")):
+        return False
+    tree = expression_tree(at.value)
+    outer = _call_of(tree, "if", 3)
+    roster = expression_tree("count(current()/../../results) > 0")
+
+    def answer_reads(node):
+        if not isinstance(node, list):
+            return
+        if node[:2] == ["path", "instance:search-input:results"]:
+            yield node
+        else:
+            for item in node:
+                yield from answer_reads(item)
+
+    guarded = outer is not None and outer[0] == roster
+    if guarded:
+        if list(answer_reads(outer[2])):
+            return False
+        result = outer[1]
+    elif (kind == "short" and search.get("auto_launch") is True and search.get("default_search") is not True
+          and not (module.get("case_list") or {}).get("show") and not detail.get("case_tile_template")):
+        result = tree
+    else:
+        return False
+    offered = {}
+    for prompt in search.get("properties", ()):
+        name = prompt.get("name") if isinstance(prompt, dict) else None
+        if not isinstance(name, str) or not _search_input_name(name) or "'" in name:
+            continue
+        offered.setdefault(name, []).append(prompt)
+    paths = [expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
+             for name, prompts in offered.items() if len(prompts) == 1 and (
+                 _result_prompt_exports_answer(prompts[0]) or
+                 (prompts[0].get("hidden") and not prompts[0].get("appearance")
+                  and prompts[0].get("input_") in (None, "")))]
+    reads = list(answer_reads(result))
+    return (guarded or bool(reads)) and all(path in paths for path in reads)
+
+
 def _short_lookup(use):
     _, detail, kind, _ = _detail_of(use)
     if kind != "short" or detail.get("lookup_enabled") is not True:
