@@ -32,9 +32,11 @@ import {
 	type TargetedCaseOperation,
 } from "@/lib/domain";
 import {
+	eq,
 	exists,
 	formField,
 	idOf,
+	ifExpr,
 	literal,
 	prop,
 	subcasePath,
@@ -254,6 +256,52 @@ describe("case-operation mutation planning", () => {
 			properties: [{ name: "payload", label: proseText("Payload") }],
 		});
 		expect(next.forms[formUuid].caseOperations).toHaveLength(2);
+	});
+
+	it("declares a shared write on both reachable types of an allocated case", () => {
+		const { doc, formUuid } = fixture();
+		const create = createOperation({
+			caseType: "",
+			typeExpression: ifExpr(
+				eq(term(formField(NAME)), term(literal("home"))),
+				term(literal("patient")),
+				term(literal("visit")),
+			),
+		});
+		const withCreate = apply(
+			doc,
+			addCaseOperationMutations(doc, formUuid, create),
+		);
+		const update = consumerOperation({
+			writes: [{ property: "route_note", value: term(literal("Entered")) }],
+		});
+		const mutations = addCaseOperationMutations(withCreate, formUuid, update);
+		expect(mutations).toEqual([
+			...["patient", "visit"].map((caseType) => ({
+				kind: "addCaseProperty",
+				caseType,
+				property: { name: "route_note", label: proseText("Route note") },
+			})),
+			expect.objectContaining({ kind: "updateForm" }),
+		]);
+		const saved = apply(withCreate, mutations);
+		expect(saved.forms[formUuid].caseOperations).toContainEqual(update);
+
+		const onlyVisit = {
+			...update,
+			writes: [{ property: "visit_region", value: term(literal("West")) }],
+		};
+		const edited = apply(
+			saved,
+			updateCaseOperationMutations(saved, formUuid, onlyVisit),
+		);
+		expect(
+			edited.caseTypes
+				?.filter(({ properties }) =>
+					properties.some(({ name }) => name === "visit_region"),
+				)
+				.map(({ name }) => name),
+		).toEqual(["patient", "visit"]);
 	});
 
 	it("leaves an operation where it sits when an update only changes content", () => {

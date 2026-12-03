@@ -212,8 +212,11 @@ export function caseOperationCatalogMutations(
 	doc: BlueprintDoc,
 	operation: CaseOperation,
 	ownCaseType?: string,
+	allocatedTargetTypes?: ReadonlySet<string>,
 ): Mutation[] {
-	return catalogMutationsForOperations(doc, [{ operation, ownCaseType }]);
+	return catalogMutationsForOperations(doc, [
+		{ operation, ownCaseType, allocatedTargetTypes },
+	]);
 }
 
 /**
@@ -232,6 +235,7 @@ export function catalogMutationsForOperations(
 	entries: readonly {
 		readonly operation: CaseOperation;
 		readonly ownCaseType?: string;
+		readonly allocatedTargetTypes?: ReadonlySet<string>;
 	}[],
 ): Mutation[] {
 	const caseTypes = doc.caseTypes ?? [];
@@ -247,8 +251,9 @@ export function catalogMutationsForOperations(
 		declared.set(caseType, new Set());
 		mutations.push({ kind: "declareCaseType", caseType });
 	};
-	for (const { operation, ownCaseType } of entries) {
-		if (operation.action === "create" && operation.typeExpression !== undefined) continue;
+	for (const { operation, ownCaseType, allocatedTargetTypes } of entries) {
+		if (operation.action === "create" && operation.typeExpression !== undefined)
+			continue;
 		const operationType =
 			operation.action === "own" ? ownCaseType : operation.caseType;
 		if (operationType === undefined) continue;
@@ -268,10 +273,13 @@ export function catalogMutationsForOperations(
 			);
 			if (!destination.ok || destination.caseType === USERCASE_CASE_TYPE)
 				continue;
-			ensureType(destination.caseType);
-			const properties = declared.get(destination.caseType) as Set<string>;
-			if (properties.has(write.property)) continue;
-			properties.add(write.property);
+			const destinations =
+				write.via === undefined &&
+				operation.retype === undefined &&
+				operation.retypeExpression === undefined &&
+				allocatedTargetTypes !== undefined
+					? allocatedTargetTypes
+					: [destination.caseType];
 			// A question's answer saved as it is seeds the new entry's type
 			// from the question's kind, as a field's "Saves to" always has: a
 			// select's choices then belong to a select property.
@@ -282,15 +290,21 @@ export function catalogMutationsForOperations(
 					: doc.fields[source.field];
 			const dataType =
 				field === undefined ? undefined : caseDataTypeForFieldKind(field.kind);
-			mutations.push({
-				kind: "addCaseProperty",
-				caseType: destination.caseType,
-				property: {
-					name: write.property,
-					label: proseText(humanizeId(write.property)),
-					...(dataType !== undefined && { data_type: dataType }),
-				},
-			});
+			for (const caseType of destinations) {
+				ensureType(caseType);
+				const properties = declared.get(caseType);
+				if (!properties || properties.has(write.property)) continue;
+				properties.add(write.property);
+				mutations.push({
+					kind: "addCaseProperty",
+					caseType,
+					property: {
+						name: write.property,
+						label: proseText(humanizeId(write.property)),
+						...(dataType !== undefined && { data_type: dataType }),
+					},
+				});
+			}
 		}
 	}
 	return mutations;
