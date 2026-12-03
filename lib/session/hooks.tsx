@@ -163,6 +163,15 @@ export function useSetPreviewLocationFix() {
 	return useBuilderSession((state) => state.setPreviewLocationFix);
 }
 
+/** A receipt in the current run can leave local IDs not present on the server. */
+export function usePreviewHasCaseAliases(): boolean {
+	return useBuilderSession(
+		(state) =>
+			state.previewUnsyncedEntries?.run === state.previewSessionId &&
+			state.previewUnsyncedEntries.hasCaseAliases === true,
+	);
+}
+
 /** When this Preview run last synced on Android, epoch milliseconds. */
 export function usePreviewDeviceSyncedAt(): number | undefined {
 	return useBuilderSession((s) => s.previewDeviceSyncedAt);

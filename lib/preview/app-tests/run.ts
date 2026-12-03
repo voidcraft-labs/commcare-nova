@@ -1,4 +1,5 @@
 import { CaptureSubmissionRejectedError } from "@/lib/case-store";
+import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import {
@@ -12,6 +13,7 @@ import {
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { caseMapSources } from "@/lib/domain/caseMap";
 import { previewCaseSelectionMaximum } from "@/lib/domain/caseSelectionLimits";
+import { formContentUuid } from "@/lib/domain/formEntryCases";
 import {
 	type GeneratedWordingRole,
 	generatedWordingId,
@@ -284,6 +286,21 @@ async function appTestFormContext(
 		);
 		screen = { ...screen, entryCases: selected };
 	}
+	if (
+		!screen.entry &&
+		context.doc.forms[
+			formContentUuid(context.doc, screen.formUuid)
+		]?.caseOperations?.some((operation) =>
+			operation.writes?.some((write) => write.fromLinkedRecord),
+		)
+	) {
+		const aliasLinks = await readAliasLinkWitnesses(
+			context.store,
+			scope.appId,
+			screen.entryCases,
+		);
+		if (aliasLinks) screen = { ...screen, aliasLinks };
+	}
 	let searches = screen.searches;
 	let searchResults = screen.searchResults;
 	if (searches === undefined) {
@@ -330,6 +347,7 @@ async function appTestFormContext(
 			identity: context.identity,
 			device: context.device,
 			cases: appTestEntryCases(context, state, screen.entryCases),
+			aliasLinks: screen.aliasLinks,
 			lookup: context.lookup,
 			entry: screen.entry,
 			captureEntry: true,
