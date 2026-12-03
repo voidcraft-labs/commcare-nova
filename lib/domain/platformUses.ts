@@ -23,6 +23,7 @@ import {
 import { afterSubmitCanGoHome } from "./afterSubmit";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
+import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
 import {
 	type EntryPointTarget,
 	entryPointInventory,
@@ -42,8 +43,10 @@ import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
 import { formBehaviorRoles } from "./forms";
+import { generatedWordingId } from "./generatedWording";
 import {
 	effectiveAppLocalization,
+	languageEntries,
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
@@ -62,6 +65,7 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
 	type SearchInputDef,
+	searchHeadingWordingKeys,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
@@ -394,6 +398,7 @@ export function platformFeatureUses(
 		if (module === undefined) continue;
 		out.push(
 			...moduleUses(
+				doc,
 				moduleUuid,
 				module,
 				wanted,
@@ -513,6 +518,18 @@ export function platformFeatureUses(
 							);
 				}
 			}
+
+			if (wanted("advanced-case-property-name-requires-android"))
+				for (const operation of form.caseOperations ?? [])
+					for (const [index, write] of (operation.writes ?? []).entries())
+						if (advancedCasePropertyNeedsAndroid(write.property))
+							formUses.push(
+								slotUse(
+									"advanced-case-property-name-requires-android",
+									formOwner,
+									`caseOperations[${operation.uuid}].writes[${index}]`,
+								),
+							);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
@@ -653,6 +670,7 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 }
 
 function moduleUses(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	module: Module,
 	wanted: (feature: PlatformFeatureId) => boolean,
@@ -814,6 +832,39 @@ function moduleUses(
 		own.push(
 			slotUse("search-field-groups", owner, "caseListConfig.searchInputGroups"),
 		);
+	if (search !== undefined && list?.searchInputGroups) {
+		if (
+			wanted("search-unmatched-heading") &&
+			list.searchInputs.some((input) => input.savedGroupKey !== undefined)
+		)
+			own.push(
+				slotUse(
+					"search-unmatched-heading",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+		if (wanted("search-missing-heading-wording")) {
+			const localization = effectiveAppLocalization(doc.localization);
+			const missing = [...searchHeadingWordingKeys(list).values()].some(
+				(group) => {
+					const id = generatedWordingId(group.uuid, "searchGroupLookupWording");
+					return !localization.languageOrder.some((language) => {
+						const value = languageEntries(localization, language)?.[id]?.value;
+						return typeof value === "string" && value !== "";
+					});
+				},
+			);
+			if (missing)
+				own.push(
+					slotUse(
+						"search-missing-heading-wording",
+						owner,
+						"caseListConfig.searchInputGroups",
+					),
+				);
+		}
+	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
 

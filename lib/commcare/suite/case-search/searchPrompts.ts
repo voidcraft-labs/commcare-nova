@@ -431,9 +431,13 @@ export function buildSearchPrompts(
 			const { element, localeId } = searchGroupElement(moduleId, group.key);
 			headings.push(element);
 			referenced.add(localeId);
-			writeText(localeId, group.label, group.labelUnit);
 			writeText(
-				composeHintLocaleId(moduleId, group.key),
+				composeSearchPropertyLocaleId(moduleId, group.labelKey),
+				group.label,
+				group.labelUnit,
+			);
+			writeText(
+				composeHintLocaleId(moduleId, group.labelKey),
 				group.hint ?? "",
 				group.hintUnit,
 			);
@@ -526,6 +530,17 @@ export function buildSearchPrompts(
 
 	// The last physical row owns a shared key, including an empty hint.
 	// Keep only the keys the query will load from its locale tables.
+	// A heading with a separate lookup key can get its wording from an app
+	// translation. Android never reads the heading, so its local archive can
+	// use a blank for a heading that has no such wording.
+	for (const group of groups ?? []) {
+		if (group.savedGroupKey === undefined) continue;
+		const localeId = composeSearchPropertyLocaleId(
+			moduleId,
+			group.savedGroupKey,
+		);
+		if (!Object.hasOwn(strings, localeId)) writeText(localeId, "");
+	}
 	for (const key of Object.keys(strings)) {
 		if (referenced.has(key)) continue;
 		delete strings[key];
