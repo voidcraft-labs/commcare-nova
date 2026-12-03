@@ -1,8 +1,9 @@
 /**
- * Four lists of patients under one menu: Patients, which opens on Results
+ * Five lists of patients under one menu: Patients, which opens on Results
  * first and whose forms read the search; Find a patient, which opens on
  * Results first through its Search action, its forms reading no search; and
- * All patients, a plain list; and Search notes, which shows the submitted prompt on Details.
+ * All patients, a plain list; Search notes, which shows the submitted prompt on Details;
+ * and Search results, which shows it on Results.
  *
  * Opening Patients runs its default search, which finds both patients. A
  * worker who searches again for one of them, steps out to the menu, opens
@@ -33,7 +34,7 @@ import {
 	plainColumn,
 	simpleSearchInputDef,
 } from "@/lib/domain";
-import { literal, term } from "@/lib/domain/expression";
+import { input, literal, prop, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 
 export const SEARCH_STANDING_SEED = {
@@ -72,6 +73,13 @@ export const SEARCH_STANDING_SEED = {
 		formName: "Check note",
 		columnUuid: testUuid("search-standing-result-detail-name"),
 		searchInputUuid: testUuid("search-standing-result-detail-input"),
+	},
+	resultList: {
+		moduleUuid: testUuid("search-standing-result-list"),
+		name: "Search results",
+		formName: "View result",
+		columnUuid: testUuid("search-standing-result-list-name"),
+		searchInputUuid: testUuid("search-standing-result-list-input"),
 	},
 	prompt: { name: "patient_name", label: "Patient name" },
 	noteLabel: "Visit note",
@@ -202,6 +210,52 @@ export function buildSearchStandingBlueprint(appId: string): BlueprintDoc {
 				],
 			},
 			{
+				uuid: seed.resultList.moduleUuid,
+				name: seed.resultList.name,
+				caseType: seed.caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(seed.resultList.columnUuid, "case_name", "Patient"),
+						{
+							...calculatedColumn(
+								testUuid("search-standing-listed-answer"),
+								"Search entry",
+								term(literal("")),
+								{ visibleInDetail: false },
+							),
+							searchResultCalculation: {
+								searchOnly: true,
+								expression: {
+									kind: "concat",
+									parts: [
+										term(prop(seed.caseType, "case_name")),
+										term(literal(" entered ")),
+										{
+											kind: "call",
+											fn: "string",
+											args: [term(input(seed.resultList.searchInputUuid))],
+										},
+									],
+								},
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							seed.resultList.searchInputUuid,
+							seed.prompt.name,
+							seed.prompt.label,
+							"text",
+							"case_name",
+							{ mode: fuzzyMode() },
+						),
+					],
+				},
+				forms: [
+					{ name: seed.resultList.formName, type: "followup", fields: [note] },
+				],
+			},
+			{
 				uuid: seed.browsing.moduleUuid,
 				name: seed.browsing.name,
 				caseType: seed.caseType,
@@ -222,6 +276,7 @@ export function buildSearchStandingBlueprint(appId: string): BlueprintDoc {
 		seed.finding.moduleUuid,
 		seed.browsing.moduleUuid,
 		seed.resultDetail.moduleUuid,
+		seed.resultList.moduleUuid,
 	])
 		doc.modules[child] = {
 			...doc.modules[child],

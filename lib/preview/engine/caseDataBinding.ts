@@ -99,7 +99,10 @@ import {
 	searchOwnerOverride,
 } from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
-import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import {
+	searchResultDetailColumns,
+	showsSearchResultOnDetail,
+} from "@/lib/domain/searchResultDetail";
 import { CANONICAL_UUID_PATTERN, uuidSchema } from "@/lib/domain/uuid";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import {
@@ -1073,11 +1076,7 @@ export async function loadCasesAction(
 				.searchResultDetailText
 				? searchResultDetailColumns(doc, module)
 				: [];
-		const detailColumns = resultColumns.filter((column) =>
-			"onDetail" in column
-				? column.onDetail
-				: !("onList" in column && column.onList),
-		);
+		const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
 		const listColumns = resultColumns.filter(
 			(column) => "onList" in column && column.onList,
 		);
@@ -1095,18 +1094,15 @@ export async function loadCasesAction(
 						args.defaultSearch === true,
 						module?.caseListConfig?.searchInputs,
 					);
-		let retain: Parameters<typeof readCases>[2];
+		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
 		if (scope && module && moduleFormsReadSearch(module))
-			retain = {
-				kind: "instance",
-				keep: (instance) =>
-					keepSearchResult(
-						scope,
-						prepared.context,
-						searchResultsSnapshotFromInstance(instance),
-					),
-			};
-		else if (scope && submittedAnswers && detailColumns.length > 0) {
+			retain.keepInstance = (instance) =>
+				keepSearchResult(
+					scope,
+					prepared.context,
+					searchResultsSnapshotFromInstance(instance),
+				);
+		if (scope && submittedAnswers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
 				return {
@@ -1116,33 +1112,30 @@ export async function loadCasesAction(
 			const calculatedIds = detailColumns.flatMap((column) =>
 				"inputUuids" in column ? [column.columnUuid] : [],
 			);
-			retain = {
-				kind: "detail",
-				keep: (visibleCaseIds, rows) => {
-					const visible = new Set(visibleCaseIds);
-					return keepSearchResultDetail(
-						{ ...scope, previewRun },
-						prepared.context,
-						{
-							visibleCaseIds,
-							...(calculatedIds.length > 0 && {
-								calculations: rows
-									.filter((row) => visible.has(row.case_id))
-									.map((row) => ({
-										caseId: row.case_id,
-										values: calculatedIds.map((columnUuid) => ({
-											columnUuid,
-											value: row.calculated[columnUuid] ?? null,
-										})),
+			retain.keepDetail = (visibleCaseIds, rows) => {
+				const visible = new Set(visibleCaseIds);
+				return keepSearchResultDetail(
+					{ ...scope, previewRun },
+					prepared.context,
+					{
+						visibleCaseIds,
+						...(calculatedIds.length > 0 && {
+							calculations: rows
+								.filter((row) => visible.has(row.case_id))
+								.map((row) => ({
+									caseId: row.case_id,
+									values: calculatedIds.map((columnUuid) => ({
+										columnUuid,
+										value: row.calculated[columnUuid] ?? null,
 									})),
-							}),
-							answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
-								inputUuid,
-								answer,
-							})),
-						},
-					);
-				},
+								})),
+						}),
+						answers: [...submittedAnswers].map(([inputUuid, answer]) => ({
+							inputUuid,
+							answer,
+						})),
+					},
+				);
 			};
 		}
 		if (!args.automaticSelection) {
@@ -1889,11 +1882,7 @@ export async function loadCaseDataAction(
 						const columns = searchResultDetailColumns(
 							environment.doc,
 							menu,
-						).filter((column) =>
-							"onDetail" in column
-								? column.onDetail
-								: !("onList" in column && column.onList),
-						);
+						).filter(showsSearchResultOnDetail);
 						if (columns.length === 0) return;
 						const frame = await readKeptSearchResultDetailFrame(
 							{

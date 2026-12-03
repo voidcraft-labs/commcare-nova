@@ -9,7 +9,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import type { Module, SearchInputDef } from "@/lib/domain";
+import {
+	calculatedColumn,
+	type Module,
+	type SearchInputDef,
+} from "@/lib/domain";
+import { concat, literal, prop, term } from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
 import { completedSearchRequest } from "../completedSearchRequest";
 
@@ -44,6 +49,36 @@ const village: SearchInputDef = {
 };
 
 describe("completedSearchRequest", () => {
+	it("requires a native hit score read only by a result calculation", () => {
+		const module = moduleWith([village]);
+		if (!module.caseListConfig) throw new Error("Missing Search configuration");
+		const column = calculatedColumn(
+			testUuid("native-search-score"),
+			"Match score",
+			term(literal("Case list")),
+		);
+		const configured = {
+			...module,
+			caseListConfig: {
+				...module.caseListConfig,
+				columns: [
+					{
+						...column,
+						searchResultCalculation: {
+							expression: concat(
+								term(literal("Score ")),
+								term(prop("patient", "commcare_search_score")),
+							),
+						},
+					},
+				],
+			},
+		};
+		expect(completedSearchRequest(configured, new Map()).readsHitScore).toBe(
+			true,
+		);
+	});
+
 	it("uses the evaluated sort, including a worker reset after a calculated row", () => {
 		const mod = moduleWith([
 			{ ...village, name: "commcare_sort", property: "commcare_sort" },

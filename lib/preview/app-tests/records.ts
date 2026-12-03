@@ -8,9 +8,14 @@ import {
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
+import {
+	retainSearchCalculation,
+	submittedSearchResultDetailAnswers,
+} from "../engine/searchResultDetailProjection";
 import {
 	type ServerSearchWorld,
 	serverRecordsRead,
@@ -100,6 +105,10 @@ export async function prepareAppTestRecords(
 		screen: {
 			...screen,
 			searchAnswers: search.submitted,
+			resultDetails: undefined as Extract<
+				AppTestSessionState["screen"],
+				{ kind: "records" }
+			>["resultDetails"],
 			searchEntry: {
 				draft: search.draft,
 				errors: search.errors,
@@ -125,6 +134,23 @@ export async function appTestRecords(
 	const prepared = await prepareAppTestRecords(context, scope, state, answers);
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
+	const menu = context.doc.modules[screen.moduleUuid];
+	const resultColumns =
+		searched &&
+		search.submitted !== undefined &&
+		context.rules.searchResultDetailText
+			? searchResultDetailColumns(context.doc, menu)
+			: [];
+	const resultSearchAnswers =
+		resultColumns.length > 0
+			? submittedSearchResultDetailAnswers(
+					resultColumns,
+					new Map(search.submitted?.map(({ name, value }) => [name, value])),
+					search.defaultSearch === true,
+					menu.caseListConfig?.searchInputs,
+					"tool",
+				)
+			: undefined;
 	const boundedFlatClose =
 		!screen.formEntry &&
 		!!authoredBoundedFlatSelection(
@@ -144,6 +170,7 @@ export async function appTestRecords(
 				: await readingSurface("list", () =>
 						readCases(context.store, {
 							...read,
+							...(resultSearchAnswers && { resultSearchAnswers }),
 							...(automaticMaximum === undefined
 								? { page: { offset: screen.offset ?? 0, limit: 50 } }
 								: {
@@ -153,6 +180,20 @@ export async function appTestRecords(
 									}),
 						}),
 					);
+	const detailIds = resultColumns.flatMap((column) =>
+		"onDetail" in column && column.onDetail ? [column.columnUuid] : [],
+	);
+	if (
+		result?.kind === "rows" &&
+		detailIds.length > 0 &&
+		automaticMaximum === undefined
+	)
+		screen.resultDetails = result.rows.map((row) => ({
+			caseId: row.case_id,
+			values: detailIds.map((id) =>
+				retainSearchCalculation(id, row.calculated[id] ?? null),
+			),
+		}));
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
 		context.doc,
 		screen.moduleUuid,

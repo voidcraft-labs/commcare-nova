@@ -1236,8 +1236,7 @@ describe("readCases — grouped tile", () => {
 				},
 			},
 			{
-				kind: "detail",
-				keep: async (caseIds) => {
+				keepDetail: async (caseIds) => {
 					offered = caseIds;
 					return "search-receipt";
 				},

@@ -139,7 +139,10 @@ import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimit
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import {
+	searchResultDetailColumns,
+	showsSearchResultOnDetail,
+} from "@/lib/domain/searchResultDetail";
 import { PreviewMarkdown } from "@/lib/markdown";
 import { caseColumnLabel } from "@/lib/preview/caseColumnLabel";
 import {
@@ -675,7 +678,9 @@ export function CaseListScreen({
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
 	const hasSearchResultDetail =
 		resultDetailMenu !== undefined &&
-		searchResultDetailColumns(listDoc, resultDetailMenu).length > 0;
+		searchResultDetailColumns(listDoc, resultDetailMenu).some(
+			showsSearchResultOnDetail,
+		);
 	const searchConfig = mod ? effectiveCaseSearchConfig(mod) : undefined;
 	const projectProse = useProseProjection();
 	const { signIn } = useAuth();
@@ -2759,7 +2764,7 @@ export function CaseListScreen({
 	const resultDetailRequired = hasSearchResultDetail && readsSearchResults;
 	const resultDetailReceipt =
 		resultDetailRequired && state.kind === "rows"
-			? state.resultReceipt
+			? (state.resultDetailReceipt ?? state.resultReceipt)
 			: undefined;
 	const openChosenDetail = useCallback(
 		(row: CaseRowWithCalculated) => {
