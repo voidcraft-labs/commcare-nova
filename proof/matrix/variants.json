@@ -16078,12 +16078,13 @@
 		"id": "hq-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
-		"standing": "held",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/columns/1/kind",
+				"value": "plain"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "invisible_text_in_a_web_apps_grouped_tile_body"
@@ -16093,12 +16094,13 @@
 		"id": "hq-case-lists/address-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
-		"standing": "held",
-		"place": {
-			"kind": "case-list",
-			"menu": 1,
-			"name": "Follow-ups"
-		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/columns/1/kind",
+				"value": "map-location"
+			}
+		],
 		"change": {
 			"op": "named",
 			"name": "address_in_a_web_apps_grouped_tile_body"
@@ -35590,8 +35592,8 @@
 						"$xmlns": [0, 0]
 					}
 				],
-				"pointer": "/name",
-				"value": "Registration Form"
+				"pointer": "/submissionConfirmation/text",
+				"value": "Household saved"
 			}
 		]
 	},
@@ -40407,7 +40409,7 @@
 	{
 		"id": "hq-questions/save-to-case-retype-converts-with-a-conditional-write",
 		"base": "hq-questions",
-		"entry": "questions/a-savetocase-change-of-a-case-s-type-to-a-type-that-holds-one-of-its-properties-as-another-type",
+		"entry": "questions/retype-keeps-text-on-date-properties",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_retype_converts_with_a_conditional_write"
@@ -49320,7 +49322,7 @@
 	{
 		"id": "hq-search/standalone-search-detail-with-wrong-prompt",
 		"base": "hq-search",
-		"entry": "menus-and-case-lists/standalone-search-result-detail-fixed-text",
+		"entry": "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt",
 		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
 		"change": {
 			"op": "named",
@@ -49329,8 +49331,8 @@
 		"holds": [
 			{
 				"key": ["module", { "$menu": 0 }],
-				"pointer": "/caseListConfig/columns/2/searchResultDetail/text",
-				"value": "Entered []"
+				"pointer": "/caseListConfig/columns/2/searchResultDetail/unboundInputName",
+				"value": "not_offered"
 			}
 		]
 	},
