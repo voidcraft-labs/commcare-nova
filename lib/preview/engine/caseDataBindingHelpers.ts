@@ -51,6 +51,7 @@ import {
 	externalIdCalendarDayField,
 } from "@/lib/domain/basicCaseSlots";
 import { caseContextLine } from "@/lib/domain/caseFormContext";
+import { caseNameUsesSavedValidation } from "@/lib/domain/caseScalarTextGuard";
 import { columnReadsDetailTabRow } from "@/lib/domain/detailTabs";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
@@ -2960,12 +2961,12 @@ export function buildCaseOperationProgramFromDoc(args: {
 				)
 			: [],
 	);
-	const ownSaveToCase =
-		own !== undefined &&
-		caseWire.saveToCase.some(
-			({ subject }) =>
-				subject.kind === "operation" && subject.operationUuid === own.uuid,
-		);
+	const authoredCaseChanges = new Set(
+		caseWire.saveToCase.flatMap(({ subject }) =>
+			subject.kind === "operation" ? [subject.operationUuid] : [],
+		),
+	);
+	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCaseType = record.caseType;
 	const ownCase =
 		own === undefined || ownCaseType === undefined || form.type === "survey"
@@ -3235,9 +3236,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 						? "childless"
 						: "omitted";
 		const targetTypes = directTargetTypes.get(operation.uuid);
+		const nameFieldUuid = operation.name && bareRead(operation.name);
+		const nameField =
+			nameFieldUuid === undefined ? undefined : doc.fields[nameFieldUuid];
 		return {
 			operation,
 			guardConditions,
+			...((operation.action === "create" ||
+				(operation.action === "own" && form.type === "registration")) &&
+				nameField !== undefined &&
+				!authoredCaseChanges.has(operation.uuid) &&
+				caseNameUsesSavedValidation(nameField) && {
+					allowBlankCreateName: true as const,
+				}),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
