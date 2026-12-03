@@ -3688,6 +3688,7 @@ async function resolveOperationProgram(
 	for (const entry of resolvedInstances) {
 		if (!entry.executed) continue;
 		const operation = entry.instance.envelope.operation;
+		const authored = instances[entry.index].envelope.operation;
 		typeSteps.push({
 			operationUuid: operation.uuid,
 			action: operation.action,
@@ -3698,7 +3699,7 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
-			...(targetsCaseIdWithoutTypeAssertion(operation) && { targetById: true }),
+			...(targetsCaseIdWithoutTypeAssertion(authored) && { targetById: true }),
 			...(entry.exactCreateId && { createsWithExplicitId: true }),
 			...(caseOperationProtectsAuthoredKey(operation) && {
 				protectsAuthoredKey: true,

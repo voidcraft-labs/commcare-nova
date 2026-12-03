@@ -752,10 +752,11 @@ export function possibleFinalSessionCaseTypes(
 
 	for (const operation of targetedOperations(physical)) {
 		const results = resultsOf(operation);
+		const targetById = targetsCaseIdWithoutTypeAssertion(operation);
 		if (
 			operation.action === "create" ||
 			results.size === 0 ||
-			(results.size === 1 && results.has(operation.caseType))
+			(!targetById && results.size === 1 && results.has(operation.caseType))
 		) {
 			continue;
 		}
@@ -787,13 +788,15 @@ export function possibleFinalSessionCaseTypes(
 		if (retypeCondition?.kind === "match-none") continue;
 		if (retypeCondition !== undefined && retypeCondition.kind !== "match-all")
 			requiredFacts.add(`type-change:${operation.uuid}`);
+		if (operation.forEach !== undefined)
+			requiredFacts.add(`repeat-has-rows:${operation.forEach.repeat}`);
 		if (aliasFact !== undefined) requiredFacts.add(aliasFact);
 		if (neverExecutes) continue;
 
 		const next: SessionCaseTypeState[] = [];
 		for (const state of states) {
 			if (
-				state.caseType !== operation.caseType ||
+				(!targetById && state.caseType !== operation.caseType) ||
 				[...requiredFacts].some((fact) => state.falseFacts.has(fact))
 			) {
 				next.push(state);

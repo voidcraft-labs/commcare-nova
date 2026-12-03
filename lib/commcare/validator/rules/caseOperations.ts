@@ -900,7 +900,7 @@ function validateOperation(
 			producer?.action === "create" &&
 			producer.target.kind === "new" &&
 			producer.target.idFrom !== undefined &&
-			operation.retype !== operation.caseType
+			operation.retype !== producer.caseType
 		) {
 			errors.push(
 				opError(

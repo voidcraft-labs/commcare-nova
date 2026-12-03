@@ -3337,8 +3337,7 @@ export function readSaveToCaseBlocks(
 		let { read } = candidate;
 		const guardKinds = guardKindsBeside(read.block, guards);
 		if (
-			(read.retypeExpression !== undefined ||
-				(read.retype !== undefined && read.retype !== read.caseType)) &&
+			(read.retypeExpression !== undefined || read.retype !== undefined) &&
 			!guardKinds.includes("retype")
 		) {
 			read = { ...read, noRetypeKeyGuard: true };
