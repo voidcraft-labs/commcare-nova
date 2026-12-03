@@ -62,6 +62,8 @@ export interface PendingExpression {
 	readonly suiteDetails?: readonly string[];
 	/** The menu contributions or entries actually evaluating this slot. */
 	readonly suiteNavigation?: readonly string[];
+	/** HQ copies the XPath under lookup but does not scan it for declarations. */
+	readonly lookupUsesDeclaredInstances?: true;
 	/** Direct declarations on the observed navigation scopes that evaluate this slot. */
 	readonly navigationSources?: ReadonlyMap<string, string | null>;
 	/** Additional declarations supplied by other inputs of the same physical entry. */
