@@ -219,6 +219,8 @@ function buildCsp(
 		 * from a blob: URL; without an explicit worker-src the directive falls
 		 * back to default-src 'self', which blocks blob: workers. */
 		"worker-src 'self' blob:",
+		// A released menu can point its spoken label at an external recording.
+		...(allowGoogleMaps ? ["media-src 'self' http: https:"] : []),
 		/* A media upload PUTs its bytes straight to a V4 signed GCS URL from the
 		 * browser — a cross-origin request the default `'self'` would block. Reads
 		 * stay same-origin (the `/api/media/[assetId]` route proxies them), so only

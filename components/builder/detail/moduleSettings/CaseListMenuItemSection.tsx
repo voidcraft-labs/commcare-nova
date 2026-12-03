@@ -182,7 +182,6 @@ export function CaseListMenuItemSection({
 										caseListItem: true,
 										language: lens.language,
 										icon: icon ?? null,
-										audioLabel: lens.audioLabel ?? null,
 									},
 								])
 							}
@@ -196,6 +195,7 @@ export function CaseListMenuItemSection({
 							value={lens.audioLabel}
 							reading={lens.reading("audioLabel")}
 							emptyReading={lens.emptyAudioReading}
+							clearEmptyLabel={lens.clearAudioAddressLabel}
 							removalLabel={lens.removalLabel("audioLabel")}
 							kind="audio"
 							slotKey={`caselist:${moduleUuid}:audioLabel:${lens.language}`}
@@ -207,7 +207,6 @@ export function CaseListMenuItemSection({
 										uuid: moduleUuid,
 										caseListItem: true,
 										language: lens.language,
-										icon: lens.icon ?? null,
 										audioLabel: audioLabel ?? null,
 									},
 								])

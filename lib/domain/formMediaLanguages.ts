@@ -5,9 +5,10 @@ import type { EffectiveAppLocalization, LanguageTag } from "./localization";
 import { MEDIA_ROLES, type Media, mediaInLanguage } from "./multimedia";
 import {
 	type NavigationMedia,
+	navigationAudioAddress,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
-	navigationSilentAudio,
+	ordinaryNavigationAudioAddress,
 	storedNavigationFile,
 } from "./navigationMedia";
 import { ownRecordValue, recordFromEntries } from "./records";
@@ -121,13 +122,18 @@ export function rebaseNavigationMedia(
 				"audioLabel",
 				from(tag),
 			);
-			const silentAudioOverride = navigationSilentAudio(carrier, from(tag));
+			const audioAddressOverride = navigationAudioAddress(carrier, from(tag));
+			const ordinaryAudioAddress = ordinaryNavigationAudioAddress(
+				carrier,
+				from(tag),
+			);
 			if (
 				icon === shared.icon &&
 				audioLabel === shared.audioLabel &&
 				!iconOverride &&
 				!audioLabelOverride &&
-				silentAudioOverride === undefined
+				audioAddressOverride === undefined &&
+				ordinaryAudioAddress === undefined
 			)
 				continue;
 			next[tag] = {
@@ -137,7 +143,8 @@ export function rebaseNavigationMedia(
 						?.iconPackagedByLogo && { iconPackagedByLogo: true as const }),
 				}),
 				...(audioLabelOverride && { audioLabelOverride }),
-				...(silentAudioOverride !== undefined && { silentAudioOverride }),
+				...(audioAddressOverride !== undefined && { audioAddressOverride }),
+				...(ordinaryAudioAddress !== undefined && { ordinaryAudioAddress }),
 				...(icon !== shared.icon && { icon: icon ?? null }),
 				...(audioLabel !== shared.audioLabel && {
 					audioLabel: audioLabel ?? null,
