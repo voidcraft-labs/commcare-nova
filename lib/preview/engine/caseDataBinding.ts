@@ -155,6 +155,7 @@ import {
 } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
+import type { DeviceJournal } from "./deviceJournal";
 import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
@@ -495,7 +496,7 @@ type RunningCaseReadArgs = {
 	searchSubmission?: string;
 	/** The physical Preview run that ran this standalone Search. */
 	previewRun?: string;
-	deviceJournal?: { readonly run: string; readonly entries: readonly string[] };
+	deviceJournal?: DeviceJournal;
 	/** The viewer's latest position, which a calculated column's `here()`
 	 *  reads; `null` or omitted while the browser has shared none. It travels
 	 *  in this request and the query's bound parameters only, and is never

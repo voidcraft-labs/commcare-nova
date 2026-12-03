@@ -3656,12 +3656,17 @@ describe("engine → builder → executor acceptance", () => {
 		});
 	});
 
-	it.each(["patient", "recorded"])(
-		"keeps separate submitted datetime IDs on the device until the HQ case sync (second type %s)",
-		async (utcType) => {
-			const localId = "2013-03-09T06:30:09.007+03";
-			const utcId = "2013-03-09T03:30:09.007Z";
+	it.each([
+		{ utcType: "patient", canonicalFirst: false },
+		{ utcType: "recorded", canonicalFirst: false },
+		{ utcType: "recorded", canonicalFirst: true },
+	])(
+		"keeps separate submitted datetime IDs until the HQ case sync ($utcType, canonical first: $canonicalFirst)",
+		async ({ utcType, canonicalFirst }) => {
 			const receivedId = "2013-03-09T03:30:09.007000Z";
+			const offsetId = "2013-03-09T06:30:09.007+03";
+			const localId = canonicalFirst ? receivedId : offsetId;
+			const utcId = canonicalFirst ? offsetId : "2013-03-09T03:30:09.007Z";
 			const visitId = "visit-with-datetime-index";
 			const visit = testUuid("visit-with-datetime-index");
 			const mark = testUuid("update-local-datetime-id");
@@ -3718,20 +3723,27 @@ describe("engine → builder → executor acceptance", () => {
 							{ property: "op_status", value: term(literal("followed")) },
 						],
 					},
-					{
-						uuid: touchUnseen,
-						id: "touch_unseen",
-						action: "update",
-						caseType: utcType,
-						target: { kind: "expression", expr: term(literal(receivedId)) },
-						condition: eq(formField(note), literal("touch unseen")),
-						writes: [
-							{
-								property: "visit_note",
-								value: term(literal("incorrectly touched")),
-							},
-						],
-					},
+					...(!canonicalFirst
+						? [
+								{
+									uuid: touchUnseen,
+									id: "touch_unseen",
+									action: "update" as const,
+									caseType: utcType,
+									target: {
+										kind: "expression" as const,
+										expr: term(literal(receivedId)),
+									},
+									condition: eq(formField(note), literal("touch unseen")),
+									writes: [
+										{
+											property: "visit_note",
+											value: term(literal("incorrectly touched")),
+										},
+									],
+								},
+							]
+						: []),
 					{
 						uuid: createReceived,
 						id: "local_received_clock",
@@ -3807,12 +3819,14 @@ describe("engine → builder → executor acceptance", () => {
 			) => {
 				const entry = testUuid(`datetime-case-id-${mode}`);
 				const scoped = { ...audience, entry };
+				const selectedId =
+					canonicalFirst && mode === "follow up" ? localId : SESSION_CASE;
 				const secret = "synthetic datetime case ID opening proof";
 				const signed = await signFormOpening(secret, scoped, {
 					cases: openingCaseData(cases),
 					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
 					choices: [],
-					primaryCaseIds: [SESSION_CASE],
+					primaryCaseIds: [selectedId],
 					caseCreateIds: {
 						[OP_ROOT]: localId,
 						[OP_REPEAT]: utcId,
@@ -3829,7 +3843,7 @@ describe("engine → builder → executor acceptance", () => {
 				engine.setValue("/data/note", mode);
 				const mutation = engine.computeSubmissionMutation({
 					entryKey: entry,
-					caseIds: [SESSION_CASE],
+					caseIds: [selectedId],
 				});
 				const projection = validateCaptureSubmissionProjection(mutation);
 				const built = buildCaseOperationProgramFromDoc({
@@ -3884,17 +3898,26 @@ describe("engine → builder → executor acceptance", () => {
 				"op_status",
 			);
 			expect(read(registered, visitId)?.parent_case_id).toBe(utcId);
-			expect(registered.unsyncedReceivedCaseIds).toEqual([receivedId]);
+			expect(registered.unsyncedReceivedCaseIds).toEqual(
+				canonicalFirst ? undefined : [receivedId],
+			);
 			const synced = await fresh();
 			expect(read(synced, receivedId)?.properties).toMatchObject({
 				op_status: "local",
 				visit_note: "utc",
 			});
 			expect(read(synced, visitId)?.parent_case_id).toBe(receivedId);
-			expect(read(synced, localId)).toBeUndefined();
+			if (!canonicalFirst) expect(read(synced, localId)).toBeUndefined();
 			expect(read(synced, utcId)).toBeUndefined();
 			const beforeFollowUp = overlayCaseDatabasePatch(synced, registered);
-			expect(read(beforeFollowUp, receivedId)).toBeUndefined();
+			if (canonicalFirst) {
+				expect(read(beforeFollowUp, receivedId)).toMatchObject({
+					case_type: "patient",
+					properties: { op_status: "local" },
+				});
+			} else {
+				expect(read(beforeFollowUp, receivedId)).toBeUndefined();
+			}
 			const list = {
 				appId: APP_ID,
 				caseType: "patient",
@@ -3945,11 +3968,13 @@ describe("engine → builder → executor acceptance", () => {
 			});
 
 			const submittedIds = registered.rows.map((row) => row.case_id);
-			await expect(
-				apply("touch unseen", beforeFollowUp, submittedIds),
-			).rejects.toMatchObject({
-				rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
-			});
+			if (!canonicalFirst) {
+				await expect(
+					apply("touch unseen", beforeFollowUp, submittedIds),
+				).rejects.toMatchObject({
+					rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
+				});
+			}
 			const followed = await apply("follow up", beforeFollowUp, submittedIds);
 			const carried = overlayCaseDatabasePatch(beforeFollowUp, followed);
 			expect(read(carried, localId)?.properties).toMatchObject({
@@ -3964,6 +3989,7 @@ describe("engine → builder → executor acceptance", () => {
 			const allLocal = overlayCaseDatabasePatch(carried, third);
 			expect(allLocal.unsyncedReceivedCaseIds).toBeUndefined();
 			expect(read(allLocal, receivedId)?.properties).toEqual({
+				...(canonicalFirst && { op_status: "followed" }),
 				visit_note: "third spelling",
 			});
 			expect(read(allLocal, utcId)?.properties).toEqual({ visit_note: "utc" });

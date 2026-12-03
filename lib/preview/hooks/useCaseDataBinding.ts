@@ -52,6 +52,7 @@ import type {
 	RestoreParkedValuesResult,
 	SetParkedValuesDismissedResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import type { DeviceJournal } from "@/lib/preview/engine/deviceJournal";
 import {
 	previewDeviceKey,
 	withNavigationWidth,
@@ -408,7 +409,7 @@ export function useCases(args: {
 										...(previewRun !== undefined && { previewRun }),
 									}),
 								...(journal !== undefined && {
-									deviceJournal: { run: journal.run, entries: journal.keys },
+									deviceJournal: journal,
 								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
@@ -793,18 +794,10 @@ export function useCaseData(args: {
 		language?: string,
 		selectionMenuUuid?: string,
 		resultDetail?: typeof resultDetail,
-		deviceJournal?: {
-			readonly run: string;
-			readonly entries: readonly string[];
-		},
+		deviceJournal?: DeviceJournal,
 	] =
 		deviceScoped === true && journal !== undefined
-			? [
-					language,
-					selectionMenuUuid,
-					resultDetail,
-					{ run: journal.run, entries: journal.keys },
-				]
+			? [language, selectionMenuUuid, resultDetail, journal]
 			: resultDetail !== undefined
 				? [language, selectionMenuUuid, resultDetail]
 				: language === undefined && selectionMenuUuid === undefined

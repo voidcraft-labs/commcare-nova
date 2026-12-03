@@ -45,6 +45,7 @@ import { caseMapRows, workerMapOffered } from "../caseMap";
 import { caseSelectionRowAction } from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
+import { deviceCaseIdentityPatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
@@ -235,6 +236,7 @@ async function appTestCompletedSearch(
 async function readAppTestFlatClose(
 	context: AppTestContext,
 	scope: AppTestScope,
+	state: AppTestSessionState,
 	caseType: string,
 	caseIds: readonly string[],
 	automaticMaximum?: number,
@@ -246,6 +248,7 @@ async function readAppTestFlatClose(
 			caseType,
 			caseIds,
 			automaticMaximum,
+			deviceCasePatch: deviceCaseIdentityPatch(state.deviceCases),
 		});
 		if (!cases)
 			throw new AppTestActionError(
@@ -274,6 +277,7 @@ async function appTestFormContext(
 		const selected = await readAppTestFlatClose(
 			context,
 			scope,
+			state,
 			flatClose.caseType,
 			screen.caseIds,
 			flatClose.selection.autoSelect ? flatClose.previewMaximum : undefined,
@@ -1555,6 +1559,7 @@ async function advanceAppTestOnScreen(
 					const selected = await readAppTestFlatClose(
 						context,
 						scope,
+						state,
 						flatClose.caseType,
 						action.caseIds,
 					);
