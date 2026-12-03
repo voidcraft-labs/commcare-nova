@@ -77,6 +77,7 @@ import type {
 } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
+import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -102,7 +103,12 @@ import {
 	type ReservedScalarColumn,
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
-import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
+import {
+	caseTypeAt,
+	compileStoredDate,
+	legacyWallClockText,
+} from "./restoredCaseText";
+import { resolveViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -1214,52 +1220,37 @@ function jsonbColumnRead(args: {
 }): AliasableExpression<unknown> {
 	const { sourceAlias, property, dataType, read = "typed" } = args;
 	const propertiesRef = `${sourceAlias}.properties` as const;
-	// A Time question parses its answer. The custom case leaf stays text
-	// until a typed consumer reads it, including when another case copies it.
-	if (read === "stored-text")
-		return casePropertyText(
-			sourceAlias,
-			property,
-			args.reading,
-			storedJsonbText(propertiesRef, property, dataType === "multi_select"),
-			args.types,
-		);
-	// Core's dynamic case-id leaf resolves to the opaque ID, irrespective
-	// of the declared type of the property that put the leaf on the case.
-	if (
-		args.reading === "casedb" &&
-		(property === "case-id" || property === "userid")
-	) {
+	// A case restore holds lexical XML text regardless of the property's
+	// present declaration. Retyping can leave a scalar or a choice array here.
+	if (read === "stored-text" || args.reading === "casedb") {
 		const text = casePropertyText(
 			sourceAlias,
 			property,
 			args.reading,
-			storedJsonbText(propertiesRef, property, true),
+			storedJsonbText(
+				propertiesRef,
+				property,
+				args.reading === "casedb" || dataType === "multi_select",
+			),
 			args.types,
 		);
-		if (dataType === "int" || dataType === "decimal") {
+		if (read === "stored-text") return text;
+		if (dataType === "int" || dataType === "decimal")
 			return compileDeviceCaseNumber(text, args.viewerTimeZone);
+		const isOpaqueLeaf = property === "case-id" || property === "userid";
+		if (dataType === "multi_select") {
+			if (isOpaqueLeaf) return sql`to_jsonb(string_to_array(${text}, ' '))`;
+			const stored = (eb as DynamicExprBuilder)
+				.ref(propertiesRef, "->")
+				.key(property);
+			return sql`case when jsonb_typeof(${stored}) = 'array' then ${stored}
+				else to_jsonb(nullif(${text}, '')) end`;
 		}
-		if (dataType === "multi_select")
-			return sql`to_jsonb(string_to_array(${text}, ' '))`;
+		if (dataType === "time" && isOpaqueLeaf)
+			return sql`case when ${text} ~ '^[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?$'
+				and pg_input_is_valid(${text}, 'time') then ${text}::time end`;
 		if (dataType === "datetime") return compileStoredInstant(text);
-		if (dataType === "date" || dataType === "time") {
-			const pattern =
-				dataType === "date"
-					? "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-					: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?$";
-			return eb
-				.case()
-				.when(
-					eb.and([
-						eb(text, "~", eb.val(pattern)),
-						eb.fn<boolean>("pg_input_is_valid", [text, eb.val(dataType)]),
-					]),
-				)
-				.then(eb.cast(text, dataType))
-				.else(eb.val(null))
-				.end();
-		}
+		if (dataType === "date") return compileStoredDate(text);
 		return text;
 	}
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
@@ -1274,13 +1265,6 @@ function jsonbColumnRead(args: {
 		readOperator === "->>"
 			? casePropertyText(sourceAlias, property, args.reading, raw, args.types)
 			: raw;
-	// Core's case instance holds untyped text for a custom numeric leaf.
-	// Convert it as a device reads it, while HQ Search uses its own index.
-	if (
-		args.reading === "casedb" &&
-		(dataType === "int" || dataType === "decimal")
-	)
-		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
 	if (dataType === "int" || dataType === "decimal") {
 		// CommCare retypes leave text untouched. Only read that text as a
 		// number here. Lexical consumers still read the original JSON value.
@@ -1293,7 +1277,6 @@ function jsonbColumnRead(args: {
 			dataType === "decimal" ? eb.cast(retained, "numeric") : retained;
 		return sql`(case when jsonb_typeof(${raw}) = 'string' then ${numeric} else ${eb.cast(jsonRead, cast)} end)`;
 	}
-	if (args.reading === "casedb" && dataType === "time") return jsonRead;
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select") return sql`nullif(${jsonRead}, '""'::jsonb)`;
 	if (dataType === "date" || dataType === "time")
@@ -1421,7 +1404,7 @@ function casePropertyText(
 	const json = (eb as DynamicExprBuilder)
 		.ref(`${alias}.properties`, "->")
 		.key(key);
-	const caseType = scalarColumnRef(alias, "case_type");
+	const caseType = caseTypeAt(alias, reading);
 	const isDecimal =
 		types.devicePropertyTypes === undefined
 			? sql`(select (decl.schema->'properties'->${key}::text) in
@@ -1447,7 +1430,7 @@ function reservedColumnRead(
 	property: string,
 	read: PropertyRead,
 	reading: CaseReading,
-	types: DeviceTextTypes,
+	types: DeviceTextTypes & Pick<TermCompileContext, "db" | "bindings">,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1459,6 +1442,22 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
+	if (reading === "casedb" && readsSubmittedDeviceCases(types.db)) {
+		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
+		const localDay =
+			property === "date_opened"
+				? "deviceLocalOpenedOn"
+				: property === "last_modified"
+					? "deviceLocalModifiedOn"
+					: undefined;
+		if (localDay !== undefined) {
+			const zone = resolveViewerTimeZone(types.bindings.viewerTimeZone);
+			// The outer date read drops the time in UTC. For an un-synced
+			// case, first project the local clock in that same timestamp type.
+			return sql`case when (${metadata} ->> ${localDay})::boolean
+				then timezone('UTC', timezone(${zone}, ${value})) else ${value} end`;
+		}
+	}
 	return reserved.blankable &&
 		["case_name", "external_id", "owner_id", "location_id"].includes(property)
 		? casePropertyText(alias, property, reading, value, types)

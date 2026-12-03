@@ -13,7 +13,7 @@ export async function readDeviceJournalPatches(
 	appId: string,
 	context: ReadyContext,
 	journal: unknown,
-	forIdentityProjection?: true,
+	forLocalProjection?: true,
 ): Promise<readonly DeviceCaseDatabase[] | undefined> {
 	const parsed = deviceJournalSchema.safeParse(journal);
 	if (!parsed.success || !context.sessionId)
@@ -40,7 +40,7 @@ export async function readDeviceJournalPatches(
 			first,
 			last,
 			openingCarryScope: carryScope,
-			forIdentityProjection,
+			forLocalProjection,
 		});
 		return patches.length > 0 ? patches : undefined;
 	}
@@ -70,7 +70,11 @@ export async function submittedDeviceCaseRead(
 		!patches.some(
 			(patch) =>
 				patch.unsyncedReceivedCaseIds?.length ||
-				patch.rows.some((row) => row.deviceReceivedCaseId !== undefined),
+				patch.rows.some(
+					(row) =>
+						row.deviceReceivedCaseId !== undefined ||
+						row.deviceDiffersFromRestore,
+				),
 		)
 	)
 		return;
@@ -79,16 +83,13 @@ export async function submittedDeviceCaseRead(
 		patch.unchangedCaseIds === "all"
 			? patch.rows.map((row) => row.case_id)
 			: (patch.unchangedCaseIds ?? []);
-	const stillHeld = await context.store.readHeldDeviceCaseIds({
-		appId,
-		restoreScope: context.restoreScope,
-		caseIds: [...new Set(patches.flatMap(unchangedIds))],
-	});
+
 	let combined: DeviceCaseDatabase = { rows: [], indices: [] };
 	for (const patch of patches) {
-		const excluded = new Set(
-			unchangedIds(patch).filter((id) => !stillHeld.has(id)),
-		);
+		// An unchanged entry row is evidence for that form, not a case
+		// action. Do not pin its older values in a later list or overwrite
+		// an earlier receipt that really did change it.
+		const excluded = new Set(unchangedIds(patch));
 		combined = overlayCaseDatabasePatch(
 			combined,
 			excluded.size === 0
@@ -102,5 +103,7 @@ export async function submittedDeviceCaseRead(
 					},
 		);
 	}
-	return combined;
+	return combined.rows.length || combined.unsyncedReceivedCaseIds?.length
+		? combined
+		: undefined;
 }

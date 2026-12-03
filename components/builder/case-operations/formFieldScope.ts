@@ -87,7 +87,7 @@ export function identityKeyFieldDecls(
 		if (
 			repeat !== undefined &&
 			entry.repeat === undefined &&
-			formFieldCanShareCreateKey(entry.kind)
+			formFieldCanShareCreateKey(entry)
 		)
 			return [{ ...declOf(entry), shareKeyAcrossRows: true as const }];
 		return [];

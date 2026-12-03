@@ -595,8 +595,6 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"This repeat creates a case link with a name Web Apps cannot save and Android cannot read. In CommCare HQ, you can use ordinary letters, digits or underscores for the link name.",
 	"forms-and-case-writes/basic-update-key-with-a-roman-numeral":
 		"The form builder marks this Case Property name as an error because it contains a Roman numeral character. In CommCare HQ, you can choose a name with ordinary letters or digits. If existing cases use this property, move its values before switching the mapping.",
-	"forms-and-case-writes/whole-number-starting-answer-from-free-text":
-		"A follow-up saves free text to the property this whole-number question starts from. A word saved there can stop the form from opening. In CommCare HQ, you can store the free text in a different property or change where the number starts.",
 	"menus-and-case-lists/standalone-search-result-list-answer-without-web-apps":
 		"Android keeps the Search results without the answers that produced them. Remove this calculated column in CommCare HQ, or use this feature in a Web Apps-only app.",
 	"menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app":

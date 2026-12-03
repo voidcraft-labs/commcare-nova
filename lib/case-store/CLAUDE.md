@@ -78,6 +78,28 @@ and retype. Every newly entered number and calculated numeric result still
 passes the destination validator. The permission comes from the SQL
 evaluation over the opening records. Public case insert and update take no
 such permission.
+A signed device journal keeps worker-visible case rows after a submission.
+Each receipt records its run and monotonic order in the same transaction as
+its case effects. A case whose text, links, transaction day or identity
+differs from the server restore stays visible in SQL-backed lists until
+Sync. Rows the form never changed do not replace a newer row on a later
+list. Form calculations continue to use the signed opening they received.
+Dates for a local write use the worker's zone. A fresh restore uses HQ's
+calendar day, and the storage timestamps retain their instant.
+
+On a form-initiated type change, the transaction preserves each untouched
+case value. Where a numeric property's declaration changes, it stores the
+source type's lexical value, such as integer `7` or decimal `7.0`. New
+answers still validate under the destination declaration. A linked write
+can replace a retained value when its new answer satisfies the property's
+existing declaration.
+
+The submitted-value scan reports both device values that require the new
+reader and existing case rows whose declared properties the previous writer
+would reject. Include active App Test namespaces in the scan. If either
+count is positive, recover forward with the compatible writer or restore
+the approved cutover checkpoint. The receipt-order migration preserves
+active App Tests and the receipts they already hold.
 
 ## The atomic submission envelope — `applySubmission`
 

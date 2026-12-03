@@ -456,9 +456,9 @@ export interface SubmissionEnvelopeResult {
 	 *  this release belongs in the currently requested device journal. */
 	readonly openingCarryScope?: string;
 	readonly deviceJournalOrder?: string;
-	readonly deviceJournalHasCaseAliases?: true;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };
+	readonly deviceJournalHasLocalCases?: true;
 }
 
 function hasInvalidCreatedChildren(value: unknown): boolean {

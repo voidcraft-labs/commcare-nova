@@ -48,7 +48,7 @@ import { caseMapRows, workerMapOffered } from "../caseMap";
 import { caseSelectionRowAction } from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
-import { deviceCaseIdentityPatch } from "../engine/caseDatabasePatch";
+import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
@@ -252,7 +252,7 @@ async function readAppTestFlatClose(
 			caseType,
 			caseIds,
 			automaticMaximum,
-			deviceCasePatch: deviceCaseIdentityPatch(state.deviceCases),
+			deviceCasePatch: localDeviceCasePatch(state.deviceCases),
 		});
 		if (!cases)
 			throw new AppTestActionError(

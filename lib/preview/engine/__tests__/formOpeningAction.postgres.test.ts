@@ -4101,7 +4101,7 @@ it("carries the submission into its continuing device run even when the signed e
 	expect(result.kind).toBe("followup");
 	if (result.kind !== "followup")
 		throw new Error("The receipt did not record a follow-up.");
-	expect(result.deviceJournal).toEqual({ order: "1" });
+	expect(result.deviceJournal).toMatchObject({ order: "1" });
 	expect(await submit(continuingRun, resumed)).toEqual(result);
 	const { deviceJournal: _journal, ...beforeTransition } = result;
 	expect(await submit(request.run)).toEqual({
@@ -4221,7 +4221,7 @@ it("carries the submission into its continuing device run even when the signed e
 		},
 	});
 	await pool.query(
-		"UPDATE cases SET case_name='Standalone list only' WHERE app_id=$1 AND case_id='training-1'",
+		"UPDATE cases SET case_name='Standalone list only' WHERE app_id=$1 AND case_id IN ('training-1','training-3')",
 		[app],
 	);
 	const newChoice = {
@@ -4235,21 +4235,23 @@ it("carries the submission into its continuing device run even when the signed e
 	);
 	if (newChoiceOpening.kind !== "opening" || !newChoiceOpening.next)
 		throw new Error("Could not open a new choice after the submission");
-	expect(
-		(
-			await readFormOpeningAction(
-				{
-					...newChoice,
-					previous: newChoiceOpening.evidence,
-					choice: {
-						selection: newChoiceOpening.next.selectionUuid,
-						caseId: "training-1",
-					},
-				},
-				device,
-			)
-		).kind,
-	).toBe("reopen");
+	const { selectionUuid } = newChoiceOpening.next;
+	const choose = (caseId: string) =>
+		readFormOpeningAction(
+			{
+				...newChoice,
+				previous: newChoiceOpening.evidence,
+				choice: { selection: selectionUuid, caseId },
+			},
+			device,
+		);
+	// A worker's submission kept the first person on the device. A
+	// different case that neither choice wrote still obeys the current list.
+	expect(await choose("training-1")).toMatchObject({
+		kind: "opening",
+		projection: { choices: [{ caseId: "training-1" }] },
+	});
+	expect((await choose("training-3")).kind).toBe("reopen");
 	// Restoring that entry keeps the case its submission left.
 	expect(
 		(

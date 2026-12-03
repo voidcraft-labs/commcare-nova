@@ -2,6 +2,13 @@ import { type Kysely, type Selectable, sql } from "kysely";
 import type { CaseIndicesTable, CasesTable, Database } from "../sql/database";
 import type { DeviceCaseDatabase } from "../store";
 
+/** Only readers over the submitted-device CTE have virtual restore metadata. */
+const submittedCaseReads = new WeakSet<Kysely<Database>>();
+
+export function readsSubmittedDeviceCases(db: Kysely<Database>): boolean {
+	return submittedCaseReads.has(db);
+}
+
 /** Give all parts of a list read, including each relation walk and sort,
  * the same authenticated view of the records the device has before sync. */
 export async function withSubmittedDeviceCases(
@@ -50,15 +57,29 @@ export async function withSubmittedDeviceCases(
 				: [[case_id, deviceReceivedCaseId]],
 		),
 	);
+	const metadata = Object.fromEntries(
+		patch.rows.map((row) => [
+			row.case_id,
+			{
+				deviceLocalOpenedOn: row.deviceLocalOpenedOn,
+				deviceLocalModifiedOn: row.deviceLocalModifiedOn,
+				deviceEmptyExternalId: row.deviceEmptyExternalId,
+				deviceEmptyLocationId: row.deviceEmptyLocationId,
+				deviceReceivedCaseId: row.deviceReceivedCaseId,
+				deviceDiffersFromRestore: row.deviceDiffersFromRestore,
+			},
+		]),
+	);
 	const scoped = db
 		.withRecursive(
 			"cases",
 			() => sql<Selectable<CasesTable>>`(
-			SELECT base.* FROM ${physical} AS base
+			SELECT base.*, null::jsonb AS __nova_device_case_metadata FROM ${physical} AS base
 			WHERE base.app_id = ${appId} AND base.project_id = ${projectId}
 				AND base.case_id <> ALL(${suppressedIds}::text[])
 			UNION ALL
-			SELECT local.* FROM jsonb_populate_recordset(NULL::${physical}, ${JSON.stringify(rows)}::jsonb) AS local
+			SELECT local.*, (${JSON.stringify(metadata)}::jsonb -> local.case_id) AS __nova_device_case_metadata
+			FROM jsonb_populate_recordset(NULL::${physical}, ${JSON.stringify(rows)}::jsonb) AS local
 			WHERE local.app_id = ${appId} AND local.project_id = ${projectId}
 				AND NOT EXISTS (
 					SELECT 1 FROM ${parked} AS held
@@ -82,5 +103,7 @@ export async function withSubmittedDeviceCases(
 		)`,
 		);
 	// The CTEs expose the same columns under the names the read compiler uses.
-	return scoped as unknown as Kysely<Database>;
+	const read = scoped as unknown as Kysely<Database>;
+	submittedCaseReads.add(read);
+	return read;
 }

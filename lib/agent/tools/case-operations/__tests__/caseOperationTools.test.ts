@@ -559,7 +559,7 @@ describe("shared case-operation tools", () => {
 		const operation = read.data.operations.find(
 			({ uuid }) => uuid === CREATE_UUID,
 		);
-		if (!operation || operation.action !== "create")
+		if (operation?.action !== "create")
 			throw new Error("Missing computed create.");
 		const { uuid: operationUuid, ...authored } = operation;
 		expect(authored).toMatchObject({

@@ -56,6 +56,7 @@ import {
 	coalesce,
 	concat,
 	dateCoerce,
+	dateLiteral,
 	datetimeCoerce,
 	double,
 	eq,
@@ -65,6 +66,7 @@ import {
 	literal,
 	matchNone,
 	or,
+	prop,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -1547,14 +1549,21 @@ describe("engine → builder → executor acceptance", () => {
 					.set({
 						properties: JSON.stringify({
 							contact: "keep",
-							[property]: { incompatible: true },
+							[property]: "retained text from before the type change",
 						}),
 					})
 					.where("case_id", "=", caseId)
 					.execute();
-				await expect(submit(`${caseId}invalid-declared`)).rejects.toThrow(
-					"different kind",
-				);
+				await submit(`${caseId}replace-retained-text`);
+				const repaired = await db
+					.selectFrom("cases")
+					.select("properties")
+					.where("case_id", "=", caseId)
+					.executeTakeFirstOrThrow();
+				expect(repaired.properties).toMatchObject({
+					contact: "keep",
+					[property]: answer,
+				});
 				const decoy = await db
 					.selectFrom("cases")
 					.select("properties")
@@ -3867,6 +3876,63 @@ describe("engine → builder → executor acceptance", () => {
 			),
 		).toMatchObject(shape(input));
 		expect(await loadCase(store, SESSION_CASE)).toMatchObject(shape(server));
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			),
+		).toMatchObject({ deviceDiffersFromRestore: true });
+		const scope = { ownerIds: [ACTOR] };
+		const query = {
+			reading: { filter: "casedb", columns: "casedb" } as const,
+			appId: APP_ID,
+			caseType: "patient",
+			restoreScope: scope,
+			predicate: eq(prop("patient", "case_name"), literal(input)),
+		};
+		const journal = result.caseDatabasePatch;
+		if (!journal)
+			throw new Error("The case write did not produce a device patch.");
+		expect(await store.query(query)).toEqual([]);
+		expect(
+			await store.query({ ...query, deviceCasePatch: journal }),
+		).toMatchObject([
+			{
+				case_id: SESSION_CASE,
+				case_name: input,
+				deviceLocalModifiedOn: true,
+			},
+		]);
+		const localDay = {
+			...query,
+			bindings: { viewerTimeZone: "America/Los_Angeles" },
+			predicate: eq(
+				prop("patient", "last_modified"),
+				dateLiteral("2026-12-02"),
+			),
+		};
+		const boundary = new Date("2026-12-03T04:00:00Z");
+		const rows = journal.rows.map((row) => ({ ...row, modified_on: boundary }));
+		expect(
+			await store.query({
+				...localDay,
+				deviceCasePatch: { ...journal, rows },
+			}),
+		).toMatchObject([
+			{
+				case_id: SESSION_CASE,
+				modified_on: boundary,
+				deviceLocalModifiedOn: true,
+			},
+		]);
+		expect(
+			await store.query({
+				...localDay,
+				deviceCasePatch: {
+					...journal,
+					rows: rows.map(({ deviceLocalModifiedOn: _local, ...row }) => row),
+				},
+			}),
+		).toEqual([]);
 		const restored = await store.readDeviceCaseDatabase({
 			appId: APP_ID,
 			restoreScope: { ownerIds: [ACTOR] },
@@ -4269,6 +4335,32 @@ describe("engine → builder → executor acceptance", () => {
 				deviceCasePatch: registered,
 			});
 			expect(parent.map((row) => row.case_id)).toEqual([utcId]);
+			const fixedInstant = new Date("2026-12-03T04:00:00Z");
+			const weekdayRows = registered.rows.map((row) => ({
+				...row,
+				opened_on: fixedInstant,
+				modified_on: fixedInstant,
+			}));
+			const parentDays = ["date_opened", "last_modified"] as const;
+			for (const property of parentDays) {
+				const predicate = eq(
+					prop(
+						utcType,
+						property,
+						ancestorPath(relationStep("parent", utcType)),
+					),
+					dateLiteral("2026-12-02"),
+				);
+				const matching = await store.query({
+					...list,
+					reading: CASEDB_READING,
+					bindings: { viewerTimeZone: "America/Los_Angeles" },
+					predicate,
+					deviceCasePatch: { ...registered, rows: weekdayRows },
+				});
+				expect(matching.map((row) => row.case_id)).toEqual([visitId]);
+			}
+
 			const beforeSession = read(initial, SESSION_CASE);
 			const afterSession = read(await fresh(), SESSION_CASE);
 			// Basic Case Management sends its usual modified timestamp for the

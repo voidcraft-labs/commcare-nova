@@ -595,7 +595,7 @@ export type SubmissionResult =
 			receiptOutsideRun?: true;
 			deviceJournal?: {
 				readonly order: string;
-				readonly hasCaseAliases?: true;
+				readonly hasLocalCases?: true;
 			};
 			submissionLocation?: DeviceLocation | null;
 			caseId: string;
@@ -612,7 +612,7 @@ export type SubmissionResult =
 			receiptOutsideRun?: true;
 			deviceJournal?: {
 				readonly order: string;
-				readonly hasCaseAliases?: true;
+				readonly hasLocalCases?: true;
 			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
@@ -631,7 +631,7 @@ export type SubmissionResult =
 			receiptOutsideRun?: true;
 			deviceJournal?: {
 				readonly order: string;
-				readonly hasCaseAliases?: true;
+				readonly hasLocalCases?: true;
 			};
 			submissionLocation?: DeviceLocation | null;
 			caseIds: ReadonlyArray<string>;
@@ -650,7 +650,7 @@ export type SubmissionResult =
 			receiptOutsideRun?: true;
 			deviceJournal?: {
 				readonly order: string;
-				readonly hasCaseAliases?: true;
+				readonly hasLocalCases?: true;
 			};
 			submissionLocation?: DeviceLocation | null;
 			activities?: readonly ActivityFact[];

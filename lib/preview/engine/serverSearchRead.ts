@@ -31,7 +31,7 @@ import {
 	workerListReadConfig,
 } from "../workerModule";
 import type { readCases } from "./caseDataBindingHelpers";
-import { deviceCaseIdentityPatch } from "./caseDatabasePatch";
+import { localDeviceCasePatch } from "./caseDatabasePatch";
 import { previewCaseStoreOrder } from "./caseListOrder";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { PreviewDataRefusal } from "./dataRefusal";
@@ -356,7 +356,7 @@ export async function serverRecordsRead(
 							}
 						: {
 								restoreScope: world.restoreScope,
-								deviceCasePatch: deviceCaseIdentityPatch(world.deviceCases),
+								deviceCasePatch: localDeviceCasePatch(world.deviceCases),
 							}),
 				};
 	return { search, searched, read, refusal };

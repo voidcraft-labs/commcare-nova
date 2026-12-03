@@ -139,7 +139,7 @@ const newTargetInputSchema = z.strictObject({
 		.literal(true)
 		.optional()
 		.describe(
-			"Use a Text or Whole number answer outside the repeat when every row should intentionally share the same case.",
+			"Use a text-valued or whole-number answer outside the repeat when every row should share the same case.",
 		),
 	expr: valueSchema
 		.optional()

@@ -470,7 +470,8 @@ export function caseOperationWireOrderViolationDetails(
 
 /** The root selects an existing case from the opening snapshot. A plain
  * namespaced create of the same type can update its name and owner, and
- * preserves its closed status. The close writes only that status. */
+ * preserves its closed status unless it also closes the case. Both
+ * closes use the same submission metadata. */
 export function rootCloseCommutesWithKeyedRepeat(
 	close: CaseOperation,
 	create: CaseOperation,
@@ -486,7 +487,6 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.target.kind === "new" &&
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
-		create.target.shareKeyAcrossRows === undefined &&
 		create.placement?.kind === "save-to-case" &&
 		create.caseType === close.caseType &&
 		create.typeChoice === undefined &&
@@ -494,8 +494,7 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.typeExpression === undefined &&
 		create.ownerCondition === undefined &&
 		create.ownerAfterCreate === undefined &&
-		create.closeAfter !== true &&
-		!create.writes?.length &&
+		!create.writes?.some((write) => write.via !== undefined) &&
 		!create.links?.length
 	);
 }

@@ -372,7 +372,7 @@ export interface BuilderSessionState {
 				readonly generation: string;
 				readonly last: string;
 				readonly order: string;
-				readonly hasCaseAliases?: true;
+				readonly hasLocalCases?: true;
 		  }
 		| undefined;
 	/** The UUID part of Android's `deviceid` (`commcare_<uuid>`), minted when
@@ -725,7 +725,7 @@ export interface BuilderSessionState {
 		run: string,
 		generation: string,
 		entryKey: string,
-		receipt: { readonly order: string; readonly hasCaseAliases?: true },
+		receipt: { readonly order: string; readonly hasLocalCases?: true },
 	) => void;
 	clearEntryPointLaunch: () => void;
 	/** Choose which persona Preview runs as. `undefined` = the signed-in

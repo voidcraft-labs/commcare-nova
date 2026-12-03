@@ -163,6 +163,8 @@ export type CaseRow = Omit<
 	readonly deviceEmptyLocationId?: true;
 	/** The authorized HQ row for a local ID whose submitted spelling changed on receipt. */
 	readonly deviceReceivedCaseId?: string;
+	/** This row's worker-visible values or connections still differ from HQ's restore. */
+	readonly deviceDiffersFromRestore?: true;
 };
 
 /** One direct case-index edge whose source and ancestor both belong to the
@@ -1317,7 +1319,7 @@ export interface CaseStore extends SchemaCaseStore {
 	readSubmittedCaseDatabaseJournal(args: {
 		readonly appId: string;
 		readonly first?: string;
-		readonly forIdentityProjection?: true;
+		readonly forLocalProjection?: true;
 		readonly last: string;
 		readonly openingCarryScope: string;
 	}): Promise<readonly DeviceCaseDatabase[]>;

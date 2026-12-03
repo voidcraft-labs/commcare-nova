@@ -1970,7 +1970,10 @@ function readBlock(
 				keyRepeat === null &&
 				block.repeat !== null &&
 				field !== undefined &&
-				formFieldCanShareCreateKey(field.kind);
+				formFieldCanShareCreateKey({
+					kind: field.kind,
+					dataType: caseDataTypeForFieldKind(field.kind),
+				});
 			if (
 				field === undefined ||
 				keyedId === undefined ||

@@ -500,6 +500,15 @@ creating the case**. For either a create or an update, use **When the type
 changes** to apply the new type conditionally. The rest of the case change can
 still save when this condition is false.
 
+A type change keeps existing answers in their original form. For example,
+`007` stays `007` when the new type treats it as a number. A numeric comparison
+reads it as 7. Existing text such as `unknown` stays visible and has no numeric
+value. A new answer saved to the numeric property still needs to be a number.
+
+On Android, before Sync, Preview can show the text a worker submitted and the
+worker’s local transaction date. After Sync, it shows the values and dates
+CommCare HQ restores.
+
 ### Related cases a menu's case type can reach
 
 A menu's settings list **Related cases**: each link its case type carries and

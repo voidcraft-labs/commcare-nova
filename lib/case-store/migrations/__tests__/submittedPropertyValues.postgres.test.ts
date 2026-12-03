@@ -406,3 +406,53 @@ test("requires the new reader for retained worker clocks after the live case is 
 		requires_new_reader: 0,
 	});
 });
+
+test("fences rollback when a native retype leaves values the preceding writer cannot edit", async ({
+	db,
+}) => {
+	const app = "app-test";
+	const declaration = {
+		type: "object",
+		additionalProperties: false,
+		properties: {
+			visit: schemaForDataType("datetime"),
+			count: schemaForDataType("int"),
+			notes: schemaForDataType("text"),
+		},
+	};
+	await sql`insert into case_type_schemas (app_id,case_type,schema,synced_seq)
+		values (${app},'visit',${JSON.stringify(declaration)}::jsonb,2)`.execute(
+		db,
+	);
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: app,
+				project_id: "project-test",
+				case_type: "visit",
+				case_id: "retained-props",
+				properties: JSON.stringify({
+					visit: "unknown",
+					count: 7.5,
+					notes: "keep this",
+				}),
+			}),
+		)
+		.execute();
+	expect(await submittedPropertyInventory(db)).toMatchObject({
+		requires_new_reader: 0,
+		old_writer_incompatible_rows: 1,
+	});
+	await expect(down(db)).rejects.toThrow("forward recovery");
+	const held = await db
+		.selectFrom("cases")
+		.select("properties")
+		.where("case_id", "=", "retained-props")
+		.executeTakeFirstOrThrow();
+	expect(held.properties).toEqual({
+		visit: "unknown",
+		count: 7.5,
+		notes: "keep this",
+	});
+});

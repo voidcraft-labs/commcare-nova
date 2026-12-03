@@ -451,21 +451,19 @@ describe("authored create identity", () => {
 				operationUuid,
 				caseType: "patient",
 			}));
-			const canonical =
-				authoredCaseIdPrefix({
-					appId: APP_ID,
-					formUuid: FORM_UUID,
-					operationUuid: OP_A,
-					caseType: "patient",
-					retainedPrefix: prefix,
-				}) + "one";
-			const earlier =
-				authoredCaseIdPrefix({
-					appId: APP_ID,
-					formUuid: FORM_UUID,
-					operationUuid: OP_B,
-					caseType: "patient",
-				}) + "one";
+			const canonical = `${authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid: FORM_UUID,
+				operationUuid: OP_A,
+				caseType: "patient",
+				retainedPrefix: prefix,
+			})}one`;
+			const earlier = `${authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid: FORM_UUID,
+				operationUuid: OP_B,
+				caseType: "patient",
+			})}one`;
 			const expected = legacy ? earlier : canonical;
 			if (existingType) {
 				for (const id of conflict ? [expected, earlier] : [expected]) {
@@ -5030,6 +5028,62 @@ describe("retype", () => {
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.case_id).toBe(SESSION_CASE_ID);
 		expect(rows[0]?.properties).toEqual(properties);
+	});
+
+	it("keeps the old spelling when integer or decimal leaves survive a type change", async () => {
+		const store = makeStore();
+		const changed: CaseType = {
+			name: "numeric_promotion",
+			properties: [
+				{ name: "age", label: proseText("Age"), data_type: "decimal" },
+				{ name: "weight", label: proseText("Weight"), data_type: "text" },
+			],
+		};
+		await seedSessionPatient(store, { age: 7, weight: 7, prior_age: 9 });
+		const catalog = new Map([...SCHEMAS, [changed.name, changed]]);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: changed.name,
+			caseTypeSchemas: catalog,
+		});
+		const initial = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		const row = initial.rows.find(
+			(candidate) => candidate.case_id === SESSION_CASE_ID,
+		);
+		if (!row) throw new Error("The source case was not restored.");
+		expect(restoredCaseValue(row, "weight", row.properties.weight)).toBe("7.0");
+		await submit(store, {
+			appId: APP_ID,
+			ordinary: { kind: "none" },
+			operations: {
+				...rootProgram([
+					envOp(
+						operation({
+							uuid: OP_A,
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							retype: changed.name,
+						}),
+					),
+				]),
+				caseTypeSchemas: catalog,
+			},
+		});
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP_ID,
+			restoreScope: { ownerIds: [ACTOR] },
+		});
+		expect(restored.rows).toMatchObject([
+			{
+				case_id: SESSION_CASE_ID,
+				case_type: changed.name,
+				properties: { age: "7", weight: "7.0", prior_age: "9" },
+			},
+		]);
 	});
 
 	it("applies destination-typed writes and the type change as one unit", async () => {

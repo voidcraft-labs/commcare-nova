@@ -28,7 +28,7 @@ import {
 	submissionEnvelopeArgs,
 } from "../engine/caseDataBindingHelpers";
 import {
-	deviceCaseIdentityPatch,
+	localDeviceCasePatch,
 	overlayCaseDatabasePatch,
 	submissionWorkerValues,
 } from "../engine/caseDatabasePatch";
@@ -190,7 +190,7 @@ export async function submitAppTest(
 	// A linked task sees the submitting entry plus its own committed effects.
 	// The session catalog also retains unrelated records learned by later Sync.
 	const retainedPatch = boundedFlatClose
-		? deviceCaseIdentityPatch(result.caseDatabasePatch)
+		? localDeviceCasePatch(result.caseDatabasePatch)
 		: result.caseDatabasePatch;
 	const deviceCases = retainedPatch
 		? overlayCaseDatabasePatch(state.deviceCases, retainedPatch)

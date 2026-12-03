@@ -189,6 +189,11 @@ export interface SubmissionEnvelopeHost {
 	readonly projectId: string;
 	/** CommCare worker the submission runs as; authorization happened earlier. */
 	readonly actingUserId: string;
+	readonly readPropertyTypes: (
+		trx: Transaction<Database>,
+		appId: string,
+		caseTypes: readonly string[],
+	) => Promise<NonNullable<DeviceCaseDatabase["propertyTypes"]>>;
 	linkedPropertyType(
 		trx: Transaction<Database>,
 		write: LinkedPropertyWrite,
@@ -5105,7 +5110,7 @@ async function applyRetypeEffect(
 	const operationUuid = entry.instance.envelope.operation.uuid;
 	const row = await trx
 		.selectFrom("cases as c")
-		.select("c.properties")
+		.select(["c.case_type", "c.properties"])
 		.where("c.app_id", "=", appId)
 		.where("c.case_id", "=", entry.caseId)
 		.where("c.project_id", "=", host.projectId)
@@ -5156,11 +5161,33 @@ async function applyRetypeEffect(
 			part.copiedCaseLeaves,
 		);
 	}
+	const fromCaseType = normalizeCaseScalarTextValue(row.case_type);
+	const toStoredType = normalizeCaseScalarTextValue(toCaseType);
+	const retained = { ...row.properties };
+	if (
+		fromCaseType !== toStoredType &&
+		Object.entries(retained).some(
+			([key, value]) => typeof value === "number" && !Object.hasOwn(patch, key),
+		)
+	) {
+		const declarations = await host.readPropertyTypes(trx, appId, [
+			fromCaseType,
+			toStoredType,
+		]);
+		for (const [key, value] of Object.entries(retained)) {
+			if (typeof value !== "number" || Object.hasOwn(patch, key)) continue;
+			const before = declarations[fromCaseType]?.[key];
+			const after = declarations[toStoredType]?.[key];
+			if (before !== after)
+				retained[key] = restoredCasePropertyText(value, before);
+		}
+	}
+
 	await trx
 		.updateTable("cases as c")
 		.set({
 			case_type: toCaseType,
-			properties: JSON.stringify({ ...row.properties, ...patch }),
+			properties: JSON.stringify({ ...retained, ...patch }),
 			legacy_time_tags: sql<string>`c.legacy_time_tags - ${Object.keys(patch)}::text[]`,
 			...(entry.preparedRename === undefined
 				? {}
