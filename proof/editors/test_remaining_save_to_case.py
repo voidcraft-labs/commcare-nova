@@ -710,7 +710,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         else f"calculate=\"'visit'\" relevant=\"{decision}\"")]
             if disjoint_external_id:
                 leaves = "<external_id/>"
-                updates = [("update/external_id", 'calculate="concat(\'external-\', position(/data/changes))"')]
+                updates = [("update/external_id", 'calculate="concat(\' external-\', position(/data/changes), \' \')"')]
             if order_diverges:
                 name, case_type, create, identifier, writes = first
                 first = (name, case_type, create + "<update><case_type/></update>", identifier,
@@ -837,7 +837,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     [row] = device.xpath("case[@case_id=$case_id]", case_id=case_id)
                     assert row.get("case_type") == expected_type
                     if disjoint_external_id:
-                        assert observed.external_id == row.findtext("external_id") == "external-1"
+                        assert observed.external_id == " external-1 "
+                        assert row.findtext("external_id") == "external-1"
                     if shared_prefix:
                         assert row.findtext("case_name") == "Same case from the next block"
                     if existing:
@@ -986,7 +987,10 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
                     assert (saved.name, saved.owner_id, saved.case_json["note"]) == (expected, worker_id, flag)
                     db = etree.fromstring(form_step(run)["caseDb"].encode())
                     write_evidence(f"{stage}-{flag}-name-owner-device-cases", etree.tostring(db, encoding="unicode"))
-                    [on_device] = db.xpath("case[@case_id=$id]", id=case_id)
+                    # The Core recorder replaces generated IDs with stable markers.
+                    [on_device] = db.xpath("case[@case_type='visit']")
+                    assert on_device.get("case_id").startswith("@generated:uuid:")
+                    assert on_device.get("owner_id") == worker_id
                     assert on_device.findtext("case_name") == expected
                     assert on_device.findtext("note") == flag
                     [registration] = db.xpath("case[@case_type='case']")
