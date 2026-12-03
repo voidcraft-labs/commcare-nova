@@ -69,7 +69,7 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
         with state.operation("adopt-old-extension-source", b"retained-extension"):
             result = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
-        assert result.status == 200 and result.response["success"], result
+        assert result.status == 201 and result.response["success"], result
         app_id = result.response["app_id"]
         app = operations.held_app(state, app_id)
         original = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
