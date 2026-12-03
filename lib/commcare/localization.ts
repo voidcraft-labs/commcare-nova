@@ -33,9 +33,9 @@ import {
 } from "@/lib/domain/multimedia";
 import {
 	type NavigationMedia,
+	navigationAudioAddress,
 	navigationFilesInLanguage,
 	navigationMediaOverride,
-	navigationSilentAudio,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import {
@@ -55,11 +55,13 @@ export interface CommCareLocalization {
 	navigationMedia<T extends IconRef>(
 		code: string,
 		carrier: NavigationMedia<T>,
-	): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & { silentAudio?: string };
+	): Pick<NavigationMedia<T>, "icon" | "audioLabel"> & {
+		audioAddress?: string;
+	};
 	menuMediaOverride(
 		code: string,
 		carrier: NavigationMedia,
-	): Pick<NavigationMedia, "icon" | "audioLabel"> & { silentAudio?: string };
+	): Pick<NavigationMedia, "icon" | "audioLabel"> & { audioAddress?: string };
 	storedMenuMedia(
 		code: string,
 		carrier: NavigationMedia,
@@ -212,7 +214,7 @@ export function commCareLocalization(
 			return {
 				icon: navigationMediaOverride(carrier, "icon", tag),
 				audioLabel: navigationMediaOverride(carrier, "audioLabel", tag),
-				silentAudio: navigationSilentAudio(carrier, tag),
+				audioAddress: navigationAudioAddress(carrier, tag),
 			};
 		},
 		storedMenuMedia(code, carrier) {

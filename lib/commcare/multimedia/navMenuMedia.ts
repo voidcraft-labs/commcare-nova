@@ -122,6 +122,11 @@ export function localizedNavMediaDicts(
 	return { media_image, media_audio };
 }
 
+/** A localized recording can use a saved reference outside the asset manifest. */
+export type NavigationAudioReference =
+	| MediaAssetId
+	| { readonly address: string };
+
 /** The local-suite nav node + the app_strings entries its media locales
  *  resolve against. `strings` is empty when the carrier has no media. */
 export interface NavMenuNode {
@@ -150,7 +155,7 @@ export function buildNavMenuNode(
 	textLocaleId: string,
 	mediaLocaleBase: string,
 	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 	badge?: { value: ProjectedMenuBadge; instances: InstanceSink },
@@ -197,7 +202,7 @@ export function buildNavMenuNode(
 export function buildActionDisplay(
 	labelLocaleId: string,
 	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 ): NavMenuNode {
@@ -216,7 +221,7 @@ export function buildActionDisplay(
 function mediaTextsOf(
 	mediaLocaleBase: string,
 	icon: IconRef | undefined,
-	audioLabel: MediaAssetId | undefined,
+	audioLabel: NavigationAudioReference | undefined,
 	manifest: AssetManifest | undefined,
 	where: string,
 ): { readonly texts: Element[]; readonly strings: Record<string, string> } {
@@ -232,7 +237,10 @@ function mediaTextsOf(
 	}
 	if (audioLabel) {
 		const audioLocale = `${mediaLocaleBase}.audio`;
-		strings[audioLocale] = requireAssetRef(audioLabel, manifest, where);
+		strings[audioLocale] =
+			typeof audioLabel === "string"
+				? requireAssetRef(audioLabel, manifest, where)
+				: audioLabel.address;
 		texts.push(
 			el("text", { form: "audio" }, [el("locale", { id: audioLocale })]),
 		);

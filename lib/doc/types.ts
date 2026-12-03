@@ -1999,8 +1999,8 @@ function createMutationSchema({
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: moduleIconRefSchema.nullable(),
-			audioLabel: mediaAssetIdSchema.nullable(),
+			icon: moduleIconRefSchema.nullable().optional(),
+			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		z.object({
 			kind: z.literal("setFormMedia"),
@@ -2010,8 +2010,8 @@ function createMutationSchema({
 				.nullable()
 				.optional(),
 			uuid: uuidSchema,
-			icon: formIconRefSchema.nullable(),
-			audioLabel: mediaAssetIdSchema.nullable(),
+			icon: formIconRefSchema.nullable().optional(),
+			audioLabel: mediaAssetIdSchema.nullable().optional(),
 		}),
 		// ─── Held placements ─────────────────────────────────────────────
 		holdPlacementsMutationSchema,

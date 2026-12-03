@@ -340,6 +340,7 @@ function MediaSlotAtAddress({
 interface SingleAssetSlotBase {
 	reading?: string;
 	emptyReading?: string;
+	clearEmptyLabel?: string;
 	removalLabel?: string | null;
 	kind: MediaKind;
 	/** Stable identity of this carrier slot: see `MediaSlotProps.slotKey`.
@@ -465,6 +466,19 @@ function SingleAssetAtAddress(props: SingleAssetSlotProps) {
 					onCancel={() => session.getState().cancelStagedUpload(slotKey)}
 					onDismiss={() => session.getState().clearStagedUpload(slotKey)}
 				/>
+			)}
+			{canEdit && !value && props.clearEmptyLabel && (
+				<Button
+					type="button"
+					size="sm"
+					variant="ghost"
+					onClick={() => {
+						if (session.getState().canEdit)
+							commitSingleAssetValue(propsRef.current, undefined);
+					}}
+				>
+					{props.clearEmptyLabel}
+				</Button>
 			)}
 			{canEdit && !value && !staged && (
 				<AttachButton label="Attach" onClick={() => setPickerOpen(true)} />

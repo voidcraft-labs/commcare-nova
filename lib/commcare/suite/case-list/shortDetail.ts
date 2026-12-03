@@ -115,7 +115,6 @@ import { simplifyForEmission } from "@/lib/domain/expression";
 import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
-import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { resolveSearchResultDetailText } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
@@ -128,7 +127,10 @@ import {
 	type AssetManifest,
 	requireAssetRef,
 } from "../../multimedia/assetWirePath";
-import { buildActionDisplay } from "../../multimedia/navMenuMedia";
+import {
+	buildActionDisplay,
+	type NavigationAudioReference,
+} from "../../multimedia/navMenuMedia";
 import type { ColumnFieldWordOf } from "../../wireIdentity";
 import {
 	buildCalculatedSortField,
@@ -212,7 +214,7 @@ export interface RegisterActionContext {
 	/** `case_list_form.m{H}`, the label's locale and its media locales' base. */
 	readonly labelLocaleId: string;
 	readonly icon?: FormIconRef;
-	readonly audioLabel?: MediaAssetId;
+	readonly audioLabel?: NavigationAudioReference;
 }
 
 /**

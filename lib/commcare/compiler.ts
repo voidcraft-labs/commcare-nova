@@ -317,7 +317,11 @@ function registerActionFor(
 		),
 		...(relevant !== undefined && { relevant }),
 		labelLocaleId: `case_list_form.m${moduleIndexOf(linkContext, hostModuleUuid)}`,
-		...media,
+		icon: media?.icon,
+		audioLabel:
+			media?.audioAddress !== undefined
+				? { address: media.audioAddress }
+				: media?.audioLabel,
 	};
 }
 
@@ -550,7 +554,9 @@ export function compileCczParts(
 			label,
 			base,
 			media?.icon,
-			media?.audioLabel,
+			media?.audioAddress !== undefined
+				? { address: media.audioAddress }
+				: media?.audioLabel,
 			assets,
 			where,
 			badge,
@@ -1679,8 +1685,8 @@ export function compileCczParts(
 						dir === "default"
 							? localization.navigationMedia(language, menuFile.carrier)
 							: localization.menuMediaOverride(language, menuFile.carrier);
-					if (configured.silentAudio !== undefined) {
-						table.set(localeId, configured.silentAudio);
+					if (configured.audioAddress !== undefined) {
+						table.set(localeId, configured.audioAddress);
 						continue;
 					}
 				}

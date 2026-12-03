@@ -39,6 +39,7 @@ import java.util.List;
  */
 final class Menus {
     static String spokenLabelDigest = "";
+    static String spokenLabelAddress = "";
 
     private Menus() {
     }
@@ -105,7 +106,7 @@ final class Menus {
             shown.put("texts", Views.texts(row));
             shown.put("image", media(((MenuDisplayable)item).getImageURI()));
             shown.put("audio", media(((MenuDisplayable)item).getAudioURI()));
-            if (!spokenLabelDigest.isEmpty() && view instanceof GridView) {
+            if ((!spokenLabelDigest.isEmpty() || !spokenLabelAddress.isEmpty()) && view instanceof GridView) {
                 shown.put("playedOnHold", playedOnHold(view, row, i, (MenuDisplayable)item));
             }
             items.put(shown);
@@ -115,15 +116,21 @@ final class Menus {
         return offered;
     }
 
-    /** The real GridView listener resolves and starts the installed audio. Robolectric
-     * supplies decoder support only for the exact WAV bytes the witness requested. */
+    /** The real GridView listener chooses the recording. Robolectric supplies
+     * the decoder for an exact installed file or a controlled network address. */
     private static boolean playedOnHold(AdapterView<?> grid, View row, int index, MenuDisplayable item) throws Exception {
         String uri = item.getAudioURI();
         if (uri == null || uri.isEmpty() || grid.getOnItemLongClickListener() == null) return false;
-        String path = ReferenceManager.instance().DeriveReference(uri).getLocalURI();
-        File audio = new File(path);
-        if (!audio.isFile() || !spokenLabelDigest.equals(Captures.digest(audio))) return false;
-        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(path), new ShadowMediaPlayer.MediaInfo(1, 0));
+        String source;
+        if (!spokenLabelAddress.isEmpty()) {
+            if (!spokenLabelAddress.equals(uri)) return false;
+            source = spokenLabelAddress;
+        } else {
+            source = ReferenceManager.instance().DeriveReference(uri).getLocalURI();
+            File audio = new File(source);
+            if (!audio.isFile() || !spokenLabelDigest.equals(Captures.digest(audio))) return false;
+        }
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(source), new ShadowMediaPlayer.MediaInfo(1, 0));
         MediaPlayer[] created = new MediaPlayer[1];
         ShadowMediaPlayer.setCreateListener((player, shadow) -> created[0] = player);
         try {

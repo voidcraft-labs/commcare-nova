@@ -11,10 +11,10 @@ import {
 } from "@/lib/domain";
 import type { IconRef } from "@/lib/domain/builtinIcons";
 import {
-	isSilentNavigationAudio,
+	isRetainedNavigationAudioAddress,
 	navigationAssetPackaged,
+	navigationAudioAddress,
 	navigationMediaOverride,
-	navigationSilentAudio,
 	storedNavigationFile,
 } from "@/lib/domain/navigationMedia";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -295,7 +295,7 @@ const generatedMediaClaim = take(
 	"application-and-settings/translations-generated-navigation-file",
 	"schema:Application.translations",
 );
-const generatedSilentAudio = take(
+const generatedAudioAddress = take(
 	"application-and-settings/translations-generated-navigation-audio-without-local-reference",
 	"schema:Application.translations",
 );
@@ -329,7 +329,7 @@ const generatedMediaNoEffect = account(
 );
 defineClaims("menus.navMedia", {
 	generatedMediaClaim,
-	generatedSilentAudio,
+	generatedAudioAddress,
 	generatedMediaNotPackaged,
 	generatedMenuIconWithoutMapping,
 	generatedMenuIconOnlyInMediaMap,
@@ -340,7 +340,7 @@ defineClaims("menus.navMedia", {
 });
 type ReadNavigationMediaOverride =
 	| { readonly asset: string; readonly iconPackagedByLogo?: true }
-	| { readonly silentAudio: string };
+	| { readonly audioAddress: string };
 
 type AcceptedOverride = {
 	language: string;
@@ -350,8 +350,7 @@ type AcceptedOverride = {
 	carrierClass: string;
 	repeatsStrictAsset?: true;
 	iconPackagedByLogo?: true;
-	silentAudio?: true;
-	ordinaryAudioPending?: true;
+	audioAddress?: true;
 	assetId?: IconRef;
 	pending?: PendingMedia;
 };
@@ -646,14 +645,14 @@ export function accountNavigationMediaOverride(
 ): boolean {
 	const override = acceptedOverrides.get(held);
 	if (override === undefined) return false;
-	if (override.silentAudio) {
+	if (override.audioAddress) {
 		const carrier = adoptedNavigationCarrier(ctx, doc, override);
 		if (
-			override.ordinaryAudioPending ||
-			(carrier !== undefined &&
-				navigationSilentAudio(carrier, override.language) === override.path)
+			carrier !== undefined &&
+			navigationAudioAddress(carrier, override.language) === override.path
 		) {
-			held.json.take(held.key, generatedSilentAudio, () => override.path).value;
+			held.json.take(held.key, generatedAudioAddress, () => override.path)
+				.value;
 		} else {
 			held.json.refuse(held.key, generatedMediaNotPackaged, { name: held.key });
 		}
@@ -758,7 +757,6 @@ function readOverrides(
 	mediaKind: MediaKind,
 	slot: string,
 	place: HqPlace,
-	ordinaryMediaPending: boolean,
 ): Map<string, ReadNavigationMediaOverride> {
 	const overrides = new Map<string, ReadNavigationMediaOverride>();
 	if (!Object.values(shown).some(Boolean)) return overrides;
@@ -777,21 +775,24 @@ function readOverrides(
 		if (tag === undefined) continue;
 		const path = held.value;
 		const iconPackagedByLogo = mediaKind === "image" && logoPaths.has(path);
-		if (mediaKind === "audio" && isSilentNavigationAudio(path)) {
-			overrides.set(tag, { silentAudio: path });
+		const resolution = ctx.input.media.resolve(path);
+		if (
+			mediaKind === "audio" &&
+			resolution.kind === "no-entry" &&
+			isRetainedNavigationAudioAddress(path)
+		) {
+			overrides.set(tag, { audioAddress: path });
 			acceptedOverrides.set(held, {
 				language: tag,
 				role: "audioLabel",
 				path,
 				place,
 				carrierClass,
-				silentAudio: true,
-				...(ordinaryMediaPending && { ordinaryAudioPending: true }),
+				audioAddress: true,
 			});
 			continue;
 		}
 
-		const resolution = ctx.input.media.resolve(path);
 		const strictPath = strictFile(held.language);
 		const strict =
 			typeof strictPath === "string" && strictPath
@@ -921,16 +922,22 @@ function readMap(
 					mediaKind,
 					slot,
 					place,
-					missing.size > 0,
 				);
-	if (missing.size) {
+	const retainsAudioAddress =
+		mediaKind === "audio" &&
+		[...(overrides?.values() ?? [])].some(
+			(override) => "audioAddress" in override,
+		);
+	if (missing.size && (!retainsAudioAddress || resolved.size === 0)) {
 		/* The files go to the media plan; the map itself is read here, by the
 		 * paths it shows, as the map of one file or of a file a language. */
 		const paths = new Set(Object.values(shown).filter(Boolean));
 		node.take(key, paths.size > 1 ? differs : same, () => undefined).value;
 		return {};
 	}
-	const asset = resolved.get(shown[languages.source] ?? "");
+	const asset =
+		resolved.get(shown[languages.source] ?? "") ??
+		(retainsAudioAddress ? resolved.values().next().value : undefined);
 	const translations = new Map<string, string | null>();
 	const printed = recordFromEntries<string>([]);
 	for (const code of codes) {
@@ -945,6 +952,10 @@ function readMap(
 		} else if (own) {
 			printed[code] = path;
 			if (own !== asset) translations.set(tag, own);
+		} else if (missing.has(path)) {
+			// The lookup plan still reports the missing ordinary file. Keep
+			// the other languages and the independent generated locale value.
+			translations.set(tag, "blank");
 		}
 	}
 	const former = new Map<string, string>();
@@ -997,7 +1008,7 @@ export function readNavMedia(
 			audioLabel?: string | null;
 			iconOverride?: string;
 			audioLabelOverride?: string;
-			silentAudioOverride?: string;
+			audioAddressOverride?: string;
 		}
 	>;
 	readonly mediaByFormerCode?: Record<
@@ -1039,7 +1050,7 @@ export function readNavMedia(
 		iconOverride?: string;
 		iconPackagedByLogo?: true;
 		audioLabelOverride?: string;
-		silentAudioOverride?: string;
+		audioAddressOverride?: string;
 	}>([]);
 	for (const [tag, file] of icon.translations ?? []) {
 		byLanguage[tag] = { icon: file };
@@ -1048,7 +1059,7 @@ export function readNavMedia(
 		byLanguage[tag] = { ...byLanguage[tag], audioLabel: file };
 	}
 	for (const [tag, file] of icon.overrides ?? []) {
-		if ("silentAudio" in file) continue;
+		if ("audioAddress" in file) continue;
 		byLanguage[tag] = {
 			...byLanguage[tag],
 			iconOverride: file.asset,
@@ -1058,8 +1069,8 @@ export function readNavMedia(
 	for (const [tag, file] of audioLabel.overrides ?? [])
 		byLanguage[tag] = {
 			...byLanguage[tag],
-			...("silentAudio" in file
-				? { silentAudioOverride: file.silentAudio }
+			...("audioAddress" in file
+				? { audioAddressOverride: file.audioAddress }
 				: { audioLabelOverride: file.asset }),
 		};
 	const former = recordFromEntries<{ icon?: string; audioLabel?: string }>([]);
