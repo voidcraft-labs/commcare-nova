@@ -56,7 +56,6 @@ import {
 	sql,
 } from "kysely";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
-import type { RestoredColumnCountMatch } from "@/lib/domain/expression/ruleSets";
 import type { RelationPath, RelationStep } from "@/lib/domain/expression/types";
 import type { Database } from "./database";
 
@@ -298,35 +297,19 @@ function whereVisible<QB>(
 		: ctx.restrictToRestoreScope(notHeld, casesAlias);
 }
 
-/** An uncorrelated population for the device list’s own case type. */
+/** The worker's restored population for a count or existence test. */
 export function restoredTypeRows(
 	ctx: RelationPathContextSource,
-	caseType: string,
-	match?: RestoredColumnCountMatch,
+	caseType: string | undefined,
+	alias = "restored_type_case",
 ) {
-	const alias = "restored_type_case";
-	const rows = ctx.db
+	let rows = ctx.db
 		.selectFrom(`cases as ${alias}`)
 		.where(`${alias}.app_id`, "=", ctx.appId)
-		.where(`${alias}.project_id`, "=", ctx.projectId)
-		.where(`${alias}.case_type`, "=", caseType);
-	if (match === undefined) return whereVisible(ctx, rows, alias);
-	// Missing case properties expose the same empty text as an explicitly blank answer.
-	const property = (name: string) =>
-		sql<string>`coalesce(${sql.ref(`${alias}.properties`)} ->> ${name}, '')`;
-	const comparand =
-		match.match.kind === "property"
-			? property(match.match.value)
-			: match.match.value;
-	return whereVisible(
-		ctx,
-		rows.where(
-			property(match.property),
-			match.comparison === "eq" ? "=" : "!=",
-			comparand,
-		),
-		alias,
-	);
+		.where(`${alias}.project_id`, "=", ctx.projectId);
+	if (caseType !== undefined)
+		rows = rows.where(`${alias}.case_type`, "=", caseType);
+	return whereVisible(ctx, rows, alias);
 }
 
 /** Unresolved kept values make the whole case invisible to the worker. */

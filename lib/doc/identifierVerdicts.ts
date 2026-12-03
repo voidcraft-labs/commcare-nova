@@ -514,8 +514,8 @@ const CASE_OPERATION_PROPERTY_OK: CaseOperationPropertyVerdict = { ok: true };
  * Reserved properties are the ones the operation's own facets own (the
  * name, the owner) or that are a fact of the case or a word CommCare HQ
  * reserves, so writing one through the generic slot would mean something a
- * property write does not. A case operation's write is always in the form's
- * source, so the names HQ's form builder can't keep there are refused too:
+ * property write does not. The names HQ's form builder can't keep in an ordinary
+ * case change are refused too:
  * the three it can't open a form with, and `close`, which it reads as
  * closing the case. `alreadyWritten` is the set this operation already
  * writes: one operation may not write the same property twice. A write
@@ -568,7 +568,12 @@ export function caseOperationWritePropertyVerdict(
 		};
 	}
 	const sourceProblem = sourceWritePropertyProblem(trimmed);
-	if (sourceProblem !== undefined) {
+	// An Advanced action may keep a Unicode property. The commit gate
+	// checks the actual placement and declared worker platforms.
+	if (
+		sourceProblem !== undefined &&
+		sourceProblem !== "invalid_property_name"
+	) {
 		return {
 			ok: false,
 			code: sourceProblem,
