@@ -3589,7 +3589,9 @@ async function resolveOperationProgram(
 			preparedName = prepareText(
 				"name",
 				evaluatedText(bag?.name),
-				createScalars?.noTextGuard ? "allow" : "reject",
+				createScalars?.noTextGuard || instance.envelope.allowBlankCreateName
+					? "allow"
+					: "reject",
 				createScalars?.rawName && createScalars.noTextGuard
 					? "native-raw"
 					: createScalars?.rawName || operation.keepNameText
@@ -4953,11 +4955,12 @@ async function applyCreateEffect(
 				operation.keepNameText === true
 			: operation.placement.rawRename === true);
 	const allowsNativeName =
-		operation.placement?.kind === "save-to-case" &&
-		((entry.preparedRename !== undefined &&
-			operation.placement.noRenameGuard) ||
-			operation.placement.createScalars?.rawName === true ||
-			operation.placement.createScalars?.noTextGuard === true);
+		(entry.preparedRename === undefined && entry.preparedName === "") ||
+		(operation.placement?.kind === "save-to-case" &&
+			((entry.preparedRename !== undefined &&
+				operation.placement.noRenameGuard) ||
+				operation.placement.createScalars?.rawName === true ||
+				operation.placement.createScalars?.noTextGuard === true));
 	if (entry.mergesExisting || createdInEnvelope.has(entry.caseId)) {
 		// Core and HQ set the type on a create even when its ID already exists.
 		if (

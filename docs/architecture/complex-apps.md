@@ -501,9 +501,11 @@ input. `case_name` and `external_id` both route to dedicated `cases` columns
 and never the JSONB document. Both pass one value contract before wire or
 storage (`lib/domain/caseScalarText.ts`): strip boundary UTF-16 code units
 U+0000 through U+0020 exactly as Java `String.trim()` does, then enforce
-CommCare Core's 255 UTF-16-unit cap. A normalized blank `case_name` rejects;
-an active blank `external_id` is a real `""` scalar write, distinct from no
-write at all.
+CommCare Core's 255 UTF-16-unit cap. Nova's generated validation requires
+a nonblank case name. When an imported form already submits the trimmed
+answer and supplies its own question validation, that saved validation
+governs the question. A whitespace answer it accepts can create a case
+with an empty name. An active blank `external_id` writes an empty string.
 
 **App-wide case-property rename is one explicit semantic command.**
 `renameCaseProperties` is the only mutation allowed in its batch, its relation

@@ -2361,6 +2361,7 @@ export const NON_REFERENCE_FIELD_PATHS: Readonly<
 	fieldList: "config",
 	plainLabel: "config",
 	plainHelp: "config",
+	caseNameUsesSavedValidation: "config",
 	keypad: "config",
 	choiceLayout: "config",
 	inputWidth: "config",
