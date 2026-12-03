@@ -365,6 +365,46 @@ describe("secondary-instance reads in form logic", () => {
 		}
 	});
 
+	it.each([
+		"ward/name",
+		"ward.name",
+		"ward code",
+		"ward\tcode",
+		"ward\u007fcode",
+	])(
+		"reopens a form expression that reads the opaque Search key %j",
+		(name) => {
+			const doc = instanceReadsDoc();
+			const list = doc.modules[reads.find].caseListConfig;
+			const input = list?.searchInputs.find(
+				({ uuid }) => uuid === reads.district,
+			);
+			if (!input) throw Error("Expected the District Search field");
+			input.name = name;
+			const slot: ExpressionSlotRef = {
+				entity: "field",
+				uuid: reads.registerProbe,
+				slot: "calculate",
+			};
+			const wire = `instance('search-input:results:inline')/input/field[@name = '${name}']`;
+			const parsed = parseFormExpression(wire, { doc, slot, lookup });
+			if (!parsed.ok || parsed.expression === undefined)
+				throw Error(JSON.stringify(parsed));
+			const projected = projectFormExpression(
+				doc,
+				slot,
+				parsed.expression,
+				lookup,
+			);
+			expect(projected).toMatchObject({
+				text: `search('${reads.district}')`,
+				unresolved: [],
+			});
+			const edited = parseFormExpression(projected.text, { doc, slot, lookup });
+			expect(edited.ok && edited.expression).toEqual(parsed.expression);
+		},
+	);
+
 	it("finds no Search answer in a menu's own slot outside a reading of CommCare HQ's app", () => {
 		const searchDoc = instanceReadsDoc();
 		const filter: ExpressionSlotRef = {

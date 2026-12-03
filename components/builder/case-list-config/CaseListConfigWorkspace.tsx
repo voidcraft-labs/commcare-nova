@@ -1676,7 +1676,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if ("mutations" in change) inline.commitMany(change.mutations);
 	};
 	const moveInput = (uuid: SearchInputDef["uuid"], toIndex: number) => {
-		if (!config.searchInputGroups)
+		if (
+			!config.searchInputGroups ||
+			config.searchInputGroups.some((group) => group.afterInput !== undefined)
+		)
 			return moveSearchInputToIndex(
 				requireRetainedModuleUuid(moduleUuid),
 				uuid,

@@ -615,7 +615,7 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
     "wording-from-hint", "wording-from-required-message", "wording-from-check-message", "shared-saved-caption",
     "group-key-with-equals", "group-key-with-trailing-space",
     "wording-from-check-original-context", "wording-from-check-self-path",
-    "wording-from-other-heading-hint", "wording-from-hidden-hint", "wording-from-app-translation-only",
+    "wording-from-other-heading-hint", "wording-from-hidden-hint", "wording-from-app-translation-only", "wording-from-blank-hint",
     "ungrouped-first", "ungrouped-middle", "ungrouped-last",
 ])
 def test_hq_build_uses_the_saved_search_group_keys(
@@ -680,7 +680,7 @@ def test_hq_build_uses_the_saved_search_group_keys(
             rows[1]["group_key"] = "ward"
             rows[2].update(name="caption", group_key="ward.hint")
             rows[3]["group_key"] = "ward.hint"
-        elif layout in ("wording-from-hidden-hint", "wording-from-app-translation-only"):
+        elif layout in ("wording-from-hidden-hint", "wording-from-app-translation-only", "wording-from-blank-hint"):
             key = "district.hint" if layout == "wording-from-hidden-hint" else f"{rows[1]['name']}.hint"
             rows[0].update(name="caption", group_key=key)
             rows[1]["group_key"] = key
@@ -690,7 +690,7 @@ def test_hq_build_uses_the_saved_search_group_keys(
                     "label": {"en": "District"}, "hint": {"en": "District details"},
                     "hidden": True, "exclude": True,
                 })
-            else:
+            elif layout == "wording-from-app-translation-only":
                 translations = {code: dict(entries) for code, entries in app.translations.items()}
                 translations.setdefault("en", {})[f"search_property.m0.{key}"] = "Translated details"
                 ops.set_json(author, app_id, "/translations", translations)
@@ -787,6 +787,7 @@ def test_hq_build_uses_the_saved_search_group_keys(
             "wording-from-other-heading-hint": {"headings": [rows[0]["label"]["en"], "Details from the first heading"],
                                                  "prompts": ["Name", "Record name"]},
             "wording-from-hidden-hint": {"headings": ["District details", "Case details"], "prompts": ["Name", "Record name"]},
+            "wording-from-blank-hint": {"headings": ["Case details"], "prompts": ["Name", "Record name"]},
             "wording-from-app-translation-only": {"headings": ["Translated details", "Case details"],
                                                    "prompts": ["Name", "Record name"]},
             "wording-from-required-message": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
