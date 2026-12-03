@@ -919,6 +919,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
         {"key": "force_xpath_parsing", "value": "yes"},
         {"key": "mode", "value": "3  *  4"},
         {"key": "tag", "value": "concat( 'visit-', substr('north', 0, 2) )"},
+        {"key": "region", "value": "North district"},
     ]
     with hq_check(CONFIGURATION) as (state, _):
         app_id, menu_id = _lookup_case_list(
@@ -1028,6 +1029,10 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
 
 @pytest.mark.parametrize(("extras", "expected"), [
     (
+        [{"key": "region", "value": "North district"}, {"key": "mode", "value": "'visit'"}],
+        {"region": "North district", "mode": "'visit'"},
+    ),
+    (
         [{"key": "mode", "value": "'first'"}, {"key": "mode", "value": "'last'"}],
         {"mode": "'last'"},
     ),
@@ -1044,7 +1049,7 @@ def test_hq_lookup_matches_a_computed_case_key(hq, editor_driver, heading):
         [{"key": "", "value": "'unnamed'"}, {"key": "mode", "value": "'named'"}],
         {"": "'unnamed'", "mode": "'named'"},
     ),
-], ids=["duplicate-extra", "leading-control", "duplicate-control", "empty-key"])
+], ids=["active-legacy-text", "duplicate-extra", "leading-control", "duplicate-control", "empty-key"])
 def test_case_list_lookup_keeps_physical_rows_and_uses_the_last_value_by_key(
     hq, editor_driver, extras, expected,
 ):

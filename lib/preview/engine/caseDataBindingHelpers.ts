@@ -644,7 +644,7 @@ export async function readCases(
 	retainSearchResult?: {
 		keepInstance?: (
 			instance: import("@/lib/case-store/store").SearchResultInstance,
-		) => Promise<string>;
+		) => string | undefined | Promise<string | undefined>;
 		keepDetail?: (
 			offeredPrimaryIds: readonly string[],
 			rows: readonly CaseRowWithCalculated[],

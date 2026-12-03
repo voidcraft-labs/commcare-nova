@@ -192,6 +192,7 @@ import { completedSearchRequest } from "./completedSearchRequest";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
 import type { DeviceJournal } from "./deviceJournal";
 import { caseListStepSession } from "./entrySessionData";
+import { expressionReadsPlaces } from "./expressionCaseReads";
 import { formNeedsOpeningEvidence } from "./formOpeningSnapshot";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
@@ -272,6 +273,7 @@ import { readPreviewLookup } from "./workerLookupScope";
 import type {
 	LoadCaseDatabaseSnapshotResult,
 	LoadSearchResultsSnapshotResult,
+	SearchResultsSnapshot,
 } from "./xpathInstances";
 import { formReadsSearchScore } from "./xpathInstances";
 
@@ -1128,6 +1130,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 	readonly lookup: CaseListDeviceLookup;
 	readonly values: ReadonlyMap<string, string>;
 	readonly result: LoadCasesResult;
+	readonly searchResults?: SearchResultsSnapshot;
 }): Promise<LoadCasesResult> {
 	const { prepared, read, doc, moduleUuid, lookup, values, result } = args;
 	if (result.kind !== "rows") return result;
@@ -1135,10 +1138,23 @@ async function keepAndroidCalloutFormulaPage(args: {
 		prepared.context.identity,
 		prepared.context.device,
 	);
-	const snapshot = await prepared.store.readDeviceCaseDatabase({
+	const cases = await prepared.store.readDeviceCaseDatabase({
 		appId: read.appId,
 		restoreScope: prepared.context.restoreScope,
 	});
+	const snapshot = {
+		...cases,
+		workerGroups: prepared.context.restoreScope.groups,
+		...(lookup.resultFormula && expressionReadsPlaces(lookup.resultFormula)
+			? {
+					locations: await workerLocationFixture(
+						read.appId,
+						doc,
+						prepared.context.identity.personaUuid,
+					),
+				}
+			: {}),
+	};
 	const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 	const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
 	for (const [menu, id] of Object.entries(read.chosenCaseIds ?? {})) {
@@ -1170,6 +1186,7 @@ async function keepAndroidCalloutFormulaPage(args: {
 					values,
 					rows: result.rows,
 					caseDatabase: snapshot,
+					searchResults: args.searchResults,
 					lookupData,
 					session,
 					sessionData,
@@ -1335,13 +1352,20 @@ export async function loadCasesAction(
 						module?.caseListConfig?.searchInputs,
 					);
 		const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
-		if (scope && module && moduleFormsReadSearch(module))
-			retain.keepInstance = (instance) =>
-				keepSearchResult(
-					scope,
-					prepared.context,
-					searchResultsSnapshotFromInstance(instance),
-				);
+		let lookupSearchResults: SearchResultsSnapshot | undefined;
+		const keepSearchInstance =
+			module !== undefined && moduleFormsReadSearch(module);
+		if (
+			keepSearchInstance ||
+			(formulaResult && prepared.read.reading === SEARCH_READING)
+		)
+			retain.keepInstance = (instance) => {
+				const snapshot = searchResultsSnapshotFromInstance(instance);
+				if (formulaResult) lookupSearchResults = snapshot;
+				return scope && keepSearchInstance
+					? keepSearchResult(scope, prepared.context, snapshot)
+					: undefined;
+			};
 		if (scope && submittedAnswers && detailColumns.length > 0) {
 			const previewRun = args.previewRun;
 			if (previewRun === undefined)
@@ -1404,6 +1428,7 @@ export async function loadCasesAction(
 							prepared,
 							read: args,
 							result,
+							searchResults: lookupSearchResults,
 						})
 					: result;
 			if (ranked.kind !== "rows" || projectedAnswers === undefined)

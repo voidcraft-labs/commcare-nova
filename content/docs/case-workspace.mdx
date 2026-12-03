@@ -63,8 +63,8 @@ CommCare uses the first returned value in your response-name order.
 
 In a list with rows, **Show match confidence** adds a confidence column. Use this for a
 companion that returns keys with confidence levels. Android matches record IDs
-by default. When the list uses one record type, you can also choose the record name or a custom
-text property that holds the companion’s keys. Each available case with a matching
+by default. You can also choose the record name or a property from any record
+type in the list. Each available case with a matching
 value appears with the same confidence, even when several cases share that value.
 The heading is optional. A blank heading still shows each matching case’s
 confidence. On a custom tile list, **Match cases using returned keys** filters
@@ -95,6 +95,8 @@ Values sent to a lookup can include fixed text, worker details and calculations.
 Android sends calculated results as text. Devices using the legacy reporting-domain
 setting send the calculation as written, such as `1 + 2`. Choose **Evaluate the
 values before sending them** to send the result on those devices too.
+Nova keeps saved legacy text from HQ. Android sends that text in the legacy
+mode and skips the argument when it expects a calculation.
 
 You can open the companion when the list first appears or let workers open
 it when they need it. The worker’s device needs the companion installed,

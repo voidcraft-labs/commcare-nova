@@ -3921,7 +3921,7 @@ export function menuOffersRecordType(
 }
 
 /** A case list can open a companion on Android and use its returned text to search. */
-const deviceLookupName = z.string().trim().min(1);
+const deviceLookupName = z.string().refine((value) => value.trim().length > 0);
 const deviceLookupExtraName = z
 	.string()
 	.refine((name) => name !== "force_xpath_parsing");
@@ -3937,6 +3937,7 @@ const deviceLookupSumOperand = z.strictObject({
 });
 const deviceLookupExtraSchema = z.union([
 	z.strictObject({ name: deviceLookupExtraName, shadowedText: z.string() }),
+	z.strictObject({ name: deviceLookupExtraName, legacyText: z.string() }),
 	z.strictObject({
 		name: deviceLookupExtraName,
 		value: z.string(),
