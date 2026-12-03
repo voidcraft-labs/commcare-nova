@@ -57,8 +57,7 @@ function choice(workflow: SearchWorkflowChoice["workflow"]) {
 }
 
 /** A searchable patient list with a follow-up form and, when asked, a
- *  registration form on its menu, which keeps its forms from reading the
- *  search (`FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE`). It runs only in
+ *  registration form on its menu. It runs only in
  *  Web Apps unless told otherwise, where forms can read the search. */
 function searchableApp(options: {
 	readonly registration: boolean;
@@ -284,18 +283,13 @@ describe("each disabled reason comes from the platform or the gate", () => {
 		}
 	});
 
-	it("the switch takes the gate's finding where a registration form keeps it off", () => {
-		const doc = searchableApp({ registration: true });
-		const sentence = gateSentence(
-			doc,
-			formsReadSearchMutations(doc, MODULE, true),
-		);
-		expect(sentence).toBeDefined();
-		expect(formsReadSearchRefusal(false, WEB_APPS, sentence)).toBe(sentence);
-		const admitted = searchableApp({ registration: false });
-		expect(
-			gateSentence(admitted, formsReadSearchMutations(admitted, MODULE, true)),
-		).toBeUndefined();
+	it("offers inline Search with and without a registration entry", () => {
+		for (const registration of [true, false]) {
+			const doc = searchableApp({ registration });
+			expect(
+				gateSentence(doc, formsReadSearchMutations(doc, MODULE, true)),
+			).toBeUndefined();
+		}
 	});
 
 	it("turning the switch off is withheld by the gate alone", () => {

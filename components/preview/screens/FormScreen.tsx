@@ -67,6 +67,10 @@ import {
 } from "@/lib/domain";
 import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
+import {
+	entryDatumSupplies,
+	loadedSearchModules,
+} from "@/lib/domain/entryDatumSupplies";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -875,7 +879,16 @@ function ReadyFormScreen({
 	 * the completed search's, or each Search field's starting value when a
 	 * link or an entry point opened it with no search behind it. */
 	const hostSearchInputs = mod?.caseListConfig?.searchInputs;
-	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
+	const formsReadSearch =
+		formUuid !== undefined &&
+		moduleUuid !== undefined &&
+		loadedSearchModules(
+			entryDatumSupplies(menuSource.doc, {
+				kind: "form",
+				module: moduleUuid,
+				form: formUuid,
+			}),
+		).includes(moduleUuid);
 	const openedByLink =
 		previewCaseTarget?.formUuid === formUuid &&
 		previewCaseTarget.openedByLink === true;

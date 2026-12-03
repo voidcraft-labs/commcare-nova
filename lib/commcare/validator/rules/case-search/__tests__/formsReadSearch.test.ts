@@ -24,6 +24,10 @@ import {
 	type Module,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import {
+	entryDatumSupplies,
+	loadedSearchModules,
+} from "@/lib/domain/entryDatumSupplies";
 import { dateLiteral, gte, today } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { runValidation } from "../../../runner";
@@ -125,24 +129,20 @@ const childModule = (): ModuleSpec => ({
  *  every entry showing the list can evaluate it. */
 const buttonCondition = () => gte(today(), dateLiteral("2026-01-01"));
 
-describe("formsReadSearchRequiresCaseFirstModule", () => {
-	const CODE = "FORMS_READ_SEARCH_REQUIRES_CASE_FIRST_MODULE";
-
-	it("admits a case-first menu and a bare case list", () => {
-		expect(codes(docWith({}), CODE)).toEqual([]);
-		expect(
-			codes(docWith({ caseListMenuItem: {}, forms: undefined }), CODE),
-		).toEqual([]);
-	});
-
-	it("refuses a menu with a registration form", () => {
+describe("Search on form entries", () => {
+	it("keeps the query on the case-loading entry of a mixed menu", () => {
 		const doc = docWith({ forms: [visitForm(), registrationForm()] });
-		expect(codes(doc, CODE)).toEqual([
-			`Module "Followup" has its forms read the search, which runs the search as each case form opens, so the menu's first screen has to choose a case, and it doesn't: the menu needs a case type and only forms that work on an existing case, or no forms at all. You can move its registration or survey forms to another menu, or turn off Forms read the search (formsReadSearch null), so the menu searches first and each form reads the case it opens.`,
-		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const register = doc.formOrder[FOLLOWUP][1];
+		const queries = (form: typeof register) =>
+			loadedSearchModules(
+				entryDatumSupplies(doc, { kind: "form", module: FOLLOWUP, form }),
+			);
+		expect(queries(FOLLOWUP_FORM)).toEqual([FOLLOWUP]);
+		expect(queries(register)).toEqual([]);
 	});
 
-	it("refuses a bare case list with no case type", () => {
+	it("requires a case type on a menu with an inline search", () => {
 		const doc = docWith({
 			caseType: undefined,
 			caseListMenuItem: {},
@@ -153,16 +153,7 @@ describe("formsReadSearchRequiresCaseFirstModule", () => {
 		).toEqual([
 			"CASE_LIST_MENU_ITEM_NO_CASE_TYPE",
 			"CASE_SEARCH_CONFIG_REQUIRES_CASE_TYPE",
-			CODE,
 		]);
-	});
-
-	it("is silent when the menu searches first without its forms reading it", () => {
-		const doc = docWith({
-			caseSearchConfig: {},
-			forms: [visitForm(), registrationForm()],
-		});
-		expect(codes(doc, CODE)).toEqual([]);
 	});
 });
 
