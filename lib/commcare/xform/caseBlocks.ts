@@ -823,12 +823,9 @@ function buildCaseBlocks(
 			}
 		}
 
-		// Index edge back to the parent case — last child per CCHQ's wire order
-		// (create / update / close / index). `xform.py::add_index_ref` and the
-		// fixtures `subcase-parent-ref.xml` + `multiple_subcase_repeat.xml`
-		// omit the `relationship` attribute when the relationship is the
-		// default `child`; only `extension` and `question` carry the
-		// attribute. The bind below reads the parent's case_id off the form's
+		// HQ's basic case build names this child link from reference_id and
+		// does not read the stored relationship. The bind reads the parent ID
+		// from the form's
 		// own `<case>` element rather than the session datum directly, so the
 		// same shape works whether the parent was opened by this form
 		// (registration-with-subcase) or loaded by it

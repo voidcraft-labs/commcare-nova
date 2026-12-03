@@ -259,8 +259,6 @@
 		"hq-case-lists/worker-words-for-one-generated-title"
 	],
 	"hq-case-management": [
-		"hq-case-management/child-case-index-named-household",
-		"hq-case-management/child-case-never",
 		"hq-case-management/child-case-repeat-context-without-repeat",
 		"hq-case-management/child-case-without-open",
 		"hq-case-management/child-close-answer-with-apostrophe",

@@ -17,7 +17,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
-import { USERCASE_CASE_TYPE } from "@/lib/domain";
+import { datumRefKey, USERCASE_CASE_TYPE } from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -253,6 +253,52 @@ describe("entrySessionData", () => {
 		expect(map.data.case_id_new_patient_1).toBe(patient);
 		expect(map.newCaseId).toBe(household);
 		expect(household).not.toBe(patient);
+	});
+
+	it("keeps the exact allocation reference when a same-type action is added or removed", () => {
+		const doc = households();
+		const form = doc.forms[REGISTER];
+		const original = form.caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		if (!original) throw new Error("Missing child case allocation.");
+		const first = session(doc, REGISTER);
+		const key = datumRefKey({
+			kind: "new-child-case",
+			caseType: "patient",
+			operation: original.uuid,
+		});
+		expect(first.datumsByRef[key]).toBe(first.data.case_id_new_patient_1);
+		const sibling = {
+			...original,
+			uuid: testUuid("another-patient-action"),
+			id: "other_patient",
+		};
+		const two = {
+			...doc,
+			forms: {
+				...doc.forms,
+				[REGISTER]: {
+					...form,
+					caseOperations: [...(form.caseOperations ?? []), sibling],
+				},
+			},
+		};
+		const added = session(two, REGISTER);
+		const siblingKey = datumRefKey({
+			kind: "new-child-case",
+			caseType: "patient",
+			operation: sibling.uuid,
+		});
+		expect(added.datumsByRef[key]).toBe(added.data.case_id_new_patient_1);
+		expect(added.datumsByRef[siblingKey]).toBe(
+			added.data.case_id_new_patient_2,
+		);
+		expect(added.datumsByRef[key]).not.toBe(added.datumsByRef[siblingKey]);
+		expect(session(doc, REGISTER).datumsByRef[key]).toBe(
+			first.datumsByRef[key],
+		);
+		expect(session(doc, REGISTER).datumsByRef[siblingKey]).toBeUndefined();
 	});
 
 	it("substitutes the caller's ID for the selected creation alone on every evaluation of the entry", () => {
