@@ -195,6 +195,7 @@ async function readOpening(
 	const args = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
+			workerSession: true,
 			appId: args.app,
 			personaUuid: args.persona,
 			required: "view",

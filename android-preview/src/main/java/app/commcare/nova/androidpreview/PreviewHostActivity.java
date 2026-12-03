@@ -43,7 +43,7 @@ public final class PreviewHostActivity extends Activity {
     private static final String APP_PATTERN =
             "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
     private static final String GRANT_PATTERN =
-            APP_PATTERN + "\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}";
+            APP_PATTERN + "(\\.[A-Za-z0-9_-]{43}){3}";
     private static final int URL_ENCODING = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
     private final ExecutorService connection = Executors.newSingleThreadExecutor();
     private int authorizationAttempt;
@@ -51,6 +51,9 @@ public final class PreviewHostActivity extends Activity {
     private PreviewHostChrome chrome;
     private String verifier;
     private String app;
+    private String worker;
+    private String language;
+    private String installation;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -62,6 +65,9 @@ public final class PreviewHostActivity extends Activity {
         if (saved != null) {
             verifier = saved.getString("verifier");
             app = saved.getString("app");
+            worker = saved.getString("worker");
+            language = saved.getString("language");
+            installation = saved.getString("installation");
             Uri incoming = getIntent().getData();
             Bundle savedPage = saved.getBundle("preview-page");
             if (incoming == null && savedPage != null) {
@@ -86,19 +92,29 @@ public final class PreviewHostActivity extends Activity {
             return;
         }
         switch (location.getEncodedPath()) {
-            case START -> authorize(location.getQueryParameter("app"));
+            case START -> authorize(location);
             case FINISH -> complete(location.getEncodedFragment());
             default -> status("Open an app in Nova to start Android Preview.");
         }
         intent.setData(null);
     }
 
-    private void authorize(String requestedApp) {
-        if (requestedApp == null || !requestedApp.matches(APP_PATTERN)) {
+    private void authorize(Uri location) {
+        String requestedApp = location.getQueryParameter("app");
+        String requestedWorker = location.getQueryParameter("worker");
+        String requestedLanguage = location.getQueryParameter("lang");
+        String requestedInstallation = location.getQueryParameter("installation");
+        if (requestedApp == null || !requestedApp.matches(APP_PATTERN)
+                || (requestedWorker != null && !requestedWorker.matches(APP_PATTERN))
+                || (requestedLanguage != null && !requestedLanguage.matches("[a-zA-Z0-9-]{1,63}"))
+                || (requestedInstallation != null && !requestedInstallation.matches(APP_PATTERN))) {
             status("Open an app in Nova to start Android Preview.");
             return;
         }
         app = requestedApp;
+        worker = requestedWorker;
+        language = requestedLanguage;
+        installation = requestedInstallation;
         authorizationAttempt++;
         byte[] entropy = new byte[32];
         new SecureRandom().nextBytes(entropy);
@@ -126,6 +142,11 @@ public final class PreviewHostActivity extends Activity {
         verifier = null;
         int attempt = authorizationAttempt;
         String destination = "/build/" + app;
+        Uri.Builder page = ORIGIN.buildUpon().encodedPath(destination);
+        if (worker != null) page.appendQueryParameter("worker", worker);
+        if (language != null) page.appendQueryParameter("lang", language);
+        if (installation != null) page.appendQueryParameter("installation", installation);
+        String preview = page.build().toString();
         status("Connecting this device to Preview.");
         connection.execute(() -> {
             String cookie = redeem(body.getBytes(StandardCharsets.US_ASCII), destination);
@@ -142,7 +163,7 @@ public final class PreviewHostActivity extends Activity {
                         return;
                     }
                     prepareBrowser();
-                    browser.loadUrl(BuildConfig.NOVA_ORIGIN + destination);
+                    browser.loadUrl(preview);
                 });
             });
         });
@@ -219,29 +240,51 @@ public final class PreviewHostActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest navigation) {
-                return navigation.isForMainFrame() && follow(view, navigation.getUrl());
+                return navigation.isForMainFrame() && follow(view, navigation.getUrl(), navigation.hasGesture());
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return follow(view, Uri.parse(url));
+                return follow(view, Uri.parse(url), view.getHitTestResult().getType() != WebView.HitTestResult.UNKNOWN_TYPE);
             }
         });
         setContentView(browser);
     }
 
-    private boolean follow(WebView view, Uri destination) {
-        if (!ownOrigin(destination)) return true;
-        if (isAppPath(destination.getEncodedPath())) return false;
-        openCallout(view, destination);
+    private boolean follow(WebView view, Uri destination, boolean gesture) {
+        if (ownOrigin(destination) && isAppPath(destination.getEncodedPath())) return false;
+        if (!showingPreview(view)) return true;
+        if (PreviewCalloutActivity.capability(destination) != null) openCallout(view, destination);
+        else if (gesture) openWorkerLink(destination);
         return true;
     }
 
-    private void openCallout(WebView view, Uri destination) {
+    private void openWorkerLink(Uri destination) {
+        String scheme = destination.getScheme();
+        if (scheme == null) return;
+        Intent intent = switch (scheme) {
+            case "tel" -> new Intent(Intent.ACTION_DIAL, destination);
+            case "mailto" -> new Intent(Intent.ACTION_SENDTO, destination);
+            case "geo", "https", "http" -> new Intent(Intent.ACTION_VIEW, destination)
+                    .addCategory(Intent.CATEGORY_BROWSABLE);
+            default -> null;
+        };
+        if (intent == null) return;
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException missing) {
+            android.widget.Toast.makeText(this, "No app can open this link.", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean showingPreview(WebView view) {
         Uri current = view.getUrl() == null ? null : Uri.parse(view.getUrl());
-        if (view != browser || !ownOrigin(current) || !isAppPath(current.getEncodedPath())
-                || PreviewCalloutActivity.capability(destination) == null) return;
+        return view == browser && ownOrigin(current) && isAppPath(current.getEncodedPath());
+    }
+
+    private void openCallout(WebView view, Uri destination) {
+        if (!showingPreview(view) || PreviewCalloutActivity.capability(destination) == null) return;
         startActivity(new Intent(this, PreviewCalloutActivity.class).setData(destination));
     }
 
@@ -257,8 +300,18 @@ public final class PreviewHostActivity extends Activity {
     }
 
     private void back() {
-        if (browser != null && browser.canGoBack()) browser.goBack();
-        else finish();
+        WebView active = browser;
+        if (active == null || !showingPreview(active)) {
+            finish();
+            return;
+        }
+        active.evaluateJavascript(
+                "window.dispatchEvent(new Event('nova-android-preview-back', {cancelable:true}))",
+                unhandled -> {
+                    if (browser != active || !"true".equals(unhandled)) return;
+                    if (active.canGoBack()) active.goBack();
+                    else finish();
+                });
     }
 
     private static String challenge(String key) {
@@ -288,6 +341,9 @@ public final class PreviewHostActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("app", app);
+        out.putString("worker", worker);
+        out.putString("language", language);
+        out.putString("installation", installation);
         out.putString("verifier", verifier);
         if (browser != null) {
             Bundle savedPage = new Bundle();

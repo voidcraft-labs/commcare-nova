@@ -8,10 +8,12 @@ import {
 import { getAuth } from "@/lib/auth";
 import {
 	androidPreviewAuthorization,
-	androidPreviewGrantApp,
+	androidPreviewGrantScope,
+	androidPreviewProjectKey,
 	isAndroidPreviewHostRequest,
 	PREVIEW_HOST_APP,
 	PREVIEW_HOST_CHALLENGE,
+	PREVIEW_HOST_PROJECT,
 } from "@/lib/auth/androidPreviewGrant";
 import { androidPreviewSessionCookie } from "@/lib/auth/androidPreviewSession";
 import { requireSession } from "@/lib/auth-utils";
@@ -51,10 +53,11 @@ export async function POST(request: Request): Promise<Response> {
 				);
 				if (!command.success) throw new ApiError(inactive, 400);
 				const { app, challenge } = command.data;
-				await resolveAppScope(app, session.user.id);
+				const { projectId } = await resolveAppScope(app, session.user.id);
 				const auth = await getAuth();
 				const headers = new Headers(request.headers);
 				headers.set(PREVIEW_HOST_APP, app);
+				headers.set(PREVIEW_HOST_PROJECT, androidPreviewProjectKey(projectId));
 				headers.set(PREVIEW_HOST_CHALLENGE, challenge);
 				const grant = await auth.api.generateOneTimeToken({ headers });
 				return Response.json(grant, { headers: privateResponse });
@@ -65,8 +68,12 @@ export async function POST(request: Request): Promise<Response> {
 				const bytes = await readBodyBytes(request, BODY_LIMIT);
 				const form = new URLSearchParams(new TextDecoder().decode(bytes));
 				const token = form.get("token") ?? "";
-				const app = androidPreviewGrantApp(token, form.get("verifier") ?? "");
-				if (app === undefined) throw new ApiError(inactive, 401);
+				const grant = androidPreviewGrantScope(
+					token,
+					form.get("verifier") ?? "",
+				);
+				if (!grant) throw new ApiError(inactive, 401);
+				const { app } = grant;
 				const auth = await getAuth();
 				const verified = await auth.api.verifyOneTimeToken({
 					body: { token },
@@ -78,7 +85,9 @@ export async function POST(request: Request): Promise<Response> {
 					throw new ApiError(inactive, 403);
 				const { id } = session.data.user;
 				if (!(await isUserActive(id))) throw new ApiError(inactive, 403);
-				await resolveAppScope(app, id);
+				const { projectId } = await resolveAppScope(app, id);
+				if (grant.projectKey !== androidPreviewProjectKey(projectId))
+					throw new ApiError(inactive, 403);
 				const responseHeaders = new Headers({
 					...privateResponse,
 					Location: `/build/${app}`,
@@ -86,6 +95,7 @@ export async function POST(request: Request): Promise<Response> {
 				const cookie = androidPreviewSessionCookie(
 					request.headers.get("host"),
 					app,
+					projectId,
 					session.data.session.id,
 				);
 				if (!cookie) throw new ApiError(inactive, 403);

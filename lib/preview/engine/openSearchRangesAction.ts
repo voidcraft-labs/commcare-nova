@@ -16,6 +16,7 @@ export async function openSearchRangesAction(args: {
 	device: PreviewDevice;
 }) {
 	const context = await resolveAuthorizedPreviewContext({
+		workerSession: true,
 		appId: args.appId,
 		personaUuid: args.personaUuid,
 		device: args.device,

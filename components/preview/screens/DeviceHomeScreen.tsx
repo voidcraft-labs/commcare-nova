@@ -55,6 +55,7 @@ import {
 	usePreviewDevice,
 	usePreviewDeviceSyncedAt,
 	usePreviewFormRecords,
+	usePreviewPersonaUuid,
 	useSetPreviewAtDeviceHome,
 } from "@/lib/session/hooks";
 import { useBuilderSessionApi } from "@/lib/session/provider";
@@ -78,14 +79,24 @@ export function DeviceHomeScreen() {
 			| string
 			| undefined) ??
 		canonicalAppName;
-	const { language } = useBuilderLanguage();
+	const { language, profileUuid } = useBuilderLanguage();
 	const appSettings = useAppSettings();
 	const buttons = deviceHomeButtons(appSettings, language, {
 		archiveAvailable: true,
 	});
 	const [list, setList] = useState<FormList>();
+	useEffect(() => {
+		if (!list) return;
+		const back = (event: Event) => {
+			event.preventDefault();
+			setList(undefined);
+		};
+		window.addEventListener("nova-android-preview-back", back);
+		return () => window.removeEventListener("nova-android-preview-back", back);
+	}, [list]);
 	const appId = useAppId();
 	const access = useAccessPhase();
+	const persona = usePreviewPersonaUuid();
 	const hasAutomaticLookup = useOrderedModules().some(
 		(module) => module.caseListConfig?.deviceLookup?.automatic === true,
 	);
@@ -109,7 +120,12 @@ export function DeviceHomeScreen() {
 				canConnect && (
 					<a
 						className={HOME_BUTTON_CLS}
-						href={`/android-preview/start?app=${encodeURIComponent(appId)}`}
+						href={`/android-preview/start?${new URLSearchParams({
+							app: appId,
+							lang: language,
+							...(profileUuid && { installation: profileUuid }),
+							...(persona && { worker: persona }),
+						})}`}
 					>
 						Open Android Preview for automatic lookups
 					</a>

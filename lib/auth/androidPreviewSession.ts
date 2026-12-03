@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/apiError";
 import type { Session } from "@/lib/auth";
 import { getSession, requireSession } from "@/lib/auth-utils";
+import { AppAccessError } from "@/lib/db/appAccess";
 import { uuidSchema } from "@/lib/domain/uuid";
 import {
 	ANDROID_PREVIEW_COOKIE,
@@ -20,11 +21,13 @@ import { getAuthDb } from "./db";
 const LIFETIME_SECONDS = 60 * 60 * 8;
 const signedScope = z.strictObject({
 	app: uuidSchema,
+	project: z.string().min(1),
 	session: z.string().min(1),
 	expires: z.number().int(),
 });
 type Scope = z.infer<typeof signedScope>;
 type PreviewSession = {
+	readonly androidProjectId?: string;
 	readonly session: Pick<Session["session"], "id">;
 	readonly user: Pick<Session["user"], "id" | "email" | "name">;
 };
@@ -50,6 +53,7 @@ function mac(secret: string, payload: string): Buffer {
 export function androidPreviewSessionCookie(
 	host: string | null,
 	app: string,
+	project: string,
 	session: string,
 ): string | undefined {
 	const target = cookiesForHost(host);
@@ -58,6 +62,7 @@ export function androidPreviewSessionCookie(
 	if (!target || !secret || !appId.success) return;
 	const scope: Scope = {
 		app: appId.data,
+		project,
 		session,
 		expires: Math.floor(Date.now() / 1000) + LIFETIME_SECONDS,
 	};
@@ -90,9 +95,13 @@ function verifyScope(value: string, secret: string): Scope | undefined {
 
 /** Used only by Android Preview pages and app-qualified worker actions. Each
  * caller still resolves current Project membership for the requested operation. */
-export async function getAndroidPreviewSession(
-	app?: string,
-): Promise<(PreviewSession & { readonly appId: string }) | null> {
+export async function getAndroidPreviewSession(app?: string): Promise<
+	| (PreviewSession & {
+			readonly appId: string;
+			readonly androidProjectId: string;
+	  })
+	| null
+> {
 	const target = cookiesForHost((await headers()).get("host"));
 	const secret = process.env.BETTER_AUTH_SECRET;
 	if (!target || !secret) return null;
@@ -112,8 +121,27 @@ export async function getAndroidPreviewSession(
 	`.execute(db);
 	const [user] = result.rows;
 	return user
-		? { appId: scope.app, session: { id: scope.session }, user }
+		? {
+				appId: scope.app,
+				androidProjectId: scope.project,
+				session: { id: scope.session },
+				user,
+			}
 		: null;
+}
+
+export function assertAndroidPreviewProject(
+	session: {
+		readonly user: PreviewSession["user"];
+		readonly androidProjectId?: string;
+	},
+	projectId: string,
+): void {
+	if (
+		session.androidProjectId !== undefined &&
+		session.androidProjectId !== projectId
+	)
+		throw new AppAccessError("not_found");
 }
 
 export async function getPreviewSession(

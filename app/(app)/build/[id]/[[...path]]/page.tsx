@@ -81,6 +81,7 @@ import type { AppDoc } from "@/lib/db/types";
 import { previewDeploymentAnswerFor } from "@/lib/deployment/previewSpace";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import { declaresAndroid } from "@/lib/domain/platforms";
+import { uuidSchema } from "@/lib/domain/uuid";
 import { log } from "@/lib/logger";
 import {
 	readAppDeploymentNoticeEntriesInTransaction,
@@ -89,7 +90,10 @@ import {
 import { listUserProjects } from "@/lib/projects/membership";
 import { bringInHref, bringInLocation } from "@/lib/routing/bringInLocation";
 
-async function androidPreviewPage(id: string) {
+async function androidPreviewPage(
+	id: string,
+	requestedPersona: string | string[] | undefined,
+) {
 	const session = await getAndroidPreviewSession(id);
 	if (!session) redirect("/");
 	try {
@@ -98,7 +102,13 @@ async function androidPreviewPage(id: string) {
 			session.user.id,
 			"view",
 		);
-		if (!declaresAndroid(snapshot.app.blueprint)) notFound();
+		if (
+			session.androidProjectId !== snapshot.projectId ||
+			!declaresAndroid(snapshot.app.blueprint)
+		)
+			notFound();
+		const persona = uuidSchema.optional().safeParse(requestedPersona);
+		if (!persona.success) notFound();
 		const preview = await previewDeploymentAnswerFor({
 			appId: id,
 			projectId: snapshot.projectId,
@@ -118,6 +128,7 @@ async function androidPreviewPage(id: string) {
 				initialProjectSpace={preview?.projectSpace}
 				initialTargetFacts={preview?.targetFacts}
 				androidPreviewMember={session.user}
+				androidPreviewPersona={persona.data}
 			>
 				<div className="flex min-h-0 flex-1 flex-col" data-android-preview-host>
 					<PreviewShell />
@@ -138,7 +149,8 @@ export default async function BuilderPage({
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
 	const [{ id }, session] = await Promise.all([params, getSession()]);
-	if (!session) return await androidPreviewPage(id);
+	if (!session)
+		return await androidPreviewPage(id, (await searchParams).worker);
 	const commcareSettingsPromise = getCommCareSettings(session.user.id);
 
 	if (id === "new") {
