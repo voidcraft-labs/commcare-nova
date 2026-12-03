@@ -1610,20 +1610,45 @@ describe("a Search field Nova cannot hold", () => {
 		expect(errors).toEqual([]);
 	});
 
-	it("places an unknown membership on the field without changing its sibling group", async () => {
-		expect(
-			await account((body) => {
-				const prompts = promptsOf(body);
-				for (const prompt of prompts) prompt.group_key = "g";
-				prompts[0].group_key = "unknown_heading";
-				prompts.unshift({
-					name: "g",
-					label: { en: "Group" },
-					is_group: true,
-					group_key: "g",
-				});
-			}),
-		).toEqual([[`${S}search-group-layout-unreadable`, "search", "case_name"]]);
+	it("keeps a field's unmatched heading key and its siblings' membership on Android", async () => {
+		const body = exportedBody({
+			...PROMPTS,
+			appSettings: { ...PROMPTS.appSettings, runsOnlyOn: "android" },
+		});
+		const prompts = promptsOf(body);
+		for (const prompt of prompts) prompt.group_key = "g";
+		prompts[0].group_key = "unknown_heading";
+		prompts.unshift({
+			name: "g",
+			label: { en: "Group" },
+			is_group: true,
+			group_key: "g",
+		});
+		const outcome = readHqApp(await inputFor(body), { claims: "full" });
+		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome));
+		const doc = outcome.draft.doc;
+		const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		expect(list?.searchInputGroups).toHaveLength(1);
+		expect(list?.searchInputs[0]).toMatchObject({
+			name: "case_name",
+			savedGroupKey: "unknown_heading",
+		});
+		expect(list?.searchInputs[0]).not.toHaveProperty("group");
+		for (const input of list?.searchInputs.slice(1) ?? []) {
+			expect(input.group).toBe(list?.searchInputGroups?.[0].uuid);
+		}
+		expect(unavailableUses(doc, ["web-apps"])).toContainEqual(
+			expect.objectContaining({ feature: "search-unmatched-heading" }),
+		);
+		expect(unavailableUses(doc, ["android"])).not.toContainEqual(
+			expect.objectContaining({ feature: "search-unmatched-heading" }),
+		);
+		const emitted = promptsOf(exportedBody(doc));
+		expect(emitted.map(({ name, group_key }) => [name, group_key])).toEqual([
+			["group_header_0", "group_header_0"],
+			["case_name", "unknown_heading"],
+			...prompts.slice(2).map(({ name }) => [name, "group_header_0"]),
+		]);
 	});
 
 	it("keeps every member and the explicitly blank wording of an unnamed group", async () => {

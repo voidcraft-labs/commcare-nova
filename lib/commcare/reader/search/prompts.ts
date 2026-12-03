@@ -33,8 +33,10 @@ import {
 	SAVED_ADDRESS_WORKER_FIELDS,
 	type SavedSearchAddressDefault,
 	SEARCH_ADDRESS_PARTS,
+	SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN,
 	SEARCH_INPUT_NAME_PATTERN,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
+	SEARCH_LABEL_KEY_PATTERN,
 	type SearchAddressReceiver,
 	savedAddressStartingExpression,
 	savedSearchAddressDefaultSchema,
@@ -487,6 +489,10 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}is-group-group-key`,
 		"schema:CaseSearchProperty.group_key",
 	),
+	unmatchedGroupKey: take(
+		`${S}field-key-without-a-search-heading`,
+		"schema:CaseSearchProperty.group_key",
+	),
 });
 
 const P = PROMPT_CLAIMS;
@@ -741,7 +747,49 @@ function carriesWidget(prompt: JsonCursor): boolean {
  * what the settle needs. A prompt that raised a finding is read as far as the finding leaves it
  * (`PromptReading.refused`); a group's own entry, which is no field, has no reading.
  */
-/** Read physical heading rows separately from the fields that send answers. */
+/** Workers group fields by their saved key, independent of where the
+ * editor holds each heading. Keep the physical row order when they differ. */
+function searchHeadingPlacement(prompts: readonly JsonCursor[]) {
+	const first = new Map<string, JsonCursor>();
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (
+			row.peek("is_group") === true &&
+			typeof key === "string" &&
+			key &&
+			!first.has(key)
+		)
+			first.set(key, row);
+	}
+	const last = new Map<string, JsonCursor>();
+	const members = new Map<JsonCursor, JsonCursor[]>();
+	const afterPrompt = new Map<JsonCursor, JsonCursor | null>();
+	let previousField: JsonCursor | null = null;
+	let previousHeading: JsonCursor | undefined;
+	let differs = false;
+	for (const row of prompts) {
+		const key = row.peek("group_key");
+		if (row.peek("is_group") === true) {
+			if (typeof key === "string" && key) last.set(key, row);
+			afterPrompt.set(row, previousField);
+			previousHeading = row;
+			continue;
+		}
+		previousField = row;
+		const heading =
+			typeof key === "string" ? (last.get(key) ?? first.get(key)) : undefined;
+		if (heading === undefined) {
+			if (typeof key === "string" && key && first.size) differs = true;
+			continue;
+		}
+		if (heading !== previousHeading) differs = true;
+		const rows = members.get(heading);
+		if (rows === undefined) members.set(heading, [row]);
+		else rows.push(row);
+	}
+	return { members, afterPrompt: differs ? afterPrompt : undefined };
+}
+
 function readSearchGroups(
 	ctx: ReadContext,
 	module: DraftModule,
@@ -749,6 +797,8 @@ function readSearchGroups(
 	place: HqPlace,
 ) {
 	const groups: SearchInputGroup[] = [];
+	const placement = searchHeadingPlacement(prompts);
+	const headingAnchors = new Map<Uuid, JsonCursor | null>();
 	const fields = prompts.filter((row) => row.peek("is_group") !== true);
 	const fieldNames = new Set(fields.map((row) => row.peek("name")));
 	const sharedLabels = new Map<Uuid, string>();
@@ -756,30 +806,34 @@ function readSearchGroups(
 	const groupKeys = new Map<Uuid, string>();
 	const headingRefusals = new Map<JsonCursor, Finding>();
 	const headingsByKey = new Map<string, { uuid: Uuid; index: number }>();
+	const fixedKeys = new Set(
+		prompts.flatMap((row) => {
+			const key = row.peek("group_key");
+			const labelKey = row.peek("name");
+			return row.peek("is_group") === true &&
+				typeof key === "string" &&
+				typeof labelKey === "string" &&
+				labelKey !== key
+				? [key, labelKey]
+				: [];
+		}),
+	);
 	let refused = false;
 	for (const [index, row] of prompts.entries()) {
 		if (row.peek("is_group") !== true) continue;
 		const key = row.peek("group_key");
+		const labelKey = row.peek("name");
 		if (
 			typeof key !== "string" ||
-			!key ||
-			fields.length === 0 ||
-			row.peek("name") !== key
+			!SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) ||
+			typeof labelKey !== "string" ||
+			!SEARCH_LABEL_KEY_PATTERN.test(labelKey)
 		) {
 			row.refuseWhole(P.groupLayout, { name: String(key ?? "") });
 			refused = true;
 			continue;
 		}
-		const members: JsonCursor[] = [];
-		for (let next = index + 1; next < prompts.length; next++) {
-			const member = prompts[next];
-			if (member.peek("is_group") === true) break;
-			if (member.peek("group_key") !== key) {
-				refused = true;
-				continue;
-			}
-			members.push(member);
-		}
+		const members = placement.members.get(row) ?? [];
 		const codes = appCodes(ctx);
 		const copy = promptText(
 			ctx,
@@ -813,6 +867,8 @@ function readSearchGroups(
 			continue;
 		}
 		groupKeys.set(uuid, key);
+		const anchor = placement.afterPrompt?.get(row);
+		if (anchor !== undefined) headingAnchors.set(uuid, anchor);
 		const firstHeading = headingsByKey.get(key);
 		if (firstHeading === undefined) headingsByKey.set(key, { uuid, index });
 		row.take("is_group", P.group, Boolean).value;
@@ -843,12 +899,17 @@ function readSearchGroups(
 		groups.push({
 			uuid,
 			label,
+			...(fixedKeys.has(key) && { savedGroupKey: key }),
+			...(labelKey !== key && { savedLabelKey: labelKey }),
 			...(labelFallbacks !== undefined && { labelFallbacks }),
 			...(hint?.held !== undefined && { hint: sourceText(ctx, hint.texts) }),
 			...(hintFallbacks !== undefined && { hintFallbacks }),
 		});
-		if (fieldNames.has(key)) sharedLabels.set(uuid, key);
-		else if (key !== `group_header_${firstHeading?.index ?? index}`) {
+		if (!fixedKeys.has(key) && fieldNames.has(key)) sharedLabels.set(uuid, key);
+		else if (
+			!fixedKeys.has(key) &&
+			key !== `group_header_${firstHeading?.index ?? index}`
+		) {
 			for (const owningRow of [row, ...members])
 				sameState(
 					ctx,
@@ -865,15 +926,24 @@ function readSearchGroups(
 		}
 		for (const member of members) memberships.set(member, uuid);
 	}
-	const grouped = prompts.some(
-		(row) => row.peek("is_group") === true || row.used("group_key"),
+	const grouped = prompts.some((row) => row.peek("is_group") === true);
+	const unmatchedGroupKeys = new Map(
+		fields.flatMap((row) => {
+			const key = row.peek("group_key");
+			return typeof key === "string" &&
+				SEARCH_GROUP_MEMBERSHIP_KEY_PATTERN.test(key) &&
+				!memberships.has(row) &&
+				!headingRefusals.has(row)
+				? [[row, key] as const]
+				: [];
+		}),
 	);
 	return {
 		groups: normalizeSharedSearchHeadingKeys(
 			groups.map((group) => {
 				const key = groupKeys.get(group.uuid);
 				const sharedHeadingKey =
-					key === undefined || fieldNames.has(key)
+					key === undefined || fieldNames.has(key) || fixedKeys.has(key)
 						? undefined
 						: headingsByKey.get(key)?.uuid;
 				return sharedHeadingKey === undefined
@@ -882,13 +952,18 @@ function readSearchGroups(
 			}),
 		),
 		sharedLabels,
+		headingAnchors,
 		memberships,
+		unmatchedGroupKeys,
 		headingRefusals,
 		refused:
 			refused ||
 			(grouped &&
 				prompts.some(
-					(row) => row.peek("is_group") !== true && !memberships.has(row),
+					(row) =>
+						row.peek("is_group") !== true &&
+						!memberships.has(row) &&
+						!unmatchedGroupKeys.has(row),
 				)),
 		grouped,
 	};
@@ -1020,6 +1095,7 @@ export function readSearchPrompts(
 		const headingRefusal = groupReading.headingRefusals.get(prompt);
 		if (headingRefusal !== undefined)
 			ctx.accounting.cover({ json: prompt, key: "group_key" }, headingRefusal);
+		const savedGroupKey = groupReading.unmatchedGroupKeys.get(prompt);
 		const reading = readPrompt(
 			ctx,
 			module,
@@ -1028,6 +1104,7 @@ export function readSearchPrompts(
 			defaultFilterNames,
 			groupReading.grouped && headingRefusal === undefined,
 			groupReading.memberships.get(prompt),
+			savedGroupKey,
 			suiteSources,
 			projectService,
 			addressDefaults.get(prompt),
@@ -1038,7 +1115,12 @@ export function readSearchPrompts(
 			occupiedNames,
 			savedNames,
 		);
-		if (reading !== undefined) out.push(reading);
+		if (reading !== undefined)
+			out.push(
+				savedGroupKey === undefined
+					? reading
+					: { ...reading, input: { ...reading.input, savedGroupKey } },
+			);
 	}
 	const linkedPrompts = out.map((prompt): PromptReading => {
 		const input = prompt.input;
@@ -1066,6 +1148,9 @@ export function readSearchPrompts(
 			},
 		};
 	});
+	const inputIds = new Map(
+		linkedPrompts.map((prompt) => [prompt.cursor, prompt.uuid]),
+	);
 	return {
 		prompts: linkedPrompts,
 		groups: groupReading.groups.map((group) => {
@@ -1074,9 +1159,13 @@ export function readSearchPrompts(
 				name === undefined
 					? undefined
 					: linkedPrompts.find(({ cursor }) => cursor.peek("name") === name);
-			return field === undefined
-				? group
-				: { ...group, sharedLabelWith: field.uuid };
+			const anchor = groupReading.headingAnchors.get(group.uuid);
+			const afterInput = anchor == null ? anchor : inputIds.get(anchor);
+			return {
+				...group,
+				...(field !== undefined && { sharedLabelWith: field.uuid }),
+				...(afterInput !== undefined && { afterInput }),
+			};
 		}),
 		groupRefused: groupReading.refused,
 	};
@@ -1233,6 +1322,7 @@ function readPrompt(
 	defaultFilterNames: ReadonlyMap<string, readonly string[]>,
 	grouped: boolean,
 	group: Uuid | undefined,
+	savedGroupKey: string | undefined,
 	suiteSources: ReadonlyMap<string, string>,
 	projectService: boolean,
 	storedAddressDefault: SavedSearchAddressDefault | undefined,
@@ -1382,11 +1472,12 @@ function readPrompt(
 		for (const pointer of defaultFilterNames.get(name) ?? [])
 			ctx.accounting.findingAt(P.nameShared, place, pointer, named);
 	}
-	if (grouped) {
-		if (group !== undefined) prompt.take("group_key", P.groupKey, String).value;
-		else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
-		else refuseWith("group_key", P.groupMissing);
-	}
+	if (grouped && savedGroupKey !== undefined)
+		prompt.take("group_key", P.unmatchedGroupKey, String).value;
+	else if (group !== undefined || savedGroupKey !== undefined)
+		prompt.take("group_key", P.groupKey, String).value;
+	else if (prompt.used("group_key")) refuseWith("group_key", P.groupLayout);
+	else if (grouped) refuseWith("group_key", P.groupMissing);
 	const address = canReadAddressPrompt(prompt);
 	const inputType = editorAppearance(prompt);
 	const sourceReceiver = prompt.peek("receiver_expression");

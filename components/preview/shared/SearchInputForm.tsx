@@ -40,6 +40,7 @@ import { Icon } from "@iconify/react/offline";
 import tablerAlertCircle from "@iconify-icons/tabler/alert-circle";
 import tablerSearch from "@iconify-icons/tabler/search";
 import {
+	Fragment,
 	type ReactNode,
 	type Ref,
 	useCallback,
@@ -75,7 +76,6 @@ import {
 	type SearchInputDef,
 	type SearchInputGroup,
 	searchInputGroupKeyIdentity,
-	searchInputGroupsWithMembers,
 	splitMultiSelectSearchAnswer,
 	type VisibleSearchInputDef,
 } from "@/lib/domain";
@@ -313,6 +313,20 @@ export function SearchInputForm({
 		undefined,
 	);
 	const [validating, setValidating] = useState(false);
+	const groupPanelPrefix = useId();
+	const [groupDisclosures, setGroupDisclosures] = useState<{
+		readonly scopeKey: string;
+		readonly collapsed: ReadonlySet<string>;
+	}>({ scopeKey, collapsed: new Set() });
+	const toggleGroup = (identity: string) => {
+		setGroupDisclosures((previous) => {
+			const collapsed = new Set(
+				previous.scopeKey === scopeKey ? previous.collapsed : [],
+			);
+			if (!collapsed.delete(identity)) collapsed.add(identity);
+			return { scopeKey, collapsed };
+		});
+	};
 	/* A check the device could not run at all (a pattern Java refuses, or
 	 * the Search worker gone). Distinct from a prompt error: nothing the
 	 * worker types repairs it, so it names the builder instead. */
@@ -725,22 +739,25 @@ export function SearchInputForm({
 	const visibleById = new Map(
 		visibleInputs.map((input) => [input.uuid, input]),
 	);
-	const groups: ReturnType<typeof searchInputGroupsWithMembers> = [];
-	if (platformRules.searchFieldGroups)
-		for (const group of searchInputGroupsWithMembers({
-			searchInputs,
-			searchInputGroups,
-		})) {
-			if (group.inputs.length === 0) continue;
+	const groups: (SearchInputGroup & { inputs: SearchInputDef[] })[] = [];
+	if (platformRules.searchFieldGroups && searchInputGroups !== undefined) {
+		const headings = new Map(
+			searchInputGroups.map((group) => [group.uuid, group]),
+		);
+		for (const input of searchInputs) {
+			const heading =
+				input.group === undefined ? undefined : headings.get(input.group);
+			if (heading === undefined) continue;
 			const previous = groups.at(-1);
 			if (
 				previous !== undefined &&
 				searchInputGroupKeyIdentity(previous) ===
-					searchInputGroupKeyIdentity(group)
+					searchInputGroupKeyIdentity(heading)
 			)
-				previous.inputs.push(...group.inputs);
-			else groups.push(group);
+				previous.inputs.push(input);
+			else groups.push({ ...heading, inputs: [input] });
 		}
+	}
 	if (visibleInputs.length === 0 && groups.length === 0) return null;
 
 	const refusalReason = displayed.unavailable
@@ -833,25 +850,42 @@ export function SearchInputForm({
 					<div className="flex flex-col gap-4">
 						{groups.length === 0
 							? visibleInputs.map(renderInput)
-							: groups.map((group) => (
-									<details
-										key={group.uuid}
-										open
-										className="rounded-lg border border-border p-3"
-									>
-										<summary className="cursor-pointer font-semibold">
-											<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
-												{group.label}
-											</PreviewMarkdown>
-										</summary>
-										<div className="mt-3 flex flex-col gap-4">
-											{group.inputs.map(({ uuid }) => {
-												const input = visibleById.get(uuid);
-												return input === undefined ? null : renderInput(input);
-											})}
+							: groups.map((group) => {
+									const fields = group.inputs.map(({ uuid }) => {
+										const input = visibleById.get(uuid);
+										return input === undefined ? null : renderInput(input);
+									});
+									if (group.label.trim() === "")
+										return (
+											<Fragment key={group.inputs[0].uuid}>{fields}</Fragment>
+										);
+									const identity = searchInputGroupKeyIdentity(group);
+									const collapsed =
+										groupDisclosures.scopeKey === scopeKey &&
+										groupDisclosures.collapsed.has(identity);
+									const panel = `${groupPanelPrefix}-${group.inputs[0].uuid}`;
+									return (
+										<div
+											key={group.inputs[0].uuid}
+											className="rounded-lg border border-border p-3"
+										>
+											<button
+												type="button"
+												aria-expanded={!collapsed}
+												aria-controls={panel}
+												className="w-full cursor-pointer text-left font-semibold"
+												onClick={() => toggleGroup(identity)}
+											>
+												<PreviewMarkdown rendering={PREVIEW_LABEL_RENDERING}>
+													{group.label}
+												</PreviewMarkdown>
+											</button>
+											<div id={panel} hidden={collapsed}>
+												<div className="mt-3 flex flex-col gap-4">{fields}</div>
+											</div>
 										</div>
-									</details>
-								))}
+									);
+								})}
 					</div>
 				</div>
 				{validationFailureMessage !== undefined && (

@@ -1357,9 +1357,20 @@ function printed(value: unknown): unknown {
 const BLANK = (value: unknown) =>
 	value === undefined || value === null || value === "" || value === false;
 
-function sameXPathValue(a: unknown, b: unknown): boolean {
+function sameXPathValue(
+	a: unknown,
+	b: unknown,
+	searchAnswerContext?: true,
+): boolean {
 	if (BLANK(a) || BLANK(b)) return BLANK(a) && BLANK(b);
-	return typeof a === "string" && typeof b === "string" && sameXPathText(a, b);
+	return (
+		typeof a === "string" &&
+		typeof b === "string" &&
+		sameXPathText(a, b, {
+			ruleSet: "record",
+			searchAnswerContext,
+		})
+	);
 }
 
 /** Whether a reading holds two stored text maps of role `role` alike in each app language
@@ -1466,16 +1477,15 @@ function promptDifference(
 	const storedGroup = stored.is_group === true;
 	if (storedGroup !== (ours.is_group === true))
 		return "schema:CaseSearchProperty.is_group";
-	if (storedGroup)
-		return sameTexts(
-			codes,
-			source,
-			"search-input-group-label",
-			stored.label,
-			ours.label,
-		)
-			? undefined
-			: "schema:CaseSearchProperty.label";
+	if (storedGroup) {
+		for (const [key, role] of [
+			["label", "search-input-group-label"],
+			["hint", "search-input-group-hint"],
+		] as const)
+			if (!sameTexts(codes, source, role, stored[key], ours[key]))
+				return `schema:CaseSearchProperty.${key}`;
+		return undefined;
+	}
 	// Group keys change with row placement in the Case List editor. The
 	// first pass already proved every field belongs to its preceding heading.
 
@@ -1547,7 +1557,8 @@ function promptDifference(
 		return "schema:CaseSearchProperty.validations";
 	for (const [index, one] of valA.entries()) {
 		const other = valB[index] as JsonObject;
-		if (!sameXPathValue(one.test, other.test)) return "schema:Assertion.test";
+		if (!sameXPathValue(one.test, other.test, true))
+			return "schema:Assertion.test";
 		// The first validation's text as the reading holds it where it read one
 		// (`prompts.ts::PromptReading.validationText`: a message held apart from the guard's text
 		// joined after it), else each stored text held whole.
