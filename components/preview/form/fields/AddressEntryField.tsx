@@ -103,6 +103,7 @@ export function AddressEntryField({
 
 	const [results, setResults] = useState<Suggestion[]>([]);
 	const [loading, setLoading] = useState(false);
+	const [lookupUnavailable, setLookupUnavailable] = useState(false);
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const tokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(
 		null,
@@ -123,6 +124,7 @@ export function AddressEntryField({
 		if (debounceRef.current) clearTimeout(debounceRef.current);
 		const reqId = ++reqRef.current;
 		const trimmed = input.trim();
+		setLookupUnavailable(false);
 		if (trimmed.length < MIN_QUERY) {
 			setResults([]);
 			setLoading(false);
@@ -156,7 +158,11 @@ export function AddressEntryField({
 					}),
 				);
 			} catch {
-				if (reqId === reqRef.current) setResults([]);
+				if (reqId === reqRef.current) {
+					setResults([]);
+					setLookupUnavailable(true);
+					tokenRef.current = null;
+				}
 			} finally {
 				if (reqId === reqRef.current) setLoading(false);
 			}
@@ -214,6 +220,7 @@ export function AddressEntryField({
 		setLoading(false);
 		pendingChoice.current = null;
 		setResults([]);
+		setLookupUnavailable(false);
 		const applied = await onCommit("", null);
 		if (reqId !== detailsReqRef.current || applied === false) return;
 		setDraft(null);
@@ -312,7 +319,9 @@ export function AddressEntryField({
 												? runtimeMessage(language, "addressSearchMinimum", {
 														count: MIN_QUERY,
 													})
-												: runtimeMessage(language, "addressNoResults")}
+												: lookupUnavailable
+													? runtimeMessage(language, "addressLookupUnavailable")
+													: runtimeMessage(language, "addressNoResults")}
 									</div>
 								</Autocomplete.Empty>
 								<Autocomplete.List className="max-h-56 w-full overflow-y-auto">

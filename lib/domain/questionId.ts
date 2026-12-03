@@ -29,6 +29,7 @@
 // `form_receiver/processor.py::_get_matching_blocks`) and reads each match's
 // namespace, which a Nova wrapper of that name has none of, so it answers 500.
 
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "./casePropertyName";
 import { type FreeNameOffer, freeNameClause, suffixUntilFree } from "./idSlug";
 
 /** A letter first, then letters, digits, underscores or hyphens, never `XML` first. */
@@ -207,7 +208,10 @@ export function formBuilderCaseAction(
 }
 
 /** Why HQ's form builder can't keep a property a Save to Case block writes. */
-export type SourceWritePropertyProblem = "stops_form_builder" | "closes_case";
+export type SourceWritePropertyProblem =
+	| "stops_form_builder"
+	| "closes_case"
+	| "invalid_property_name";
 
 /**
  * Why a case property can't be written by a block in a form's source, or
@@ -220,6 +224,8 @@ export function sourceWritePropertyProblem(
 ): SourceWritePropertyProblem | undefined {
 	if (stopsFormBuilder(property)) return "stops_form_builder";
 	if (formBuilderCaseAction(property) === "close") return "closes_case";
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(property))
+		return "invalid_property_name";
 	return undefined;
 }
 
@@ -228,6 +234,8 @@ export function sourceWritePropertySentence(
 	property: string,
 	problem: SourceWritePropertyProblem,
 ): string {
+	if (problem === "invalid_property_name")
+		return `CommCare HQ’s form builder cannot edit a Save to Case property named "${property}". Advanced Case Management can keep supported Unicode property names on Android.`;
 	return problem === "closes_case"
 		? `CommCare HQ's form builder reads a property named "${property}" as closing the case, so editing this form there would close the case every time it's sent. Save it under another property name here.`
 		: `CommCare HQ's form builder can't open a form that saves a property named "${property}" from a case change. Save it under another property name here.`;
