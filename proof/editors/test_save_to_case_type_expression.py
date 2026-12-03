@@ -85,7 +85,7 @@ def _built_archive(state, app_id, record, directory):
 
 def _observe(
     state, core_runner, app, form, answer, *,
-    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False,
+    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False, links=False,
 ):
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
@@ -103,7 +103,12 @@ def _observe(
         (run, step) for run in trace["runs"]
         if (step := form_step(run)) and step.get("xmlns") == form.xmlns and run["end"] == "submitted"
     )
-    case, *following = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+    blocks = list(etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case"))
+    linked_parent = blocks.pop(0).get("case_id") if links else None
+    case, *following = blocks
+    if links:
+        index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}linked_parent")
+        assert linked_parent and index.text == linked_parent and index.get("case_type") == "household"
     if guard or retype:
         update, = following
         assert update.get("case_id") == case.get("case_id")
@@ -127,6 +132,11 @@ def _observe(
     if closes:
         assert case.find(f"{{{CASE}}}close") is not None
         assert device.get("status") == "closed"
+    if linked_parent is not None:
+        assert {(index.identifier, index.referenced_type, index.referenced_id) for index in server.indices} == {
+            ("linked_parent", "household", generated.get(linked_parent, linked_parent)),
+        }
+        assert result.touched[generated.get(linked_parent, linked_parent)].case.name == "Earlier household"
     return (
         written_type,
         device.get("case_type"),
@@ -461,7 +471,7 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed"])
+@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked"])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -480,10 +490,11 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Outreach visits")
         _pages.new_survey_module(author, app_id, name="Visits")
-        typed_branches = mode in {"typed-branches", "typed-closed"}
+        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked"}
         closes = mode == "typed-closed"
+        links = mode == "typed-linked"
         named_types = {"house": "household", "field": "outreach"}
-        if not closes:
+        if not (closes or links):
             named_types["other"] = "facility"
         if typed_branches:
             from corehq.apps.app_manager.xform_builder import XFormBuilder
@@ -517,7 +528,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
         if typed_branches:
             initial_type = (
-                "if(/data/selection = 'house', 'household', 'outreach')" if closes else
+                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links else
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
         source = etree.fromstring(_source(
@@ -553,6 +564,27 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             etree.SubElement(total_question, f"{{{XFORMS}}}label").text = "Visit total"
             etree.SubElement(update, f"{{{CASE}}}visit_total")
             etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/visit_total", calculate="/data/total")
+        if links:
+            root = case.getparent().getparent()
+            parent = etree.Element(f"{{{etree.QName(root).namespace}}}parent_case")
+            parent.set(f"{{{VELLUM}}}role", "SaveToCase")
+            parent.set(f"{{{VELLUM}}}case_type", "household")
+            case.getparent().addprevious(parent)
+            earlier = etree.SubElement(parent, f"{{{CASE}}}case", case_id="", date_modified="", user_id="")
+            create = etree.SubElement(earlier, f"{{{CASE}}}create")
+            for leaf in ("case_type", "case_name", "owner_id"):
+                etree.SubElement(create, f"{{{CASE}}}{leaf}")
+            for slot, value in (("@date_modified", "/data/meta/timeEnd"), ("@user_id", "/data/meta/userID"),
+                                ("create/case_type", "'household'"), ("create/case_name", "'Earlier household'"),
+                                ("create/owner_id", "/data/meta/userID")):
+                bind = etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/parent_case/case/{slot}", calculate=value)
+                if slot == "@date_modified":
+                    bind.set("type", "xsd:dateTime")
+            etree.SubElement(model, f"{{{XFORMS}}}setvalue", event="xforms-ready", ref="/data/parent_case/case/@case_id", value="uuid()")
+            index = etree.SubElement(case, f"{{{CASE}}}index")
+            etree.SubElement(index, f"{{{CASE}}}linked_parent", case_type="household")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/linked_parent",
+                             calculate="current()/../../../../parent_case/case/@case_id")
         if closes:
             etree.SubElement(case, f"{{{CASE}}}close")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
@@ -579,7 +611,7 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 for answer in named_types if typed_branches else answers:
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
-                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes,
+                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes, links=links,
                     )
                     if typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
