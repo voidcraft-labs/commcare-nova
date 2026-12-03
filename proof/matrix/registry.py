@@ -270,8 +270,8 @@ class Refusal:
 @dataclass(frozen=True)
 class Variant:
     """One row of ``variants.json``. A refusing row may compose findings beside its own: ``second``, and ``also``,
-    each ``{entry, standing, place, change}``, for a class that only stands beside other refused things, each its
-    own cause (two columns a column depends on, each refused for itself). A row whose value HQ never serves may
+    each with an entry, standing and place. A composed finding can add a separate source change,
+    or arise from the same source change as the main finding. A row whose value HQ never serves may
     name no standing and hold nothing: its outcome is HQ's alone."""
 
     id: str
@@ -284,6 +284,7 @@ class Variant:
     second: Mapping | None = None
     also: tuple[Mapping, ...] = ()
     hq_never_serves: Mapping | None = None
+    finding_entry: str | None = None
     key: str | None = None  # the surface key a row expecting ``unrecognized`` names
     # The declaration the variant is read under where its change leaves the base's one unoffered (an answer only
     # Android keeps reads under Android alone); None reads it under the base's.
@@ -300,13 +301,13 @@ class Variant:
 
     def refusals(self) -> tuple[Refusal, ...]:
         """The findings a refusing row expects, its own and each it composes."""
-        found = [Refusal(self.entry, self.standing, self.place, self.key)] if self.refusing else []
+        found = [Refusal(self.finding_entry or self.entry, self.standing, self.place, self.key)] if self.refusing else []
         found.extend(Refusal(one["entry"], one["standing"], one["place"]) for one in self.composed())
         return tuple(found)
 
     def changes(self) -> tuple[Mapping, ...]:
         """The changes the row makes, in order: its own and each composed finding's."""
-        return (self.change, *(one["change"] for one in self.composed()))
+        return (self.change, *(one["change"] for one in self.composed() if "change" in one))
 
 
 def _named_changes() -> dict[str, Callable]:
@@ -461,8 +462,11 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
                 raise VariantsRefused(f"The variant {row_id} refuses and holds; a row does one.")
         _check_change(row_id, row.get("change"), named)
         _check_references(row_id, row)
+        finding_entry = row.get("findingEntry")
+        if finding_entry is not None and (not standing or not isinstance(finding_entry, str) or not finding_entry):
+            raise VariantsRefused(f"The variant {row_id}'s findingEntry must name the finding on a refusing row.")
         key = row.get("key")
-        if (row.get("entry") == UNRECOGNIZED) != (key is not None) or (
+        if ((finding_entry or row.get("entry")) == UNRECOGNIZED) != (key is not None) or (
             key is not None and (not isinstance(key, str) or not key or standing is None)
         ):
             raise VariantsRefused(
@@ -475,7 +479,7 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
         if also is not None and (second is None or not isinstance(also, list) or not also):
             raise VariantsRefused(
                 f"The variant {row_id} composes also {also!r}; also is a non-empty list beside a second, each finding"
-                " {entry, standing, place, change}."
+                " with entry, standing, place and an optional change."
             )
         composed = [] if second is None else [second, *(also or ())]
         if composed and standing is None:
@@ -484,8 +488,9 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
             if not isinstance(one, Mapping) or one.get("standing") not in STANDINGS:
                 raise VariantsRefused(f"A composed change of {row_id} names the standing {one!r}.")
             _check_place(row_id, one.get("place"))
-            _check_change(row_id, one.get("change"), named)
-        for change in (row["change"], *(one["change"] for one in composed)):
+            if "change" in one:
+                _check_change(row_id, one["change"], named)
+        for change in (row["change"], *(one["change"] for one in composed if "change" in one)):
             if change["op"] == "named":
                 used.add(change["name"])
         declared = row.get("declaration")
@@ -513,6 +518,7 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
                 second=second,
                 also=tuple(also or ()),
                 hq_never_serves=never,
+                finding_entry=finding_entry,
                 key=key,
                 declaration=None
                 if declared is None

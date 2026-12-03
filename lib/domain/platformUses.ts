@@ -42,8 +42,10 @@ import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
 import { formBehaviorRoles } from "./forms";
+import { generatedWordingId } from "./generatedWording";
 import {
 	effectiveAppLocalization,
+	languageEntries,
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 	translationSourceFingerprintsEqual,
@@ -62,6 +64,8 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
 	type SearchInputDef,
+	SEARCH_LABEL_KEY_PATTERN,
+	searchHeadingWordingKeys,
 	searchOpensOnList,
 	searchScreenTitleText,
 	tileCellFor,
@@ -394,6 +398,7 @@ export function platformFeatureUses(
 		if (module === undefined) continue;
 		out.push(
 			...moduleUses(
+				doc,
 				moduleUuid,
 				module,
 				wanted,
@@ -653,6 +658,7 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 }
 
 function moduleUses(
+	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	module: Module,
 	wanted: (feature: PlatformFeatureId) => boolean,
@@ -814,6 +820,48 @@ function moduleUses(
 		own.push(
 			slotUse("search-field-groups", owner, "caseListConfig.searchInputGroups"),
 		);
+	if (search !== undefined && list?.searchInputGroups) {
+		if (
+			wanted("search-unmatched-heading") &&
+			list.searchInputs.some((input) => input.savedGroupKey !== undefined)
+		)
+			own.push(
+				slotUse(
+					"search-unmatched-heading",
+					owner,
+					"caseListConfig.searchInputGroups",
+				),
+			);
+		if (wanted("search-missing-heading-wording")) {
+			const localization = effectiveAppLocalization(doc.localization);
+			const missing = [...searchHeadingWordingKeys(list).keys()].some((key) => {
+				const id = generatedWordingId(
+					moduleUuid,
+					"searchGroupLookupWording",
+					key,
+				);
+				return !localization.languageOrder.some((language) => {
+					const value = languageEntries(localization, language)?.[id]?.value;
+					return typeof value === "string" && value !== "";
+				});
+			});
+			if (
+				missing ||
+				list.searchInputGroups.some(
+					(group) =>
+						group.savedGroupKey !== undefined &&
+						!SEARCH_LABEL_KEY_PATTERN.test(group.savedGroupKey),
+				)
+			)
+				own.push(
+					slotUse(
+						"search-missing-heading-wording",
+						owner,
+						"caseListConfig.searchInputGroups",
+					),
+				);
+		}
+	}
 	own.push(...byOwner(owner));
 	const out = inFeatureOrder(own);
 

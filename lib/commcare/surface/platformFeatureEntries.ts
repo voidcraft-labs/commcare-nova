@@ -350,6 +350,12 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"search-starting-dates": ["case-search/default-value-on-a-date-range-input"],
 	"barcode-search-field": ["case-search/appearance-barcode-scan"],
 	"search-field-groups": ["case-search/is-group-group-key"],
+	"search-unmatched-heading": [
+		"case-search/field-key-without-a-search-heading",
+	],
+	"search-missing-heading-wording": [
+		"case-search/search-heading-key-without-wording",
+	],
 	"search-for-blank": [
 		"case-search/allow-blank-value",
 		"case-search/allow-blank-value-on-a-hidden-prompt",

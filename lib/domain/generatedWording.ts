@@ -19,6 +19,7 @@ import {
 	effectiveCaseSearchConfig,
 	moduleHasCaseListMenuItem,
 	searchGroupLabelShares,
+	searchHeadingWordingKeys,
 } from "./modules";
 import { projectProseTemplate } from "./prose";
 import {
@@ -55,6 +56,7 @@ export const generatedWordingRoles = {
 	searchTitle: "Search screen title",
 	searchDescription: "Search screen description",
 	searchGroupHeading: "Search group heading",
+	searchGroupLookupWording: "Shared Search heading wording",
 	promptLabel: "Search field label",
 	promptHint: "Search field hint",
 	promptRequired: "Search field required message",
@@ -466,6 +468,18 @@ export function generatedWordingUnits(
 				base,
 			);
 		}
+		if (mod.caseListConfig !== undefined)
+			for (const [key, group] of searchHeadingWordingKeys(mod.caseListConfig))
+				add(
+					!search,
+					{ kind: "search-input-group", moduleUuid, groupUuid: group.uuid },
+					moduleUuid,
+					"searchGroupLookupWording",
+					[...path, "Search", group.label],
+					"",
+					undefined,
+					key,
+				);
 		for (const input of mod.caseListConfig?.searchInputs ?? []) {
 			const hidden = !search || input.kind === "hidden";
 			const field = {
