@@ -231,6 +231,22 @@ def nova_shaped_upload(app_json: dict, app_name: str, app_id: str | None = None)
     return Upload(body, f"multipart/form-data; boundary={boundary}")
 
 
+def nova_shaped_media_upload(zip_bytes: bytes):
+    """Send the ZIP emitted by Nova in the bulk media endpoint's multipart shape."""
+    from proof.hq.operations import Upload
+
+    boundary = "----formdata-undici-0123456789"
+    body = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="waf_padding"\r\n\r\n'.encode()
+        + b"x" * 16384
+        + f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="bulk_upload_file";'
+        f' filename="multimedia.zip"\r\nContent-Type: application/zip\r\n\r\n'.encode()
+        + zip_bytes
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    return Upload(body, f"multipart/form-data; boundary={boundary}")
+
+
 @contextmanager
 def captured_queries(connection):
     """Django's ``CaptureQueriesContext`` over ``connection``, with its query log emptied first.

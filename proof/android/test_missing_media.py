@@ -362,6 +362,20 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_docume
     android_walk_evidence(evidence)
 
 
+def _apply_adopted_media(unit, app_id, publication):
+    from base64 import b64decode
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_media_upload
+
+    with hq_redis.shared(None), unit.committing():
+        for encoded in publication.get("mediaUploadZips", []):
+            result = operations.apply_media_upload(unit, app_id, nova_shaped_media_upload(b64decode(encoded)))
+            assert result.status == 200 and result.response["success"], result
+            status = result.processing
+            assert status["complete"] and not status["unmatched_files"] and not status["errors"], status
+
+
 @pytest.mark.parametrize("kind", ["icon", "audio"])
 def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_language(
     hq, editor_driver, android_documents, android_walk_evidence, kind,
@@ -422,12 +436,15 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         assert getattr(held.get_form(form.unique_id), field) == {"en": ordinary, "fr": path}
         assert path not in held.all_media_paths(lang="en")
         assert path in held.all_media_paths()
-        def worker(stage):
+        def worker(stage, ordinary_path):
             with project.released(None, label=f"former-language-{kind}-{stage}") as release:
                 archive = observe.release_archive(release)
                 with ZipFile(BytesIO(archive)) as files:
                     assert any(name.endswith(path.removeprefix("jr://file/")) for name in files.namelist())
                     assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == path
+                    [ordinary_member] = [name for name in files.namelist()
+                                         if name.endswith(ordinary_path.removeprefix("jr://file/"))]
+                    ordinary_bytes = files.read(ordinary_member)
                 blobs = Blobs()
                 observed = nav(release, blobs, label=f"former-language-{kind}-{stage}", archive=archive, paths=[[]])
                 answer = blobs.get_json(observed["answer"])
@@ -437,9 +454,9 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
                 role = "image" if kind == "icon" else "audio"
                 [shown] = [item[role] for item in menu["items"] if (item.get(role) or {}).get("uri") == path]
                 assert shown["held"] is True, shown
-            return shown
+            return shown, ordinary_bytes
 
-        first = worker("source")
+        first, ordinary_bytes = worker("source", ordinary)
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             with author.step("former-language-source-api-reader"):
                 credential = operations.seed_api_user(unit, READER, mobile_access=True)
@@ -470,17 +487,20 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         output = publication["application"]
         assert output["name"] == "Former language media reviewed in Nova"
         assert output["translations"]["en"][key] == path
-        assert output["modules"][0]["forms"][0][field] == {"en": ordinary, "fr": path}
+        form_media = output["modules"][0]["forms"][0][field]
+        assert set(form_media) == {"en", "fr"} and form_media["fr"] == path, form_media
         with author.step("publish-former-language-media-to-original-app"):
             reply = operations.apply_upload(unit, nova_shaped_upload(output, output["name"], app_id=app_id))
         assert reply.status == 200 and reply.response["success"], reply
+        _apply_adopted_media(unit, app_id, publication)
         uploaded = operations.held_app(unit, app_id)
         assert identities(uploaded) == identities(held)
         reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
         assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
-        assert getattr(operations.held_app(unit, app_id).get_form(form.unique_id), field) == {"en": ordinary, "fr": path}
-        shown = worker("reopened")
+        assert getattr(operations.held_app(unit, app_id).get_form(form.unique_id), field) == form_media
+        shown, reopened_ordinary_bytes = worker("reopened", form_media["en"])
         assert shown == first
+        assert reopened_ordinary_bytes == ordinary_bytes
         ops.set_json(author, app_id, "/build_profiles", {
             "english": {"doc_type": "BuildProfile", "name": "English", "langs": ["en"]},
         })
@@ -629,6 +649,7 @@ def test_an_all_language_carrier_packages_a_generated_menu_icon(hq, editor_drive
             with author.step("menu-header-nova-upload"):
                 reply = operations.apply_upload(unit, nova_shaped_upload(output, output["name"], app_id=app_id))
             assert reply.status == 200 and reply.response["success"], reply
+            _apply_adopted_media(unit, app_id, publication)
             uploaded = operations.held_app(unit, app_id)
             assert uploaded.logo_refs[carrier]["path"] == path and uploaded.logo_refs[carrier]["m_id"]
             assert [(m.unique_id, [(f.unique_id, f.xmlns) for f in m.forms]) for m in uploaded.modules] == identities
