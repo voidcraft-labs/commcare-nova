@@ -49,6 +49,7 @@ import type { BlueprintDoc, CaseOperation, Uuid } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
+	ancestorPath,
 	and,
 	arith,
 	coalesce,
@@ -63,6 +64,7 @@ import {
 	literal,
 	matchNone,
 	or,
+	relationStep,
 	switchCase,
 	switchExpr,
 	tableColumn,
@@ -3654,224 +3656,323 @@ describe("engine → builder → executor acceptance", () => {
 		});
 	});
 
-	it("keeps separate submitted datetime IDs on the device until the HQ case sync", async () => {
-		const localId = "2013-03-09T06:30:09.007+03";
-		const utcId = "2013-03-09T03:30:09.007Z";
-		const receivedId = "2013-03-09T03:30:09.007000Z";
-		const visitId = "visit-with-datetime-index";
-		const visit = testUuid("visit-with-datetime-index");
-		const mark = testUuid("update-local-datetime-id");
-		const { doc, formUuid } = acceptanceDoc(({ note }) => {
-			const register = eq(formField(note), literal("register"));
-			return [
-				{
-					uuid: OP_ROOT,
-					id: "local_clock",
-					action: "create",
-					caseType: "patient",
-					condition: register,
-					target: { kind: "new", expr: term(literal(localId)) },
-					name: term(literal("Local clock")),
-					writes: [{ property: "op_status", value: term(literal("local")) }],
-				},
-				{
-					uuid: OP_REPEAT,
-					id: "utc_clock",
-					action: "create",
-					caseType: "patient",
-					condition: register,
-					target: { kind: "new", expr: term(literal(utcId)) },
-					name: term(literal("UTC clock")),
-					writes: [{ property: "visit_note", value: term(literal("utc")) }],
-				},
-				{
-					uuid: visit,
-					id: "clock_visit",
-					action: "create",
-					caseType: "patient",
-					condition: register,
-					target: { kind: "new", expr: term(literal(visitId)) },
-					name: term(literal("Visit")),
-					links: [
-						{
-							identifier: "parent",
-							relationship: "child",
-							targetType: "patient",
-							target: { kind: "op", opUuid: OP_REPEAT },
-						},
-					],
-				},
-				{
-					uuid: mark,
-					id: "mark_local",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "expression", expr: term(literal(localId)) },
-					condition: eq(formField(note), literal("follow up")),
-					writes: [{ property: "op_status", value: term(literal("followed")) }],
-				},
-			];
-		});
-		const store = makeStore(true);
-		await seedSessionCase(store, doc);
-		const fresh = () =>
-			store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-		const device = webAppsDevice();
-		const audience = {
-			app: APP_ID,
-			project: PROJECT,
-			actor: ACTOR,
-			worker: ACTOR,
-			session: "datetime-case-id-session",
-			persona: null,
-			device,
-			module: doc.moduleOrder[0],
-			form: formUuid,
-			run: ENTRY_KEY,
-			revision: 0,
-			blueprintDigest: "0".repeat(64),
-		};
-		const initial = await fresh();
-		const apply = async (
-			mode: string,
-			cases: Awaited<ReturnType<typeof fresh>>,
-			submittedCaseIds?: readonly string[],
-		) => {
-			const entry = testUuid(`datetime-case-id-${mode}`);
-			const scoped = { ...audience, entry };
-			const secret = "synthetic datetime case ID opening proof";
-			const signed = await signFormOpening(secret, scoped, {
-				cases: openingCaseData(cases),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				caseCreateIds: {
-					[OP_ROOT]: localId,
-					[OP_REPEAT]: utcId,
-					[visit]: visitId,
-				},
-				datums: {},
-				resolvedEntries: {},
-				sessionData: {},
-				submittedCaseIds,
-				complete: true,
-			});
-			const engine = engineFor(doc, formUuid);
-			engine.setValue("/data/note", mode);
-			const mutation = engine.computeSubmissionMutation({
-				entryKey: entry,
-				caseIds: [SESSION_CASE],
-			});
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = buildCaseOperationProgramFromDoc({
-				device,
-				blueprint: doc,
-				mutation,
-				projection,
-				identity: IDENTITY,
-				opening: await verifyFormOpening(secret, scoped, signed),
-			});
-			const scope = openingCarryScope(scoped);
-			await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: scoped.blueprintDigest,
-						openingCarryScope: scope,
+	it.each(["patient", "recorded"])(
+		"keeps separate submitted datetime IDs on the device until the HQ case sync (second type %s)",
+		async (utcType) => {
+			const localId = "2013-03-09T06:30:09.007+03";
+			const utcId = "2013-03-09T03:30:09.007Z";
+			const receivedId = "2013-03-09T03:30:09.007000Z";
+			const visitId = "visit-with-datetime-index";
+			const visit = testUuid("visit-with-datetime-index");
+			const mark = testUuid("update-local-datetime-id");
+			const touchUnseen = testUuid("update-not-yet-synced-datetime-id");
+			const createReceived = testUuid("create-local-normalized-datetime-id");
+			const { doc, formUuid } = acceptanceDoc(({ note }) => {
+				const register = eq(formField(note), literal("register"));
+				return [
+					{
+						uuid: OP_ROOT,
+						id: "local_clock",
+						action: "create",
+						caseType: "patient",
+						condition: register,
+						target: { kind: "new", expr: term(literal(localId)) },
+						name: term(literal("Local clock")),
+						writes: [{ property: "op_status", value: term(literal("local")) }],
 					},
-				}),
-			);
-			const patch = await store.readSubmittedCaseDatabasePatch({
-				appId: APP_ID,
-				entryKey: entry,
-				openingCarryScope: scope,
+					{
+						uuid: OP_REPEAT,
+						id: "utc_clock",
+						action: "create",
+						caseType: utcType,
+						condition: register,
+						target: { kind: "new", expr: term(literal(utcId)) },
+						name: term(literal("UTC clock")),
+						writes: [{ property: "visit_note", value: term(literal("utc")) }],
+					},
+					{
+						uuid: visit,
+						id: "clock_visit",
+						action: "create",
+						caseType: "patient",
+						condition: register,
+						target: { kind: "new", expr: term(literal(visitId)) },
+						name: term(literal("Visit")),
+						links: [
+							{
+								identifier: "parent",
+								relationship: "child",
+								targetType: utcType,
+								target: { kind: "op", opUuid: OP_REPEAT },
+							},
+						],
+					},
+					{
+						uuid: mark,
+						id: "mark_local",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "expression", expr: term(literal(localId)) },
+						condition: eq(formField(note), literal("follow up")),
+						writes: [
+							{ property: "op_status", value: term(literal("followed")) },
+						],
+					},
+					{
+						uuid: touchUnseen,
+						id: "touch_unseen",
+						action: "update",
+						caseType: utcType,
+						target: { kind: "expression", expr: term(literal(receivedId)) },
+						condition: eq(formField(note), literal("touch unseen")),
+						writes: [
+							{
+								property: "visit_note",
+								value: term(literal("incorrectly touched")),
+							},
+						],
+					},
+					{
+						uuid: createReceived,
+						id: "local_received_clock",
+						action: "create",
+						caseType: utcType,
+						target: { kind: "new", expr: term(literal(receivedId)) },
+						name: term(literal("Local normalized clock")),
+						condition: eq(formField(note), literal("register exact UTC")),
+						writes: [
+							{
+								property: "visit_note",
+								value: term(literal("third spelling")),
+							},
+						],
+					},
+				];
 			});
-			if (!patch)
-				throw new Error("Expected the device patch scoped to this run");
-			return patch;
-		};
-		const registered = await apply("register", initial);
-		const read = (snapshot: typeof initial, id: string) =>
-			snapshot.rows.find((row) => row.case_id === id);
-		expect(read(registered, localId)).toMatchObject({
-			deviceReceivedCaseId: receivedId,
-			properties: { op_status: "local" },
-		});
-		expect(read(registered, localId)?.properties).not.toHaveProperty(
-			"visit_note",
-		);
-		expect(read(registered, utcId)).toMatchObject({
-			deviceReceivedCaseId: receivedId,
-			properties: { visit_note: "utc" },
-		});
-		expect(read(registered, utcId)?.properties).not.toHaveProperty("op_status");
-		expect(read(registered, visitId)?.parent_case_id).toBe(utcId);
-		expect(registered.unsyncedReceivedCaseIds).toEqual([receivedId]);
-		const synced = await fresh();
-		expect(read(synced, receivedId)?.properties).toMatchObject({
-			op_status: "local",
-			visit_note: "utc",
-		});
-		expect(read(synced, visitId)?.parent_case_id).toBe(receivedId);
-		expect(read(synced, localId)).toBeUndefined();
-		expect(read(synced, utcId)).toBeUndefined();
-		const beforeFollowUp = overlayCaseDatabasePatch(synced, registered);
-		expect(read(beforeFollowUp, receivedId)).toBeUndefined();
-		const list = {
-			appId: APP_ID,
-			caseType: "patient",
-			restoreScope: { ownerIds: [ACTOR] },
-			deviceCasePatch: registered,
-		};
-		expect(
-			(
-				await store.query({
+			const form = doc.forms[formUuid];
+			// The selected case only opens the form. The clock records are the
+			// cases written by the retained HQ workflow and the follow-up modes.
+			form.caseOperations = form.caseOperations?.map((operation) =>
+				operation.action === "own" ? { ...operation, writes: [] } : operation,
+			);
+			if (utcType !== "patient") {
+				doc.caseTypes = [
+					...(doc.caseTypes ?? []),
+					{
+						name: utcType,
+						properties: [
+							{
+								name: "visit_note",
+								label: proseText("Visit note"),
+								data_type: "text",
+							},
+						],
+					},
+				];
+			}
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			if (utcType !== "patient") {
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: utcType,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			}
+			const fresh = () =>
+				store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: [ACTOR] },
+				});
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "datetime-case-id-session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form: formUuid,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const initial = await fresh();
+			const apply = async (
+				mode: string,
+				cases: Awaited<ReturnType<typeof fresh>>,
+				submittedCaseIds?: readonly string[],
+			) => {
+				const entry = testUuid(`datetime-case-id-${mode}`);
+				const scoped = { ...audience, entry };
+				const secret = "synthetic datetime case ID opening proof";
+				const signed = await signFormOpening(secret, scoped, {
+					cases: openingCaseData(cases),
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [SESSION_CASE],
+					caseCreateIds: {
+						[OP_ROOT]: localId,
+						[OP_REPEAT]: utcId,
+						[visit]: visitId,
+						[createReceived]: receivedId,
+					},
+					datums: {},
+					resolvedEntries: {},
+					sessionData: {},
+					submittedCaseIds,
+					complete: true,
+				});
+				const engine = engineFor(doc, formUuid);
+				engine.setValue("/data/note", mode);
+				const mutation = engine.computeSubmissionMutation({
+					entryKey: entry,
+					caseIds: [SESSION_CASE],
+				});
+				const projection = validateCaptureSubmissionProjection(mutation);
+				const built = buildCaseOperationProgramFromDoc({
+					device,
+					blueprint: doc,
+					mutation,
+					projection,
+					identity: IDENTITY,
+					opening: await verifyFormOpening(secret, scoped, signed),
+				});
+				const scope = openingCarryScope(scoped);
+				await store.applySubmission(
+					submissionEnvelopeArgs(mutation, APP_ID, {
+						...built,
+						submissionReceipt: {
+							...buildSubmissionReceiptIdentity({
+								appId: APP_ID,
+								identity: IDENTITY,
+								mutation,
+								projection,
+							}),
+							expectedAppMutationSeq: 0,
+							blueprintDigest: scoped.blueprintDigest,
+							openingCarryScope: scope,
+						},
+					}),
+				);
+				const patch = await store.readSubmittedCaseDatabasePatch({
+					appId: APP_ID,
+					entryKey: entry,
+					openingCarryScope: scope,
+				});
+				if (!patch)
+					throw new Error("Expected the device patch scoped to this run");
+				return patch;
+			};
+			const registered = await apply("register", initial);
+			const read = (snapshot: typeof initial, id: string) =>
+				snapshot.rows.find((row) => row.case_id === id);
+			expect(read(registered, localId)).toMatchObject({
+				deviceReceivedCaseId: receivedId,
+				properties: { op_status: "local" },
+			});
+			expect(read(registered, localId)?.properties).not.toHaveProperty(
+				"visit_note",
+			);
+			expect(read(registered, utcId)).toMatchObject({
+				deviceReceivedCaseId: receivedId,
+				properties: { visit_note: "utc" },
+			});
+			expect(read(registered, utcId)?.properties).not.toHaveProperty(
+				"op_status",
+			);
+			expect(read(registered, visitId)?.parent_case_id).toBe(utcId);
+			expect(registered.unsyncedReceivedCaseIds).toEqual([receivedId]);
+			const synced = await fresh();
+			expect(read(synced, receivedId)?.properties).toMatchObject({
+				op_status: "local",
+				visit_note: "utc",
+			});
+			expect(read(synced, visitId)?.parent_case_id).toBe(receivedId);
+			expect(read(synced, localId)).toBeUndefined();
+			expect(read(synced, utcId)).toBeUndefined();
+			const beforeFollowUp = overlayCaseDatabasePatch(synced, registered);
+			expect(read(beforeFollowUp, receivedId)).toBeUndefined();
+			const list = {
+				appId: APP_ID,
+				caseType: "patient",
+				...(utcType === "patient" ? {} : { additionalCaseTypes: [utcType] }),
+				restoreScope: { ownerIds: [ACTOR] },
+				deviceCasePatch: registered,
+			};
+			expect(
+				(
+					await store.query({
+						...list,
+						reading: CASEDB_READING,
+					})
+				).map((row) => row.case_id),
+			).toEqual(
+				expect.arrayContaining([localId, utcId, visitId, SESSION_CASE]),
+			);
+			expect(
+				await store.count({
 					...list,
 					reading: CASEDB_READING,
-				})
-			).map((row) => row.case_id),
-		).toEqual(expect.arrayContaining([localId, utcId, visitId, SESSION_CASE]));
-		expect(
-			await store.count({
-				...list,
-				reading: CASEDB_READING,
-			}),
-		).toBe(4);
-		expect(
-			(
-				await store.query({
-					...list,
-					reading: CASEDB_READING,
-					parentCases: { caseType: "patient", caseIds: [utcId] },
-				})
-			).map((row) => row.case_id),
-		).toEqual([visitId]);
+				}),
+			).toBe(4);
+			expect(
+				(
+					await store.query({
+						...list,
+						reading: CASEDB_READING,
+						parentCases: { caseType: utcType, caseIds: [utcId] },
+					})
+				).map((row) => row.case_id),
+			).toEqual([visitId]);
+			const parent = await store.traverse({
+				appId: APP_ID,
+				caseId: visitId,
+				via: ancestorPath(relationStep("parent", utcType)),
+				deviceCasePatch: registered,
+			});
+			expect(parent.map((row) => row.case_id)).toEqual([utcId]);
+			const beforeSession = read(initial, SESSION_CASE);
+			const afterSession = read(await fresh(), SESSION_CASE);
+			// Basic Case Management sends its usual modified timestamp for the
+			// selected case even when its own block writes no properties.
+			expect(afterSession?.modified_on).not.toEqual(beforeSession?.modified_on);
+			expect(afterSession).toEqual({
+				...beforeSession,
+				modified_on: afterSession?.modified_on,
+			});
 
-		const followed = await apply(
-			"follow up",
-			beforeFollowUp,
-			registered.rows.map((row) => row.case_id),
-		);
-		const carried = overlayCaseDatabasePatch(beforeFollowUp, followed);
-		expect(read(carried, localId)?.properties).toMatchObject({
-			op_status: "followed",
-		});
-		expect(read(carried, utcId)?.properties).toEqual({ visit_note: "utc" });
-		expect(read(await fresh(), receivedId)?.properties).toMatchObject({
-			op_status: "followed",
-			visit_note: "utc",
-		});
-	});
+			const submittedIds = registered.rows.map((row) => row.case_id);
+			await expect(
+				apply("touch unseen", beforeFollowUp, submittedIds),
+			).rejects.toMatchObject({
+				rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
+			});
+			const followed = await apply("follow up", beforeFollowUp, submittedIds);
+			const carried = overlayCaseDatabasePatch(beforeFollowUp, followed);
+			expect(read(carried, localId)?.properties).toMatchObject({
+				op_status: "followed",
+			});
+			expect(read(carried, utcId)?.properties).toEqual({ visit_note: "utc" });
+			expect(read(await fresh(), receivedId)).toMatchObject({
+				case_type: utcType,
+				properties: { op_status: "followed", visit_note: "utc" },
+			});
+			const third = await apply("register exact UTC", carried, submittedIds);
+			const allLocal = overlayCaseDatabasePatch(carried, third);
+			expect(allLocal.unsyncedReceivedCaseIds).toBeUndefined();
+			expect(read(allLocal, receivedId)?.properties).toEqual({
+				visit_note: "third spelling",
+			});
+			expect(read(allLocal, utcId)?.properties).toEqual({ visit_note: "utc" });
+			expect(read(await fresh(), receivedId)?.properties).toMatchObject({
+				op_status: "followed",
+				visit_note: "third spelling",
+			});
+		},
+	);
 
 	it("a repeat-scoped create runs per live iteration with that iteration's answers", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
