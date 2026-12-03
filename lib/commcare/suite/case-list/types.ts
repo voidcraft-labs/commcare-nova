@@ -158,6 +158,7 @@ export type DetailTarget = "case" | "search";
  *     `instance('casedb')` to `instance('results')`.
  */
 export interface CaseListEmitContext {
+	readonly searchResultModule?: import("@/lib/domain").Module;
 	/** A resolved, long-only Search calculation for the two Detail projections. */
 	readonly resultDetailText?: (
 		column: Extract<Column, { kind: "calculated" }>,

@@ -7,6 +7,7 @@ import { caseSearchConfigPatchMutations } from "@/lib/doc/caseSearchConfigPatchM
 import { applyMutations } from "@/lib/doc/mutations";
 import { projectBuilderLanguageMutations } from "@/lib/doc/projectBuilderLanguageMutations";
 import { planSearchInputGroups } from "@/lib/doc/searchInputGroupMutations";
+import { searchInputUpdateMutation } from "@/lib/doc/searchInputMutations";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import {
 	caseListWordingUnitId,
@@ -1139,6 +1140,35 @@ describe("projectBuilderLanguageMutations", () => {
 			{ uuid: heading, label: "Identity", afterInput: null },
 			{ uuid: added, label: "More", afterInput: last },
 		]);
+	});
+
+	it("retains a saved orphan key on an ordinary Search field edit", () => {
+		const heading = testUuid("other-search-heading");
+		const doc = produce(fixture(), (draft) => {
+			const list = draft.modules[MODULE]?.caseListConfig;
+			const field = list?.searchInputs[0];
+			if (!list || !field) throw Error("Expected the retained Search field");
+			list.searchInputGroups = [
+				{ uuid: heading, label: "Other group", afterInput: null },
+			];
+			field.savedGroupKey = "a_heading_hq_no_longer_has";
+		});
+		const current = doc.modules[MODULE]?.caseListConfig?.searchInputs[0];
+		if (!current) throw Error("Expected the retained Search field");
+		const { savedGroupKey: _saved, ...newLabel } = current;
+		const edited = apply(doc, [
+			searchInputUpdateMutation(MODULE, current, {
+				...newLabel,
+				label: "Edited in Nova",
+			}),
+		]);
+		expect(
+			edited.modules[MODULE]?.caseListConfig?.searchInputs[0],
+		).toMatchObject({
+			uuid: current.uuid,
+			label: "Edited in Nova",
+			savedGroupKey: current.savedGroupKey,
+		});
 	});
 
 	it("applies an explicit within-heading reorder despite saved heading positions", () => {

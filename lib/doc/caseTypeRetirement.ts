@@ -820,6 +820,29 @@ function collectModuleConfigReferences(
 				// Contextual property names — they follow the module's own
 				// type and never name a type.
 				break;
+			case "device_lookup_extra_value": {
+				for (const extra of list?.deviceLookup?.extras ?? [])
+					if (
+						"formula" in extra &&
+						expressionRefsCaseType(extra.formula, caseType)
+					)
+						out.push(
+							sameRef(
+								`the Android lookup value "${extra.name}" on ${where} uses "${caseType}" information`,
+							),
+						);
+				break;
+			}
+			case "device_lookup_result_key": {
+				const formula = list?.deviceLookup?.resultFormula;
+				if (formula && expressionRefsCaseType(formula, caseType))
+					out.push(
+						sameRef(
+							`the Android lookup key on ${where} uses "${caseType}" information`,
+						),
+					);
+				break;
+			}
 			case "case_list_sort_expression": {
 				for (const rule of list?.calculatedSorts ?? []) {
 					if (expressionRefsCaseType(rule.expression, caseType)) {
@@ -881,10 +904,12 @@ function collectModuleConfigReferences(
 				break;
 			}
 			case "case_list_column_expression": {
-				for (const col of list?.columns ?? []) {
+				for (const { value, indices } of readSlotValues(mod, slot.path)) {
+					const col = list?.columns[indices[0]];
 					if (
-						col.kind === "calculated" &&
-						expressionRefsCaseType(col.expression, caseType)
+						col?.kind === "calculated" &&
+						value &&
+						expressionRefsCaseType(value as Expression, caseType)
 					) {
 						out.push({
 							verbose: `a calculated case-list column ("${col.header}") on ${where} reads a "${caseType}" property`,

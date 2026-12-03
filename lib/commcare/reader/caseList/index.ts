@@ -1294,6 +1294,15 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
+		for (const joined of reading.joined.columns) {
+			if (!joined.proposal.resultFormula) continue;
+			joined.proposal.json.take(
+				"field",
+				COLUMN_CLAIMS.searchResultCalculation,
+				String,
+			).value;
+		}
+
 		const doc = ctx.doc;
 		const mod = doc.modules[module.uuid];
 		if (mod === undefined) continue;

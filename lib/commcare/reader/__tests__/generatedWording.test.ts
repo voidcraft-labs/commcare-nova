@@ -864,7 +864,7 @@ it("keeps the hint key a later Search heading reads for its caption", async () =
 	expect(worker?.searchInputGroups?.[1].label).toBe("Keep this hint");
 });
 
-it.each(["hidden hint", "translation on a blank hint"])(
+it.each(["hidden hint", "translation on a blank hint", "blank hint"])(
 	"keeps Search heading wording supplied by a %s",
 	async (source) => {
 		const body = exportedBody(searchEmissionFixture("grouped-prompts"));
@@ -878,13 +878,13 @@ it.each(["hidden hint", "translation on a blank hint"])(
 			rows[1].hidden = true;
 			rows[1].exclude = true;
 			rows[1].hint = { en: "District details" };
-		} else {
+		} else if (source === "translation on a blank hint") {
 			const translations = body.translations as Record<
 				string,
 				Record<string, string>
 			>;
-			(translations.en ??= {})[`search_property.m0.${key}`] =
-				"District details";
+			translations.en ??= {};
+			translations.en[`search_property.m0.${key}`] = "District details";
 		}
 		const result = readHqApp(
 			await inputFor(body, {
@@ -900,17 +900,19 @@ it.each(["hidden hint", "translation on a blank hint"])(
 			).toEqual({
 				en: "District details",
 			});
+		const caption = source === "blank hint" ? "" : "District details";
+		expect(doc.appSettings.runsOnlyOn).toBeUndefined();
 		expect(
-			localAppStringTable(doc, []).languages.en[`search_property.m0.${key}`],
-		).toBe("District details");
+			localAppStringTable(doc, []).languages.en[
+				`search_property.m0.${key}`
+			]?.trim(),
+		).toBe(caption);
 		const worker = projectWorkerModule(
 			doc,
 			doc.localization?.sourceLanguage ?? "eng",
 			doc.moduleOrder[0],
 		);
-		expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(
-			"District details",
-		);
+		expect(worker?.caseListConfig?.searchInputGroups?.[0].label).toBe(caption);
 	},
 );
 
