@@ -818,11 +818,6 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
 		alternative: "remove the Search answer from Details",
 	},
-	"raw-grouped-tile-body-field": {
-		lead: (subject) =>
-			`${subject} is visible below the group heading in Web Apps, where its value is meant to stay hidden.`,
-		alternative: "move it into the heading or take it out of the tile",
-	},
 } as const satisfies Readonly<
 	Record<RefusablePlatformFeatureId, PlatformBuilderCopy>
 >;

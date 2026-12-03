@@ -150,11 +150,11 @@ function expectAdmitted(
 }
 
 describe("planDeclarationChoices over production documents", () => {
-	it("offers only Android for a grouped body field marked to show only on Android", () => {
+	it("offers every declaration for a grouped body with a Search Only field", () => {
 		const doc = fixture("raw-grouped-tile-body-field");
-		const choices = plan(doc, false);
-		expect(choices.names).toEqual(["android"]);
-		expect(choices.proposal).toBe("android");
+		const choices = plan(doc, true);
+		expect(choices.names).toEqual(["both", "android", "web-apps"]);
+		expect(choices.proposal).toBe("both");
 		expectAdmitted(doc, choices.choices);
 	});
 	it("offers every declaration for content that runs everywhere, proposing both where HQ serves Web Apps", () => {

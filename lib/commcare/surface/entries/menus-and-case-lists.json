@@ -6584,24 +6584,25 @@
 		"item": "A placed Search Only text column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "invisible-text-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw value from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body text without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
@@ -6611,24 +6612,25 @@
 		"item": "A placed address column below a Web Apps tile group heading",
 		"surfaceKeys": ["schema:DetailColumn.format"],
 		"valueClass": "address-in-a-web-apps-grouped-tile-body",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps displays the raw map location from every row below the group heading even though its field has width hint 0.",
-		"subject": "case-tiles",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "`tile_grouped_item.html` renders grouped body address data without checking the zero-width hint"
-			}
-		],
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"platforms": {
-			"kind": "none",
-			"cell": "—"
+			"kind": "each",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
+			"webApps": {
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
+			},
+			"android": {
+				"reading": "runs"
+			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"slotChanges": []
 	},
 	{
 		"id": "menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
@@ -6637,24 +6639,24 @@
 		"subsection": "Column formats",
 		"item": "An Android-only field below a tile group heading",
 		"surfaceKeys": [],
-		"noSurfaceKey": "The field format, its placement below the heading, and the platform declaration together. The source refusals account for the invisible and address carriers separately.",
+		"noSurfaceKey": "The field format and its placement below the group heading together. The source entries account for the Search Only and address formats separately.",
 		"origin": "export-use",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: an Android-only declaration keeps the placed field. The shared gate refuses the placement on Web Apps.",
+		"dispositionCell": "**HELD**: Web Apps shows the saved value with each case in the group body. Android shows it in the individual case tile.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
-			"cell": "UNAVAILABLE (the value is visible below the group heading) / RUNS",
+			"cell": "DIFFERENT (the saved value shows with each case below the heading) / RUNS",
 			"webApps": {
-				"reading": "unavailable",
-				"note": "the value is visible below the group heading"
+				"reading": "different",
+				"note": "the saved value shows with each case below the heading"
 			},
 			"android": {
 				"reading": "runs"
 			}
 		},
 		"emission": {
-			"cell": "the gate refuses this Android-only field in a grouped body in an app that runs on Web Apps",
+			"cell": "retains the zero-width format and the placed tile cell",
 			"markers": []
 		},
 		"gates": []

@@ -275,6 +275,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"search-result-detail-text": [
 		"menus-and-case-lists/standalone-search-result-detail-text",
+		"menus-and-case-lists/standalone-search-result-calculation",
 		"menus-and-case-lists/standalone-search-result-list-text",
 		"menus-and-case-lists/standalone-search-result-detail-fixed-text",
 	],
@@ -283,11 +284,15 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	],
 	"raw-grouped-tile-body-field": [
 		"menus-and-case-lists/android-only-value-in-a-grouped-tile-body",
+		"menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
+		"menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
 	],
 	"tile-grouping": [
 		"menus-and-case-lists/detail-case-tile-group-index-identifier-header-rows",
 		"menus-and-case-lists/case-tile-group-by-connected-case-type",
 		"menus-and-case-lists/case-tile-group-by-filtered-connection",
+		"menus-and-case-lists/case-tile-group-by-wildcard-or-position",
+		"menus-and-case-lists/case-tile-group-header-covers-all-cells",
 	],
 	"case-list-faster-loading": [
 		"menus-and-case-lists/module-show-case-list-optimization-options",

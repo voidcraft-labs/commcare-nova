@@ -16078,7 +16078,7 @@
 		"id": "hq-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body",
-		"standing": "fix-in-hq",
+		"standing": "held",
 		"place": {
 			"kind": "case-list",
 			"menu": 1,
@@ -16093,7 +16093,7 @@
 		"id": "hq-case-lists/address-in-a-web-apps-grouped-tile-body",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body",
-		"standing": "fix-in-hq",
+		"standing": "held",
 		"place": {
 			"kind": "case-list",
 			"menu": 1,
