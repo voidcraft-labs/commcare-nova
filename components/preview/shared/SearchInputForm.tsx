@@ -139,6 +139,19 @@ import {
 } from "../form/fields/LookupChoiceStates";
 import { BarcodeScanner, useBarcodeScanSupport } from "./BarcodeScanner";
 
+function applyRefreshedAddressBlanks(
+	candidate: SearchInputValues,
+	changes: ReadonlyMap<string, boolean>,
+): SearchInputValues {
+	if (changes.size === 0) return candidate;
+	const next = new Map(candidate);
+	for (const [key, checked] of changes) {
+		if (checked) next.set(key, "true");
+		else next.delete(key);
+	}
+	return next;
+}
+
 function AddressSearchRow({
 	input,
 	value,
@@ -422,7 +435,7 @@ export function SearchInputForm({
 	}>({ key: scopeKey, values: new Map() });
 	const [addressReset, setAddressReset] = useState(0);
 	// A picker updates connected models first. Web Apps reads the visible
-	// checkbox only after a validation response repaints a choice widget.
+	// checkbox after a response repaints the receiver's choices or its error.
 	const pendingAddressBlanks = useRef({
 		scope: scopeKey,
 		values: new Map<string, boolean>(),
@@ -445,7 +458,10 @@ export function SearchInputForm({
 		for (const input of searchInputs) {
 			if (input.kind === "address" || input.allowBlank !== true) continue;
 			const receiver = input.addressReceiver;
-			if (receiver?.kind === "address" && receiver.source === source)
+			if (
+				(receiver?.kind === "address" || receiver?.kind === "address-clear") &&
+				receiver.source === source
+			)
 				values.set(searchForBlankKey(input.name), checked);
 		}
 	};
@@ -465,18 +481,37 @@ export function SearchInputForm({
 		}
 		return applied;
 	};
-	const applyRefreshedAddressBlanks = (
-		candidate: SearchInputValues,
-		changes: ReadonlyMap<string, boolean>,
-	): SearchInputValues => {
-		if (changes.size === 0) return candidate;
-		const next = new Map(candidate);
-		for (const [key, checked] of changes) {
-			if (checked) next.set(key, "true");
-			else next.delete(key);
+	const previousValidation = useRef(validationState);
+	// Repainting a checkbox after a validation response does not fire the
+	// receiver's change event. Keep the current error until the next action.
+	const addressRepaint = useRef<SearchInputValues | undefined>(undefined);
+	useEffect(() => {
+		const before = previousValidation.current;
+		previousValidation.current = validationState;
+		const pending = pendingAddressBlanks.current;
+		if (
+			before === validationState ||
+			!pending.values.size ||
+			pending.scope !== scopeKey ||
+			before.scopeKey !== scopeKey ||
+			validationState.scopeKey !== scopeKey
+		)
+			return;
+		const changes = new Map<string, boolean>();
+		for (const [key, checked] of pending.values) {
+			const field = searchDraftPart(key)?.name;
+			if (
+				field !== undefined &&
+				before.errors.get(field) !== validationState.errors.get(field) &&
+				(sourceDraft.get(key) === "true") !== checked
+			)
+				changes.set(key, checked);
 		}
-		return next;
-	};
+		if (changes.size === 0) return;
+		const refreshed = applyRefreshedAddressBlanks(sourceDraft, changes);
+		addressRepaint.current = refreshed;
+		setDraft(refreshed);
+	}, [scopeKey, sourceDraft, validationState]);
 	const displayed = useMemo<ReturnType<typeof webSearchRangeDraft>>(
 		() =>
 			platformRules.searchRangeStartingValue === "date-picker"
@@ -596,12 +631,19 @@ export function SearchInputForm({
 		if (
 			awaitingWorker ||
 			!validationAttempted ||
+			addressRepaint.current === sourceDraft ||
 			lastValidatedDraftRef.current === draft
 		) {
 			return;
 		}
 		void judgeSubmission(draft);
-	}, [awaitingWorker, draft, judgeSubmission, validationAttempted]);
+	}, [
+		awaitingWorker,
+		draft,
+		judgeSubmission,
+		sourceDraft,
+		validationAttempted,
+	]);
 
 	/* Which prompts are required right now. The scalar thread judges every
 	 * condition it can; a pattern-bearing one is judged in the Search
