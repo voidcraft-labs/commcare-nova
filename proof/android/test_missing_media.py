@@ -430,6 +430,41 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver,
     android_walk_evidence(evidence)
 
 
+def test_android_grid_plays_a_translated_recording_at_a_network_address(
+    hq, android_documents, android_walk_evidence,
+):
+    from proof.android.navigation import nav
+    from proof.android import observe
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.observe.record import Blobs
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-media"]
+    key = "modules.m0.audio"
+    address = "https://media.example.invalid/field/recording.mp3"
+    with webapps_hq.authored_project(document, "A") as project:
+        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
+        ops.set_json(author, project.app_id, "/translations", {"en": {key: address}})
+        registry.named_change("choose_grid_first_menu")(author, project.app_id)
+        with project.released(None, label="grid-translated-network-audio") as release:
+            blobs = Blobs()
+            record = nav(
+                release, blobs, label="grid-translated-network-audio",
+                archive=observe.release_archive(release), paths=[[]],
+                hold_spoken_label_address=address,
+            )
+            installed = blobs.get_json(record["answer"])
+    android_walk_evidence(installed)
+    assert installed["install"] == "Installed", installed
+    assert installed["signIn"].startswith("Success("), installed
+    grid = installed["navs"][FIRST_MENU]["steps"][-1]["menu"]
+    assert grid["view"] == "GridView", grid
+    [row] = [row for row in grid["items"] if (row.get("audio") or {}).get("uri") == address]
+    assert row["audio"]["held"] is False and row["playedOnHold"] is True, row
+
+
 def _apply_adopted_media(unit, app_id, publication):
     from base64 import b64decode
 

@@ -317,7 +317,11 @@ function registerActionFor(
 		),
 		...(relevant !== undefined && { relevant }),
 		labelLocaleId: `case_list_form.m${moduleIndexOf(linkContext, hostModuleUuid)}`,
-		...media,
+		icon: media?.icon,
+		audioLabel:
+			media?.silentAudio !== undefined
+				? { address: media.silentAudio }
+				: media?.audioLabel,
 	};
 }
 
@@ -550,7 +554,9 @@ export function compileCczParts(
 			label,
 			base,
 			media?.icon,
-			media?.audioLabel,
+			media?.silentAudio !== undefined
+				? { address: media.silentAudio }
+				: media?.audioLabel,
 			assets,
 			where,
 			badge,
