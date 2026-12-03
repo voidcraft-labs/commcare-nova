@@ -1,4 +1,9 @@
 import { uuidSchema as workerUuidSchema } from "@/lib/domain/uuid";
+import {
+	readSearchAnswerKey,
+	searchDraftKey,
+	searchDraftPart,
+} from "@/lib/preview/engine/searchDraftKeys";
 import { lookupAgentScope } from "../tools/shared/lookupScope";
 import "server-only";
 import { getAuthDb } from "@/lib/auth/db";
@@ -246,13 +251,15 @@ function checkSuppliedSearchAnswers(
 	form: EvaluatedForm,
 	fields: readonly SearchInputDef[],
 	device: FormEvaluationContext["device"],
-): void {
+): ReadonlyMap<string, string> | undefined {
 	if (!form.searchAnswers) return;
+	const fieldNames = new Set(fields.map(({ name }) => name));
 	const values = new Map<string, string>();
-	for (const { name, value } of form.searchAnswers) {
+	for (const { name: suppliedName, value } of form.searchAnswers) {
+		const name = readSearchAnswerKey(suppliedName, fieldNames);
 		if (values.has(name))
 			throw new FormEvaluationInputError(
-				`Supply each Search answer once. ${name} appears more than once.`,
+				`Supply each Search answer once. ${suppliedName} appears more than once.`,
 			);
 		values.set(name, value);
 	}
@@ -262,9 +269,14 @@ function checkSuppliedSearchAnswers(
 			.map((field) => field.name),
 	);
 	if (
-		[...values.keys()].some(
-			(name) => /:(starting|opening)$/.test(name) || rangeNames.has(name),
-		)
+		[...values.keys()].some((name) => {
+			const draft = searchDraftPart(name);
+			return (
+				draft?.part === "starting" ||
+				draft?.part === "opening" ||
+				rangeNames.has(name)
+			);
+		})
 	)
 		throw new FormEvaluationInputError(
 			"For a date range, supply each endpoint once as name:from and name:to.",
@@ -290,7 +302,10 @@ function checkSuppliedSearchAnswers(
 			);
 	}
 	for (const name of rangeNames) {
-		if (values.has(`${name}:from`) !== values.has(`${name}:to`))
+		if (
+			values.has(searchDraftKey(name, "from")) !==
+			values.has(searchDraftKey(name, "to"))
+		)
 			throw new FormEvaluationInputError(
 				`For ${name}, supply both ${name}:from and ${name}:to, or leave both out.`,
 			);
@@ -300,6 +315,7 @@ function checkSuppliedSearchAnswers(
 		throw new FormEvaluationInputError(
 			`${error}. Supply both dates as YYYY-MM-DD, with the start on or before the end.`,
 		);
+	return values;
 }
 
 /**
@@ -321,7 +337,7 @@ export function formsReadSearchFormAnswers(
 ): readonly { name: string; value: string }[] | undefined {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	checkSuppliedSearchAnswers(
+	const supplied = checkSuppliedSearchAnswers(
 		form,
 		module?.caseListConfig?.searchInputs ?? [],
 		world.device,
@@ -370,10 +386,7 @@ export function formsReadSearchFormAnswers(
 			world.lookup,
 		);
 	}
-	const answered =
-		form.searchAnswers === undefined
-			? defaults
-			: new Map(form.searchAnswers.map(({ name, value }) => [name, value]));
+	const answered = supplied ?? defaults;
 	const unedited = new Map(hidden);
 	if (
 		previewPlatformRules(world.device.platform).hiddenSearchField ===

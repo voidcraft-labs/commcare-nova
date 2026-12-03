@@ -147,11 +147,11 @@ import {
 	selectTextLocaleId,
 } from "./detailTexts";
 import {
-	deviceLookupExtraWire,
+	deviceLookupArgumentRows,
+	deviceLookupResultWire,
+	lookupArgumentElement,
 	lookupConfidenceColumn,
 	lookupConfidenceLocaleId,
-	lookupEvaluateExtrasControl,
-	lookupEvaluateExtrasWire,
 } from "./deviceLookup";
 import { buildNamedTileFields } from "./namedTile";
 import { withDetailLoadBehavior } from "./optimizations";
@@ -702,28 +702,12 @@ function buildDetailShell(
 					auto_launch: String(deviceLookup.automatic === true),
 				},
 				[
-					...deviceLookup.extras.map((extra) =>
-						xel(
-							"extra",
-							{
-								attributes: { key: extra.name },
-								xpath: { value: deviceLookupExtraWire(extra) },
-							},
-							wire,
-						),
-					),
-					...(deviceLookup.evaluateExtras === true
-						? [
-								xel(
-									"extra",
-									{
-										attributes: { key: lookupEvaluateExtrasControl.key },
-										xpath: { value: lookupEvaluateExtrasWire() },
-									},
-									wire,
-								),
-							]
-						: []),
+					...deviceLookupArgumentRows(
+						deviceLookup,
+						expressions,
+						"suite",
+						lookupNaming,
+					).map((row) => lookupArgumentElement(row, wire)),
 					...deviceLookup.responses.map((key) => el("response", { key })),
 					...(deviceLookup.resultHeading === undefined
 						? []
@@ -731,8 +715,12 @@ function buildDetailShell(
 								lookupConfidenceColumn(
 									moduleIndex,
 									wire,
-									deviceLookup.resultProperty,
-									deviceLookup.resultKeyAffixes,
+									deviceLookupResultWire(
+										deviceLookup,
+										expressions,
+										"suite",
+										lookupNaming,
+									),
 								),
 							]),
 				],

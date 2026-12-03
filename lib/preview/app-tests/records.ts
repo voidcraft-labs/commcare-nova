@@ -8,6 +8,7 @@ import {
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
+import { PREVIEW_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimits";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import { readCases } from "../engine/caseDataBindingHelpers";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
@@ -110,6 +111,7 @@ export async function prepareAppTestRecords(
 			registeredCaseId,
 			listsNoRow,
 			offset: answers === undefined ? screen.offset : 0,
+			checkedCaseIds: answers === undefined ? screen.checkedCaseIds : undefined,
 		},
 	};
 	return { state: next, search, searched, read, refusal };
@@ -126,6 +128,8 @@ export async function appTestRecords(
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const boundedFlatClose =
+		automaticMaximum !== undefined &&
+		automaticMaximum <= PREVIEW_CASE_SELECTION_MAXIMUM &&
 		!screen.formEntry &&
 		!!authoredBoundedFlatSelection(
 			context.doc,
