@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
+import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -15,10 +16,16 @@ import android.webkit.WebViewClient;
 import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Runs the signed Preview page where the device can dispatch an automatic callout. */
 public final class PreviewHostActivity extends Activity {
@@ -32,6 +39,8 @@ public final class PreviewHostActivity extends Activity {
     private static final String GRANT_PATTERN =
             APP_PATTERN + "\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}";
     private static final int URL_ENCODING = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
+    private final ExecutorService connection = Executors.newSingleThreadExecutor();
+    private int authorizationAttempt;
     private WebView browser;
     private PreviewHostChrome chrome;
     private String verifier;
@@ -84,6 +93,7 @@ public final class PreviewHostActivity extends Activity {
             return;
         }
         app = requestedApp;
+        authorizationAttempt++;
         byte[] entropy = new byte[32];
         new SecureRandom().nextBytes(entropy);
         verifier = Base64.encodeToString(entropy, URL_ENCODING);
@@ -108,8 +118,62 @@ public final class PreviewHostActivity extends Activity {
         }
         String body = "token=" + grant + "&verifier=" + verifier;
         verifier = null;
-        prepareBrowser();
-        browser.postUrl(BuildConfig.NOVA_ORIGIN + SESSION, body.getBytes(StandardCharsets.US_ASCII));
+        int attempt = authorizationAttempt;
+        String destination = "/build/" + app;
+        status("Connecting this device to Preview.");
+        connection.execute(() -> {
+            String cookie = redeem(body.getBytes(StandardCharsets.US_ASCII), destination);
+            runOnUiThread(() -> {
+                if (attempt != authorizationAttempt || isFinishing() || isDestroyed()) return;
+                if (cookie == null) {
+                    status("Open Android Preview again in Nova to connect this device.");
+                    return;
+                }
+                CookieManager.getInstance().setCookie(BuildConfig.NOVA_ORIGIN, cookie, stored -> {
+                    if (attempt != authorizationAttempt || isFinishing() || isDestroyed()) return;
+                    if (!Boolean.TRUE.equals(stored)) {
+                        status("Open Android Preview again in Nova to connect this device.");
+                        return;
+                    }
+                    prepareBrowser();
+                    browser.loadUrl(BuildConfig.NOVA_ORIGIN + destination);
+                });
+            });
+        });
+    }
+
+    /** Redeem outside the WebView. Its blank document has an opaque browser
+     * origin. This request carries the activity's verifier and no browser cookie. */
+    private static String redeem(byte[] body, String destination) {
+        HttpURLConnection request = null;
+        try {
+            request = (HttpURLConnection) new URL(BuildConfig.NOVA_ORIGIN + SESSION).openConnection();
+            request.setConnectTimeout(10_000);
+            request.setReadTimeout(10_000);
+            request.setInstanceFollowRedirects(false);
+            request.setRequestMethod("POST");
+            request.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            request.setDoOutput(true);
+            request.setFixedLengthStreamingMode(body.length);
+            try (OutputStream output = request.getOutputStream()) {
+                output.write(body);
+            }
+            int status = request.getResponseCode();
+            if (status != HttpURLConnection.HTTP_SEE_OTHER
+                    || !destination.equals(request.getHeaderField("Location"))) {
+                if (BuildConfig.DEBUG) Log.w("NovaPreviewHost", "Device authorization returned " + status);
+                return null;
+            }
+            String cookie = request.getHeaderField("Set-Cookie");
+            String expected = "https".equals(ORIGIN.getScheme())
+                    ? "__Host-novaAndroidPreview=" : "novaAndroidPreview=";
+            return cookie != null && cookie.startsWith(expected) ? cookie : null;
+        } catch (IOException failure) {
+            if (BuildConfig.DEBUG) Log.w("NovaPreviewHost", "Device authorization could not connect.");
+            return null;
+        } finally {
+            if (request != null) request.disconnect();
+        }
     }
 
     private void prepareBrowser() {
@@ -151,12 +215,17 @@ public final class PreviewHostActivity extends Activity {
 
     private boolean follow(WebView view, Uri destination) {
         if (!ownOrigin(destination)) return true;
-        if (("/build/" + app).equals(destination.getEncodedPath())) return false;
+        if (isAppPath(destination.getEncodedPath())) return false;
         Uri current = view.getUrl() == null ? null : Uri.parse(view.getUrl());
-        if (!ownOrigin(current) || !("/build/" + app).equals(current.getEncodedPath())
+        if (!ownOrigin(current) || !isAppPath(current.getEncodedPath())
                 || PreviewCalloutActivity.capability(destination) == null) return true;
         startActivity(new Intent(this, PreviewCalloutActivity.class).setData(destination));
         return true;
+    }
+
+    private boolean isAppPath(String path) {
+        String base = "/build/" + app;
+        return path != null && (base.equals(path) || path.startsWith(base + "/"));
     }
 
     @Override
@@ -230,6 +299,7 @@ public final class PreviewHostActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        connection.shutdownNow();
         closeBrowser();
         super.onDestroy();
     }
