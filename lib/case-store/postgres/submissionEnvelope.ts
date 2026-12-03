@@ -642,12 +642,9 @@ function allocateCreateIdentities(
 			});
 			continue;
 		}
-		const keyFields = operation.target.shareKeyAcrossRows
-			? rootFields
-			: instance.formFields;
-		const rawKey = keyFields?.get(operation.target.idFrom);
+		const rawKey = instance.formFields.get(operation.target.idFrom) ??
+			(operation.target.shareKeyAcrossRows ? rootFields?.get(operation.target.idFrom) : undefined);
 		const usesWholeNumber =
-			operation.target.shareKeyAcrossRows === true &&
 			program.formFieldTypes?.get(operation.target.idFrom) === "int";
 		const key =
 			typeof rawKey !== "string"

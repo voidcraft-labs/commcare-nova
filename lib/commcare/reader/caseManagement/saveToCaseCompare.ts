@@ -1,3 +1,4 @@
+import { serializeXml } from "../../serializeXml";
 /**
  * Test 4 of a Save to Case block's recognition (`saveToCase.ts`, content): the block Nova's emitter
  * writes at the stored block's path, with the wrappers it stands under,
@@ -442,6 +443,16 @@ export function blockTreesEqual(
 			)
 		);
 	};
+
+ if (block.path.includes('nova_subcase_0')) {
+   const path = block.wrappers[0]?.path ?? block.path;
+   const actual = elementAt(emitted, path);
+   const recs = (model: FormSourceModel) => [...model.binds, ...model.setvalues].flatMap((node) => {
+       const key = node.attribs.nodeset ?? node.attribs.ref;
+       return key?.includes('nova_subcases') ? [{name:node.name, attrs:node.attribs}] : [];
+   });
+   console.warn('case-trace-tree', JSON.stringify({subtree: sameSubtree(block.element, block.path), actual: actual && serializeXml(actual), stored: serializeXml(block.wrappers[0]?.element ?? block.element), retained: recs(form), emitted: recs(emitted)}));
+ }
 	if (!sameSubtree(block.element, block.path)) return false;
 	if (block.authoredScopeLength !== undefined) {
 		const parentPath = block.path.slice(0, -1);
