@@ -522,6 +522,8 @@ export interface ReadFormFacts {
 	readonly xmlns: string;
 	/** Every generated node folded, by purpose, owner, path and the name the source gave it. */
 	readonly generated: readonly ReadGeneratedNode[];
+	/** Source case-name actions that first publish points to a pre-existing trimmed sibling. */
+	readonly retargetedCaseNames?: readonly string[];
 	/** The data path of every control, leaf or container, whose `appearance` was accounted under
 	 *  an entry of standing `inert`, in body order. */
 	readonly inertAppearances: readonly string[];

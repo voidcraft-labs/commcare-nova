@@ -70,6 +70,13 @@ export function caseNameUsesSavedValidation(field: Field): boolean {
 	);
 }
 
+export function caseNameUsesSavedRequired(field: Field): boolean {
+	return (
+		"caseNameUsesSavedRequired" in field &&
+		field.caseNameUsesSavedRequired === true
+	);
+}
+
 /** One form's guarded questions, its create-name questions and the
  *  questions whose trimmed sibling its source holds. */
 interface FormCaseScalarText {
@@ -249,7 +256,12 @@ function deriveFormCaseScalarText(
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");
-				if (creates.has(view.operationUuid)) createNames.add(fieldUuid);
+				const field = doc.fields[fieldUuid];
+				if (
+					creates.has(view.operationUuid) &&
+					(field === undefined || !caseNameUsesSavedRequired(field))
+				)
+					createNames.add(fieldUuid);
 			} else if (!guards.has(fieldUuid)) {
 				guards.set(fieldUuid, "allow");
 			}

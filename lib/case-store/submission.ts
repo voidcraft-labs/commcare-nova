@@ -179,6 +179,10 @@ export interface EnvelopeCaseOperation {
 	readonly basicOwnNameDay?: true;
 	/** The committed question checks the length of a trimmed case name and accepts whitespace. */
 	readonly allowBlankCreateName?: true;
+	/** The committed question can submit a blank rename through its trimmed sibling. */
+	readonly allowBlankRename?: true;
+	/** Individual indexed case-name writes that use their saved question validation. */
+	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** A proven text-to-date overwrite on this submission's fresh case. */
 	readonly requiredDateRetypeProperty?: string;
 	/** The fresh case's optional Date write keeps a submitted empty leaf. */

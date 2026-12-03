@@ -832,6 +832,22 @@ interface AdvancedMint {
 
 const READINGS = new WeakMap<DraftForm, AdvancedReading>();
 
+/** The physical Advanced actions that supply a case name. */
+export function advancedCaseNameReads(form: DraftForm) {
+	return (
+		READINGS.get(form)?.operations.map(({ uuid, name, rename, writes }) => ({
+			uuid,
+			values: [
+				name,
+				rename,
+				...writes
+					.filter(({ property }) => property === "case_name")
+					.map(({ value }) => value),
+			],
+		})) ?? []
+	);
+}
+
 /** Each advanced form's stored actions and loads as the first pass read them:
  *  the sites a refusal of the whole form's opening values covers. */
 const OPENING_SITES = new WeakMap<

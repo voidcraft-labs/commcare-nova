@@ -2294,6 +2294,9 @@ function formFacts(ctx: ReadContext): ReadFacts["forms"] {
 						{
 							xmlns: form.xmlns,
 							generated: [...form.xform.generated],
+							...(form.retargetedCaseNames !== undefined && {
+								retargetedCaseNames: form.retargetedCaseNames,
+							}),
 							inertAppearances: [...form.xform.inertAppearances],
 							respelledAppearances: [...form.xform.respelledAppearances],
 							caseRegionPaths: [...form.xform.caseRegionPaths],
