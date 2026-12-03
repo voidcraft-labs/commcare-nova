@@ -3,11 +3,13 @@
  * yardsticks that read them back (`targetedReadBack.test.ts`) and that print the canonical
  * rows' members (`canonicalRowsKeepExport.test.ts`).
  */
+
 import { createHash } from "node:crypto";
 import { manifestFor } from "@/lib/commcare/__tests__/compilerEvidence";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { ensureReferenceIndex } from "@/lib/doc/referenceIndex";
 import { type BlueprintDoc, blueprintDocSchema } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import type { CorpusDocument } from "@/proof/corpus/documents";
 import { publishFindings } from "@/proof/corpus/editBatches";
 import { producerDocuments } from "@/proof/corpus/producers";
@@ -79,4 +81,43 @@ export function publishExpansion(
 			...(naming !== undefined && { lookupNaming: naming }),
 		},
 	};
+}
+
+/** Reading the generated form learns the saved key namespace. Assert the
+ * exact source namespace alongside the existing cases and slot comparison. */
+export function withPublishedKeyOrigins(doc: BlueprintDoc): BlueprintDoc {
+	const forms = { ...doc.forms };
+	for (const form of Object.values(forms)) {
+		if (!form.caseOperations?.length) continue;
+		forms[form.uuid] = {
+			...form,
+			caseOperations: form.caseOperations.map((operation) => {
+				if (
+					operation.action !== "create" ||
+					operation.target.kind !== "new" ||
+					operation.target.idFrom === undefined ||
+					operation.placement?.kind !== "save-to-case" ||
+					operation.placement.keyedCaseOrigin !== undefined
+				)
+					return operation;
+				const caseType = operation.caseType;
+				return {
+					...operation,
+					placement: {
+						...operation.placement,
+						keyedCaseOrigin: {
+							caseType,
+							prefix: authoredCaseIdPrefix({
+								appId: doc.appId,
+								formUuid: form.uuid,
+								operationUuid: operation.uuid,
+								caseType,
+							}),
+						},
+					},
+				};
+			}),
+		};
+	}
+	return { ...doc, forms };
 }

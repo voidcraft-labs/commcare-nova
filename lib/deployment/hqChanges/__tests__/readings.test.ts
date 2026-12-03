@@ -3,7 +3,7 @@
  *
  * Contract (`readings.ts::makeHqChangeReadings`): the base reading reads the
  * baseline as it is stored, the reading now reads CommCare HQ's app now, and
- * both share every input but the source, its menus and the media index; an
+ * both shares inputs and tracks case-key membership for the incoming version; an
  * app CommCare HQ serves again unchanged reads as one document on both sides,
  * whatever order its maps hold their keys in; each side's media index answers
  * a path by its standing (Nova's own file where the reference publishes it and
@@ -460,8 +460,10 @@ describe("both readings of one app", () => {
 			source: _nowSource,
 			modules: _nowModules,
 			media: _nowMedia,
+			knownKeyedCaseMembership,
 			...nowShared
 		} = now;
+		expect(knownKeyedCaseMembership).toEqual(new Map());
 		expect(Object.keys(nowShared).sort()).toEqual(
 			Object.keys(baseShared).sort(),
 		);
