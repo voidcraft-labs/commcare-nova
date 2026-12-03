@@ -42,6 +42,30 @@ export function sharedSources(
 	return common;
 }
 
+/** Each real caller of the expression must supply the same instance.
+ * An absent route supplies no constraint. An observed missing declaration
+ * remains explicit so the reader cannot infer it from the expression. */
+export function intersectObservedSuiteSources(
+	scopes: SuiteDetailSources | undefined,
+	keys: readonly string[],
+): ReadonlyMap<string, string | null> | undefined {
+	let shared: Map<string, string | null> | undefined;
+	for (const key of keys) {
+		const found = scopes?.get(key);
+		if (!found) continue;
+		if (!shared) {
+			chargeWork("compare", found.size);
+			shared = new Map(found);
+			continue;
+		}
+		chargeWork("compare", shared.size + found.size);
+		for (const [id, source] of shared)
+			if (found.get(id) !== source) shared.set(id, null);
+		for (const id of found.keys()) if (!shared.has(id)) shared.set(id, null);
+	}
+	return shared;
+}
+
 /** InstancesHelper collects detail-select, -confirm, -inline and -persistent
  * from session datums. Only the direct declarations of the owning entry or
  * remote request can supply a source in that entry. */

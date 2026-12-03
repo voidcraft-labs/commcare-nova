@@ -39,9 +39,12 @@ import {
 	parentStepRead,
 } from "../../hq/entryFacts";
 import { sourceModuleMenuLayout } from "../../hq/menuLayout";
-import { suiteFormScope, suiteMenuScope } from "../../hq/suiteDetailSources";
+import {
+	intersectObservedSuiteSources,
+	suiteFormScope,
+	suiteMenuScope,
+} from "../../hq/suiteDetailSources";
 import { hiddenMenuEntryPoints } from "../../validator/rules/hiddenFromMenu";
-import { chargeWork } from "../../workMeter";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import type { HeldTexts } from "../caseList/columns";
@@ -1175,23 +1178,13 @@ function navigationSuiteRead(
 	ctx: ReadContext,
 	suiteNavigation: readonly string[],
 ): Pick<PendingExpression, "suiteNavigation" | "navigationSources"> {
-	const scopes = ctx.input.suiteDetails;
-	let navigationSources: Map<string, string | null> | undefined;
-	for (const key of suiteNavigation) {
-		const found = scopes?.get(key);
-		if (!found) continue;
-		if (!navigationSources) {
-			chargeWork("compare", found.size);
-			navigationSources = new Map(found);
-			continue;
-		}
-		chargeWork("compare", navigationSources.size + found.size);
-		for (const [id, source] of navigationSources)
-			if (found.get(id) !== source) navigationSources.set(id, null);
-		for (const id of found.keys())
-			if (!navigationSources.has(id)) navigationSources.set(id, null);
-	}
-	return { suiteNavigation, navigationSources };
+	return {
+		suiteNavigation,
+		navigationSources: intersectObservedSuiteSources(
+			ctx.input.suiteDetails,
+			suiteNavigation,
+		),
+	};
 }
 
 /** The navigation item reads the first icon. Missing language entries fall back to

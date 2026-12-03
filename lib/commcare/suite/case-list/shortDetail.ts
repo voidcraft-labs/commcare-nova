@@ -685,7 +685,10 @@ function buildDetailShell(
 		el("text", {}, [el("locale", { id: "cchq.case" })]),
 	]);
 	const children: Element[] = [titleEl];
-	if (deviceLookup !== undefined)
+	if (deviceLookup !== undefined) {
+		// HQ writes lookup arguments and result keys into this detail without
+		// using either to declare instances on the entry that opens it.
+		const lookupWire: WireElementContext = { mode: wire.mode };
 		children.push(
 			el(
 				"lookup",
@@ -708,14 +711,14 @@ function buildDetailShell(
 						expressions,
 						"suite",
 						lookupNaming,
-					).map((row) => lookupArgumentElement(row, wire)),
+					).map((row) => lookupArgumentElement(row, lookupWire)),
 					...deviceLookup.responses.map((key) => el("response", { key })),
 					...(deviceLookup.resultHeading === undefined
 						? []
 						: [
 								lookupConfidenceColumn(
 									moduleIndex,
-									wire,
+									lookupWire,
 									deviceLookupResultWire(
 										deviceLookup,
 										expressions,
@@ -727,6 +730,7 @@ function buildDetailShell(
 				],
 			),
 		);
+	}
 	children.push(...fields);
 	// HQ adds the register action before the search action
 	// (`DetailContributor.build_detail`: `add_register_action`, then
