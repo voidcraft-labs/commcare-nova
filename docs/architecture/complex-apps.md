@@ -1065,6 +1065,15 @@ Lookup-backed expressions use that same stored tree on the builder, SA, and MCP 
 all three editors may update them without hiding or partially projecting the
 operation.
 
+A form's case type change can have its own condition. Other leaves of the
+same Save to Case block still run when the type leaf is skipped. An imported
+guard can write a type in a separate case block after those leaves. The guard
+may keep a literal type or use the type saved for the false branch. Preview
+applies that last type to both Postgres and the signed device patch. The
+case-type catalog keeps any type an active guard can assign. The pinned
+Vellum, Core and HQ journeys in
+`proof/editors/test_remaining_save_to_case.py` check both guard shapes.
+
 `content/docs/case-changes.mdx` is the user-facing guide.
 
 A numeric case property can contain text from an earlier type or a restored case.

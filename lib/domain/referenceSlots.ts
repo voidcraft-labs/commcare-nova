@@ -667,6 +667,20 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_skipped_retype_guard_type",
+		path: "caseOperations[].placement.skippedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
+		slot: "case_operation_fixed_retype_guard_type",
+		path: "caseOperations[].placement.fixedRetypeGuardType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_target_op",
 		path: "caseOperations[].target.opUuid",
 		kind: "entity-uuid",
@@ -2508,6 +2522,7 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.rawRename": "config",
 	"caseOperations[].placement.noRenameGuard": "config",
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
+	"caseOperations[].placement.keepRetypeKeyGuard": "config",
 	"caseOperations[].placement.retypeIndex": "config",
 	"caseOperations[].placement.createScalars.rawName": "config",
 	"caseOperations[].placement.createScalars.rawOwner": "config",

@@ -70,6 +70,10 @@ import {
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
+import {
+	fixedRetypeGuardType,
+	skippedRetypeGuardType,
+} from "@/lib/domain/forms";
 import { languageDisplayLabel } from "@/lib/domain/languageRegistry";
 import { translatedFieldProse } from "@/lib/domain/referenceSlots";
 
@@ -610,7 +614,11 @@ function collectFormSlotReferences(
 		) {
 			out.push(sameRef(`${operationLabel} in ${where} targets "${caseType}"`));
 		}
-		if (operation.retype === caseType) {
+		if (
+			operation.retype === caseType ||
+			fixedRetypeGuardType(operation) === caseType ||
+			skippedRetypeGuardType(operation) === caseType
+		) {
 			out.push(
 				sameRef(`${operationLabel} in ${where} retypes to "${caseType}"`),
 			);
