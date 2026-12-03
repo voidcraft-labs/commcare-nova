@@ -261,25 +261,31 @@ def test_installed_android_submits_advanced_unicode_index(hq, evidence):
 
 
 @pytest.mark.reader("formplayer")
-@pytest.mark.parametrize(("source_kind", "answer", "other_link"), [
-    ("text", "child", None),
-    ("text", "extension", None),
-    ("select1", "child", None),
-    ("select1", "extension", None),
-    ("select1", "extension", "child"),
-    ("select1", "extension", "question"),
+@pytest.mark.parametrize(("source_kind", "answer", "other_link", "mode"), [
+    ("text", "child", None, "plain"),
+    ("text", "extension", None, "plain"),
+    ("select1", "child", None, "plain"),
+    ("select1", "extension", None, "plain"),
+    ("select1", "extension", "child", "plain"),
+    ("select1", "extension", "question", "plain"),
+    ("select1", "child", None, "conditional"),
+    ("select1", "extension", None, "conditional-off"),
+    ("text", "extension", None, "close"),
+    ("select1", "extension", "child", "repeat"),
 ], ids=["text-child", "text-extension", "select1-child", "select1-extension",
-        "second-fixed-link", "second-dynamic-link"])
+        "second-fixed-link", "second-dynamic-link", "conditional-on", "conditional-off",
+        "create-and-close", "two-rows-one-answer"])
 def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
-    hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link,
+    hq, formplayer_runner, editor_driver, evidence, source_kind, answer, other_link, mode,
 ):
-    from corehq.apps.app_manager.models.form_actions import CaseIndex
+    from corehq.apps.app_manager.models.form_actions import CaseIndex, FormActionCondition
     from corehq.apps.app_manager.xform_builder import XFormBuilder
     from corehq.form_processor.models import CommCareCase
     from lxml import etree
 
     from proof.editors.test_advanced_label_write import _restore, HOUSEHOLD, MEMBER
     from proof.formplayer.test_receiving_answers import _questions
+    from proof.formplayer.walk import questions as form_nodes
     from corehq import privileges
     from proof.hq import redis as hq_redis
     from proof.hq.conftest import nova_shaped_upload
@@ -303,6 +309,8 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         if other_link == "question":
             xform.new_question("secondary", "Secondary connection", "select1", required="true()",
                                choices={"child": "Child", "extension": "Extension"})
+        if mode == "repeat":
+            xform.new_group("rounds", "Rounds", "repeatGroup").new_question("detail", "Row detail")
         return xform.tostring(xml_declaration=True).decode()
 
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"CLOUDCARE"})
@@ -316,11 +324,18 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
         app = operations.held_app(state, app_id)
         app.cloudcare_enabled = True
         form = app.modules[1].forms[0]
-        link = form.actions.open_cases[0].case_indices[0]
+        action = form.actions.open_cases[0]
+        link = action.case_indices[0]
         link.relationship_question = "/data/connection"
         link.reference_id = "attached_household"
+        if mode.startswith("conditional"):
+            action.open_condition = FormActionCondition(type="if", question="/data/connection", answer="child")
+        if mode == "close":
+            action.close_condition = FormActionCondition(type="always")
+        if mode == "repeat":
+            action.repeat_context = "/data/rounds"
         if other_link:
-            form.actions.open_cases[0].case_indices.append(CaseIndex(
+            action.case_indices.append(CaseIndex(
                 tag=form.actions.load_update_cases[1].case_tag, reference_id="attached_member",
                 relationship=other_link,
                 relationship_question="/data/secondary" if other_link == "question" else "",
@@ -358,6 +373,13 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                     member = web.navigate([*map(str, household["selections"]), MEMBER])
                     form = _open_command(web, member, "Untitled Form") if screen_kind(member) == "commands" else member
                     assert screen_kind(form) == "form", form
+                    if mode == "repeat":
+                        session = form["session_id"]
+                        for _ in range(2):
+                            button, = [item for item in form_nodes(form["tree"])
+                                       if item.get("repeatable") == "true" and item.get("exists") == "false"]
+                            form = web.form_request("new-repeat", session, ix=button["ix"])
+                        form["session_id"] = session
                     questions = {question["caption"]: question for question in _questions(form["tree"])}
                     connection = questions["Connection"]
                     submitted = answer if source_kind == "text" else str(connection["choices"].index(answer.title()) + 1)
@@ -370,23 +392,28 @@ def test_formplayer_submits_a_dynamic_relationship_from_a_separate_field(
                     assert reply["status"] == "success", reply
                     submission, = served.hq.submissions
                     root = etree.fromstring(submission.instance)
-                    [index] = root.xpath("//*[local-name()='index']/*[local-name()='attached_household']")
-                    assert (index.text, index.get("relationship")) == (HOUSEHOLD, answer)
-                    created = CommCareCase.objects.get_case(index.getparent().getparent().get("case_id"), state.domain)
-                    stored = next(link for link in created.indices if link.identifier == "attached_household")
+                    indices = root.xpath("//*[local-name()='index']/*[local-name()='attached_household']")
+                    expected_count = 0 if mode == "conditional-off" else 2 if mode == "repeat" else 1
+                    assert len(indices) == expected_count, submission.instance
                     worker_id = root.xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
                     assert worker_id
                     expected_owner = "-" if answer == "extension" and other_link != "question" else worker_id
-                    assert (stored.identifier, stored.referenced_id, stored.relationship, created.owner_id) == (
-                        "attached_household", HOUSEHOLD, answer, expected_owner,
-                    )
-                    assert {index.identifier: (index.referenced_id, index.relationship) for index in created.indices} == {
-                        "attached_household": (HOUSEHOLD, answer),
-                        **({"attached_member": (MEMBER, "child")} if other_link else {}),
-                    }
+                    created_ids = {index.getparent().getparent().get("case_id") for index in indices}
+                    assert None not in created_ids and len(created_ids) == expected_count
+                    for index in indices:
+                        assert (index.text, index.get("relationship")) == (HOUSEHOLD, answer)
+                    for case_id in created_ids:
+                        created = CommCareCase.objects.get_case(case_id, state.domain)
+                        assert (created.name, created.owner_id, created.closed) == (
+                            "New member", expected_owner, mode == "close",
+                        )
+                        assert {index.identifier: (index.referenced_id, index.relationship) for index in created.indices} == {
+                            "attached_household": (HOUSEHOLD, answer),
+                            **({"attached_member": (MEMBER, "child")} if other_link else {}),
+                        }
                     evidence(f"dynamic-relationship-from-separate-field-{stage}", {
-                        "source": source_kind, "relationship": stored.relationship, "target": stored.referenced_id,
-                        "owner": created.owner_id, "name": created.name,
+                        "source": source_kind, "mode": mode, "relationship": answer, "target": HOUSEHOLD,
+                        "owner": expected_owner, "created": len(created_ids),
                     })
 
         native_submit("hq-source", "Notes")

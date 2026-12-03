@@ -2783,11 +2783,8 @@ function readOrdinaryAdvancedActions(
 						!namesOpen &&
 						!earlierOpenIndex &&
 						!own &&
-						context === "" &&
 						loadIndex !== undefined &&
 						loadUuids.has(loadIndex) &&
-						conditionType(openStored) === "always" &&
-						!closes &&
 						properties.owner === undefined &&
 						properties.ownerNode === undefined &&
 						!ctx.input.source.raw.case_sharing
