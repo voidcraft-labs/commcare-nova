@@ -369,8 +369,8 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                 [advanced_parent, advanced_child] = suite.xpath(
                     ".//entry[command/@id='m1-f0']/session/datum[@detail-select]/@nodeset"
                 )
-                assert "@case_type = 'household'" in advanced_parent and "'member'" not in advanced_parent
-                assert "@case_type = 'member'" in advanced_child
+                assert "[@case_type='household']" in advanced_parent and "'member'" not in advanced_parent
+                assert "[@case_type='member']" in advanced_child
                 [search_detail] = suite.xpath(
                     ".//remote-request[command/@id=$command]/session/datum[@detail-select]/@detail-select",
                     command=command,
