@@ -436,12 +436,53 @@ export function requiredInstanceIds(
 			const id = literalInstanceId(node);
 			if (
 				id &&
-				(id.value.includes(".") || needsInstanceDeclaration(node, pending.text))
+				(pending.lookupUsesDeclaredInstances ||
+					id.value.includes(".") ||
+					needsInstanceDeclaration(node, pending.text))
 			)
 				ids.add(id.value);
 		});
 	requiredIds.set(pending, ids);
 	return ids;
+}
+
+/** Keep a table identity even when only a branch or predicate can read it.
+ * Core's control flow can leave that instance untouched for a worker. */
+function alwaysReadLookupInstances(node: FormSyntax): ReadonlySet<string> {
+	const found = new Set<string>();
+	const visit = (part: FormSyntax): void => {
+		const id = literalInstanceId(part);
+		if (id !== undefined) {
+			found.add(id.value);
+			return;
+		}
+		switch (part.kind) {
+			case "group":
+			case "axis":
+			case "negative":
+				visit(part.value);
+				break;
+			case "child":
+				if (part.left) visit(part.left);
+				break;
+			case "filter":
+				visit(part.base);
+				break;
+			case "binary":
+				visit(part.left);
+				if (part.op !== "and" && part.op !== "or") visit(part.right);
+				break;
+			case "call":
+				if (part.name === "if" || part.name === "cond") {
+					if (part.args[0]) visit(part.args[0]);
+				} else {
+					for (const argument of part.args) visit(argument);
+				}
+				break;
+		}
+	};
+	visit(node);
+	return found;
 }
 
 /** Core accepts a grouped literal ID. HQ adds a factory instance from a
@@ -495,7 +536,24 @@ export function suiteReadSources(
 		}
 		sources = resolved;
 	}
-	const missing = [...ids].find(
+	let definite = ids;
+	if (pending.lookupUsesDeclaredInstances) {
+		const parsed = sharedFormSyntax(pending.text);
+		definite =
+			parsed.ok && parsed.node
+				? alwaysReadLookupInstances(parsed.node)
+				: new Set();
+		const potentiallyUnused = [...ids].filter(
+			(id) =>
+				id.startsWith("item-list:") && !definite.has(id) && !sources.has(id),
+		);
+		if (potentiallyUnused.length > 0)
+			sources = new Map([
+				...sources,
+				...potentiallyUnused.map((id) => [id, `jr://fixture/${id}`] as const),
+			]);
+	}
+	const missing = [...definite].find(
 		(id) => id.startsWith("item-list:") && !sources.has(id),
 	);
 	return {

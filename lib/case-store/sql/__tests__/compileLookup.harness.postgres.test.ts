@@ -27,6 +27,7 @@ import {
 	tableColumn,
 	tableLookup,
 } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import {
 	type LookupColumnId,
 	lookupColumnIdSchema,
@@ -222,6 +223,32 @@ async function selectScalar(
 	const row = await db.selectNoFrom(expr.as("out")).executeTakeFirstOrThrow();
 	return row.out;
 }
+
+test("counts matching fixture rows in the worker's table and Project", async ({
+	db,
+}) => {
+	await seedRegions(db);
+	const ctx = expressionContextFor(makeCtx(db));
+	const count = (where: Expression[] = []): Expression => ({
+		kind: "count",
+		via: { kind: "table-rows", tableId: REGIONS, where },
+	});
+	const rows = (expression: Expression) =>
+		selectScalar(db, compileExpression(expression, ctx));
+	expect(Number(await rows(count()))).toBe(3);
+	expect(
+		Number(
+			await rows(count([eq(tableColumn(REGIONS, COL_RANK), literal(20))])),
+		),
+	).toBe(2);
+	expect(
+		Number(
+			await rows(
+				count([eq(tableColumn(REGIONS, COL_CODE), literal("missing"))]),
+			),
+		),
+	).toBe(0);
+});
 
 describe("compileLookup — round-trip — first-match selection", () => {
 	test("resolves the first matching row in authored (order_key, id) order", async ({

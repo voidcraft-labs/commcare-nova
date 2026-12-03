@@ -165,16 +165,61 @@ export function compileTableLookup(
 		lookupRowScope: { tableId: expr.tableId, rowAlias },
 	});
 
+	return projectLookupRows(ctx, expr.tableId, rowAlias)
+		.where(whereExpr)
+		.orderBy(`${rowAlias}.order_key`, "asc")
+		.orderBy(`${rowAlias}.id`, "asc")
+		.limit(1)
+		.select(
+			lookupCellRead(rowAlias, expr.resultColumnId, resultType).as("v"),
+		) as unknown as AliasableExpression<unknown>;
+}
+
+/** Count the exact fixture rows the worker has, including repeated row codes. */
+export function compileLookupRowCount(
+	expr: Extract<DomainExpression, { kind: "table-rows" }>,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
+	let query = projectLookupRows(ctx, expr.tableId, rowAlias);
+	const compilePredicate = ctx.compilePredicate;
+	if (expr.where.length > 0 && compilePredicate === undefined)
+		throw new Error(
+			missingPredicateThunkMessage({
+				where: "compileLookup",
+				arm: "table-rows",
+				slot: "A fixture count can filter the worker’s rows.",
+			}),
+		);
+	if (compilePredicate !== undefined)
+		for (const where of expr.where)
+			query = query.where(
+				compilePredicate(where, {
+					...ctx,
+					relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
+					lookupRowScope: { tableId: expr.tableId, rowAlias },
+				}),
+			);
+	return query.select(
+		eb.fn.countAll<number>().as("n"),
+	) as unknown as AliasableExpression<unknown>;
+}
+
+function projectLookupRows(
+	ctx: ExpressionCompileContext,
+	tableId: string,
+	rowAlias: string,
+): DynamicLookupRowsQuery {
 	const projection = ctx.lookupTableSchemas?.projection;
 	let query: DynamicLookupRowsQuery;
 	if (projection) {
 		if (projection.projectId !== ctx.projectId)
 			throw new Error("The worker’s lookup data belongs to another Project.");
-		const rows = projection.rows.get(expr.tableId);
+		const rows = projection.rows.get(tableId);
 		if (!rows)
 			throw new Error("This worker’s current lookup rows are unavailable.");
 		const source =
-			ctx.workerLookupRowsSource?.(expr.tableId, rows) ??
+			ctx.workerLookupRowsSource?.(tableId, rows) ??
 			sql`(${workerLookupRows(rows)})`;
 		query = ctx.db.selectFrom(
 			source.as(rowAlias),
@@ -189,28 +234,21 @@ export function compileTableLookup(
 			) as unknown as DynamicLookupRowsQuery
 		)
 			.where(dyn(`${rowAlias}.project_id`, "=", ctx.projectId))
-			.where(dyn(`${rowAlias}.table_id`, "=", expr.tableId))
+			.where(dyn(`${rowAlias}.table_id`, "=", tableId))
 			.where(
 				eb.exists(
 					ctx.db
 						.selectFrom("lookup_tables")
 						.select("id")
 						.where("project_id", "=", ctx.projectId)
-						.where("id", "=", expr.tableId)
+						.where("id", "=", tableId)
 						.where(
 							sql<boolean>`worker_access='all' AND NOT EXISTS (SELECT 1 FROM lookup_rows external_row WHERE (external_row.project_id,external_row.table_id)=(lookup_tables.project_id,lookup_tables.id) AND external_row.external_bytes>0) AND (hq_server is null or hq_taken_over_at is not null or hq_canonical->'source' is null or (hq_canonical #>> '{source,distribution}' = 'global' and hq_canonical #>> '{source,inventory}' = 'complete' and hq_canonical #>> '{source,storage}' is null))`,
 						),
 				),
 			);
 	}
-	return query
-		.where(whereExpr)
-		.orderBy(`${rowAlias}.order_key`, "asc")
-		.orderBy(`${rowAlias}.id`, "asc")
-		.limit(1)
-		.select(
-			lookupCellRead(rowAlias, expr.resultColumnId, resultType).as("v"),
-		) as unknown as AliasableExpression<unknown>;
+	return query;
 }
 
 /** Compile a `table-column` term inside the enclosing lookup's row scope. */

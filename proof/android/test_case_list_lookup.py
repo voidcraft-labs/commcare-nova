@@ -1545,24 +1545,35 @@ def test_android_companion_argument_reads_explicit_case_instance_before_selectio
     write_evidence("companion-argument-casedb-before-case", evidence)
 
 
-@pytest.mark.parametrize("column_declares_fixture", [False, True], ids=["argument-alone", "ordinary-column"])
+@pytest.mark.parametrize(
+    "fixture_source",
+    ["argument-alone", "ordinary-column", "unreached-argument"],
+)
 def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
-    hq, editor_driver, column_declares_fixture,
+    hq, editor_driver, fixture_source,
 ):
     """Lookup settings are kept by HQ, but do not themselves declare a fixture."""
+    from corehq import privileges
+
     from proof.editors import pages
-    from proof.hq import operations
-    from proof.matrix import ops, registry
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
     from proof.matrix.authoring import Authoring
     from proof.matrix.bases import lookups
 
     config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOOKUP_TABLES"})
     instance = "item-list:villages"
-    expression = f"count(instance('{instance}')/villages_list/villages)"
+    count = f"count(instance('{instance}')/villages_list/villages)"
+    expression = f"if(1 = 1, 11, {count})" if fixture_source == "unreached-argument" else count
+    column_declares_fixture = fixture_source == "ordinary-column"
+    requires_missing_fixture = fixture_source == "argument-alone"
+    value = 3 if column_declares_fixture else 11
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-fixture-cedar", "Cedar"),),
     )
-    tag = "companion-fixture-from-column" if column_declares_fixture else "companion-fixture-alone"
+    tag = f"companion-fixture-{fixture_source}"
     with hq_check(config) as (state, _):
         app_id, menu_id = _lookup_case_list(
             state, editor_driver, extras=[{"key": "villages", "value": expression}],
@@ -1579,30 +1590,147 @@ def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
         detail = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
         assert detail.lookup_extras == [{"key": "villages", "value": expression}]
 
-        with formplayer.serve(state, None, app_id, database=database, label=tag) as served:
+        def observe_installed(label, expected_expression):
+            with formplayer.serve(state, None, app_id, database=database, label=label) as served:
+                archive = observe.release_archive(served)
+                with ZipFile(BytesIO(archive)) as files:
+                    suite = etree.fromstring(files.read("suite.xml"))
+                [detail_id] = suite.xpath("./detail[lookup]/@id")
+                [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail_id]", detail_id=detail_id)
+                [command] = entry.xpath("./command/@id")
+                declarations = entry.xpath("./instance[@id=$fixture]/@src", fixture=instance)
+                assert declarations == ([f"jr://fixture/{instance}"] if column_declares_fixture else []), declarations
+                assert suite.xpath("./detail/lookup/extra[@key='villages']/@value") == [expected_expression]
+                blobs = Blobs()
+                record = observe.app(
+                    served, blobs, archive=archive, label=label, commands=[command],
+                    case_lookup_returns=[{"primary": "Cedar"}],
+                )
+                installed = blobs.get_json(record["answer"])
+            write_evidence(label, {"declarations": declarations, "installed": installed})
+            return installed, installed["walks"][command]
+
+        installed, walk = observe_installed(tag, expression)
+        assert installed["install"] == "Installed", installed
+        assert installed["signIn"].startswith("Success("), installed
+        if not requires_missing_fixture:
+            assert "raised" not in walk, walk
+            [reply] = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            assert reply["sent"] == {"villages": str(value)} and reply["after"] == ["Cedar"], reply
+        else:
+            assert "EntitySelectCalloutSetup.buildCalloutIntent" in walk["raised"]["stack"], walk
+            assert instance in walk["raised"]["stack"], walk
+
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("lookup-declared-fixture-api"):
+                credential = operations.seed_api_user(state, "lookup-fixture@example.org", mobile_access=True)
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+            reading = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+            options = {
+                "mode": "first-read", "input": reading,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            [read] = retain.run_bundle([{"id": tag, **options}])
+            write_evidence(f"{tag}-nova-read", read.get("findings", []))
+            if requires_missing_fixture:
+                assert read["kind"] != "read", read
+                assert any(
+                    item["code"] == "expressions-and-data/lookup-table-instance-undiscovered-in-suite"
+                    and item.get("detail", {}).get("name") == "villages"
+                    for item in read["findings"]
+                ), read
+                return
+
+            assert read["kind"] == "read", read.get("findings")
+            doc = read["held"][0]["found"]
+            [menu_uuid] = doc["moduleOrder"]
+            lookup = doc["modules"][menu_uuid]["caseListConfig"]["deviceLookup"]
+            [extra] = lookup["extras"]
+            assert extra["formula"]["kind"] == ("count" if column_declares_fixture else "if"), extra
+            formula = {"kind": "arith", "op": "+", "left": extra["formula"],
+                       "right": {"kind": "term", "term": {"kind": "literal", "value": 1}}}
+            [updated] = retain.run_bundle([{
+                "id": f"{tag}-edit", **options,
+                "emitApplication": {"appId": app_id, "domain": state.domain, "mutations": [{
+                    "kind": "setCaseListMeta", "uuid": menu_uuid,
+                    "patch": {"deviceLookup": {**lookup, "extras": [{**extra, "formula": formula}]}},
+                }]},
+            }])
+            assert updated["kind"] == "read", updated.get("findings")
+            application = updated["application"]
+            original = [(form.unique_id, form.xmlns) for form in
+                        operations.held_app(state, app_id).get_module_by_unique_id(menu_id).forms]
+            with author.step("lookup-declared-fixture-publish"):
+                saved = operations.apply_upload(
+                    state, nova_shaped_upload(application, application["name"], app_id=app_id),
+                )
+            assert saved.status == 200 and saved.response["success"], saved
+            reopened = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+            assert reopened.save and reopened.save.status == 200 and not reopened.refused
+            held = operations.held_app(state, app_id).get_module_by_unique_id(menu_id)
+            assert original == [(form.unique_id, form.xmlns) for form in held.forms]
+            [row] = held.case_details.short.lookup_extras
+            _, round_trip = observe_installed(f"{tag}-republished", row["value"])
+            assert "raised" not in round_trip, round_trip
+            [reply] = [reply for step in round_trip["steps"]
+                       for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            assert reply["sent"] == {"villages": str(value + 1)} and reply["after"] == ["Cedar"], reply
+
+
+def test_android_lookup_uses_the_current_menu_declarations(hq, editor_driver):
+    """The same list can open from a menu command or directly from a form command."""
+    from proof.editors import pages
+    from proof.matrix import ops, registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import lookups
+
+    config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOOKUP_TABLES"})
+    instance = "item-list:villages"
+    rows = f"instance('{instance}')/villages_list/villages"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-menu-cedar", "Cedar"),),
+    )
+    with hq_check(config) as (state, _):
+        app_id, menu = _lookup_case_list(
+            state, editor_driver, extras=[{"key": "villages", "value": f"count({rows})"}],
+        )
+        author = Authoring(state, {}, registry.base("hq-lookups").id, operation=state.operation, driver=editor_driver)
+        lookups.make_tables(author, [lookups.TABLES[1]])
+        ops.set_json(author, app_id, "/modules/0/module_filter", f"count({rows}) > 0")
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+
+        with formplayer.serve(state, None, app_id, database=database, label="lookup-menu-scopes") as served:
             archive = observe.release_archive(served)
             with ZipFile(BytesIO(archive)) as files:
                 suite = etree.fromstring(files.read("suite.xml"))
             [detail_id] = suite.xpath("./detail[lookup]/@id")
             [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail_id]", detail_id=detail_id)
-            [command] = entry.xpath("./command/@id")
-            declarations = entry.xpath("./instance[@id=$fixture]/@src", fixture=instance)
-            assert declarations == ([f"jr://fixture/{instance}"] if column_declares_fixture else []), declarations
-            assert suite.xpath("./detail/lookup/extra[@key='villages']/@value") == [expression]
-            blobs = Blobs()
-            record = observe.app(
-                served, blobs, archive=archive, label=tag, commands=[command],
-                case_lookup_returns=[{"primary": "Cedar"}],
-            )
-            installed = blobs.get_json(record["answer"])
-        write_evidence(tag, {"declarations": declarations, "installed": installed})
-        assert installed["install"] == "Installed", installed
-        assert installed["signIn"].startswith("Success("), installed
-        walk = installed["walks"][command]
-        if column_declares_fixture:
-            assert "raised" not in walk, walk
-            [reply] = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            [form_command] = entry.xpath("./command/@id")
+            [menu_command] = suite.xpath("./menu[command/@id=$command]/@id", command=form_command)
+            assert entry.xpath("./instance[@id=$fixture]/@src", fixture=instance) == []
+            assert suite.xpath(
+                "./menu[@id=$menu]/instance[@id=$fixture]/@src", menu=menu_command, fixture=instance,
+            ) == [f"jr://fixture/{instance}"]
+
+            def walk(command):
+                blobs = Blobs()
+                record = observe.app(
+                    served, blobs, archive=archive, label=f"lookup-menu-scope-{command}",
+                    commands=[command], case_lookup_returns=[{"primary": "Cedar"}],
+                )
+                evidence = blobs.get_json(record["answer"])
+                write_evidence(f"lookup-menu-scope-{command}", evidence)
+                assert evidence["install"] == "Installed", evidence
+                assert evidence["signIn"].startswith("Success("), evidence
+                return evidence["walks"][command]
+
+            via_menu = walk(menu_command)
+            assert "raised" not in via_menu, via_menu
+            [reply] = [reply for step in via_menu["steps"]
+                       for reply in (step.get("list") or {}).get("lookupReturns", [])]
             assert reply["sent"] == {"villages": "3"} and reply["after"] == ["Cedar"], reply
-        else:
-            assert "EntitySelectCalloutSetup.buildCalloutIntent" in walk["raised"]["stack"], walk
-            assert instance in walk["raised"]["stack"], walk
+            direct = walk(form_command)
+            assert "EntitySelectCalloutSetup.buildCalloutIntent" in direct["raised"]["stack"], direct
+            assert instance in direct["raised"]["stack"], direct

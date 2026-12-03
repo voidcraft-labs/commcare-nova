@@ -88,7 +88,7 @@ import {
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
-import { compileTableLookup } from "./compileLookup";
+import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
 import {
 	compileRelationPath,
 	relationPathContextFrom,
@@ -267,6 +267,8 @@ export function compileExpression(
 		case "switch":
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
+			if (expr.via.kind === "table-rows")
+				return compileLookupRowCount(expr.via, ctx);
 			const answer = submittedAnswerOperand(expr);
 			if (answer !== undefined) {
 				const value = eb.cast(compileTerm(answer, ctx), "text");
