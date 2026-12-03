@@ -2524,6 +2524,14 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.noRetypeKeyGuard": "config",
 	"caseOperations[].placement.keepRetypeKeyGuard": "config",
 	"caseOperations[].placement.retypeIndex": "config",
+	"caseOperations[].placement.keyedCaseOrigin.caseType": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.prefix": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].formUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].caseType":
+		"wire-token",
 	"caseOperations[].placement.createScalars.rawName": "config",
 	"caseOperations[].placement.createScalars.rawOwner": "config",
 	"caseOperations[].placement.createScalars.noTextGuard": "config",

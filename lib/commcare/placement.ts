@@ -549,6 +549,9 @@ function authoredCasePlacement(
 				skippedRetypeGuardType: held.skippedRetypeGuardType,
 			}),
 			...(held.retypeIndex !== undefined && { retypeIndex: held.retypeIndex }),
+			...(held.keyedCaseOrigin !== undefined && {
+				keyedCaseOrigin: held.keyedCaseOrigin,
+			}),
 			...(held.createScalars !== undefined && {
 				createScalars: held.createScalars,
 			}),

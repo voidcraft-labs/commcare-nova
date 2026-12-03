@@ -44,7 +44,10 @@ import {
 import { deepEqual } from "@/lib/doc/deepEqual";
 import type { BlueprintDoc } from "@/lib/domain";
 import { isBuiltinIconRef } from "@/lib/domain/builtinIcons";
-import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
+import {
+	authoredCaseIdPrefix,
+	sharedCaseIdOriginPrefix,
+} from "@/lib/domain/caseOperationIdentity";
 import { collectAssetRefs } from "@/lib/domain/mediaRefs";
 import { columnFieldText, projectSearchOf } from "@/lib/domain/modules";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
@@ -262,16 +265,28 @@ function overrideOf(
 	return { ...row, uniqueId, xmlns };
 }
 
-/** The prefix `doc`'s app derives for a keyed create. */
+type IdentityDocument = Pick<BlueprintDoc, "appId"> &
+	Partial<Pick<BlueprintDoc, "forms">>;
+
+/** The prefix the compiler derives when a deployment has no override. */
 function derivedPrefix(
-	doc: Pick<BlueprintDoc, "appId">,
+	doc: IdentityDocument,
 	create: ReadMenuAndFormIdentities["keyedCreates"][number],
 ): string {
+	const placement = doc.forms?.[create.formUuid]?.caseOperations?.find(
+		(operation) => operation.uuid === create.operationUuid,
+	)?.placement;
 	return authoredCaseIdPrefix({
 		appId: doc.appId,
 		formUuid: create.formUuid,
 		operationUuid: create.operationUuid,
 		caseType: create.caseType,
+		retainedPrefix: sharedCaseIdOriginPrefix(
+			placement?.kind === "save-to-case"
+				? placement.keyedCaseOrigin
+				: undefined,
+			create.caseType,
+		),
 	});
 }
 
@@ -304,7 +319,7 @@ function derivedPrefix(
 export function resolveTargetIdentity(
 	stored: TargetIdentity,
 	observed: ObservedTargetIdentity,
-	doc: Pick<BlueprintDoc, "appId">,
+	doc: IdentityDocument,
 	publishedSearches: readonly ProjectSearchBinding[] = [],
 ): TargetIdentity {
 	// Menus and forms.
@@ -343,6 +358,10 @@ export function resolveTargetIdentity(
 	const takenPrefixes = new Set(
 		observed.keyedCreates.map((create) => create.prefix),
 	);
+	const heldPrefixUses = new Map<string, number>();
+	for (const row of stored.keyedCaseIds) {
+		heldPrefixUses.set(row.prefix, (heldPrefixUses.get(row.prefix) ?? 0) + 1);
+	}
 	const keyedCaseIds: AdoptedKeyedCaseId[] = [];
 	for (const create of observed.keyedCreates) {
 		if (create.prefix === derivedPrefix(doc, create)) continue;
@@ -354,7 +373,13 @@ export function resolveTargetIdentity(
 	}
 	for (const row of stored.keyedCaseIds) {
 		if (observedOperations.has(row.operationUuid)) continue;
-		if (takenPrefixes.has(row.prefix)) continue;
+		// Two witnessed blocks can intentionally use the same case key. A
+		// removed member can return through undo under its original prefix.
+		if (
+			takenPrefixes.has(row.prefix) &&
+			(heldPrefixUses.get(row.prefix) ?? 0) < 2
+		)
+			continue;
 		keyedCaseIds.push(row);
 	}
 

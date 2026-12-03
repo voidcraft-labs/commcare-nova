@@ -11,6 +11,7 @@
 // or builder control carries one.
 
 import { z } from "zod";
+import { isAuthoredCaseIdPrefix } from "./caseOperationIdentity";
 import {
 	caseTypeNameSchema,
 	XML_ELEMENT_NAME_PATTERN,
@@ -45,6 +46,13 @@ export const basicPlacementSchema = z.discriminatedUnion("slot", [
 	z.strictObject({ kind: z.literal("basic"), slot: z.literal("subcase-row") }),
 ]);
 export type BasicPlacement = z.infer<typeof basicPlacementSchema>;
+
+const keyedCaseScopeSchema = z.strictObject({
+	formUuid: uuidSchema,
+	operationUuid: uuidSchema,
+	caseType: caseTypeNameSchema.max(255),
+});
+export type KeyedCaseScope = z.infer<typeof keyedCaseScopeSchema>;
 
 /**
  * The tag of an advanced form's load or open action. HQ writes the action's
@@ -92,6 +100,15 @@ export const saveToCasePlacementSchema = z.strictObject({
 	fixedRetypeGuardType: caseTypeNameSchema.max(255).optional(),
 	/** Position of the type update among the saved property rows. */
 	retypeIndex: z.number().int().nonnegative().optional(),
+	/** The saved namespace connects separate keyed blocks to the same case. */
+	keyedCaseOrigin: z
+		.strictObject({
+			caseType: caseTypeNameSchema.max(255),
+			prefix: z.string().refine(isAuthoredCaseIdPrefix),
+			/** Per-block Preview IDs that may have been saved before the group was read. */
+			legacyScopes: z.array(keyedCaseScopeSchema).min(2).optional(),
+		})
+		.optional(),
 	/** The native create can calculate its scalar leaves without Nova's wrappers. */
 	createScalars: z
 		.strictObject({
@@ -143,6 +160,18 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.skippedRetypeGuardType === b.skippedRetypeGuardType &&
 				a.fixedRetypeGuardType === b.fixedRetypeGuardType &&
 				a.retypeIndex === b.retypeIndex &&
+				a.keyedCaseOrigin?.prefix === b.keyedCaseOrigin?.prefix &&
+				a.keyedCaseOrigin?.caseType === b.keyedCaseOrigin?.caseType &&
+				(a.keyedCaseOrigin?.legacyScopes ?? []).length ===
+					(b.keyedCaseOrigin?.legacyScopes ?? []).length &&
+				(a.keyedCaseOrigin?.legacyScopes ?? []).every((scope, index) => {
+					const other = b.keyedCaseOrigin?.legacyScopes?.[index];
+					return (
+						scope.formUuid === other?.formUuid &&
+						scope.operationUuid === other?.operationUuid &&
+						scope.caseType === other?.caseType
+					);
+				}) &&
 				a.createScalars?.rawName === b.createScalars?.rawName &&
 				a.createScalars?.rawOwner === b.createScalars?.rawOwner &&
 				a.createScalars?.noTextGuard === b.createScalars?.noTextGuard &&
@@ -165,6 +194,7 @@ export const ownClosePlacementSchema = saveToCasePlacementSchema.omit({
 	skippedRetypeGuardType: true,
 	fixedRetypeGuardType: true,
 	retypeIndex: true,
+	keyedCaseOrigin: true,
 	createScalars: true,
 });
 export type OwnClosePlacement = z.infer<typeof ownClosePlacementSchema>;
