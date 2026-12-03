@@ -358,17 +358,29 @@ def test_android_lookup_matches_the_same_saved_property_on_both_search_result_ty
                 suite = etree.fromstring(built.read("suite.xml"))
             fields = suite.xpath(".//detail[lookup]/lookup/field/template/text/xpath/@function")
             assert fields == [template, template], fields
+            command = "search_command.m0"
+            [query] = suite.xpath(".//remote-request[command/@id=$command]/session/query", command=command)
+            storage = query.get("storage-instance")
+            [search_detail] = suite.xpath(
+                ".//remote-request[command/@id=$command]/session/datum[@detail-select]/@detail-select",
+                command=command,
+            )
             blobs = Blobs()
-            answer = observe.app(served, blobs, archive=archive, label="case-lookup-mixed-result-types",
-                                 case_lookup_returns=[{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}])
+            answer = observe.app(
+                served, blobs, archive=archive, label="case-lookup-mixed-result-types",
+                commands=[command], search_answers={storage: {}},
+                case_lookup_returns_by_detail={search_detail: [{"identifyKeys": ["007"]}, {"identifyKeys": ["7"]}]},
+            )
             installed = blobs.get_json(answer["answer"])
-    findings = [(walk_id, step["list"]["lookupReturns"])
-                for walk_id, walk in installed.get("walks", {}).items() for step in walk.get("steps", [])
-                if "lookupReturns" in (step.get("list") or {})]
-    write_evidence("case-lookup-mixed-result-types", {"installed": installed, "findings": findings})
+            searches = [exchange for exchange in blobs.get_json(answer["hq"]) if "/phone/search/" in exchange["url"]]
+    walk = installed.get("walks", {}).get(command, {})
+    findings = [step["list"]["lookupReturns"] for step in walk.get("steps", []) if "lookupReturns" in (step.get("list") or {})]
+    write_evidence("case-lookup-mixed-result-types", {"installed": installed, "findings": findings, "searches": searches})
     assert installed["install"] == "Installed", installed
-    assert any(sorted(first["after"]) == ["Cedar", "Juniper"] and second["after"] == ["Maple"]
-               for _, (first, second) in findings), findings
+    assert searches and all(exchange["status"] == 200 for exchange in searches), searches
+    [(first, second)] = findings
+    assert sorted(first["before"]) == ["Cedar", "Juniper", "Maple"]
+    assert sorted(first["after"]) == ["Cedar", "Juniper"] and second["after"] == ["Maple"]
 
 
 def test_case_list_lookup_matches_duplicate_and_missing_case_properties(hq, editor_driver):
