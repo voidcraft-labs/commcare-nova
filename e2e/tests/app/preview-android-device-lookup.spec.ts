@@ -1,0 +1,98 @@
+import { request } from "@playwright/test";
+import { ANDROID_DEVICE_LOOKUP } from "../../lib/androidDeviceLookupSeed";
+import { expect, seedFor, test } from "../../lib/appFixtures";
+import { openBuilder } from "../../lib/pageLoads";
+
+test.use({
+	userAgent:
+		"Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36",
+});
+
+test("an Android lookup matches a barcode beyond page one, ranks keyed results and clears them in signed Preview", {
+	tag: "@seed:android-device-lookup",
+}, async ({ page, scenario, baseURL }) => {
+	const {
+		androidDeviceLookup: { appId, caseId },
+	} = seedFor(scenario, "android-device-lookup");
+	const seed = ANDROID_DEVICE_LOOKUP;
+	const device = await request.newContext({ baseURL });
+	try {
+		await openBuilder(page, `/build/${appId}`);
+		await page.getByRole("button", { name: "Preview", exact: true }).click();
+		const preview = page.locator("main[data-preview-scroll-container]");
+		await preview.getByRole("button", { name: "Start", exact: true }).click();
+		await preview.getByRole("button", { name: /^Visits/ }).click();
+		const rows = preview.locator("[data-case-result-row]");
+		await expect(rows).toHaveCount(50);
+		await expect(
+			preview.getByText(seed.reachedName, { exact: true }),
+		).toHaveCount(0);
+
+		const send = async (result: {
+			kind: "case-list";
+			primary?: string | null;
+			extras?: string[][];
+			matches?: { key: string; strength: string }[];
+		}) => {
+			await preview
+				.getByRole("button", { name: seed.button, exact: true })
+				.click();
+			const link = preview.getByRole("link", {
+				name: seed.button,
+				exact: true,
+			});
+			await expect(link).toHaveAttribute(
+				"href",
+				/^\/android-preview\/open#[A-Za-z0-9_-]{43}$/,
+			);
+			const claim = (await link.getAttribute("href"))?.split("#")[1];
+			const opened = await device.post("/api/android-preview/device", {
+				headers: { Authorization: `Bearer ${claim}` },
+				data: { operation: "claim" },
+			});
+			expect(opened.status()).toBe(200);
+			const handshake = await opened.json();
+			expect(handshake.request).toMatchObject({
+				kind: "case-list",
+				action: seed.action,
+				extras: [["purpose", "Visit"]],
+				responseKeys: ["barcode"],
+			});
+			const returned = await device.post("/api/android-preview/device", {
+				headers: { Authorization: `Bearer ${handshake.reply}` },
+				data: { operation: "reply", result },
+			});
+			expect(returned.status()).toBe(204);
+			await expect(link).toHaveCount(0);
+		};
+
+		await send({
+			kind: "case-list",
+			primary: null,
+			extras: [["barcode", seed.reachedName]],
+		});
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toContainText(seed.reachedName);
+
+		await send({
+			kind: "case-list",
+			matches: [{ key: caseId, strength: "★★★★★" }],
+		});
+		await expect(rows).toHaveCount(1);
+		await expect(
+			rows.first().locator("[data-android-lookup-strength]"),
+		).toContainText("★★★★★");
+
+		await send({ kind: "case-list", matches: [] });
+		await expect(rows).toHaveCount(0);
+		await preview
+			.getByRole("button", { name: "Clear the filter", exact: true })
+			.click();
+		await expect(rows).toHaveCount(50);
+		await expect(
+			preview.getByText(seed.reachedName, { exact: true }),
+		).toHaveCount(0);
+	} finally {
+		await device.dispose();
+	}
+});

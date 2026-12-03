@@ -142,6 +142,7 @@ export interface PublicTablePolicy {
 
 const RUNTIME_READ_WRITE_TABLES = [
 	"android_preview_callouts",
+	"android_preview_callout_uploads",
 	"preview_case_selections",
 	"preview_case_selection_items",
 	"preview_form_activity",

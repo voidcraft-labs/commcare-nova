@@ -35,16 +35,34 @@ const deviceIdentity = z.strictObject({
 
 export type DeviceIdentityReturn = z.infer<typeof deviceIdentity>;
 
+export const androidCompanionCaptureTarget = z.strictObject({
+	name: z.string().min(1),
+	fieldUuid: uuidSchema,
+	instancePath: z.string().min(1).max(1024),
+});
+
+export const androidCompanionCaptureScope = z.strictObject({
+	entryKey: z.uuid(),
+	targets: z.array(androidCompanionCaptureTarget),
+});
+
+const stagedAttachment = z.strictObject({
+	attachmentId: z.uuid(),
+	attachmentName: z.string(),
+	originalFilename: z.string(),
+	sizeBytes: z.number().int().positive(),
+});
+
+const stagedCapture = androidCompanionCaptureTarget.extend({
+	attachment: stagedAttachment,
+});
+
+export type AndroidCompanionStagedCapture = z.infer<typeof stagedCapture>;
+
 const namedValue = z.strictObject({
 	name: z.string(),
 	value: z.string().nullable(),
-	capture: z
-		.strictObject({
-			name: z.string().min(1),
-			mime: z.string(),
-			base64: z.string().refine((value) => value.length % 4 === 0),
-		})
-		.optional(),
+	captures: z.array(stagedCapture).optional(),
 });
 
 const protocols = {
@@ -65,6 +83,7 @@ export const androidCompanionLaunch = z.discriminatedUnion("kind", [
 		extras: z.array(z.tuple([z.string(), z.union([z.string(), z.boolean()])])),
 		responseKeys: z.array(z.string()),
 		captureKeys: z.array(z.string()),
+		captureScope: androidCompanionCaptureScope.optional(),
 	}),
 ]);
 
