@@ -1536,7 +1536,7 @@ describe("case-operation target and dependency safety", () => {
 		expect(codesFor([update({ retype: "visit" })], "close")).toEqual([]);
 	});
 
-	it("allows repeated type-only changes to a selected case and checks typed writes separately", () => {
+	it("validates repeated writes against a type set by the same block", () => {
 		expect(
 			codesFor([
 				create({ forEach: { repeat: REPEAT_A } }),
@@ -1566,12 +1566,15 @@ describe("case-operation target and dependency safety", () => {
 		const repeatedRetype = update({
 			forEach: { repeat: REPEAT_A },
 			retype: "visit",
+			writes: [
+				{ property: "source_id", value: term(formField(REPEAT_A_TEXT)) },
+			],
 		});
 		expect(codesFor([repeatedRetype])).toEqual([]);
 		expectCode("CASE_OPERATION_TARGET_TYPE_MISMATCH", [
 			{
 				...repeatedRetype,
-				writes: [{ property: "source_id", value: term(literal("yes")) }],
+				retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
 			},
 		]);
 	});
