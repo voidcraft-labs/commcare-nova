@@ -208,8 +208,11 @@ def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
 def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
     hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
+    from dataclasses import replace
+
     from proof.editors import vellum
-    with hq_check(BASE.configuration) as (state, record):
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
         if key_question != "age":
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
@@ -220,7 +223,9 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
 
             ops.set_form_source(author, app_id, 0, 0, edit, what="use a shared choice as the repeat key")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "kid/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
         if key_question != "age":
             assert "/data/colour" in saved.stored_source
         built = compare.build(state, app_id, record)
@@ -232,7 +237,7 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
                     f"/data/{key_question}": key, "/data/full_name": "Outside the repeat",
                     "/data/household_size": "2", "/data/members/member_name": "One member",
                 })
-                assert run["end"] == "submitted", run.get("refusal")
+                assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
                 submitted, _ = unmarked_submission(run)
                 creates = [
                     block for block in etree.fromstring(submitted).iter(f"{CASE}case")
@@ -251,13 +256,16 @@ def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
     hq, core_runner, editor_driver, tmp_path, write_note,
 ):
+    from dataclasses import replace
+
     from proof.editors import vellum
     member_name = "New name"
     keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
     stored = _case(keyed, _create("visit", "Earlier name"))
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     restore.append(etree.fromstring(stored.encode()))
-    with hq_check(BASE.configuration) as (state, record):
+    config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
         if write_note:
             author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
@@ -273,7 +281,9 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
 
             ops.set_form_source(author, app_id, 0, 0, edit, what="save a property while creating the case")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors
+        assert saved.loaded and saved.saved and not saved.page_errors, saved
+        assert "kid/case/@case_id" in saved.stored_source
+        form = operations.held_app(state, app_id).get_module(0).get_form(0)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
@@ -282,7 +292,7 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 "/data/full_name": keyed, "/data/weight": "2.5",
                 "/data/household_size": "1", "/data/members/member_name": member_name,
             }, restore=etree.tostring(restore))
-            assert run["end"] == "submitted", run.get("refusal")
+            assert run["end"] == "submitted", run.get("refusal") or run.get("steps", [])[-1:]
             submitted, _ = unmarked_submission(run)
             effects = [
                 etree.QName(child).localname
