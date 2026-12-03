@@ -897,9 +897,18 @@ writes the device row, and Preview uses that spelling in its device receipt
 and restored case instance.
 
 A calculated create can link the new case to an earlier creation in the
-same form. The link names the earlier case by identity and declares the
-target's type. The formula chooses the type of the case carrying the link.
-Preview creates both cases and records the link in the submission transaction.
+same form. Its index carries a case ID and a saved destination type. HQ and
+Core store both values independently, so the index can keep its saved type
+when the case it points to takes a different type. Preview resolves both cases
+within the submission transaction and stores the index as submitted.
+
+A later block can address the case by that same allocated ID. Nova derives
+the possible storage types from the earlier changes and checks direct property
+writes against each reachable schema. A conditional type update can leave the
+prior type in place. Preview uses the type reached by the actual worker answers
+when it prepares the write. The saved Vellum label continues to supply the
+editor's property context. A saved close or index block without an update
+keeps that shape and the case's type.
 
 An update can instead calculate the new type in the existing Save to Case
 block. The block's editor type still describes the case it opens. Its update
