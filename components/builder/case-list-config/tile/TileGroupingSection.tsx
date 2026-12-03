@@ -53,6 +53,7 @@ import {
 	type CaseTileLayout,
 	type CaseType,
 	caseTileGroupingIdentifierSchema,
+	caseTileHeaderRowsSchema,
 	orderedColumns,
 	type TileCell,
 	tileCellFor,
@@ -114,16 +115,6 @@ export function TileGroupingSection({
 	const predicateOccurrences = new Map<string, number>();
 	const connection =
 		grouping?.identifier === "*" ? "matching" : grouping?.identifier;
-
-	if (choices.length === 0 && grouping === undefined) {
-		return (
-			<p className="text-[13px] leading-relaxed text-nova-text-muted">
-				{tileGroupHeaderRowChoices(cells).length > 0
-					? "To group these cases, move fields that show only on Android into the heading, with another field below it."
-					: "To group cases, the tile needs a line across it that no field crosses, with something above the line and something below it. Move or resize a field to open one up."}
-			</p>
-		);
-	}
 
 	return (
 		<div className="space-y-3">
@@ -241,15 +232,16 @@ export function TileGroupingSection({
 						Choose by position
 					</button>
 					<HeadingDepthField
+						key={grouping.headerRows}
 						value={grouping.headerRows}
-						choices={choices}
 						onChange={(headerRows) =>
 							onGroupingChange({ ...grouping, headerRows })
 						}
 					/>
 					<p className="text-[13px] leading-relaxed text-nova-text-muted">
-						Choosing a group opens its first case. The rows below the heading
-						are there to read.
+						{grouping.headerRows < 0
+							? "Each case has its own tile and opens on its own. The list keeps connected cases together in its order."
+							: "Choosing a group opens its first case. The rows below the heading are there to read."}
 					</p>
 					<div className="text-[13px] leading-relaxed text-nova-text-muted">
 						<p>
@@ -400,58 +392,42 @@ function ConnectionNameField({
 	);
 }
 
-/**
- * How many of the tile's top rows the heading takes. Only depths that
- * cut the tile cleanly are offered: a depth that split a field would be
- * refused at commit, and a field split across the line is drawn wholly
- * in the heading, from the group's first case, so every other case's
- * value in it would disappear.
- */
 function HeadingDepthField({
 	value,
-	choices,
 	onChange,
 }: {
 	readonly value: number;
-	readonly choices: readonly number[];
 	readonly onChange: (next: number) => void;
 }) {
 	const id = useId();
 	return (
 		<Field>
 			<FieldLabel htmlFor={id}>Rows in the heading</FieldLabel>
-			<Select
-				value={String(value)}
-				onValueChange={(next) => {
-					const parsed = Number(next);
-					if (Number.isInteger(parsed) && parsed !== value) onChange(parsed);
+			<Input
+				id={id}
+				type="number"
+				defaultValue={value}
+				onBlur={(event) => {
+					const raw = event.currentTarget.valueAsNumber;
+					const count = caseTileHeaderRowsSchema.safeParse(
+						Object.is(raw, -0) ? 0 : raw,
+					);
+					if (
+						count.success &&
+						event.currentTarget.value !== "" &&
+						count.data !== value
+					)
+						onChange(count.data);
+					else event.currentTarget.value = String(value);
 				}}
-			>
-				<SelectTrigger
-					id={id}
-					aria-label="Rows in the heading"
-					className="h-11 w-full"
-				>
-					<SelectValue>{rowLabel(value)}</SelectValue>
-				</SelectTrigger>
-				<SelectContent align="start">
-					{choices.map((choice) => (
-						<SelectItem key={choice} value={String(choice)}>
-							{rowLabel(choice)}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			/>
 			<FieldDescription>
-				The top rows are drawn once for the whole group, from its first case.
-				The rows below them are drawn for every case.
+				A field belongs to the heading when its top row is inside it. Zero keeps
+				every field in the body. A negative value shows individual tiles in
+				group order.
 			</FieldDescription>
 		</Field>
 	);
-}
-
-function rowLabel(rows: number): string {
-	return rows === 1 ? "Top row" : `Top ${rows} rows`;
 }
 
 /**
