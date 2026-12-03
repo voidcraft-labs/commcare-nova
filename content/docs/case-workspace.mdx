@@ -345,10 +345,11 @@ above it, in the order HQ sends them to the worker. A filter below that choice
 checks the chosen connection. If a case still has two matches, Web Apps stops
 the list. Preview shows which part of the grouping needs attention.
 
-**Rows in the heading** sets how many of the tile's top rows are drawn once for the
-whole group, from the first case in it; the rows below them are drawn for every
-case. Nova offers only the depths that cut the tile cleanly, with something
-above the line, something below it, and no piece of information crossing it.
+**Rows in the heading** draws fields that start within those rows once per
+group, from its first case. A field that extends below the heading still
+belongs to it. Cover every row to show only the first case's tile. Set the
+count to zero to repeat every field within the group. A negative count shows
+and lets the worker select each case's individual tile, in group order.
 In an app that runs on Web Apps, map location fields and fields marked
 **Show this tile value only on Android** can sit in the heading. Web Apps
 would show their values below the heading, so Nova keeps those fields out
@@ -356,7 +357,7 @@ of the group body.
 
 Four things to know before you turn it on:
 
-- **Choosing a group uses its first case.** With Several cases, each group has
+- **Choosing a group card uses its first case.** With Several cases, each group card has
   one checkbox and adds its first case. The other rows are there to read, not to
   choose. When someone filters the list, a group shows only the cases that
   match, so its first case is the first match: the heading is drawn from it,

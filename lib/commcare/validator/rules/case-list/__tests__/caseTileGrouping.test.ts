@@ -13,11 +13,6 @@ import {
 } from "@/lib/domain";
 import { runValidation } from "../../../runner";
 
-const HEADER_ROWS_OUT_OF_RANGE =
-	"CASE_LIST_TILE_GROUP_HEADER_ROWS_OUT_OF_RANGE" as const;
-const STRADDLES = "CASE_LIST_TILE_GROUP_CELL_STRADDLES_HEADER" as const;
-const HEADER_EMPTY = "CASE_LIST_TILE_GROUP_HEADER_EMPTY" as const;
-
 const caseTypes = [
 	{
 		name: "visit",
@@ -85,21 +80,19 @@ describe("caseTileGrouping", () => {
 		expect(codesFor(CLEAN_CUT, {})).toEqual([]);
 	});
 
-	it("refuses a header that leaves no body", () => {
+	it("admits a heading with all cells", () => {
 		// The tile occupies three rows, so a three-row header is every row.
-		expect(codesFor(CLEAN_CUT, grouping(3))).toEqual([
-			HEADER_ROWS_OUT_OF_RANGE,
-		]);
+		expect(codesFor(CLEAN_CUT, grouping(3))).toEqual([]);
 	});
 
-	it("reports the no-body header alone, not three ways at once", () => {
+	it("admits a heading taller than the tile", () => {
 		// With no body the straddle and empty-header checks would each
 		// restate the same problem, so the rule stops after the first.
 		const codes = codesFor(CLEAN_CUT, grouping(9));
-		expect(codes).toEqual([HEADER_ROWS_OUT_OF_RANGE]);
+		expect(codes).toEqual([]);
 	});
 
-	it("refuses a cell that crosses the header boundary", () => {
+	it("admits a cell that starts in the heading and extends below it", () => {
 		// A single field spanning rows 0-2 with a two-row header: Web Apps
 		// classifies the whole cell as header on its start row and draws it
 		// from the group's first case, so every other case's value vanishes.
@@ -112,7 +105,7 @@ describe("caseTileGrouping", () => {
 				],
 				grouping(2),
 			),
-		).toEqual([STRADDLES]);
+		).toEqual([]);
 	});
 
 	it("accepts a tall cell that stays entirely inside the header", () => {
@@ -141,7 +134,7 @@ describe("caseTileGrouping", () => {
 		).toEqual([]);
 	});
 
-	it("refuses a header band no field sits in", () => {
+	it("admits a heading band with no fields", () => {
 		// Every cell starts at row 1 or below, so the header renders an
 		// empty band above every group.
 		expect(
@@ -153,7 +146,7 @@ describe("caseTileGrouping", () => {
 				],
 				grouping(1),
 			),
-		).toEqual([HEADER_EMPTY]);
+		).toEqual([]);
 	});
 
 	it("ignores a hidden order-driving column that kept its placement", () => {
@@ -171,10 +164,10 @@ describe("caseTileGrouping", () => {
 				[named("a", "case_name", tileCell(0, 1, 12, 1)), carrier],
 				grouping(1),
 			),
-		).toEqual([HEADER_EMPTY]);
+		).toEqual([]);
 	});
 
-	it("admits exactly the independently enumerated horizontal cuts", () => {
+	it("admits every signed heading depth across the supported geometries", () => {
 		const layouts: readonly (readonly Column[])[] = [
 			CLEAN_CUT,
 			[
@@ -194,16 +187,9 @@ describe("caseTileGrouping", () => {
 			],
 			[named("a", "case_name", tileCell(0, 0, 12, 1))],
 		];
-		const cuts = [[1, 2], [], [2, 3], [1], []];
-		for (const [index, columns] of layouts.entries()) {
-			const offered = new Set(cuts[index]);
-			for (let headerRows = 1; headerRows <= 11; headerRows++) {
-				const clean = codesFor(columns, grouping(headerRows)).length === 0;
-				expect({ headerRows, clean }).toEqual({
-					headerRows,
-					clean: offered.has(headerRows),
-				});
-			}
+		for (const columns of layouts) {
+			for (const headerRows of [-2_147_483_648, -1, 0, 1, 2, 11, 2_147_483_647])
+				expect(codesFor(columns, grouping(headerRows))).toEqual([]);
 		}
 	});
 });

@@ -5771,7 +5771,16 @@ def _search_and_menus():
                 ),
                 "schema:Detail.case_tile_group",
                 f"{short}/case_tile_group",
+                standing=manifest_usage.HELD,
             ),
+        ),
+        "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tuple(
+            make("app", columns_app(_column(grid_x=0, grid_y=0, width=12, height=1), short={
+                "case_tile_template": "custom",
+                "case_tile_group": {"index_identifier": "parent", "header_rows": count},
+            }), "schema:CaseTileGroupConfig.header_rows", f"{short}/case_tile_group/header_rows")
+            for make, count in ((refused, 2_147_483_648), (refused, -2_147_483_649),
+                                (accepted, 2_147_483_647), (accepted, -2_147_483_648), (accepted, 0))
         ),
         "menus-and-case-lists/custom-tile-cell-outside-the-grid": (
             refused(
