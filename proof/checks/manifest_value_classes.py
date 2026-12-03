@@ -16506,8 +16506,6 @@ VALUE_CLASSES = {
         tile_group_identifier_outside_supported_connections
     ),
     "menus-and-case-lists/case-tile-group-header-rows-outside-core-integer": tile_group_header_rows_outside_core_integer,
-    "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": invisible_in_web_apps_grouped_tile_body,
-    "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "menus-and-case-lists/column-reading-an-unknown-hash-property": column_hash_property,
     "questions/submitted-node-consumed-as-case": submitted_case_answer,
     "questions/question-lock-the-designer-cannot-represent": unsupported_question_lock,
@@ -16520,6 +16518,8 @@ VALUE_CLASSES = {
 # A positive class may need an observation beyond the use at its own source.
 # It grants HELD only when that observation establishes the supported class.
 POSITIVE_VALUE_CLASSES = {
+    "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": invisible_in_web_apps_grouped_tile_body,
+    "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "case-search/field-key-without-a-search-heading": nonempty_unmatched_search_heading,
     "case-search/a-commcare-sort-x-commcare-custom-related-case-property-or-case": request_config_key_runtime_value,
     "case-search/address-picker-receiver-on-a-search-screen": address_receiver_retains_suffix,

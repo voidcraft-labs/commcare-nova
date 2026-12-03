@@ -467,7 +467,7 @@ describe("tiles", () => {
 		["invisible", "invisible-text-in-a-web-apps-grouped-tile-body"],
 		["address", "address-in-a-web-apps-grouped-tile-body"],
 	] as const)(
-		"refuses the %s format only in a grouped body when HQ serves Web Apps",
+		"keeps the %s format in every tile part on both platforms",
 		async (format, entryId) => {
 			const entry = `menus-and-case-lists/${entryId}`;
 			const doc = patients(
@@ -500,39 +500,33 @@ describe("tiles", () => {
 						if (!grouped) delete short.case_tile_group;
 					},
 				});
-				const findings = closedCodes(reading);
+				expect(closedCodes(reading)).toEqual([]);
 				if (webApps && grouped && row === 1) {
-					expect(findings).toEqual([entry]);
-					expect(
-						[...reading.ctx.close().claims.records()].filter(
-							(one) => one.entry === entry && one.key !== null,
-						),
-					).toMatchObject([
-						{
+					expect([...reading.ctx.close().claims.records()]).toContainEqual(
+						expect.objectContaining({
+							entry,
 							where: "/modules/0/case_details/short/columns/1/format",
 							key: "schema:DetailColumn.format",
-							standing: "fix-in-hq",
-						},
-					]);
-				} else {
-					expect(findings).toEqual([]);
-					expect(listOf(reading).columns).toContainEqual(
-						expect.objectContaining(
-							format === "address"
-								? {
-										kind: "map-location",
-										field: "notes",
-										tile: expect.objectContaining({ y: row }),
-									}
-								: {
-										tile: expect.objectContaining({
-											y: row,
-											androidOnly: true,
-										}),
-									},
-						),
+							standing: "held",
+						}),
 					);
 				}
+				expect(listOf(reading).columns).toContainEqual(
+					expect.objectContaining(
+						format === "address"
+							? {
+									kind: "map-location",
+									field: "notes",
+									tile: expect.objectContaining({ y: row }),
+								}
+							: {
+									tile: expect.objectContaining({
+										y: row,
+										androidOnly: true,
+									}),
+								},
+					),
+				);
 			}
 		},
 	);
