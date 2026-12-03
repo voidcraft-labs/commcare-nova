@@ -148,6 +148,7 @@ import type {
 	SubmissionResult,
 	SubmissionWireMutation,
 } from "./caseDataBindingTypes";
+import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import {
 	previewCaseListOrderLocale,
 	previewCaseStoreOrder,
@@ -618,6 +619,15 @@ async function prepareRunningCaseRead(
 	 * checks nor its rows apply to the read. */
 	const keyedSearch =
 		searched && args.caseIds !== undefined && args.caseListConfig !== undefined;
+	const checksReadCases =
+		inputValues !== undefined &&
+		args.caseListConfig !== undefined &&
+		rules.searchFieldChecks &&
+		searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
+	const deviceCasePatch =
+		!searched || checksReadCases
+			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
+			: undefined;
 	if (args.caseListConfig !== undefined && !keyedSearch) {
 		const globalRuntimeError = searchInputRuntimeGlobalError(
 			args.caseListConfig,
@@ -668,9 +678,6 @@ async function prepareRunningCaseRead(
 		 * condition or check stays unjudged here: the server holds no Java
 		 * Pattern engine, so Preview's Search screen enforces those in its
 		 * XPath worker, the way it alone enforces lookup-bearing ones. */
-		const checksReadCases =
-			rules.searchFieldChecks &&
-			searchRequirementsReadRestoredCases(args.caseListConfig.searchInputs);
 		const validationEnvironment = requireEnvironment();
 		const searchCases = checksReadCases
 			? await store.readDeviceCaseDatabase({
@@ -686,7 +693,12 @@ async function prepareRunningCaseRead(
 			searchSession,
 			searchCases === undefined
 				? validationEnvironment
-				: { ...validationEnvironment, caseDatabase: searchCases },
+				: {
+						...validationEnvironment,
+						caseDatabase: deviceCasePatch
+							? overlayCaseDatabasePatch(searchCases, deviceCasePatch)
+							: searchCases,
+					},
 		);
 		const firstError = runtimeErrors.values().next().value;
 		if (firstError !== undefined) {
@@ -830,16 +842,13 @@ async function prepareRunningCaseRead(
 			message: SEARCH_CSQL_UNEVALUATED_MESSAGE,
 			repair: "settings",
 		};
-	const deviceCasePatch = searched
-		? undefined
-		: await submittedDeviceCaseRead(args.appId, context, args.deviceJournal);
 	return {
 		kind: "read",
 		store,
 		context,
 		environment,
 		read: {
-			...(deviceCasePatch && { deviceCasePatch }),
+			...(deviceCasePatch && !searched && { deviceCasePatch }),
 			appId: args.appId,
 			caseType: args.caseType,
 			tileGrouping: rules.tileGrouping,
@@ -1621,6 +1630,7 @@ export async function loadCaseDataAction(
 	language?: string,
 	selectionMenuUuid?: string,
 	resultDetail?: import("./caseDataBindingTypes").SearchResultDetailOpening,
+	deviceJournal?: RunningCaseReadArgs["deviceJournal"],
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -1731,7 +1741,17 @@ export async function loadCaseDataAction(
 						caseListConfig.searchInputs,
 						new Map(Object.entries(searchAnswers ?? {})),
 					);
+		const searchRecord = readsSearchPopulation(
+			environment?.doc ?? context.blueprint,
+			selectionOwner ?? moduleUuid,
+			search === true || resultProjection !== undefined,
+		);
+		const deviceCasePatch =
+			deviceScoped === true && !searchRecord
+				? await submittedDeviceCaseRead(appId, context, deviceJournal)
+				: undefined;
 		const result = await readCaseData(store, {
+			...(deviceCasePatch && { deviceCasePatch }),
 			...(environment !== undefined && {
 				locale: previewCaseListOrderLocale(
 					environment.doc,
@@ -1766,14 +1786,7 @@ export async function loadCaseDataAction(
 					: buildCaseTypeMap(environment.doc),
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
-				: runningRead(
-						readsSearchPopulation(
-							environment?.doc ?? context.blueprint,
-							selectionOwner ?? moduleUuid,
-							search === true || resultProjection !== undefined,
-						),
-						context.restoreScope,
-					)),
+				: runningRead(searchRecord, context.restoreScope)),
 		});
 		return result.kind === "row" && resultProjection !== undefined
 			? {
