@@ -2385,6 +2385,12 @@ function readBlock(
 				presenceApplies && value.value === undefined,
 			);
 			const valueNode = parse(value.text);
+			const earlierId = earlierCaseIdFromContext(
+				valueNode,
+				rowPath,
+				root,
+				earlierCreates,
+			);
 			const valuePath =
 				valueNode === undefined
 					? undefined
@@ -2455,7 +2461,7 @@ function readBlock(
 				value: value.value ??
 					directDay ?? {
 						kind: "text",
-						text: value.text,
+						text: earlierId ?? value.text,
 						site: { element: bind, attribute: "calculate" },
 						...(readsField !== undefined && { readsField }),
 					},
@@ -2758,6 +2764,27 @@ function readOwner(text: string, root: string, site: ClaimSite): ProposedOwner {
 		return { kind: "meta-user" };
 	if (literalOf(text) === "-") return { kind: "unowned" };
 	return { kind: "text", text, site };
+}
+
+/** A direct calculate and current() have the same context. Compare the
+ * complete relative path with the emitter before accepting the block, so
+ * resolving a repeat's template path alone cannot legitimize a cross-row read. */
+function earlierCaseIdFromContext(
+	node: FormSyntax | undefined,
+	context: readonly string[],
+	root: string,
+	earlier: ReadonlyMap<string, true>,
+): string | undefined {
+	if (node === undefined) return undefined;
+	const steps = relativeContextPathSteps(node);
+	if (steps === undefined) return undefined;
+	const path = resolveContextPath(node, context, root, {
+		leadingParentsOnly: true,
+		allowRelative: true,
+	});
+	return path !== undefined && earlier.has(`/${root}/${path.join("/")}`)
+		? `current()/${steps.join("/")}`
+		: undefined;
 }
 
 /** A case id a block reads: an earlier create's, the worker's record, a
@@ -3265,18 +3292,12 @@ function targetsSelectedCase(target: ProposedTarget): boolean {
 	);
 }
 
-/** A subsequent operation's editor label is separate from the type of a
- * case already created by the form. */
-function withCreatedTargetType(
-	root: string,
+/** A subsequent operation's editor label is separate from the actual
+ * types reachable through the case ID the operation names. */
+function withTargetTypes(
 	proposal: NonNullable<BlockRead["proposal"]>,
-	earlier: readonly { read: NonNullable<BlockRead["proposal"]> }[],
+	types: readonly string[],
 ): NonNullable<BlockRead["proposal"]> {
-	const target = proposal.target;
-	const types =
-		target.kind === "op" && proposal.kind !== "create"
-			? createdTargetTypes(root, target.path, proposal.block, earlier)
-			: [];
 	const actual = types.includes(proposal.caseType)
 		? proposal.caseType
 		: types[0];
@@ -3288,6 +3309,36 @@ function withCreatedTargetType(
 				caseType: actual,
 				editorCaseType: proposal.caseType,
 			}),
+	};
+}
+
+/** The emitter writes a same-type leaf to give an otherwise empty update
+ * its ordering in Core and HQ. Require the proven actual type and the
+ * whole leaf shape so an intentional retype, even to the editor's own
+ * label, remains a write when a previous block can have changed the type. */
+function withoutOrderingTypeWrite(
+	xform: ReadXForm,
+	proposal: NonNullable<BlockRead["proposal"]>,
+	guards: Parameters<typeof guardKindsBeside>[1],
+): NonNullable<BlockRead["proposal"]> {
+	if (
+		proposal.retype === undefined ||
+		proposal.retype !== proposal.caseType ||
+		proposal.editorCaseType !== undefined ||
+		proposal.retypeCondition !== undefined ||
+		proposal.kind === "create" ||
+		guardKindsBeside(proposal.block, guards).includes("retype")
+	)
+		return proposal;
+	const update = xform.nodes.get(
+		[...proposal.block.path, "case", "update"].join("/"),
+	);
+	if (update === undefined || children(update.element).length !== 1)
+		return proposal;
+	const { retype: _ordering, ...rest } = proposal;
+	return {
+		...rest,
+		kind: rest.closes && !hasUpdateOnlyCaseFacets(rest) ? "close" : "update",
 	};
 }
 
@@ -3430,33 +3481,46 @@ export function readSaveToCaseBlocks(
 			}) &&
 			proposal.kind !== "create" &&
 			targetsSelectedCase(proposal.target);
+		const search = module.json.peek("search_config");
+		const otherTypes = isJsonObject(search)
+			? search.additional_case_types
+			: undefined;
 		const selectedTypes =
 			addressesSelectedCase && selectedType !== undefined
 				? caseTypesAfterChanges(
-						[selectedType],
+						[
+							selectedType,
+							...new Set(
+								Array.isArray(otherTypes)
+									? otherTypes.filter(
+											(type): type is string =>
+												typeof type === "string" && type !== selectedType,
+										)
+									: [],
+							),
+						],
 						proposal.block,
 						proposed
 							.map(({ read }) => read)
 							.filter((earlier) => targetsSelectedCase(earlier.target)),
 					)
 				: [];
-		const actualType = selectedTypes.includes(proposal.caseType)
-			? proposal.caseType
-			: selectedTypes[0];
+		const reachableTypes = addressesSelectedCase
+			? selectedTypes
+			: proposal.target.kind === "op" && proposal.kind !== "create"
+				? createdTargetTypes(
+						root,
+						proposal.target.path,
+						proposal.block,
+						proposed,
+					)
+				: [];
+		const typed = withTargetTypes(proposal, reachableTypes);
 		proposed.push({
-			read: addressesSelectedCase
-				? {
-						...proposal,
-						...(selectedTypes.length > 1 && {
-							directTargetTypes: selectedTypes,
-						}),
-						...(actualType !== undefined &&
-							actualType !== proposal.caseType && {
-								caseType: actualType,
-								editorCaseType: proposal.caseType,
-							}),
-					}
-				: withCreatedTargetType(root, proposal, proposed),
+			read:
+				reachableTypes.length === 1
+					? withoutOrderingTypeWrite(xform, typed, guards)
+					: typed,
 		});
 	}
 	for (const candidate of proposed) {
@@ -3474,7 +3538,7 @@ export function readSaveToCaseBlocks(
 			candidate.read = read;
 		}
 		const binds = bindsUnder(xform, read.block.path);
-		if (read.rename !== undefined) {
+		if (read.rename !== undefined && read.shared === undefined) {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
 				calculate !== undefined && !untrimmed(calculate).trimmed;

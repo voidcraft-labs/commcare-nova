@@ -1269,8 +1269,10 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
             input_control.getparent().remove(input_control)
             key = binding(f"{group}/kid/case/@case_id")
             key.set("calculate", key.get("calculate").replace("/data/age", standard))
-            data, binds = _block("follow", "visit", "<update><saved_note/></update>", target, [
+            copied_id = target.replace("../../", "../../../", 1)
+            data, binds = _block("follow", "visit", "<update><saved_note/><copied_id/></update>", target, [
                 ("update/saved_note", 'calculate="current()/../../../../../member_name"'),
+                ("update/copied_id", f'calculate="{copied_id}"'),
             ], group=group)
             [container] = root.xpath("//*[local-name()='members']/*[local-name()='nova_operations']")
             [model] = root.xpath("//*[local-name()='model']")
@@ -1298,11 +1300,14 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
             effects = {}
             for block in etree.fromstring(raw).iter(f"{CASE}case"):
                 if block.find(f"{CASE}update/{CASE}saved_note") is not None:
-                    effects[block.get("case_id")] = block.findtext(f"{CASE}update/{CASE}saved_note")
+                    case_id = block.get("case_id")
+                    assert block.findtext(f"{CASE}update/{CASE}copied_id") == case_id
+                    effects[case_id] = block.findtext(f"{CASE}update/{CASE}saved_note")
             assert effects == dict(zip(case_ids, ["member-0", "member-1"], strict=True)), effects
             applied = operations.process_case_blocks(state, raw)
             assert applied.refusal is None, applied.refusal
             assert {case_id: applied.touched[case_id].case.case_json["saved_note"] for case_id in case_ids} == effects
+            assert [applied.touched[case_id].case.case_json["copied_id"] for case_id in case_ids] == case_ids
             write_evidence(f"repeat-earlier-case-{witness}-{stage}", {
                 "form": saved.stored_source, "submission": raw.decode(), "cases": effects,
             })
@@ -1325,6 +1330,8 @@ def test_earlier_case_update_stays_in_each_repeat_row(hq, core_runner, editor_dr
         follow = next(op for op in case_ops if any(write["property"] == "saved_note" for write in op.get("writes", [])))
         assert follow["target"] == {"kind": "op", "opUuid": producer["uuid"]}
         assert follow["forEach"] == producer["forEach"]
+        copied = next(row for row in follow["writes"] if row["property"] == "copied_id")
+        assert copied["value"] == {"kind": "id-of", "opUuid": producer["uuid"]}
         title = "Review household visits"
         [publication] = retain.run_bundle([{**request, "emitApplication": {
             "appId": app_id, "domain": state.domain,
