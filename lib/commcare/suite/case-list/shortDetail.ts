@@ -403,6 +403,7 @@ export function buildShortDetail(args: {
 	);
 
 	const ctx: CaseListEmitContext = {
+		searchResultModule: mod,
 		detailBindings: detailBindings(doc, mod),
 		wire,
 		moduleIndex,

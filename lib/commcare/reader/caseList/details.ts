@@ -980,6 +980,15 @@ function sameProposal(a: ColumnProposal, b: ColumnProposal): boolean {
 		const tb = b.expression?.text;
 		if (ta === undefined || tb === undefined || !sameXPathText(ta, tb))
 			return false;
+		const resultA = a.resultFormula?.text;
+		const resultB = b.resultFormula?.text;
+		if (
+			resultA !== resultB &&
+			(resultA === undefined ||
+				resultB === undefined ||
+				!sameXPathText(resultA, resultB))
+		)
+			return false;
 	} else if (!sameJson(restA, restB)) return false;
 	if ((a.conditions?.size ?? 0) !== (b.conditions?.size ?? 0)) return false;
 	for (const [index, source] of a.conditions ?? []) {
@@ -2918,6 +2927,28 @@ export function readCaseDetails(
 					}
 				}
 			}
+		}
+		const resultFormula = column.proposal.resultFormula;
+		if (built.kind === "calculated" && resultFormula !== undefined) {
+			const physical = column.short !== undefined ? screens[0] : screens[1];
+			ctx.pending.register(
+				{
+					suiteDetails: physical.ids,
+					suiteSources: physical.reached ? physical.sources : undefined,
+					ref: {
+						entity: "module",
+						uuid: module.uuid,
+						slot: "case_list_column_expression",
+						member: { columnUuid: uuid, branch: "search-result" },
+					},
+					text: resultFormula.text,
+					mode: resultFormula.mode,
+					place: resultFormula.place,
+					key: resultFormula.key,
+					readerClaimed: true,
+				},
+				resultFormula.at,
+			);
 		}
 		const expression = column.proposal.expression;
 		if (built.kind === "calculated" && expression !== undefined) {

@@ -57,6 +57,8 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	countsOwnRestoredType,
+	isRestoredCaseCountSource,
+	readsRestoredCaseCount,
 	restoredColumnCountMatch,
 } from "@/lib/domain/expression/ruleSets";
 import {
@@ -66,6 +68,7 @@ import {
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
 import {
+	expressionRowScope,
 	hasCaseCopyOutput,
 	heldTypeOf,
 	scalarDataType,
@@ -79,9 +82,10 @@ import type {
 	SwitchCase,
 } from "@/lib/domain/expression/types";
 import {
+	formPositionField,
 	isConditionArm,
 	isRelationPath,
-	formPositionField,
+	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";
@@ -263,6 +267,11 @@ export function compileExpression(
 		case "switch":
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
+			const answer = submittedAnswerOperand(expr);
+			if (answer !== undefined) {
+				const value = eb.cast(compileTerm(answer, ctx), "text");
+				return eb.case().when(value, "is", null).then(0).else(1).end();
+			}
 			const match = restoredColumnCountMatch(expr, ctx.currentCaseType);
 			if (
 				ctx.currentCaseType !== undefined &&
@@ -270,9 +279,25 @@ export function compileExpression(
 				(match !== undefined ||
 					countsOwnRestoredType(expr, ctx.currentCaseType))
 			)
-				return restoredTypeRows(ctx, ctx.currentCaseType, match).select(
-					eb.fn.countAll<number>().as("n"),
-				);
+				return restoredTypeRows(
+					ctx,
+					ctx.currentCaseType,
+					undefined,
+					match,
+				).select(eb.fn.countAll<number>().as("n"));
+			if (!isRelationPath(expr.via) && isRestoredCaseCountSource(expr.via)) {
+				if (ctx.reading === "casedb")
+					return compileRestoredCaseCount(expr.via, ctx);
+				if (
+					ctx.reading === "results" &&
+					ctx.restrictWorkerToRestore !== undefined
+				)
+					return compileRestoredCaseCount(expr.via, {
+						...ctx,
+						reading: "casedb",
+						restrictToRestoreScope: ctx.restrictWorkerToRestore,
+					});
+			}
 			if (!isRelationPath(expr.via))
 				throw new Error(
 					compilerBugMessage({
@@ -321,7 +346,6 @@ export function compileExpression(
 						"The checker admits a list of values only as the other side of `=` or `!=`, which `compilePredicate.ts::compileValueListEquality` compiles as exact text equality with the stored value.",
 				}),
 			);
-		case "call":
 		case "case-text":
 		case "itext":
 		case "choice-name":
@@ -331,7 +355,13 @@ export function compileExpression(
 		case "locations":
 		case "selected-cases":
 		case "case-list-search-text":
-		case "case-list-lookup-count": {
+		case "case-list-lookup-count":
+		case "call": {
+			if (expr.kind === "call" && expr.fn === "string") {
+				const answer = submittedAnswerOperand(expr);
+				if (answer !== undefined)
+					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
+			}
 			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
@@ -521,6 +551,12 @@ export function compileReadingText(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	if (
+		ctx.reading === "casedb" &&
+		isNumericOperand(expr, ctx) &&
+		readsRestoredCaseCount(expr)
+	)
+		return caseScalarText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -1624,6 +1660,38 @@ function compileCount(
 		.select(
 			eb.fn.countAll().as("n"),
 		) as unknown as AliasableExpression<unknown>;
+}
+
+/** Give each collection predicate the query row, keeping the outer list
+ * row's alias distinct even when several collections are nested. */
+function compileRestoredCaseCount(
+	source: Extract<DomainExpression, { kind: "cases" }>,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const row = expressionRowScope(source, recordQueryContextFor(ctx));
+	const depth = (ctx.relationPathDepth ?? 0) + 1;
+	const alias = `restored_type_case_${depth}`;
+	let rows = restoredTypeRows(ctx, undefined, alias);
+	const whereContext = {
+		...ctx,
+		anchorAlias: alias,
+		relationPathDepth: depth,
+		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
+	};
+	for (const filter of source.where) {
+		if (ctx.compilePredicate === undefined)
+			throw new Error(
+				missingPredicateThunkMessage({
+					where: "compileRestoredCaseCount",
+					arm: "count(restored cases)",
+					slot: "a predicate on the restored collection",
+				}),
+			);
+		rows = rows.where(
+			ctx.compilePredicate(filter, whereContext) as Expression<SqlBool>,
+		);
+	}
+	return rows.select(eb.fn.countAll<number>().as("n"));
 }
 
 /**

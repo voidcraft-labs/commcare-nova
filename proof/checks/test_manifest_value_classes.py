@@ -9764,6 +9764,39 @@ def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded,
     assert classes.standalone_result_detail_text(field, manifest) is expected
 
 
+@pytest.mark.parametrize(("route", "second", "guarded", "expected"), [
+    ("results", "district", False, True),
+    ("details", "district", True, True),
+    ("details", "district", False, False),
+    ("results", "not_offered", False, False),
+    ("details", "not_offered", True, False),
+    ("default_search", "district", False, False),
+    ("inline", "district", True, False),
+    ("android", "district", True, False),
+])
+def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
+    manifest, route, second, guarded, expected,
+):
+    body = _standalone_result_detail_app("village")
+    (module,) = body["modules"]
+    day = f"instance('search-input:results')/input/field[@name = '{second}']"
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    expression = f"concat(./case_name, ': ', string({village}), if(count({day}) > 0, string({day}), 'any district'))"
+    if guarded:
+        expression = f"if(count(current()/../../results) > 0, {expression}, ./case_name)"
+    detail = module["case_details"].pop("long")
+    module["case_details"]["short" if route in {"results", "default_search"} else "long"] = detail
+    detail["columns"][0]["field"] = expression
+    if route == "default_search":
+        module["search_config"]["default_search"] = True
+    elif route == "inline":
+        module["search_config"]["inline_search"] = True
+    elif route == "android":
+        body["cloudcare_enabled"] = False
+    field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_calculation(field, manifest) is expected
+
+
 def _search_case_choice_editor_source():
     nodeset = "instance('casedb')/casedb/case[@case_type = 'patient'][@status = 'open']"
 

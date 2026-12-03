@@ -313,7 +313,11 @@ export function queryPrinter(context: QueryPrintContext) {
 								: expression(argument),
 						),
 					);
-				if (value.fn === "position" || value.fn === "string-length")
+				if (
+					value.fn === "position" ||
+					value.fn === "string-length" ||
+					value.fn === "string"
+				)
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
 					return call("numeric", ...value.args.map(expression));

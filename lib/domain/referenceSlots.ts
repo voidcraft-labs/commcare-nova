@@ -1079,6 +1079,13 @@ export const MODULE_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "module",
+		slot: "case_list_column_expression",
+		path: "caseListConfig.columns[].searchResultCalculation.expression",
+		kind: "expression",
+		columnKinds: ["calculated"],
+	},
+	{
+		entity: "module",
 		slot: "case_list_result_detail_input",
 		path: "caseListConfig.columns[].searchResultDetail.inputUuid",
 		kind: "entity-uuid",
@@ -1410,7 +1417,13 @@ export function expressionSlotKey(ref: SlotContextRef): string {
 		return JSON.stringify([...base, member.columnUuid, member.rowUuid]);
 	if ("tabUuid" in member) return JSON.stringify([...base, member.tabUuid]);
 	if ("columnUuid" in member) {
-		return JSON.stringify([...base, member.columnUuid]);
+		return JSON.stringify([
+			...base,
+			member.columnUuid,
+			...("branch" in member && member.branch !== undefined
+				? [member.branch]
+				: []),
+		]);
 	}
 	if ("sortUuid" in member) return JSON.stringify([...base, member.sortUuid]);
 	if ("filterUuid" in member)
@@ -1519,7 +1532,13 @@ function expressionRefForEntry(
 							entity: "module",
 							uuid,
 							slot: entry.slot,
-							member: { columnUuid: column.uuid },
+							member: {
+								columnUuid: column.uuid,
+								...(entry.path ===
+									"caseListConfig.columns[].searchResultCalculation.expression" && {
+									branch: "search-result" as const,
+								}),
+							},
 						};
 			}
 			case "project_search_parameter": {
@@ -2603,6 +2622,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListConfig.columns[].readFrom": "discriminator",
 	"caseListConfig.columns[].showOwner": "config",
 	"caseListConfig.columns[].header": "display-text",
+	"caseListConfig.columns[].searchResultCalculation.searchOnly": "config",
 	"caseListConfig.columns[].searchResultDetail.onList": "config",
 	"caseListConfig.columns[].searchResultDetail.explicitString": "config",
 	"caseListConfig.columns[].searchResultDetail.prefix": "display-text",

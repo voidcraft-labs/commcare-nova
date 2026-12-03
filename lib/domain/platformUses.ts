@@ -883,14 +883,18 @@ function moduleUses(
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
 		if (
 			column.kind === "calculated" &&
-			column.searchResultDetail &&
+			(column.searchResultDetail || column.searchResultCalculation) &&
 			wanted("search-result-detail-text")
 		)
 			uses.push(
 				slotUse(
 					"search-result-detail-text",
 					target,
-					slot("searchResultDetail"),
+					slot(
+						column.searchResultCalculation
+							? "searchResultCalculation"
+							: "searchResultDetail",
+					),
 				),
 			);
 		if (column.kind === "worker-distance" && wanted("worker-distance"))

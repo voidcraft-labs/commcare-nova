@@ -303,18 +303,19 @@ function whereVisible<QB>(
 		: ctx.restrictToRestoreScope(notHeld, casesAlias);
 }
 
-/** An uncorrelated population for the device list’s own case type. */
+/** The worker's restored population for a count or existence test. */
 export function restoredTypeRows(
 	ctx: RelationPathContextSource,
-	caseType: string,
+	caseType: string | undefined,
+	alias = "restored_type_case",
 	match?: RestoredColumnCountMatch,
 ) {
-	const alias = "restored_type_case";
-	const rows = ctx.db
+	let rows = ctx.db
 		.selectFrom(`cases as ${alias}`)
 		.where(`${alias}.app_id`, "=", ctx.appId)
-		.where(`${alias}.project_id`, "=", ctx.projectId)
-		.where(caseTypeAt(alias, "casedb"), "=", caseType);
+		.where(`${alias}.project_id`, "=", ctx.projectId);
+	if (caseType !== undefined)
+		rows = rows.where(caseTypeAt(alias, "casedb"), "=", caseType);
 	if (match === undefined) return whereVisible(ctx, rows, alias);
 	// Missing case properties expose the same empty text as an explicitly blank answer.
 	const property = (name: string) => {

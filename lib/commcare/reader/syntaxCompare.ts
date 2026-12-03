@@ -196,6 +196,14 @@ function comparable(
 				const left =
 					at.left === undefined ? undefined : normalize(at.left, position);
 				const step = normalize(at.step, position);
+				// The leading self step and the unprefixed child name address
+				// the same node of the current record. Descendant walks differ.
+				if (
+					options.ruleSet === "record" &&
+					!at.descendant &&
+					left?.kind === "self"
+				)
+					return { ...step, from: at.from, to: at.to };
 				if (
 					(position.predicate || options.searchAnswerContext) &&
 					!at.descendant &&

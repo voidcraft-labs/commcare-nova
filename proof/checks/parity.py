@@ -106,6 +106,7 @@ from proof.checks.manifest_value_classes import (
     guarded_owner_after_fresh_create,
     guarded_save_to_case_type_choice,
     standalone_result_detail_fixed_text,
+    standalone_result_calculation,
     standalone_result_detail_text,
     standalone_result_list_text,
     three_parent_links_text_prompt_key,
@@ -129,6 +130,7 @@ TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
 SEARCH_DETAIL_PROJECTIONS = {
+    "menus-and-case-lists/standalone-search-result-calculation": standalone_result_calculation,
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
     "menus-and-case-lists/standalone-search-result-detail-fixed-text": standalone_result_detail_fixed_text,
     "menus-and-case-lists/standalone-search-result-detail-text": standalone_result_detail_text,

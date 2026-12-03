@@ -890,10 +890,12 @@ function collectModuleConfigReferences(
 				break;
 			}
 			case "case_list_column_expression": {
-				for (const col of list?.columns ?? []) {
+				for (const { value, indices } of readSlotValues(mod, slot.path)) {
+					const col = list?.columns[indices[0]];
 					if (
-						col.kind === "calculated" &&
-						expressionRefsCaseType(col.expression, caseType)
+						col?.kind === "calculated" &&
+						value &&
+						expressionRefsCaseType(value as Expression, caseType)
 					) {
 						out.push({
 							verbose: `a calculated case-list column ("${col.header}") on ${where} reads a "${caseType}" property`,

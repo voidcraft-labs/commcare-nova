@@ -36,6 +36,7 @@ import {
 	materializableCaseTypes,
 	type PersistableDoc,
 	USERCASE_CASE_TYPE,
+	type Uuid,
 	usercaseCaseType,
 } from "@/lib/domain";
 import type { SearchInputDecl } from "@/lib/domain/expression/context";
@@ -72,9 +73,13 @@ import type {
  * `DomainExpression` the SQL emitter compiles into a projection.
  */
 type CalculatedDisplayColumn = Extract<Column, { kind: "calculated" }>;
-export type CalculatedColumn =
+export type CalculatedColumn = (
 	| CalculatedDisplayColumn
-	| Pick<CalculatedDisplayColumn, "uuid" | "expression">;
+	| Pick<CalculatedDisplayColumn, "uuid" | "expression">
+) & {
+	/** The worker’s submitted values, available only to this Results column. */
+	readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+};
 
 /** One value a case list reads off another case (`QueryArgs.related`). */
 export interface RelatedRead {

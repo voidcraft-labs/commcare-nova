@@ -1145,10 +1145,21 @@ export class PostgresCaseStore implements CaseStore {
 		// Project each calculated column under its prefixed alias, and each
 		// value read off another case as the text a device holds for it.
 		for (const column of calculated) {
+			const columnContext =
+				!("resultSearchAnswers" in column) ||
+				column.resultSearchAnswers === undefined
+					? exprCtx
+					: {
+							...exprCtx,
+							bindings: {
+								...exprCtx.bindings,
+								searchInputs: column.resultSearchAnswers,
+							},
+						};
 			const expr =
 				"deviceText" in column
-					? compileDeviceTextExpression(column.expression, exprCtx)
-					: compileExpression(column.expression, exprCtx);
+					? compileDeviceTextExpression(column.expression, columnContext)
+					: compileExpression(column.expression, columnContext);
 			qb = qb.select(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, key] of distances) {

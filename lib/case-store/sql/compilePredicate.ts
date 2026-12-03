@@ -81,6 +81,7 @@ import {
 	canonicalIntegerText,
 	coercedEquality,
 	type EqualityOperand,
+	readsRestoredCaseCount,
 	sameTypeRestoredThreshold,
 	typesCompatible,
 } from "@/lib/domain/expression/ruleSets";
@@ -625,7 +626,9 @@ function compileEquality(
 		const context = expressionContextFor(ctx);
 		if (
 			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context)
+			canReturnNumericCaseText(right, context) ||
+			(ctx.reading === "casedb" &&
+				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
 		) {
 			const operand = (value: DomainExpression) =>
 				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);

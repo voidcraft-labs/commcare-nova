@@ -244,6 +244,19 @@ export function isRestoredCaseTypeQuery(expression: Expression): boolean {
 	);
 }
 
+/** A collection whose rows come from the worker's restore. A positional
+ * predicate also needs the original device's restore ordering. */
+export function isRestoredCaseCountSource(
+	expression: Expression,
+): expression is Extract<Expression, { kind: "cases" }> {
+	return (
+		expression.kind === "cases" &&
+		expression.source === "casedb" &&
+		expression.supplier === undefined &&
+		restoredCasePosition(expression) === undefined
+	);
+}
+
 /** A Search value reads one property from one position among restored cases of a type. */
 export function positionedRestoredSearchProperty(expression: Expression):
 	| {
@@ -318,7 +331,7 @@ export function restoredSearchIndexMatch(expression: Expression) {
 export function restoredCasePropertyMatch(
 	expression: Expression,
 	allowInequality = false,
-): (RestoredColumnCountMatch & { caseType: string }) | undefined {
+): (RestoredCaseTextMatch & { caseType: string }) | undefined {
 	const matched = restoredCaseTextComparison(expression, allowInequality);
 	if (matched === undefined) return;
 	const { right, caseType, property, comparison } = matched;
@@ -375,10 +388,17 @@ export function countsOwnRestoredType(
 		expression.kind === "count" &&
 		expression.where === undefined &&
 		!isRelationPath(expression.via) &&
+		isRestoredCaseCountSource(expression.via) &&
 		isRestoredCaseTypeQuery(expression.via) &&
 		restoredCaseType(expression.via) === caseType
 	);
 }
+
+type RestoredCaseTextMatch = {
+	property: string;
+	comparison: "eq" | "neq";
+	match: RestoredCaseMatchValue;
+};
 
 export type RestoredColumnCountMatch = {
 	property: string;
@@ -406,13 +426,6 @@ export function restoredColumnCountMatch(
 		};
 }
 
-export function isRestoredColumnCaseQuery(expression: Expression): boolean {
-	return (
-		isRestoredCaseTypeQuery(expression) ||
-		restoredCasePropertyMatch(expression, true) !== undefined
-	);
-}
-
 /** A whole-list threshold counts only restored candidates of the list’s own type. */
 export function sameTypeRestoredThreshold(
 	expression: Expression,
@@ -435,41 +448,16 @@ export function sameTypeRestoredThreshold(
 		: undefined;
 }
 
-/** A device-list rule can compare its restored population with a multiple
- * or a whole number divided by the same count. The candidate row is in the
- * restored population, so the denominator cannot be zero. */
-export function sameTypeRestoredScaledComparison(
-	expression: Expression,
-	caseType: string | undefined,
-): boolean {
-	if (
-		expression.kind !== "gt" ||
-		!countsOwnRestoredType(expression.left, caseType) ||
-		expression.right.kind !== "arith" ||
-		(expression.right.op !== "*" && expression.right.op !== "div") ||
-		!countsOwnRestoredType(expression.right.right, caseType)
-	)
-		return false;
-	const factor = expression.right.left;
-	return (
-		factor.kind === "term" &&
-		factor.term.kind === "literal" &&
-		factor.term.data_type === undefined &&
-		typeof factor.term.value === "number" &&
-		Number.isInteger(factor.term.value) &&
-		factor.term.value >= 0 &&
-		factor.term.value <= 2_147_483_647
-	);
-}
-
-export function readsRestoredCaseTypeQuery(
-	expression: Expression,
-	isQuery = isRestoredCaseTypeQuery,
-): boolean {
+export function readsRestoredCaseCount(expression: Expression): boolean {
 	let reads = false;
 	walkExpression(expression, {
 		visitExpression(node) {
-			if (isQuery(node)) reads = true;
+			if (
+				node.kind === "count" &&
+				!isRelationPath(node.via) &&
+				isRestoredCaseCountSource(node.via)
+			)
+				reads = true;
 		},
 	});
 	return reads;

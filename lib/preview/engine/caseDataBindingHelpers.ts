@@ -76,6 +76,7 @@ import type {
 	CaseOperationProgram,
 	CaseQueryReading,
 	CaseRow,
+	CaseRowWithCalculated,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
 	EnvelopeCaseOperation,
@@ -277,6 +278,7 @@ function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
 	locale?: CaseListOrderLocale,
 	scope: CaseListCalculationScope = "record",
+	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
 ) {
 	if (!config) return undefined;
 	const columns = config.columns.filter(
@@ -287,10 +289,19 @@ function runtimeCalculatedColumns(
 			!columnReadsDetailTabRow(config, column),
 	);
 	return [
-		...columns.map((column) => ({
-			...column,
-			expression: caseCalculation(column, locale),
-		})),
+		...columns.map((column) => {
+			const result = column.searchResultCalculation;
+			return result && resultSearchAnswers && scope === "completed-search"
+				? {
+						...column,
+						expression: caseCalculation(
+							{ ...column, expression: result.expression },
+							locale,
+						),
+						resultSearchAnswers,
+					}
+				: { ...column, expression: caseCalculation(column, locale) };
+		}),
 		...config.columns.flatMap((column) =>
 			(column.kind === "id-mapping" || column.kind === "image-map") &&
 			caseListColumnRuns(column, config)
@@ -578,6 +589,7 @@ export async function readCases(
 		order?: CaseStoreOrder;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 		/** A search's `_xpath_query` rows, folded with what the device worked
 		 *  out (`searchCsqlRuntime.ts::foldSearchCsql`). Present, they stand
 		 *  for the search condition and the advanced inputs' predicates, and
@@ -622,7 +634,10 @@ export async function readCases(
 		  }
 		| {
 				kind: "detail";
-				keep: (offeredPrimaryIds: readonly string[]) => Promise<string>;
+				keep: (
+					offeredPrimaryIds: readonly string[],
+					rows: readonly CaseRowWithCalculated[],
+				) => Promise<string>;
 		  },
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
@@ -665,8 +680,9 @@ export async function readCases(
 						),
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
-							undefined,
+							args.order?.locale,
 							"completed-search",
+							args.resultSearchAnswers,
 						),
 						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
@@ -700,7 +716,10 @@ export async function readCases(
 					"The bounded search did not identify its offered cases.",
 				);
 			if (found.offeredPrimaryIds.length > 0)
-				resultReceipt = await retainSearchResult.keep(found.offeredPrimaryIds);
+				resultReceipt = await retainSearchResult.keep(
+					found.offeredPrimaryIds,
+					found.rows,
+				);
 		}
 		const common = {
 			constraintSource: composedQuery.constraintSource,

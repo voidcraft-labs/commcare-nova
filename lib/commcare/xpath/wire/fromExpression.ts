@@ -43,15 +43,16 @@ import {
 	type CallFunction,
 	type DatumRef,
 	type Expression,
+	formPositionField,
 	type ItextUnit,
 	isExpression,
 	isQueriedChoiceSlot,
 	isRelationPath,
 	type PropertyRef,
 	type RelationPath,
-	formPositionField,
 	restoredCasePosition,
 	type SessionContextField,
+	submittedAnswerOperand,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
@@ -1136,6 +1137,15 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 						? positioned.absolute
 						: positioned.relative,
 				]);
+			const slot = ctx.types.slot;
+			if (
+				expr.fn === "string" &&
+				submittedAnswerOperand(expr) !== undefined &&
+				slot.entity === "module" &&
+				slot.slot === "case_list_column_expression" &&
+				slot.member.branch === "search-result"
+			)
+				return w.call("string", [emitExpression(expr.args[0], ctx, "nodes")]);
 			return expr.fn === "normalize-space"
 				? w.call("replace", [
 						w.call("replace", [

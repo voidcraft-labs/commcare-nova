@@ -398,6 +398,10 @@ const calculatedColumnInputArm = calculatedColumnArm
 			"Reusable wording in the calculated field. Give each piece its own UUID and source-language label, then read it using case-text('UUID') in the calculation. Keep each UUID when editing its wording. Translated calculations display and sort in the worker’s language.",
 		),
 
+		searchResultCalculation:
+			calculatedColumnArm.shape.searchResultCalculation.describe(
+				"Calculate a displayed value using the returned case and submitted Search fields in Web Apps. The column's expression supplies the value when a case opens outside Search. Use count on a Search field to distinguish an absent answer from a saved value. Use searchOnly only for a Results column reachable exclusively after Search.",
+			),
 		searchResultDetail: calculatedColumnArm.shape.searchResultDetail.describe(
 			"Show one submitted answer in standalone Web Apps Search results. For Details, set notOnList to true and use a literal Text expression for ordinary case openings. Choose a Text, Date, Date range, Barcode, or choice field by UUID. A hidden field that Search offers can supply its starting value. For the Results list, set searchResultDetail.onList and set visibleInDetail to false. Use an empty ordinary literal. Prefix and suffix may be empty. A missing value contributes empty text. Use text alone for fixed Details wording",
 		),
