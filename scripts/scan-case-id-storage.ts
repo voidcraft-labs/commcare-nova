@@ -70,10 +70,10 @@ async function scanReceivedIds(
 	db: Awaited<ReturnType<typeof getCaseStoreDatabase>>,
 ): Promise<void> {
 	let alternateSpellings = 0;
-	const receivedIds = new Map<string, number>();
+	const receivedIds = new Map<string, Map<string, number>>();
 	const apps = new Set<string>();
 	let overlapsWithReceivedId = 0;
-	const exact = new Set<string>();
+	const exact = new Map<string, string>();
 	// Limit the census to the parser's necessary four leading digits. IDs
 	// and app identities stay out of the report.
 	for await (const { app_id: app, case_id: id } of db
@@ -82,27 +82,40 @@ async function scanReceivedIds(
 		.where(sql<boolean>`c.case_id ~ '^[0-9]{4}'`)
 		.stream(256)) {
 		const received = receivedCaseDatetimeText(id);
-		const key = JSON.stringify([app, received]);
 		if (received === id) {
-			if (id.endsWith("Z")) exact.add(key);
+			if (id.endsWith("Z")) exact.set(id, app);
 			continue;
 		}
 		apps.add(app);
 		alternateSpellings++;
-		receivedIds.set(key, (receivedIds.get(key) ?? 0) + 1);
+		const claimers = receivedIds.get(received) ?? new Map<string, number>();
+		claimers.set(app, (claimers.get(app) ?? 0) + 1);
+		receivedIds.set(received, claimers);
 	}
+	let normalizedIds = 0;
 	let multipleSpellings = 0;
-	for (const [key, aliases] of receivedIds) {
-		if (aliases > 1) multipleSpellings++;
-		if (exact.has(key)) overlapsWithReceivedId++;
+	let crossAppOverlaps = 0;
+	for (const [received, claimers] of receivedIds) {
+		normalizedIds += claimers.size;
+		for (const aliases of claimers.values())
+			if (aliases > 1) multipleSpellings++;
+		const storedApp = exact.get(received);
+		if (storedApp !== undefined && claimers.has(storedApp))
+			overlapsWithReceivedId++;
+		if (
+			claimers.size > 1 ||
+			(storedApp !== undefined && !claimers.has(storedApp))
+		)
+			crossAppOverlaps++;
 	}
 	console.log(
 		JSON.stringify({
 			apps: apps.size,
 			alternateSpellings,
-			normalizedIds: receivedIds.size,
+			normalizedIds,
 			multipleSpellings,
 			overlapsWithReceivedId,
+			crossAppOverlaps,
 		}),
 	);
 }
