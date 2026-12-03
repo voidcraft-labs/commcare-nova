@@ -2008,6 +2008,7 @@ export interface BuiltSubmissionOperations {
 		ApplySubmissionArgs["submissionReceipt"]
 	>;
 	readonly captureIntent?: NonNullable<ApplySubmissionArgs["captureIntent"]>;
+	readonly selectionOpening?: OpeningReadSet;
 }
 
 function canonicalJson(value: unknown): string {
@@ -2754,6 +2755,19 @@ export function buildCaseOperationProgramFromDoc(args: {
 	const record = formEntryRecord(doc, entryUuid);
 	const ordinaryAction = committedSelection(form, record, mutation);
 	const sites = connectActivitySites(doc, formUuid);
+	const openingReads: OpeningReadSet | undefined = args.opening
+		? {
+				currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
+				aliasLinks: args.opening.aliasLinks,
+				submittedCaseIds: args.opening.submittedCaseIds,
+				cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
+				locations: args.opening.cases.locations,
+			}
+		: args.testOpening?.reads;
+	const selectionOnly =
+		openingReads && ordinaryAction.kind === "followup"
+			? { selectionOpening: openingReads }
+			: {};
 	const ordinaryStructure = {
 		...(sites.length || mutation.activities !== undefined
 			? { connect: { sites, occurrences: mutation.activities } }
@@ -2787,7 +2801,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 				)
 			: committed.operations;
 	if (operations.length === 0 && mutation.entrySupplies === undefined)
-		return ordinaryStructure;
+		return { ...ordinaryStructure, ...selectionOnly };
 	const entryCaseKeys = entryNamedCreates(doc, entryUuid);
 	const suppliedCaseIds = new Map<Uuid, string>();
 	if (mutation.entrySupplies !== undefined) {
@@ -2818,7 +2832,8 @@ export function buildCaseOperationProgramFromDoc(args: {
 			suppliedCaseIds.set(creation.operationUuid, creation.caseId);
 		}
 	}
-	if (operations.length === 0) return ordinaryStructure;
+	if (operations.length === 0)
+		return { ...ordinaryStructure, ...selectionOnly };
 	/* A client that sent no answers sent none for any question: a form whose
 	 * operations read none (an own case that only touches the case it
 	 * loaded) needs none, and one whose operations read a question, or run
@@ -3221,18 +3236,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 			...(openingDatums && {
 				entryDatums: new Map(Object.entries(openingDatums)),
 			}),
-			...(args.opening && {
-				openingReads: {
-					currentOwnerIds: args.currentOwnerIds ?? [args.identity.ownerId],
-					...(args.opening.submittedCaseIds?.length && {
-						submittedCaseIds: args.opening.submittedCaseIds,
-					}),
-					cases: restoreOpeningCases(args.opening.cases, doc.caseTypes),
-					locations: args.opening.cases.locations ?? [],
-				},
-			}),
-			...(!args.opening &&
-				args.testOpening && { openingReads: args.testOpening.reads }),
+			...(openingReads && { openingReads }),
 			sessionUser: new Map(Object.entries(session.user)),
 			sessionUserAbsent: { readsBlank: PREVIEW_UNKNOWN_WORKER_KEYS },
 			userPropertySlugs: new Map(Object.entries(session.userPropertySlugs)),
@@ -3403,6 +3407,7 @@ export function submissionEnvelopeArgs(
 			submissionLocation: built.submissionLocation,
 		}),
 		ordinary: built.ordinaryAction,
+		...(built.selectionOpening && { selectionOpening: built.selectionOpening }),
 		...operations,
 		...submissionReceipt,
 		...captureIntent,

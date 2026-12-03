@@ -1033,10 +1033,19 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         worker("reopened")
 
 
-@pytest.mark.parametrize("utc_type", ["family", "member"])
-@pytest.mark.parametrize("canonical_first", [False, True], ids=["two-spellings", "canonical-first"])
+@pytest.mark.parametrize(
+    ("utc_type", "canonical_first", "link_path"),
+    [
+        pytest.param("family", False, "absolute", id="family-two-spellings"),
+        pytest.param("member", False, "absolute", id="member-two-spellings"),
+        pytest.param("family", True, "absolute", id="family-canonical-first"),
+        pytest.param("member", True, "absolute", id="member-canonical-first"),
+        pytest.param("family", False, "relative", id="leading-relative-link"),
+        pytest.param("family", False, "detour", id="unsupported-parent-detour"),
+    ],
+)
 def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
-    hq, core_runner, editor_driver, tmp_path, utc_type, canonical_first,
+    hq, core_runner, editor_driver, tmp_path, utc_type, canonical_first, link_path,
 ):
     from dataclasses import replace
 
@@ -1057,6 +1066,11 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                  else ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z"))
     witness = f"{utc_type}-canonical-first" if canonical_first else utc_type
     config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
+    parent_path = {
+        "absolute": "/data/utc_time/case/@case_id",
+        "relative": "../../../../utc_time/case/@case_id",
+        "detour": "/data/full_name/../utc_time/case/@case_id",
+    }[link_path]
     with hq_check(config) as (state, record):
         author = Authoring(state, {}, CASE_LIST.id, editor_driver, state.operation)
         app_id = CASE_LIST.build(author)
@@ -1080,7 +1094,7 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                  [("update/utc_seen", "'utc'")]),
                 ("visit", "visit", "visit-with-datetime-index",
                  f'<index><parent case_type="{utc_type}" relationship="child"/></index>',
-                 [("index/parent", "/data/utc_time/case/@case_id")]),
+                 [("index/parent", parent_path)]),
             ):
                 create = "<create><case_type/><case_name/><owner_id/></create>"
                 content, bindings = _block(name, case_type, create + inner, f"'{case_id}'", [
@@ -1100,6 +1114,27 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
                 })
 
         ops.set_form_source(author, app_id, 0, 0, add_cases, what="create a case for each written clock spelling")
+        if link_path == "detour":
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            assert parent_path in saved.stored_source
+            built = compare.build(state, app_id, record)
+            if built.errors:
+                reason = str(built.errors)
+            else:
+                with admitted(core_runner, arrange(built.files, tmp_path)) as installed:
+                    assert installed.get("app"), installed
+                    runs = core_runner.session(
+                        installed["app"], restore=TEMPLATE_RESTORE.read_bytes(),
+                    )["runs"]
+                    assert all(run["end"] != "submitted" for run in runs), runs
+                    reason = str(runs)
+            assert "step other than" in reason, reason
+            write_evidence("save-to-case-parent-step-after-child", {
+                "path": parent_path, "source": saved.stored_source, "nativeRefusal": reason,
+            })
+            return
+
         def inspect(stage, label):
             saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
             assert saved.loaded and saved.saved and not saved.page_errors, saved
