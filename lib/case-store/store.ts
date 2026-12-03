@@ -1225,7 +1225,7 @@ export interface CaseStore extends SchemaCaseStore {
 	querySearchResults(
 		args: QueryArgs,
 		grouping?: Pick<GroupedQueryArgs, "indexIdentifier" | "indexGroupKey">,
-		capture?: true | "offered-primary-ids",
+		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
 

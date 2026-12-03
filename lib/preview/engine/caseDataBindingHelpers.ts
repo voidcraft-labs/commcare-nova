@@ -625,20 +625,15 @@ export async function readCases(
 		 */
 		searchPopulation?: SearchPopulation;
 	},
-	retainSearchResult?:
-		| {
-				kind: "instance";
-				keep: (
-					instance: import("@/lib/case-store/store").SearchResultInstance,
-				) => Promise<string>;
-		  }
-		| {
-				kind: "detail";
-				keep: (
-					offeredPrimaryIds: readonly string[],
-					rows: readonly CaseRowWithCalculated[],
-				) => Promise<string>;
-		  },
+	retainSearchResult?: {
+		keepInstance?: (
+			instance: import("@/lib/case-store/store").SearchResultInstance,
+		) => Promise<string>;
+		keepDetail?: (
+			offeredPrimaryIds: readonly string[],
+			rows: readonly CaseRowWithCalculated[],
+		) => Promise<string>;
+	},
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
 	const page = normalizeCaseListPage(args.page);
@@ -697,26 +692,31 @@ export async function readCases(
 			indexIdentifier: grouping.identifier,
 			indexGroupKey: grouping.key,
 		};
-		const found = retainSearchResult
-			? await store.querySearchResults(
-					query,
-					groupBy,
-					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
-				)
-			: await store.querySearchResults(query, groupBy);
+		const capture = retainSearchResult?.keepInstance
+			? retainSearchResult.keepDetail
+				? ("instance-and-offered-primary-ids" as const)
+				: true
+			: retainSearchResult?.keepDetail
+				? ("offered-primary-ids" as const)
+				: undefined;
+		const found =
+			capture === undefined
+				? await store.querySearchResults(query, groupBy)
+				: await store.querySearchResults(query, groupBy, capture);
 		let resultReceipt: string | undefined;
-		if (retainSearchResult?.kind === "instance") {
+		let resultDetailReceipt: string | undefined;
+		if (retainSearchResult?.keepInstance) {
 			if (found.instance === undefined)
 				throw new Error("The bounded search did not capture its response.");
-			resultReceipt = await retainSearchResult.keep(found.instance);
+			resultReceipt = await retainSearchResult.keepInstance(found.instance);
 		}
-		if (retainSearchResult?.kind === "detail") {
+		if (retainSearchResult?.keepDetail) {
 			if (found.offeredPrimaryIds === undefined)
 				throw new Error(
 					"The bounded search did not identify its offered cases.",
 				);
 			if (found.offeredPrimaryIds.length > 0)
-				resultReceipt = await retainSearchResult.keep(
+				resultDetailReceipt = await retainSearchResult.keepDetail(
 					found.offeredPrimaryIds,
 					found.rows,
 				);
@@ -724,7 +724,10 @@ export async function readCases(
 		const common = {
 			constraintSource: composedQuery.constraintSource,
 			searchMatchCount: found.primaryCount,
-			...(resultReceipt !== undefined && { resultReceipt }),
+			...((resultReceipt ?? resultDetailReceipt) !== undefined && {
+				resultReceipt: resultReceipt ?? resultDetailReceipt,
+			}),
+			...(resultDetailReceipt !== undefined && { resultDetailReceipt }),
 		};
 		if (!found.rows.length) {
 			// The empty state may explain what clearing a worker's answers

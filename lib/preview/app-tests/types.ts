@@ -437,6 +437,10 @@ export type AppTestScreen =
 			 *  (`PreviewSearchState`'s `listsNoRow`). */
 			listsNoRow?: true;
 			searchAnswers?: readonly { name: string; value: string }[];
+			resultDetails?: readonly {
+				readonly caseId: string;
+				readonly values: readonly import("../engine/searchResultDetailProjection").RetainedSearchCalculation[];
+			}[];
 			offset?: number;
 	  }
 	| {

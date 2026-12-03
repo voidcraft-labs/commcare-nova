@@ -1,3 +1,4 @@
+import type { CalculatedValue } from "@/lib/case-store/store";
 import type { SearchInputDef } from "@/lib/domain";
 import type { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -8,6 +9,35 @@ import {
 } from "./runtimeBindings";
 
 type Columns = ReturnType<typeof searchResultDetailColumns>;
+
+export type RetainedSearchCalculation = {
+	readonly columnUuid: Uuid;
+	readonly value: CalculatedValue;
+	readonly date?: true;
+};
+
+export function retainSearchCalculation(
+	columnUuid: Uuid,
+	value: CalculatedValue,
+): RetainedSearchCalculation {
+	return value instanceof Date
+		? { columnUuid, value: value.toISOString(), date: true }
+		: { columnUuid, value };
+}
+
+export function restoreSearchCalculation({
+	columnUuid,
+	value,
+	date,
+}: RetainedSearchCalculation): {
+	readonly columnUuid: Uuid;
+	readonly value: CalculatedValue;
+} {
+	return {
+		columnUuid,
+		value: date && typeof value === "string" ? new Date(value) : value,
+	};
+}
 
 /** Match the query input instance. An untouched empty draft has no node.
  * Asking for blank submits one empty node, which still counts as an answer. */
@@ -23,7 +53,7 @@ export function submittedSearchResultDetailAnswers(
 		(input) => input.kind !== "address" && referencedInputs.has(input.uuid),
 	);
 	const submitted =
-		referencedPrompts.length > 0 && !defaultSearch
+		referencedPrompts.length > 0
 			? withSearchInputExpressionValues(searchInputs, values, encoding)
 			: values;
 	const prompts = new Map(
@@ -38,9 +68,12 @@ export function submittedSearchResultDetailAnswers(
 	);
 	return new Map(
 		[...referencedInputs].map((uuid) => {
-			if (defaultSearch) return [uuid, null];
 			const prompt = prompts.get(uuid);
 			const value = submitted.get(prompt?.name ?? earlierNames.get(uuid) ?? "");
+			// Formplayer sends no prompt filters to HQ on the automatic search,
+			// but Core still writes the manager’s initialized answers to the
+			// search-input instance, including a present empty default.
+			if (defaultSearch) return [uuid, value ?? null];
 			const explicitlyBlank =
 				prompt !== undefined && searchesForBlank(prompt, submitted);
 			return [uuid, value || (explicitlyBlank ? "" : null)];
