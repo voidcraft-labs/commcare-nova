@@ -219,3 +219,97 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
             assert device_case.get("status") == "closed"
             assert device_case.findtext("case_name") == member_name
+
+
+@pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [
+    ("save_to_case_writes_a_fresh_case_as_another_type", "again", "visit", "household"),
+    ("save_to_case_conditionally_updates_under_earlier_type", "later", "patient", "visit"),
+], ids=["label-from-another-type", "conditional-write-after-retype"])
+def test_case_type_label_keeps_the_same_target_after_publish(
+    hq, core_runner, editor_driver, tmp_path, variant, block_name, saved_type, actual_type,
+):
+    from corehq import privileges
+
+    from proof.editors import vellum
+    from proof.editors.conftest import write_evidence
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import retain
+
+    with hq_check(BASE.configuration) as (state, record):
+        app_id, form = _survey_with_case_change(state, editor_driver, variant)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        form_id, xmlns = form.unique_id, form.xmlns
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            api_user = operations.seed_api_user(state, "case-target-label@example.invalid", edit_locations=True)
+
+        def read(stage, **extra):
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                captured = retain.app_reads(author, app_id, api_user)
+                project, media = retain.project_data_reads(author, app_id, api_user)
+            source = retain.reading_input(captured, project, media, BASE, claims="full")
+            if stage == "source":
+                write_evidence(f"{variant}-reader-source", source)
+            [reading] = retain.run_bundle([{
+                "id": f"{variant}-{stage}", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            }])
+            assert reading["kind"] == "read", reading.get("findings")
+            return reading
+
+        def worker(stage):
+            current = operations.held_app(state, app_id).get_form(form_id)
+            assert current.unique_id == form_id and current.xmlns == xmlns
+            source = etree.fromstring(current.source.encode())
+            [block] = source.xpath("//*[local-name()=$name]", name=block_name)
+            assert block.get(f"{VELLUM}case_type") == saved_type
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            rows = []
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as application:
+                assert application["admitted"], application["problems"]
+                for age in ("17", "30"):
+                    run = _survey_run(core_runner, application["app"], current, {
+                        "/data/age": age, "/data/full_name": "Kept earlier",
+                    })
+                    assert run["end"] == "submitted", run.get("refusal")
+                    submission, generated = unmarked_submission(run)
+                    submitted = etree.fromstring(submission)
+                    [landed] = submitted.xpath("//*[local-name()=$name]", name=block_name)
+                    case_id = landed.find(f"{CASE}case").get("case_id")
+                    server = operations.process_case_blocks(state, submission)
+                    assert server.refusal is None
+                    updated = server.touched[generated.get(case_id, case_id)].case
+                    database = etree.fromstring(form_step(run)["caseDb"].encode())
+                    [device] = database.xpath("case[@case_id=$key]", key=case_id)
+                    assert updated.type == device.get("case_type") == actual_type
+                    key = "seen" if block_name == "again" else "kept"
+                    wanted = "yes" if block_name == "again" else "Kept earlier"
+                    incoming = landed.findtext(f"{CASE}case/{CASE}update/{CASE}{key}")
+                    assert incoming == (None if block_name == "later" and age == "17" else wanted)
+                    assert updated.case_json.get(key) == device.findtext(key) == wanted
+                    rows.append({"age": age, "type": actual_type, "property": key, "submitted": incoming, "value": wanted})
+            write_evidence(f"{variant}-{stage}-effects", rows)
+
+        worker("hq-source")
+        reading = read("source")
+        doc = reading["held"][0]["found"]
+        [field] = [key for key, question in doc["fields"].items() if question["id"] == "full_name"
+                   and question["kind"] == "text"]
+        edit = "Household member name"
+        edited = read("nova-edit", emitApplication={
+            "appId": app_id, "domain": state.domain, "mutations": [{
+                "kind": "updateField", "uuid": field, "targetKind": "text",
+                "patch": {"label": {"parts": [{"kind": "text", "text": edit}]}},
+            }],
+        })
+        application = edited["application"]
+        with author.step("republish-case-type-label"):
+            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert result.status == 200 and result.response["success"], result
+        reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors
+        assert edit in reopened.stored_source
+        worker("nova-reopened")
+        read("published")
