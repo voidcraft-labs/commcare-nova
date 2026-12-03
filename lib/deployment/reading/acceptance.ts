@@ -876,6 +876,11 @@ function* fixedPointCheck(
 					knownCaseTypes: knownCaseTypesOf(doc),
 					knownPositionedCaseOperationIds:
 						knownPositionedCaseOperationIdsOf(doc),
+					knownSharedCaseKeys: input.reader.knownSharedCaseKeys,
+					knownKeyedCaseOrigins: input.reader.knownKeyedCaseOrigins,
+					knownKeyedCaseMembership: input.reader.knownKeyedCaseMembership,
+					knownNewCaseNamespaces: input.reader.knownNewCaseNamespaces,
+					knownKeyedCaseAnchors: input.reader.knownKeyedCaseAnchors,
 					knownFormEntryChoices: knownFormEntryChoicesOf(doc),
 					knownParentPathSearchNames: knownParentPathSearchNamesOf(doc),
 					knownProjectSearchNames: doc.appSettings.projectSearches,

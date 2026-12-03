@@ -105,8 +105,12 @@ export const saveToCasePlacementSchema = z.strictObject({
 		.strictObject({
 			caseType: caseTypeNameSchema.max(255),
 			prefix: z.string().refine(isAuthoredCaseIdPrefix),
+			/** An HQ edit assigned this block a different case key. */
+			newNamespace: z.literal(true).optional(),
 			/** Per-block Preview IDs that may have been saved before the group was read. */
 			legacyScopes: z.array(keyedCaseScopeSchema).min(2).optional(),
+			/** The first published block when it held this namespace alone. */
+			legacyAnchor: keyedCaseScopeSchema.optional(),
 		})
 		.optional(),
 	/** The native create can calculate its scalar leaves without Nova's wrappers. */
@@ -162,6 +166,13 @@ export function sameCasePlacement(a: CasePlacement, b: CasePlacement): boolean {
 				a.retypeIndex === b.retypeIndex &&
 				a.keyedCaseOrigin?.prefix === b.keyedCaseOrigin?.prefix &&
 				a.keyedCaseOrigin?.caseType === b.keyedCaseOrigin?.caseType &&
+				a.keyedCaseOrigin?.newNamespace === b.keyedCaseOrigin?.newNamespace &&
+				a.keyedCaseOrigin?.legacyAnchor?.formUuid ===
+					b.keyedCaseOrigin?.legacyAnchor?.formUuid &&
+				a.keyedCaseOrigin?.legacyAnchor?.operationUuid ===
+					b.keyedCaseOrigin?.legacyAnchor?.operationUuid &&
+				a.keyedCaseOrigin?.legacyAnchor?.caseType ===
+					b.keyedCaseOrigin?.legacyAnchor?.caseType &&
 				(a.keyedCaseOrigin?.legacyScopes ?? []).length ===
 					(b.keyedCaseOrigin?.legacyScopes ?? []).length &&
 				(a.keyedCaseOrigin?.legacyScopes ?? []).every((scope, index) => {
