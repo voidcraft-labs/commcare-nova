@@ -2289,7 +2289,9 @@ export const addressSearchInputSchema = searchInputBase.extend({
 	hidden: z.never().optional(),
 	addressReceiver: z.never().optional(),
 	hint: z.string().min(1).optional(),
-	allowBlank: z.never().optional(),
+	/** Web Apps can display the saved checkbox on an address picker. The
+	 * picker sends no answer directly, whether the box is ticked or not. */
+	allowBlank: z.literal(true).optional(),
 });
 export type AddressSearchInput = z.infer<typeof addressSearchInputSchema>;
 

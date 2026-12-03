@@ -547,6 +547,29 @@ test("A chosen address fills Search through its linked field and never sends the
 		await page.goto(`${peer.origin}/?platform=android&address`);
 		await expect(address).toHaveCount(0);
 		await expect(name).toBeEditable();
+
+		await page.goto(`${peer.origin}/?platform=web-apps&address-blank`);
+		await address.fill("Visit Road");
+		await page.getByRole("option", { name: "18 Visit Road" }).click();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await page.getByRole("button", { name: "Clear the address" }).click();
+		await expect(address).toHaveValue("");
+		const pickerBlank = page.locator('[data-search-for-blank="address"]');
+		const receiverBlank = page.locator('[data-search-for-blank="region"]');
+		await pickerBlank.check();
+		await expect(address).toHaveValue("18 Visit Road, Example Town");
+		await expect(name).toHaveValue("");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.fill("Worker entry");
+		await expect(receiverBlank).not.toBeChecked();
+		await name.blur();
+		await expect(receiverBlank).toBeChecked();
+		await page.getByRole("button", { name: "Search", exact: true }).click();
+		await expect
+			.poll(async () =>
+				JSON.parse(await page.getByLabel("Submitted search").innerText()),
+			)
+			.toEqual({ case_name: "Worker entry", "=blank:region": "true" });
 	} finally {
 		try {
 			if (!page.isClosed())
