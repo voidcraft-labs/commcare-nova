@@ -2,7 +2,13 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { columnSort, plainColumn } from "@/lib/domain";
 
-import { concat, literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	concat,
+	eq,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
 
 export const ANDROID_DEVICE_LOOKUP = {
 	appName: "Android Lookup Visits",
@@ -77,7 +83,15 @@ export function buildAndroidDeviceLookupBlueprint(
 												via: {
 													kind: "cases" as const,
 													source: "casedb" as const,
-													where: [],
+													where: [
+														eq(
+															term({ kind: "case-row-type" }),
+															term({
+																kind: "case-type",
+																caseType: seed.caseType,
+															}),
+														),
+													],
 												},
 											},
 										},
