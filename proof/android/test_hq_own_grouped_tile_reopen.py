@@ -91,6 +91,7 @@ def _tiled_case_menu(state, editor_driver, identifier):
             ("short", json.dumps(columns)),
             ("caseTileTemplate", json.dumps("person_simple")),
             ("multi_select", json.dumps(False)),
+            ("auto_select", json.dumps(False)),
             ("case_tile_group", json.dumps({"index_identifier": identifier, "header_rows": 2})),
         ],
     )
