@@ -53,6 +53,7 @@ import {
 } from "@/lib/doc/hooks/useCaseOperationFacts";
 import { useCaseOperations } from "@/lib/doc/hooks/useCaseOperations";
 import { useCasePlacements } from "@/lib/doc/hooks/useCasePlacements";
+import { useExpressionSlotContext } from "@/lib/doc/hooks/useExpressionSlotContext";
 import { useFormFieldEntries } from "@/lib/doc/hooks/useFormFieldEntries";
 import {
 	type CaseOperationIdVerdict,
@@ -128,6 +129,12 @@ export function CaseOperationInspectorBody({
 	const targetDraft = useCaseTargetDraft(formUuid, operationUuid);
 
 	const fieldEntries = useFormFieldEntries(formUuid);
+	const conditionContext = useExpressionSlotContext({
+		entity: "form",
+		uuid: formUuid,
+		slot: "case_operation_condition",
+		member: { operationUuid },
+	});
 	const sessionCaseAvailable = useFormHasSessionCase(moduleUuid, formUuid);
 	const moduleCaseType = useModuleCaseType(moduleUuid);
 
@@ -475,7 +482,12 @@ export function CaseOperationInspectorBody({
 								})
 							}
 							wouldStrandReads={(repeat) =>
-								operationReadsOutsideRepeat(fieldEntries, operation, repeat)
+								operationReadsOutsideRepeat(
+									fieldEntries,
+									operation,
+									repeat,
+									conditionContext?.form,
+								)
 							}
 							onChange={(repeat) =>
 								commit({

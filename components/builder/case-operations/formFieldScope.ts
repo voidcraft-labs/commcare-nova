@@ -31,6 +31,8 @@ import {
 	type Term,
 	walkExpressionTerms,
 } from "@/lib/domain/expression";
+import type { FormStructure } from "@/lib/domain/expression/formStructure";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 
 function declOf(entry: FormFieldEntry): EditorFormFieldDecl {
 	return {
@@ -56,15 +58,20 @@ export function operationFormFieldDecls(
 	entries: readonly (FormFieldEntry &
 		Partial<Pick<FormFieldEntryWithAncestors, "repeatAncestors">>)[],
 	repeat: Uuid | undefined,
+	form?: FormStructure,
 ): readonly EditorFormFieldDecl[] {
 	const ancestors = entries.find(
 		(entry) => entry.uuid === repeat,
 	)?.repeatAncestors;
+	const context = repeat === undefined ? [] : [...(ancestors ?? []), repeat];
 	return entries
 		.filter(
 			(entry) =>
 				carriesAnswer(entry) &&
-				operationCanReadFormField(entry.repeat, repeat, ancestors),
+				(operationCanReadFormField(entry.repeat, repeat, ancestors) ||
+					(form !== undefined &&
+						entry.repeatAncestors !== undefined &&
+						scalarRepeatPathFrom(form, entry.repeatAncestors, context))),
 		)
 		.map(declOf);
 }
@@ -104,9 +111,10 @@ export function operationReadsOutsideRepeat(
 	entries: readonly FormFieldEntry[],
 	operation: CaseOperation,
 	nextRepeat: Uuid | undefined,
+	form?: FormStructure,
 ): boolean {
 	const admissible = new Set(
-		operationFormFieldDecls(entries, nextRepeat).map((decl) => decl.uuid),
+		operationFormFieldDecls(entries, nextRepeat, form).map((decl) => decl.uuid),
 	);
 	return referencedFieldUuids(operation).some((uuid) => !admissible.has(uuid));
 }

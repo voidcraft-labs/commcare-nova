@@ -120,6 +120,7 @@ import {
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	checkExpression,
@@ -3071,22 +3072,23 @@ function validateOperationTerm(
 	if (term.kind !== "field") return;
 	const field = ctx.fields.get(term.uuid);
 	if (field === undefined) return;
+	const fieldRepeat = field.repeat;
+	const operationRepeat = operation.forEach?.repeat;
+	const operationPath =
+		operationRepeat === undefined
+			? []
+			: (ctx.fields.get(operationRepeat)?.repeatPath ?? []);
+	if (fieldRepeat !== undefined && !operationPath.includes(fieldRepeat)) {
+		const form = formExpressionFacts(ctx.doc, ctx.formUuid);
+		if (form && scalarRepeatPathFrom(form, field.repeatPath, operationPath))
+			return;
+	}
 	if (insideLookup) {
 		validateLookupFilterFieldCorrelation(ctx, operation, field, errors);
 		return;
 	}
 
-	const fieldRepeat = field.repeat;
-	const operationRepeat = operation.forEach?.repeat;
-	if (
-		operationCanReadFormField(
-			fieldRepeat,
-			operationRepeat,
-			operationRepeat === undefined
-				? []
-				: ctx.fields.get(operationRepeat)?.repeatPath,
-		)
-	)
+	if (operationCanReadFormField(fieldRepeat, operationRepeat, operationPath))
 		return;
 	if (operationRepeat === undefined) {
 		errors.push(

@@ -242,8 +242,13 @@ export function CaseOperationDetailCanvas({
 		? undefined
 		: "This form doesn't open with a case in hand";
 	const formFields = useMemo(
-		() => operationFormFieldDecls(fieldEntries, operation?.forEach?.repeat),
-		[fieldEntries, operation?.forEach?.repeat],
+		() =>
+			operationFormFieldDecls(
+				fieldEntries,
+				operation?.forEach?.repeat,
+				conditionContext?.form,
+			),
+		[fieldEntries, operation?.forEach?.repeat, conditionContext?.form],
 	);
 
 	/* Only the creates BEFORE this one are in scope: the same set the

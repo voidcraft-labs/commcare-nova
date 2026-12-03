@@ -265,6 +265,149 @@ async function loadCase(store: CaseStore, caseId: string) {
 }
 
 describe("engine → builder → executor acceptance", () => {
+	it.each([undefined, "no", "yes"])(
+		"submits a signed case close that reads a bounded repeat (%s)",
+		async (answer) => {
+			const count = answer === undefined ? 0 : 1;
+			const source = JSON.parse(
+				readFileSync(
+					`proof/hq-reads/worker-choice-journeys/bounded-repeat-reader-source-${count}.json`,
+					"utf8",
+				),
+			) as LaneReadInput;
+			const reading = await readForLane({ ...source, claims: "counts" });
+			if (reading.kind !== "read") throw new Error(JSON.stringify(reading));
+			const original = { ...reading.doc, appId: APP_ID };
+			const departure = Object.values(original.fields).find(
+				(field) => field.id === "departed" && field.kind === "text",
+			);
+			if (!departure)
+				throw new Error("The retained form needs a departure question.");
+			const admitted = mutationCommitVerdict(
+				original,
+				[
+					{
+						kind: "updateField",
+						uuid: departure.uuid,
+						targetKind: "text",
+						patch: { label: proseText("Did the member leave?") },
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+			const doc = admitted.nextDoc;
+			const module = doc.moduleOrder[0];
+			const form = doc.formOrder[module][1];
+			const caseType = doc.modules[module].caseType;
+			if (!caseType) throw new Error("The retained list needs a case type.");
+			const store = makeStore(true);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			for (const [case_id, case_name] of [
+				[SESSION_CASE, "Ada"],
+				[SECOND_SESSION_CASE, "Grace"],
+			]) {
+				await store.insert({
+					appId: APP_ID,
+					row: { case_id, case_type: caseType, case_name, properties: {} },
+				});
+			}
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module,
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "bounded repeat opening";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const input = buildEngineInput(doc, form, null);
+			if (!input) throw new Error("Expected a case close form.");
+			const engine = new FormEngine(
+				input,
+				caseType,
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device },
+			);
+			if (answer !== undefined)
+				engine.setValue("/data/rounds[0]/departed", answer);
+			const mutation = engine.computeSubmissionMutation({
+				caseIds: [SESSION_CASE],
+				entryKey: ENTRY_KEY,
+			});
+			expect(mutation.operationAnswers?.repeats[0]?.iterations).toHaveLength(
+				answer === undefined ? 0 : 1,
+			);
+			const projection = validateCaptureSubmissionProjection(mutation);
+			await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...buildCaseOperationProgramFromDoc({
+						device,
+						blueprint: doc,
+						mutation,
+						projection,
+						identity: IDENTITY,
+						opening: await verifyFormOpening(secret, audience, signed),
+					}),
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const cases = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType,
+			});
+			expect(cases.find((row) => row.case_id === SESSION_CASE)).toMatchObject({
+				status: answer === "yes" ? "closed" : "open",
+				case_name: "Ada",
+			});
+			expect(
+				cases.find((row) => row.case_id === SECOND_SESSION_CASE),
+			).toMatchObject({
+				status: "open",
+				case_name: "Grace",
+			});
+		},
+	);
+
 	const modes = ["always", "edit", "case-name", "case-property"] as const;
 	it.each(modes)(
 		"%s keeps the signed case facet's calendar day",

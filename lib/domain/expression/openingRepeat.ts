@@ -76,6 +76,19 @@ export function repeatHasAtMostOneRow(form: FormStructure, repeat: Uuid) {
 	return typeof members === "string" && selectAnswerTokens(members).length <= 1;
 }
 
+/** An unbound repeat on the answer's path needs a one-row guarantee. */
+export function scalarRepeatPathFrom(
+	form: FormStructure,
+	answer: readonly Uuid[],
+	context: readonly Uuid[],
+): boolean {
+	let common = 0;
+	while (common < answer.length && answer[common] === context[common]) common++;
+	return answer
+		.slice(common)
+		.every((repeat) => repeatHasAtMostOneRow(form, repeat));
+}
+
 /** Count-bound rows are retained when a count falls. Every initialization and
  * calculation that can supply the count must therefore stay at most one. */
 function countAtMostOne(

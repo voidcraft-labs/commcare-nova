@@ -194,6 +194,7 @@ import {
 } from "@/lib/domain/expression/context";
 import { compilerBugMessage } from "@/lib/domain/expression/errors";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
+import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
@@ -2168,6 +2169,7 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
+	ownConditions: readonly Expression[],
 	appendedRoot?: readonly Uuid[],
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
@@ -2251,6 +2253,86 @@ function caseOperationAnswerScopes(
 		}
 		rows.set(repeat, byParent);
 	}
+	const form =
+		repeats.length > 0 ? formExpressionFacts(doc, formUuid) : undefined;
+	const parents = new Map(
+		repeats.map(({ repeat, parentRepeat }) => [repeat, parentRepeat]),
+	);
+	const readsByScope = new Map<
+		Uuid | undefined,
+		ReadonlyMap<Uuid, readonly Uuid[]>
+	>();
+	const readsFrom = (scope: Uuid | undefined) => {
+		const cached = readsByScope.get(scope);
+		if (cached !== undefined) return cached;
+		const reads = new Map<Uuid, readonly Uuid[]>();
+		const path =
+			scope === undefined ? [] : (form?.fields.get(scope)?.repeats ?? []);
+		const context = scope === undefined ? [] : [...path, scope];
+		if (form !== undefined) {
+			for (const field of operationFormFieldRefs(
+				operations,
+				scope,
+				ownConditions,
+			)) {
+				const repeats = form.fields.get(field)?.repeats;
+				const last = repeats?.at(-1);
+				if (
+					repeats &&
+					last !== undefined &&
+					!context.includes(last) &&
+					scalarRepeatPathFrom(form, repeats, context)
+				)
+					reads.set(field, repeats);
+			}
+		}
+		readsByScope.set(scope, reads);
+		return reads;
+	};
+	const boundAnswers = (
+		entries: readonly SubmissionAnswerEntry[],
+		scope: Uuid | undefined,
+		index: number,
+	) => {
+		const reads = readsFrom(scope);
+		if (reads.size === 0) return bindings(entries);
+		const enclosing = new Map<Uuid, number>();
+		for (
+			let repeat = scope, row = index;
+			repeat !== undefined;
+			repeat = parents.get(repeat)
+		) {
+			enclosing.set(repeat, row);
+			row = supplied.get(repeat)?.parentIterations?.[row] ?? 0;
+		}
+		const resolve = (field: Uuid, path: readonly Uuid[]) => {
+			let parent = 0;
+			for (const repeat of path) {
+				const seen = enclosing.get(repeat);
+				if (seen !== undefined) {
+					parent = seen;
+					continue;
+				}
+				const children = rows.get(repeat)?.get(parent) ?? [];
+				if (children.length > 1) throw invalid();
+				if (children.length === 0)
+					return { fieldUuid: field, value: "", absent: true as const };
+				parent = children[0];
+			}
+			const last = path.at(-1) as Uuid;
+			return supplied
+				.get(last)
+				?.iterations[parent]?.find(({ fieldUuid }) => fieldUuid === field);
+		};
+		const derived = [...reads].flatMap(([field, path]) => {
+			const found = resolve(field, path);
+			return found === undefined ? [] : [found];
+		});
+		return bindings([
+			...entries.filter(({ fieldUuid }) => !reads.has(asUuid(fieldUuid))),
+			...derived,
+		]);
+	};
 	// Each instance gets the ordinal within its actual siblings, followed
 	// by those of its enclosing rows. The supplied arrays are flattened by
 	// repeat definition, so a flattened index cannot stand for position().
@@ -2269,12 +2351,12 @@ function caseOperationAnswerScopes(
 		positions.set(repeat, offsets);
 	}
 	const scopes: OperationScopeIterations[] = [
-		{ iterations: [bindings(answers.root)] },
+		{ iterations: [boundAnswers(answers.root, undefined, 0)] },
 		...repeats.map(({ repeat }) => ({
 			repeat,
 			iterations: (supplied.get(repeat)?.iterations ?? []).map(
 				(entries, index) => ({
-					...bindings(entries),
+					...boundAnswers(entries, repeat, index),
 					repeatPositions: positions.get(repeat)?.[index],
 				}),
 			),
@@ -2666,6 +2748,8 @@ function operationFormFieldRefs(
 			operation.owner,
 			operation.ownerAfterCreate?.value,
 			operation.rename,
+			operation.retypeExpression,
+			operation.action === "create" ? operation.typeExpression : undefined,
 			...(operation.target?.kind === "expression" ||
 			(operation.target?.kind === "new" && operation.target.expr !== undefined)
 				? [operation.target.expr]
@@ -2686,6 +2770,7 @@ function operationFormFieldRefs(
 			operation.ownerCondition,
 			operation.ownerAfterCreate?.condition,
 			operation.renameCondition,
+			operation.retypeCondition,
 			...(operation.writes ?? []).flatMap((write) =>
 				write.condition === undefined ? [] : [write.condition],
 			),
@@ -3219,11 +3304,16 @@ export function buildCaseOperationProgramFromDoc(args: {
 	});
 
 	const answers = mutation.operationAnswers ?? { root: [], repeats: [] };
+	const ownConditions = [
+		ownCase?.openCondition,
+		ownCase?.closeCondition,
+	].filter((condition): condition is Expression => condition !== undefined);
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
 		envelopeOperations.map(({ operation }) => operation),
+		ownConditions,
 		overlap?.appended,
 	);
 
@@ -3244,9 +3334,7 @@ export function buildCaseOperationProgramFromDoc(args: {
 		const referenced = operationFormFieldRefs(
 			envelopeOperations.map(({ operation }) => operation),
 			"repeat" in scope ? scope.repeat : undefined,
-			[ownCase?.openCondition, ownCase?.closeCondition].filter(
-				(condition): condition is Expression => condition !== undefined,
-			),
+			ownConditions,
 		);
 		return scope.iterations.some((iteration) =>
 			[...referenced].some((fieldUuid) => !iteration.formFields.has(fieldUuid)),
