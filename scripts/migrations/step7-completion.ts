@@ -6,6 +6,10 @@ import {
 import { searchResultsNameSchema } from "../../lib/domain/modules";
 import { uuidSchema } from "../../lib/domain/uuid";
 import {
+	convertKeyedCaseOrigins,
+	keyedCaseOriginFactsSchema,
+} from "./step7-keyed-cases";
+import {
 	convert as convertLocation,
 	sourceRevision,
 } from "./step7-location-capture.mjs";
@@ -68,6 +72,7 @@ export const completionSettingsSchema = z.strictObject({
 	locationCapture: z.json(),
 	menuLayouts: frozenMenuLayoutsSchema,
 	searchResults: frozenSearchResultsSchema,
+	keyedCaseOrigins: keyedCaseOriginFactsSchema,
 });
 
 /** Each current, published, historical and private snapshot takes the same
@@ -89,7 +94,12 @@ export function convert(
 		settings.menuLayouts.decisions,
 		coordinate,
 	);
-	return convertSearchResults(layouts, settings, {
+	const keyedCases = convertKeyedCaseOrigins(
+		layouts,
+		settings.keyedCaseOrigins,
+		coordinate,
+	);
+	return convertSearchResults(keyedCases, settings, {
 		appId: coordinate.appId,
 		projectId: coordinate.projectId,
 		purpose: coordinate.purpose,
