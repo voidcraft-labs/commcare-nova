@@ -1063,7 +1063,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			to: "2024-03-11",
 		});
 		expect(
-			webSearchRangeDraft([range], new Map([["dates:starting", "unfinished"]]))
+			webSearchRangeDraft([range], new Map([["=starting:dates", "unfinished"]]))
 				.unavailable?.inputUuid,
 		).toBe(range.uuid);
 	},
@@ -1186,7 +1186,7 @@ export const PLATFORM_MODEL_CHECKS = {
 						message,
 						undefined,
 						ANDROID,
-					),
+					).answers,
 				).toEqual(entered);
 		}
 	},
@@ -1256,7 +1256,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					rules,
-				),
+				).answers,
 			).toEqual(entered);
 			expect(
 				applySearchAddressMessage(
@@ -1266,7 +1266,7 @@ export const PLATFORM_MODEL_CHECKS = {
 					message,
 					undefined,
 					WEB_APPS,
-				).has("village"),
+				).answers.has("village"),
 			).toBe(false);
 		}
 	},
@@ -1372,7 +1372,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			{ city: "Example Town" },
 			undefined,
 			rules,
-		);
+		).answers;
 		const cleared = applySearchAddressMessage(
 			picked,
 			inputs,
@@ -1380,7 +1380,7 @@ export const PLATFORM_MODEL_CHECKS = {
 			null,
 			undefined,
 			rules,
-		);
+		).answers;
 		expect(searchInputAnswerKeys(inputs)).toEqual(new Set(["village", "city"]));
 		expect(picked.get("village")).toBe("Hand-entered village");
 		expect(cleared.get("village")).toBe("Hand-entered village");

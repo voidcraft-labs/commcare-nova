@@ -412,6 +412,10 @@ function printWith(
 				emit(caseReferenceText(term.caseType, term.property));
 				break;
 			case "input": {
+				if (term.originalSearchContext) {
+					emit("current()");
+					break;
+				}
 				if (term.relativeToAnswer) {
 					emit(".");
 					break;
@@ -670,6 +674,11 @@ function printWith(
 				break;
 			case "case-list-lookup-count":
 				emit("case-list-lookup-count()");
+				return;
+			case "case-list-lookup-counts":
+				emit(
+					`case-list-lookup-${node.includesOpeningValue ? "values" : "counts"}(${node.position ?? ""})`,
+				);
 				return;
 			case "case-list-search-text":
 				emit(CASE_LIST_SEARCH_TEXT_PATH);

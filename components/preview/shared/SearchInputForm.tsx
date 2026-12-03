@@ -143,27 +143,53 @@ function AddressSearchRow({
 	input,
 	value,
 	onCommit,
+	onRestore,
+	onBlankChanged,
 }: {
 	readonly input: Extract<SearchInputDef, { kind: "address" }>;
 	readonly value: string;
+	readonly onRestore: (value: string) => void;
+	readonly onBlankChanged: (checked: boolean) => void;
 	readonly onCommit: (
 		value: string,
 		message?: QuestionMessage,
 	) => Promise<boolean>;
 }) {
 	const label = useId();
+	const [blankChecked, setBlankChecked] = useState(false);
+	const [renderVersion, setRenderVersion] = useState(0);
+	const selected = useRef<string | undefined>(undefined);
 	return (
 		<Field>
 			<FieldLabel id={label}>{input.label}</FieldLabel>
 			<AddressEntryField
+				key={renderVersion}
 				context="search"
 				field={input}
 				state={{ value, touched: false, valid: true }}
 				labelledBy={label}
-				onCommit={onCommit}
+				onCommit={async (next, message) => {
+					const accepted = await onCommit(next, message);
+					if (accepted && message) selected.current = next;
+					return accepted;
+				}}
 			/>
 			{input.hint !== undefined && (
 				<FieldDescription>{input.hint}</FieldDescription>
+			)}
+			{input.allowBlank && (
+				<SearchBlankCheckbox
+					input={input}
+					checked={blankChecked}
+					onChange={(checked) => {
+						setBlankChecked(checked);
+						onBlankChanged(checked);
+						if (selected.current !== undefined) {
+							onRestore(selected.current);
+							setRenderVersion((current) => current + 1);
+						}
+					}}
+				/>
 			)}
 		</Field>
 	);
@@ -395,6 +421,62 @@ export function SearchInputForm({
 		readonly values: ReadonlyMap<string, string>;
 	}>({ key: scopeKey, values: new Map() });
 	const [addressReset, setAddressReset] = useState(0);
+	// A picker updates connected models first. Web Apps reads the visible
+	// checkbox only after a validation response repaints a choice widget.
+	const pendingAddressBlanks = useRef({
+		scope: scopeKey,
+		values: new Map<string, boolean>(),
+		typed: new Set<string>(),
+	});
+	const addressBlanks = () => {
+		if (pendingAddressBlanks.current.scope !== scopeKey)
+			pendingAddressBlanks.current = {
+				scope: scopeKey,
+				values: new Map(),
+				typed: new Set(),
+			};
+		return pendingAddressBlanks.current;
+	};
+	const changeAddressBlank = (
+		source: SearchInputDef["uuid"],
+		checked: boolean,
+	) => {
+		const { values } = addressBlanks();
+		for (const input of searchInputs) {
+			if (input.kind === "address" || input.allowBlank !== true) continue;
+			const receiver = input.addressReceiver;
+			if (receiver?.kind === "address" && receiver.source === source)
+				values.set(searchForBlankKey(input.name), checked);
+		}
+	};
+	const readRefreshedAddressBlanks = () => {
+		const applied = new Map<string, boolean>();
+		const { values } = addressBlanks();
+		if (!values.size || choicesRead.kind !== "read") return applied;
+		for (const input of searchInputs) {
+			const key = searchForBlankKey(input.name);
+			const blank = values.get(key);
+			if (
+				blank === undefined ||
+				choicesRead.value.choices.get(input.uuid) === undefined
+			)
+				continue;
+			applied.set(key, blank);
+		}
+		return applied;
+	};
+	const applyRefreshedAddressBlanks = (
+		candidate: SearchInputValues,
+		changes: ReadonlyMap<string, boolean>,
+	): SearchInputValues => {
+		if (changes.size === 0) return candidate;
+		const next = new Map(candidate);
+		for (const [key, checked] of changes) {
+			if (checked) next.set(key, "true");
+			else next.delete(key);
+		}
+		return next;
+	};
 	const displayed = useMemo<ReturnType<typeof webSearchRangeDraft>>(
 		() =>
 			platformRules.searchRangeStartingValue === "date-picker"
@@ -656,6 +738,18 @@ export function SearchInputForm({
 	// keeps the emitted map tight + avoids spurious entries that
 	// would only ever evaluate to "no clause" downstream.
 	const setKey = (key: string, next: string, discard?: string) => {
+		const pending = addressBlanks();
+		const changed = searchInputs.find((input) => input.name === key);
+		const typed =
+			changed !== undefined &&
+			"type" in changed &&
+			(changed.type === "text" || changed.type === "barcode");
+		if (typed && pending.values.size > 0) pending.typed.add(key);
+		if (!typed && searchDraftPart(key)?.part === "blank")
+			pending.values.delete(key);
+		const refreshed = typed
+			? new Map<string, boolean>()
+			: readRefreshedAddressBlanks();
 		setDraft((prev) => {
 			const updated = new Map(
 				platformRules.searchRangeStartingValue === "date-picker"
@@ -673,8 +767,16 @@ export function SearchInputForm({
 			} else {
 				updated.set(key, next);
 			}
-			return widgetAnswers(updated);
+			return widgetAnswers(applyRefreshedAddressBlanks(updated, refreshed));
 		});
+	};
+	const finishTyping = (name: string) => {
+		if (!addressBlanks().typed.delete(name)) return;
+		const refreshed = readRefreshedAddressBlanks();
+		if (refreshed.size > 0)
+			setDraft((previous) =>
+				widgetAnswers(applyRefreshedAddressBlanks(previous, refreshed)),
+			);
 	};
 	const setAddress = (
 		source: Extract<SearchInputDef, { kind: "address" }>,
@@ -690,16 +792,20 @@ export function SearchInputForm({
 		// Web Apps emits nothing when the worker types after selecting an
 		// address. A pick and an explicit clear publish one update.
 		if (message === undefined) return;
-		setDraft((previous) =>
-			applySearchAddressMessage(
+		const refreshed = readRefreshedAddressBlanks();
+		setDraft((previous) => {
+			const applied = applySearchAddressMessage(
 				widgetAnswers(previous),
 				searchInputs,
 				source.uuid,
 				message,
 				choicesRead.kind === "read" ? choicesRead.value.choices : undefined,
 				platformRules,
-			),
-		);
+			);
+			return applied.changedField
+				? applyRefreshedAddressBlanks(applied.answers, refreshed)
+				: applied.answers;
+		});
 	};
 	const submit = async (candidate: SearchInputValues, quiet = false) => {
 		if (onSubmit === undefined || awaitingWorker) return;
@@ -723,6 +829,8 @@ export function SearchInputForm({
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
 			setAddressScope({ key: scopeKey, values: new Map() });
+			addressBlanks().values.clear();
+			addressBlanks().typed.clear();
 			setAddressReset((previous) => previous + 1);
 			lastValidatedDraftRef.current = undefined;
 			setValidationState({ scopeKey, attempted: false, errors: new Map() });
@@ -797,6 +905,8 @@ export function SearchInputForm({
 						? (addressScope.values.get(input.uuid) ?? "")
 						: ""
 				}
+				onRestore={(value) => setAddress(input, value)}
+				onBlankChanged={(checked) => changeAddressBlank(input.uuid, checked)}
 				onCommit={async (value, message) => {
 					setAddress(input, value, message);
 					return true;
@@ -843,6 +953,10 @@ export function SearchInputForm({
 	return (
 		<search aria-label={landmarkLabel}>
 			<form
+				onBlur={(event) => {
+					if (event.target instanceof HTMLInputElement)
+						finishTyping(event.target.name);
+				}}
 				onSubmit={async (event) => {
 					event.preventDefault();
 					if (!submitAvailable || validating || awaitingWorker) return;
@@ -971,29 +1085,47 @@ interface SearchInputRowProps {
  */
 function SearchInputRow(props: SearchInputRowProps) {
 	const { input, draft, setKey, offerBlank } = props;
-	const { language } = useBuilderLanguage();
-	const blankId = useId();
 	const widget = <SearchInputWidget {...props} />;
 	if (!offerBlank || input.allowBlank !== true) return widget;
 	const blankKey = searchForBlankKey(input.name);
 	return (
 		<div className="flex flex-col gap-2">
 			{widget}
-			<label
-				htmlFor={blankId}
-				className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
-			>
-				<Checkbox
-					id={blankId}
-					data-search-for-blank={input.name}
-					checked={draft.get(blankKey) === "true"}
-					onCheckedChange={(next) => setKey(blankKey, next ? "true" : "")}
-				/>
-				{runtimeMessage(language, "searchForBlank", {
-					label: input.label || input.name,
-				})}
-			</label>
+			<SearchBlankCheckbox
+				input={input}
+				checked={draft.get(blankKey) === "true"}
+				onChange={(checked) => setKey(blankKey, checked ? "true" : "")}
+			/>
 		</div>
+	);
+}
+
+function SearchBlankCheckbox({
+	input,
+	checked,
+	onChange,
+}: {
+	readonly input: Pick<SearchInputDef, "name" | "label">;
+	readonly checked: boolean;
+	readonly onChange: (checked: boolean) => void;
+}) {
+	const { language } = useBuilderLanguage();
+	const id = useId();
+	return (
+		<label
+			htmlFor={id}
+			className="flex cursor-pointer items-center gap-2 text-sm text-nova-text"
+		>
+			<Checkbox
+				id={id}
+				data-search-for-blank={input.name}
+				checked={checked}
+				onCheckedChange={onChange}
+			/>
+			{runtimeMessage(language, "searchForBlank", {
+				label: input.label || input.name,
+			})}
+		</label>
 	);
 }
 
