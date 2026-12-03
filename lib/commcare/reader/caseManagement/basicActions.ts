@@ -9,7 +9,7 @@
  */
 import { type Element, isTag } from "domhandler";
 import {
-	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
 	type BlueprintDoc,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -1204,7 +1204,7 @@ export type PropertyNameClass =
 
 export function propertyNameClass(key: string): PropertyNameClass | undefined {
 	if (
-		AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(key) &&
+		BASIC_CASE_PROPERTY_NAME_PATTERN.test(key) &&
 		!RESERVED_CASE_PROPERTIES.has(key) &&
 		!HQ_CASE_RESERVED_WORDS.has(key)
 	)

@@ -15,6 +15,77 @@
  * HQ before that read is kept. Pure: no I/O.
  */
 
+import { type BlueprintDoc, effectiveAppLocalization } from "@/lib/domain";
+import { describeCarrier, walkAssetRefs } from "@/lib/domain/mediaRefs";
+import { navigationAssetPackaged } from "@/lib/domain/navigationMedia";
+import type { HqAppSource } from "./hq/appSource";
+import { type AssetManifest, jrFileRef } from "./multimedia/assetWirePath";
+
+/** A completed logo upload keeps its slot's exact path and its media ID. */
+export function isUploadedLogoReference(
+	slot: string,
+	ref: unknown,
+): ref is { path: string; m_id: string } {
+	if (typeof ref !== "object" || ref === null || Array.isArray(ref))
+		return false;
+	const { path, m_id: mediaId } = ref as { path?: unknown; m_id?: unknown };
+	if (typeof mediaId !== "string" || mediaId === "") return false;
+	const prefix = `jr://file/commcare/logo/data/${slot}`;
+	if (typeof path !== "string" || !path.startsWith(prefix)) return false;
+	const extension = path.slice(prefix.length);
+	return (
+		extension === "" || (extension.startsWith(".") && !extension.includes("/"))
+	);
+}
+
+export function uploadedLogoPaths(
+	logoRefs: Readonly<Record<string, unknown>>,
+): Set<string> {
+	const paths = new Set<string>();
+	for (const [slot, reference] of Object.entries(logoRefs))
+		if (isUploadedLogoReference(slot, reference)) paths.add(reference.path);
+	return paths;
+}
+
+export function missingNavigationLogoCarriers(
+	doc: BlueprintDoc,
+	assets: AssetManifest,
+	source: Pick<HqAppSource, "logoRefs" | "multimediaMap"> | null,
+	unverified?: ReadonlySet<string>,
+): string[] {
+	const paths = new Set(
+		source?.multimediaMap?.flatMap((entry) =>
+			entry.mediaType === "CommCareImage" && entry.multimediaId
+				? [entry.path]
+				: [],
+		),
+	);
+	const logoPaths = uploadedLogoPaths(source?.logoRefs ?? {});
+	const languages = effectiveAppLocalization(doc.localization);
+	return [...walkAssetRefs(doc)].flatMap((reference) => {
+		const { location, assetId } = reference;
+		if (!location.iconPackagedByLogo || !location.language) return [];
+		if (
+			navigationAssetPackaged(
+				doc,
+				languages,
+				"icon",
+				location.language,
+				assetId,
+			)
+		)
+			return [];
+		const asset = assets.get(assetId);
+		const path = asset && jrFileRef(asset.wirePath);
+		return !path ||
+			!logoPaths.has(path) ||
+			!paths.has(path) ||
+			unverified?.has(path)
+			? [describeCarrier(reference)]
+			: [];
+	});
+}
+
 function isPathOnlyEntry(entry: unknown): boolean {
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
 		return false;

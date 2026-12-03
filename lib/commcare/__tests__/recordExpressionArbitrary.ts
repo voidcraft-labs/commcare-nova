@@ -816,6 +816,7 @@ export const KIND_BUILDERS: { readonly [K in Expression["kind"]]: Builder } = {
 			? fc.constant({ kind: "here" })
 			: undefined,
 	"case-list-lookup-count": () => undefined,
+	"case-list-lookup-counts": () => undefined,
 	"case-list-search-text": (request) =>
 		gives(request, "text")
 			? fc.constant({ kind: "case-list-search-text" })
@@ -923,6 +924,8 @@ export const RECORD_KIND_COVERAGE: Partial<Record<Expression["kind"], string>> =
 		"choice-name": "Only form logic reads a choice's name.",
 		"case-list-lookup-count":
 			"Only a form opening directly from a companion lookup can read its count.",
+		"case-list-lookup-counts":
+			"The ordered lookup result counts are available only in a form.",
 		"case-list-search-text": "The record dialect has no spelling for it.",
 		"case-text":
 			"Only a calculated column with translated text reads one of its pieces.",
