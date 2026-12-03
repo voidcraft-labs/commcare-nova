@@ -615,6 +615,7 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
     "wording-from-hint", "wording-from-required-message", "wording-from-check-message", "shared-saved-caption",
     "group-key-with-equals", "group-key-with-trailing-space",
     "wording-from-check-original-context", "wording-from-check-self-path",
+    "ungrouped-first", "ungrouped-middle", "ungrouped-last",
 ])
 def test_hq_build_uses_the_saved_search_group_keys(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, layout,
@@ -656,6 +657,12 @@ def test_hq_build_uses_the_saved_search_group_keys(
         rows = [row.to_json() for row in app.get_module(0).search_config.properties]
         if layout == "field-under-a-different-heading":
             rows[1]["group_key"] = rows[2]["group_key"]
+        elif layout.startswith("ungrouped-"):
+            index = {"ungrouped-first": 0, "ungrouped-middle": 2, "ungrouped-last": len(rows)}[layout]
+            rows.insert(index, {
+                "doc_type": "CaseSearchProperty", "name": "ward",
+                "label": {"en": "Ward"}, "exclude": True,
+            })
         elif layout == "group-key-with-no-heading":
             rows[1]["group_key"] = "older_unlabeled_group"
         elif layout in opaque_keys:
@@ -698,7 +705,19 @@ def test_hq_build_uses_the_saved_search_group_keys(
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(0), unit=unit)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         properties = operations.held_app(unit, app_id).get_module(0).search_config.properties
-        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row["group_key"]) for row in rows]
+        assert [(row.name, row.group_key) for row in properties] == [(row["name"], row.get("group_key")) for row in rows]
+        if layout.startswith("ungrouped-"):
+            with pytest.raises(webapps_hq.ReleaseRefused) as refused:
+                with project.released(formplayer_runner):
+                    pytest.fail("HQ built the app with an ungrouped Search field")
+            errors = refused.value.__cause__.errors
+            assert [(error["type"], error["property"]) for error in errors] == [
+                ("invalid grouping from ungrouped search property", "ward"),
+            ]
+            evidence(f"search-uses-saved-group-keys-{layout}", {
+                "saved": [row.to_json() for row in properties], "buildErrors": errors,
+            })
+            return
         with project.released(formplayer_runner) as release:
             run = Session(release, editor_driver).run([
                 *steps.open_app("Inline"), *steps.choose("Followup"), steps.SCREEN,

@@ -836,6 +836,81 @@ def test_published_android_search_keeps_the_saved_keys_when_web_apps_cannot_open
             assert changed["label"] == "Name in Nova"
 
 
+@pytest.mark.parametrize("name", ['worker "zone"', "worker's zone"], ids=["double-quote", "apostrophe"])
+def test_android_uses_a_single_quoted_xpath_reference_for_a_search_answer(android_documents, hq, android_walk_evidence, name):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [
+            {"doc_type": "CaseSearchProperty", "name": name, "label": {"en": "Zone"}, "exclude": True},
+        ])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-key-quotes", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"key": name, "walk": walk})
+            if "'" in name:
+                assert not any("query" in step for step in walk.get("steps", [])), walk
+                raised = walk["raised"]
+                assert raised["class"] == "java.lang.NullPointerException", raised
+                assert 'Cannot invoke "Object.getClass()"' in raised["message"], raised
+            else:
+                query = next(step["query"] for step in walk["steps"] if "query" in step)
+                assert query["opened"] and list(query["prompts"]) == [name], query
+
+
+@pytest.mark.parametrize("expression", [".", "current()"], ids=["self", "original-context"])
+def test_android_sends_search_answers_without_evaluating_the_saved_check(
+    android_documents, hq, android_walk_evidence, expression,
+):
+    from proof.android import observe
+    from proof.formplayer import hq as formplayer_hq
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.observe import casedata
+    from proof.observe.record import Blobs
+    from proof.rules.conftest import published
+
+    document = android_documents["search-remote-grouped-prompts"]
+    command = "search_command.m0"
+    with published(document, None) as app:
+        unit, app_id = app.unit, app.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        ops.set_json(author, app_id, "/modules/0/search_config/properties", [{
+            "doc_type": "CaseSearchProperty", "name": "case_name", "label": {"en": "Name"},
+            "validations": [{
+                "doc_type": "Assertion",
+                "test": f"string-length({expression}) < {len(observe.QUERY_ANSWER)}",
+                "text": {"en": "The answer is too long"},
+            }],
+        }])
+        with formplayer_hq.serve(unit, document, app_id, database=casedata.document_case_database(document)) as served:
+            blobs = Blobs()
+            probe = observe.app(served, blobs, label="search-validation-context", archive=observe.release_archive(served), commands=[command], views=True)
+            answer = blobs.get_json(probe["answer"])
+            assert answer["install"] == "Installed", answer
+            walk = answer["walks"][command]
+            android_walk_evidence({"expression": expression, "walk": walk})
+            queries = [step["query"] for step in walk.get("steps", []) if "query" in step]
+            [query] = queries
+            typed = query["withAnswer"]
+            assert typed["answer"] == observe.QUERY_ANSWER
+            assert typed["RemoteQuerySessionManager.getErrors"] == {}, walk
+            assert typed["RemoteQuerySessionManager.getRawQueryParams"]["case_name"] == [observe.QUERY_ANSWER], walk
+
+
 @pytest.mark.parametrize("variant_name", [
     "address-picker-with-stored-default",
     "address-picker-with-a-calculated-default",

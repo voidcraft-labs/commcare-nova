@@ -138,7 +138,7 @@ export const configureCaseListInputSchema = z
 			.nullable()
 			.optional()
 			.describe(
-				"Open a companion Android app to search the case list. Give its action and lookup name, fixed text, a sum of two whole numbers, or worker-account values to send, and ordered fallback response names. evaluateExtras keeps evaluation enabled on Android installations that would otherwise send the saved argument text. icon is an optional Project image asset id. For a row layout, resultHeading shows the companion’s confidence for returned keys. Keys match record IDs unless resultProperty names case_name or a custom text property on the list’s one record type. Set resultKeyAffixes.prefix or resultKeyAffixes.suffix if the companion adds fixed text to each key. null removes the lookup; omission leaves it unchanged.",
+				"Open a companion Android app to search the case list. Give its action and lookup name, the arguments to send in order, and ordered fallback response names. An argument can hold fixed text, a worker-account value, a sum of two whole numbers, or a formula with a stable uuid. The arguments run before the worker picks a case. evaluateExtras keeps evaluation enabled on installations that would otherwise send the saved argument text. icon is an optional Project image asset ID. To show confidence in a row layout, set resultHeading. Keys match record IDs unless resultProperty names case_name or a custom text property on the list’s one record type. Use resultKeyAffixes when the companion adds fixed text to a key. To compute the full key for each case, set resultFormula and leave the property and affixes empty. Use null to remove the lookup. Omit it to keep the existing setup.",
 			),
 		emptyText: caseListWordingSchema
 			.nullable()
