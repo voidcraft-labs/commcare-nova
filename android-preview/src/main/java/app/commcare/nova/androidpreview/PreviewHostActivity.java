@@ -7,7 +7,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.TextView;
@@ -125,6 +127,15 @@ public final class PreviewHostActivity extends Activity {
                 browser.getSettings().getUserAgentString() + " NovaAndroidPreviewHost/1");
         browser.setWebViewClient(new WebViewClient() {
             @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse error) {
+                if (!request.isForMainFrame() || !ownOrigin(request.getUrl())) return;
+                if (BuildConfig.DEBUG) {
+                    Log.w("NovaPreviewHost", "Preview page returned " + error.getStatusCode()
+                            + " at " + request.getUrl().getEncodedPath());
+                }
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest navigation) {
                 return navigation.isForMainFrame() && follow(view, navigation.getUrl());
             }
@@ -139,11 +150,11 @@ public final class PreviewHostActivity extends Activity {
     }
 
     private boolean follow(WebView view, Uri destination) {
-        Uri current = Uri.parse(view.getUrl() == null ? BuildConfig.NOVA_ORIGIN : view.getUrl());
-        if (!ownOrigin(destination) || !ownOrigin(current)) return true;
-        if (PreviewCalloutActivity.capability(destination) == null) {
-            return !("/build/" + app).equals(destination.getEncodedPath());
-        }
+        if (!ownOrigin(destination)) return true;
+        if (("/build/" + app).equals(destination.getEncodedPath())) return false;
+        Uri current = view.getUrl() == null ? null : Uri.parse(view.getUrl());
+        if (!ownOrigin(current) || !("/build/" + app).equals(current.getEncodedPath())
+                || PreviewCalloutActivity.capability(destination) == null) return true;
         startActivity(new Intent(this, PreviewCalloutActivity.class).setData(destination));
         return true;
     }

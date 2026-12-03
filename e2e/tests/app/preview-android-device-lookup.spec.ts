@@ -304,7 +304,21 @@ test("the signed Android host automatically starts a companion when the worker o
 
 		const host = await device.webView({ pkg: companion });
 		const runtime = await host.page();
-		await runtime.waitForURL(`**/build/${automaticAppId}`);
+		try {
+			await runtime.waitForURL(`**/build/${automaticAppId}`);
+		} catch (error) {
+			const { stdout } = await execFile("adb", [
+				"logcat",
+				"-d",
+				"-s",
+				"NovaPreviewHost:W",
+			]);
+			const current = new URL(runtime.url());
+			throw new Error(
+				`Android Preview stayed on ${current.pathname}. ${stdout.trim()}`,
+				{ cause: error },
+			);
+		}
 		await runtime.getByRole("button", { name: "Preview", exact: true }).click();
 		const preview = runtime.locator("main[data-preview-scroll-container]");
 		await preview.getByRole("button", { name: "Start", exact: true }).click();
