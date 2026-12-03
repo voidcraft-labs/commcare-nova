@@ -72,6 +72,8 @@ const addressUuid = testUuid("search-address");
 const addressBlank = new URLSearchParams(window.location.search).has(
 	"address-blank",
 );
+const requiredAddressReceiver =
+	new URLSearchParams(window.location.search).get("address-blank") === "text";
 const addressPicker =
 	addressBlank || new URLSearchParams(window.location.search).has("address");
 const repeatedHeadings = new URLSearchParams(window.location.search).has(
@@ -136,7 +138,12 @@ const inputs: SearchInputDef[] = [
 					parts: ["us_state" as const, "city" as const],
 				},
 			}),
-			...(searchesForBlank && { allowBlank: true as const }),
+			...((searchesForBlank || requiredAddressReceiver) && {
+				allowBlank: true as const,
+			}),
+			...(requiredAddressReceiver && {
+				required: { message: "Enter a patient name or include blank names." },
+			}),
 			...(unmessaged && { required: { noMessage: true as const } }),
 		},
 	),
