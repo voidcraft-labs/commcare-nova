@@ -57,7 +57,8 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	countsOwnRestoredType,
-	restoredColumnCountMatch,
+	isRestoredCaseCountSource,
+	readsRestoredCaseCount,
 } from "@/lib/domain/expression/ruleSets";
 import {
 	asTemporalType,
@@ -66,6 +67,7 @@ import {
 	type TemporalType,
 } from "@/lib/domain/expression/temporalType";
 import {
+	expressionRowScope,
 	hasCaseCopyOutput,
 	scalarDataType,
 	typeOf,
@@ -77,7 +79,11 @@ import type {
 	RelationPath,
 	SwitchCase,
 } from "@/lib/domain/expression/types";
-import { isConditionArm, isRelationPath } from "@/lib/domain/expression/types";
+import {
+	isConditionArm,
+	isRelationPath,
+	submittedAnswerOperand,
+} from "@/lib/domain/expression/types";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import { compileTableLookup } from "./compileLookup";
 import {
@@ -258,16 +264,25 @@ export function compileExpression(
 		case "switch":
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
-			const match = restoredColumnCountMatch(expr, ctx.currentCaseType);
+			const answer = submittedAnswerOperand(expr);
+			if (answer !== undefined) {
+				const value = compileTerm(answer, ctx);
+				return eb.case().when(value, "is", null).then(0).else(1).end();
+			}
 			if (
 				ctx.currentCaseType !== undefined &&
 				ctx.reading === "casedb" &&
-				(match !== undefined ||
-					countsOwnRestoredType(expr, ctx.currentCaseType))
+				countsOwnRestoredType(expr, ctx.currentCaseType)
 			)
-				return restoredTypeRows(ctx, ctx.currentCaseType, match).select(
+				return restoredTypeRows(ctx, ctx.currentCaseType).select(
 					eb.fn.countAll<number>().as("n"),
 				);
+			if (
+				ctx.reading === "casedb" &&
+				!isRelationPath(expr.via) &&
+				isRestoredCaseCountSource(expr.via)
+			)
+				return compileRestoredCaseCount(expr.via, ctx);
 			if (!isRelationPath(expr.via))
 				throw new Error(
 					compilerBugMessage({
@@ -317,6 +332,12 @@ export function compileExpression(
 				}),
 			);
 		case "call":
+			if (expr.fn === "string") {
+				const answer = submittedAnswerOperand(expr);
+				if (answer !== undefined)
+					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
+			}
+		// fall through to the shared compiler error for calls without a SQL rule.
 		case "case-text":
 		case "itext":
 		case "choice-name":
@@ -327,6 +348,7 @@ export function compileExpression(
 		case "selected-cases":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
+		case "case-list-lookup-counts":
 			throw new Error(
 				compilerBugMessage({
 					where: "compileExpression",
@@ -509,6 +531,12 @@ export function compileReadingText(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
 	if (canReturnNumericCaseText(expr, ctx)) return caseScalarText(expr, ctx);
+	if (
+		ctx.reading === "casedb" &&
+		isNumericOperand(expr, ctx) &&
+		readsRestoredCaseCount(expr)
+	)
+		return caseScalarText(expr, ctx);
 	const compiled = compileExpression(expr, ctx);
 	if (
 		ctx.reading !== "results" ||
@@ -877,17 +905,31 @@ function compileArith(
 	// int8 range on admitted integral literals and intermediate expressions.
 	const leftExpr = compileCast(left, "numeric", ctx);
 	const rightExpr = compileCast(right, "numeric", ctx);
-	// A restored candidate witnesses its own type count. The planner can
-	// still reach the expression before filtering out unrestored candidates.
-	const divisor =
-		op === "div" &&
-		ctx.reading === "casedb" &&
-		countsOwnRestoredType(right, ctx.currentCaseType)
-			? eb.fn("nullif", [rightExpr, eb.lit(0)])
-			: rightExpr;
 	const opToken = ARITH_OP_TO_SQL[op];
-	const result = eb.parens(eb(leftExpr, opToken, divisor));
-	return op === "quotient" ? eb.fn("trunc", [result]) : result;
+	if (ctx.reading === "casedb" && (op === "div" || op === "mod")) {
+		// PostgreSQL raises on a zero divisor. Core represents a nonzero
+		// divided by zero as infinity, and zero divided by zero or a
+		// remainder by zero as NaN. Null carries unordered NaN in SQL.
+		const result = eb(
+			leftExpr,
+			opToken,
+			eb.fn("nullif", [rightExpr, eb.lit(0)]),
+		);
+		const number = sql`nullif(${result}, 'NaN'::numeric)`;
+		if (op === "mod") return number;
+		return sql`case when ${rightExpr} = 0 then
+			case when ${leftExpr} > 0 then 'Infinity'::numeric
+				when ${leftExpr} < 0 then '-Infinity'::numeric end
+			else ${number} end`;
+	}
+	const result = eb.parens(eb(leftExpr, opToken, rightExpr));
+	if (op === "quotient") return eb.fn("trunc", [result]);
+	if (
+		ctx.reading === "casedb" &&
+		(readsRestoredCaseCount(left) || readsRestoredCaseCount(right))
+	)
+		return sql`nullif(${result}, 'NaN'::numeric)`;
+	return result;
 }
 
 /**
@@ -1475,6 +1517,38 @@ function compileCount(
 		.select(
 			eb.fn.countAll().as("n"),
 		) as unknown as AliasableExpression<unknown>;
+}
+
+/** Give each collection predicate the query row, keeping the outer list
+ * row's alias distinct even when several collections are nested. */
+function compileRestoredCaseCount(
+	source: Extract<DomainExpression, { kind: "cases" }>,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const row = expressionRowScope(source, recordQueryContextFor(ctx));
+	const depth = (ctx.relationPathDepth ?? 0) + 1;
+	const alias = `restored_type_case_${depth}`;
+	let rows = restoredTypeRows(ctx, undefined, alias);
+	const whereContext = {
+		...ctx,
+		anchorAlias: alias,
+		relationPathDepth: depth,
+		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
+	};
+	for (const filter of source.where) {
+		if (ctx.compilePredicate === undefined)
+			throw new Error(
+				missingPredicateThunkMessage({
+					where: "compileRestoredCaseCount",
+					arm: "count(restored cases)",
+					slot: "a predicate on the restored collection",
+				}),
+			);
+		rows = rows.where(
+			ctx.compilePredicate(filter, whereContext) as Expression<SqlBool>,
+		);
+	}
+	return rows.select(eb.fn.countAll<number>().as("n"));
 }
 
 /**

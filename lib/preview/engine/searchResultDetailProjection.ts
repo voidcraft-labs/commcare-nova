@@ -15,11 +15,7 @@ export function submittedSearchResultDetailAnswers(
 	searchInputs: readonly SearchInputDef[] = [],
 	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
-	const referencedInputs = new Set(
-		columns.flatMap((column) =>
-			"inputUuid" in column ? [column.inputUuid] : [],
-		),
-	);
+	const referencedInputs = new Set(columns.flatMap(columnInputs));
 	const referencedPrompts = searchInputs.filter(
 		(input) =>
 			(input.kind === "simple" || input.kind === "advanced") &&
@@ -32,21 +28,33 @@ export function submittedSearchResultDetailAnswers(
 	const logicalNames = new Map(
 		referencedPrompts.map((prompt) => [prompt.uuid, prompt.name]),
 	);
+	for (const column of columns)
+		if ("inputUuid" in column && !logicalNames.has(column.inputUuid))
+			logicalNames.set(column.inputUuid, column.inputName);
 	return new Map(
-		columns.flatMap((column) =>
-			"inputUuid" in column
-				? [
-						[
-							column.inputUuid,
-							defaultSearch
-								? null
-								: submitted.get(
-										logicalNames.get(column.inputUuid) ?? column.inputName,
-									) || null,
-						],
-					]
-				: [],
-		),
+		[...referencedInputs].map((uuid) => [
+			uuid,
+			defaultSearch
+				? null
+				: submitted.get(logicalNames.get(uuid) ?? "") || null,
+		]),
+	);
+}
+
+function columnInputs(column: Columns[number]): readonly Uuid[] {
+	return "inputUuids" in column
+		? column.inputUuids
+		: "inputUuid" in column
+			? [column.inputUuid]
+			: [];
+}
+
+export function hasSubmittedSearchResultAnswers(
+	columns: Columns,
+	answers: ReadonlyMap<Uuid, string | null>,
+) {
+	return columns.every((column) =>
+		columnInputs(column).every((uuid) => answers.has(uuid)),
 	);
 }
 
@@ -57,17 +65,19 @@ export function searchResultDetailProjection(
 ): Record<string, string> | undefined {
 	if (
 		columns.length === 0 ||
-		columns.some(
-			(column) => "inputUuid" in column && !answers.has(column.inputUuid),
-		)
+		!hasSubmittedSearchResultAnswers(columns, answers)
 	)
 		return;
 	return Object.fromEntries(
-		columns.map((column) => [
-			column.columnUuid,
-			"text" in column
-				? column.text
-				: column.prefix + (answers.get(column.inputUuid) ?? "") + column.suffix,
-		]),
+		columns
+			.filter((column) => !("inputUuids" in column))
+			.map((column) => [
+				column.columnUuid,
+				"text" in column
+					? column.text
+					: column.prefix +
+						(answers.get(column.inputUuid) ?? "") +
+						column.suffix,
+			]),
 	);
 }

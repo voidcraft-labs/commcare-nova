@@ -1,12 +1,14 @@
 import {
 	type ResultDetailTextWire,
 	resultDetailTextWire,
+	resultRosterNode,
 } from "../../suite/case-list/resultDetailText";
 import {
 	type FormSyntax,
 	needsInstanceDeclaration,
 	visitSyntax,
 } from "../../xpath/formSyntax";
+import { w } from "../../xpath/wire/builders";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { sameSyntax } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
@@ -64,6 +66,48 @@ export function readResultDetailText(
 	return printed.ok && printed.node && sameSyntax(parsed.node, printed.node)
 		? recovered
 		: undefined;
+}
+
+/** Split an authored lazy roster choice into separately typed slots. A
+ * Search-only screen can also keep an unguarded value when it has no local
+ * evaluation. The reader checks supply and reachability before allowing it. */
+export function readSearchResultFormula(
+	source: string,
+	options: {
+		readonly roster: string;
+		readonly inputInstance: string;
+		readonly searchOnly: boolean;
+	},
+): { readonly result: string; readonly local?: string } | undefined {
+	const parsed = readFormSyntax(source);
+	if (!parsed.ok || !parsed.node) return;
+	const roster = readFormSyntax(
+		serializeWire(
+			w.gt(w.call("count", [resultRosterNode(options.roster)]), w.num(0)),
+			{
+				target: "hq-json",
+				interpolation: "none",
+			},
+		).text,
+	);
+	const outer = call(parsed.node, "if", 3);
+	const readsAnswer = (root: FormSyntax): boolean => {
+		let found = false;
+		visitSyntax(root, (node) => {
+			const args = call(node, "instance", 1);
+			if (literalText(ungroup(args?.[0])) === options.inputInstance)
+				found = true;
+		});
+		return found;
+	};
+	if (outer !== undefined && roster.node && sameSyntax(outer[0], roster.node)) {
+		if (!readsAnswer(outer[1]) || readsAnswer(outer[2])) return;
+		return {
+			result: source.slice(outer[1].from, outer[1].to),
+			local: source.slice(outer[2].from, outer[2].to),
+		};
+	}
+	if (options.searchOnly && readsAnswer(parsed.node)) return { result: source };
 }
 
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {

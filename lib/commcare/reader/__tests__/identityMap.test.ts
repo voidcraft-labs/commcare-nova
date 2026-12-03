@@ -201,6 +201,22 @@ function everyKindDoc(): BlueprintDoc {
 					mode: { kind: "exact" },
 				},
 			] as unknown as CaseListConfig["searchInputs"],
+			deviceLookup: {
+				action: "lookup",
+				label: "Find participants",
+				responses: ["found"],
+				evaluateExtras: true,
+				extras: [
+					{
+						name: "region",
+						uuid: testUuid("map-device-lookup-extra"),
+						formula: {
+							kind: "term",
+							term: { kind: "literal", value: "north" },
+						},
+					},
+				],
+			},
 			searchInputGroups: [{ uuid: SEARCH_GROUP, label: "Patient" }],
 			searchFilters: [
 				{
@@ -370,7 +386,14 @@ describe("externalIdentityMap's keys", () => {
 		);
 		expectKey(
 			SEARCH_GROUP,
-			externalKey.searchInputGroup(menu, ["patient_name"], 0),
+			externalKey.searchInputGroup(menu, ["patient_name"], 0, {
+				key: "group_header_0",
+				label: "Patient",
+			}),
+		);
+		expectKey(
+			testUuid("map-device-lookup-extra"),
+			externalKey.deviceLookupExtra(menu, "region", 0),
 		);
 		expectKey(PROJECT_SEARCH, externalKey.projectSearch(17));
 		expectKey(

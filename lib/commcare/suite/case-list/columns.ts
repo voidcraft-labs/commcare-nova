@@ -176,7 +176,11 @@ import {
 	nativeMappingKeys,
 } from "./mappingCondition";
 import { columnStoredAsExpression } from "./orderPlanOptions";
-import { resultDetailTextWire } from "./resultDetailText";
+import {
+	resultCalculationChoice,
+	resultCalculationExpressionWire,
+	resultDetailTextWire,
+} from "./resultDetailText";
 import {
 	buildSortBlock,
 	calculatedPropertyText,
@@ -1785,12 +1789,46 @@ function buildCalculatedField(args: {
 	// builders in `lib/commcare/xpath/wire/fromExpression.ts`.
 	const resultDetailText = ctx.resultDetailText?.(column);
 	const inlineProperty = ownInlineResultProperty(column, ctx.caseType);
+	const resultCalculation = column.searchResultCalculation;
+	const menu = ctx.searchResultModule;
+	let resultCalculationWire: WireExpr | undefined;
+	if (
+		menu &&
+		resultCalculation &&
+		(!resultCalculation.searchOnly || ctx.target === "search")
+	) {
+		const options = {
+			columnUuid: column.uuid,
+			menu,
+			expressions: ctx.expressions,
+			bindings: lookupTermContext(ctx),
+			target: "suite" as const,
+		};
+		const result = resultCalculationExpressionWire(
+			resultCalculation.expression,
+			{
+				...options,
+				branch: "search-result",
+				root: "results",
+			},
+		);
+		resultCalculationWire = resultCalculation.searchOnly
+			? result
+			: resultCalculationChoice(
+					result,
+					resultCalculationExpressionWire(column.expression, {
+						...options,
+						root: "casedb",
+					}),
+				);
+	}
 	const calcXpath =
 		inlineProperty !== undefined
 			? inlineResultPropertyWire(inlineProperty)
 			: resultDetailText
 				? resultDetailTextWire(resultDetailText)
-				: toWire(column.expression, {
+				: (resultCalculationWire ??
+					toWire(column.expression, {
 						target: "suite",
 						root: instanceRootFor(ctx),
 						types: ctx.expressions({
@@ -1798,7 +1836,7 @@ function buildCalculatedField(args: {
 							member: { columnUuid: column.uuid },
 						}),
 						bindings: lookupTermContext(ctx),
-					});
+					}));
 	if (column.texts !== undefined && !hidden) {
 		const source = translatedDistanceProperty(column);
 		const headerId = source

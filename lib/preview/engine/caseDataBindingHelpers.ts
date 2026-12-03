@@ -268,12 +268,14 @@ function caseCalculation(
 		},
 	});
 }
-type CaseListCalculationScope = "record" | "completed-search";
+type CaseListCalculationScope = "record" | "completed-search" | "opened-result";
 
 function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
 	locale?: CaseListOrderLocale,
 	scope: CaseListCalculationScope = "record",
+	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
+	resultRosterCaseIds?: readonly string[],
 ) {
 	if (!config) return undefined;
 	const columns = config.columns.filter(
@@ -284,10 +286,25 @@ function runtimeCalculatedColumns(
 			!columnReadsDetailTabRow(config, column),
 	);
 	return [
-		...columns.map((column) => ({
-			...column,
-			expression: caseCalculation(column, locale),
-		})),
+		...columns.map((column) => {
+			const result = column.searchResultCalculation;
+			return result &&
+				resultSearchAnswers &&
+				scope !== "record" &&
+				(scope === "opened-result"
+					? column.visibleInDetail !== false
+					: column.visibleInList !== false && !column.notOnList)
+				? {
+						...column,
+						expression: caseCalculation(
+							{ ...column, expression: result.expression },
+							locale,
+						),
+						resultSearchAnswers,
+						resultRosterCaseIds,
+					}
+				: { ...column, expression: caseCalculation(column, locale) };
+		}),
 		...config.columns.flatMap((column) =>
 			(column.kind === "id-mapping" || column.kind === "image-map") &&
 			caseListColumnRuns(column, config)
@@ -575,6 +592,7 @@ export async function readCases(
 		order?: CaseStoreOrder;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 		/** A search's `_xpath_query` rows, folded with what the device worked
 		 *  out (`searchCsqlRuntime.ts::foldSearchCsql`). Present, they stand
 		 *  for the search condition and the advanced inputs' predicates, and
@@ -619,7 +637,11 @@ export async function readCases(
 		  }
 		| {
 				kind: "detail";
-				keep: (offeredPrimaryIds: readonly string[]) => Promise<string>;
+				includeResultRoster?: boolean;
+				keep: (
+					offeredPrimaryIds: readonly string[],
+					resultRosterCaseIds?: readonly string[],
+				) => Promise<string>;
 		  },
 ): Promise<LoadCasesResult> {
 	const composedQuery = runningCasePredicate(args);
@@ -659,6 +681,7 @@ export async function readCases(
 							args.order,
 							args.caseType,
 							"completed-search",
+							args.resultSearchAnswers,
 						),
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
@@ -682,7 +705,11 @@ export async function readCases(
 			? await store.querySearchResults(
 					query,
 					groupBy,
-					retainSearchResult.kind === "instance" ? true : "offered-primary-ids",
+					retainSearchResult.kind === "instance"
+						? true
+						: retainSearchResult.includeResultRoster
+							? "result-roster"
+							: "offered-primary-ids",
 				)
 			: await store.querySearchResults(query, groupBy);
 		let resultReceipt: string | undefined;
@@ -697,7 +724,10 @@ export async function readCases(
 					"The bounded search did not identify its offered cases.",
 				);
 			if (found.offeredPrimaryIds.length > 0)
-				resultReceipt = await retainSearchResult.keep(found.offeredPrimaryIds);
+				resultReceipt = await retainSearchResult.keep(
+					found.offeredPrimaryIds,
+					found.resultRosterCaseIds,
+				);
 		}
 		const common = {
 			constraintSource: composedQuery.constraintSource,
@@ -1728,6 +1758,8 @@ export async function readCaseData(
 		contextModuleUuid?: Uuid;
 		caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 		bindings?: TermBindings;
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+		resultRosterCaseIds?: readonly string[];
 		lookupTableSchemas?: LookupTableSchemas;
 		/** The review surface's View case dialog reads a HELD case by
 		 * design; running-app callers leave this unset and inherit the
@@ -1756,7 +1788,13 @@ export async function readCaseData(
 		),
 		parentCases: args.parentCase,
 		calculated: [
-			...(runtimeCalculatedColumns(args.caseListConfig, args.locale) ?? []),
+			...(runtimeCalculatedColumns(
+				args.caseListConfig,
+				args.locale,
+				args.resultSearchAnswers === undefined ? "record" : "opened-result",
+				args.resultSearchAnswers,
+				args.resultRosterCaseIds,
+			) ?? []),
 			...(args.contextModuleUuid && contextLine
 				? [{ uuid: args.contextModuleUuid, expression: contextLine }]
 				: []),

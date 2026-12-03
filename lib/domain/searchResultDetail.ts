@@ -1,6 +1,8 @@
 import type { BlueprintDoc } from "./blueprint";
+import { walkExpressionNodes } from "./expression/walk";
 import {
 	type Column,
+	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
@@ -8,6 +10,7 @@ import {
 	searchInputRequestKey,
 } from "./modules";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
+import type { Uuid } from "./uuid";
 
 type CalculatedColumn = Extract<Column, { kind: "calculated" }>;
 type ResolvedResultText = { readonly localText: string } & (
@@ -117,15 +120,72 @@ function canPrint(text: string): boolean {
 	return !(text.includes("'") && text.includes('"'));
 }
 
-/** Columns and their resolved text prompts in the standalone Results route. */
+export function searchResultCalculationCanRun(
+	module: Module,
+	column: CalculatedColumn,
+): boolean {
+	const result = column.searchResultCalculation;
+	const config = module.caseListConfig;
+	if (
+		!result ||
+		!config ||
+		effectiveCaseSearchConfig(module) === undefined ||
+		moduleFormsReadSearch(module) ||
+		projectSearchOf(module) ||
+		column.searchResultDetail ||
+		column.sort ||
+		column.rowField ||
+		config.detailTile ||
+		config.tile
+	)
+		return false;
+	return (
+		!result.searchOnly ||
+		(moduleSearchWorkflow(module) === "searchFirst" &&
+			module.caseListMenuItem === undefined &&
+			column.visibleInDetail === false &&
+			column.visibleInList !== false &&
+			column.notOnList !== true)
+	);
+}
+
+type ResolvedResultCalculation = {
+	readonly inputUuids: readonly Uuid[];
+	readonly onList: boolean;
+	readonly onDetail: boolean;
+};
+
+/** Columns and the submitted values each is allowed to read on Results. */
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
 ) {
+	if (doc.appSettings.runsOnlyOn !== "web-apps") return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
-		ResolvedResultText & { columnUuid: Column["uuid"] }
+		(ResolvedResultText | ResolvedResultCalculation) & {
+			columnUuid: Column["uuid"];
+		}
 	>((column) => {
-		if (column.kind !== "calculated" || !column.searchResultDetail) return [];
+		if (column.kind !== "calculated") return [];
+		if (
+			column.searchResultCalculation &&
+			searchResultCalculationCanRun(module, column)
+		) {
+			const inputUuids = new Set<Uuid>();
+			walkExpressionNodes(column.searchResultCalculation.expression, (node) => {
+				if (node.kind === "term" && node.term.kind === "input")
+					inputUuids.add(node.term.searchInputUuid);
+			});
+			return [
+				{
+					columnUuid: column.uuid,
+					inputUuids: [...inputUuids],
+					onList: column.visibleInList !== false && column.notOnList !== true,
+					onDetail: column.visibleInDetail !== false,
+				},
+			];
+		}
+		if (!column.searchResultDetail) return [];
 		const resolved = resolveSearchResultDetailText(
 			doc,
 			module,

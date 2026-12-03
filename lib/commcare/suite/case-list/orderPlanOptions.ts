@@ -56,7 +56,11 @@ import {
 	inlineResultPropertyWire,
 	ownInlineResultProperty,
 } from "./inlineResultProperty";
-import { resultDetailTextWire } from "./resultDetailText";
+import {
+	resultCalculationChoice,
+	resultCalculationExpressionWire,
+	resultDetailTextWire,
+} from "./resultDetailText";
 
 /**
  * HQ's `XPathEnum` builder discovers a `translatable-enum` column's variables
@@ -159,6 +163,30 @@ export function hqExpressionField(
 					: !("onList" in branch) || branch.onList !== true)
 			)
 				return resultDetailTextWire(branch);
+		}
+		if (column.searchResultCalculation) {
+			const { expression, searchOnly } = column.searchResultCalculation;
+			const options = {
+				columnUuid: column.uuid,
+				menu: mod,
+				expressions,
+				bindings: {
+					...detailBindings(doc, mod),
+					lookup: {
+						naming: lookupNaming ?? identityLookupWireNaming(),
+						instanceScope: "suite" as const,
+					},
+				},
+				target: "hq-json" as const,
+				rewrites,
+			};
+			const result = resultCalculationExpressionWire(expression, {
+				...options,
+				branch: "search-result",
+			});
+			if (searchOnly) return result;
+			const local = resultCalculationExpressionWire(column.expression, options);
+			return resultCalculationChoice(result, local);
 		}
 		if (effectiveCaseSearchConfig(mod) !== undefined) {
 			const related = classifyRelatedCaseSearchExpression(

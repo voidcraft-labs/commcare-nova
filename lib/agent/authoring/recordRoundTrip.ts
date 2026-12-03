@@ -218,13 +218,29 @@ function moduleReadSite(
 								],
 					);
 		}
+		case "device_lookup_extra_value": {
+			const extra =
+				list?.deviceLookup?.extras.findIndex(
+					(item) => "uuid" in item && item.uuid === ref.member.extraUuid,
+				) ?? -1;
+			return extra < 0
+				? undefined
+				: site(list, ["deviceLookup", "extras", extra, "formula"]);
+		}
+		case "device_lookup_result_key":
+			return site(list, ["deviceLookup", "resultFormula"]);
 		case "case_list_column_expression": {
 			const column = (list?.columns ?? []).findIndex(
 				(candidate) => candidate.uuid === ref.member.columnUuid,
 			);
 			return column < 0
 				? undefined
-				: site(list, ["columns", column, "expression"]);
+				: site(
+						list,
+						ref.member.branch === "search-result"
+							? ["columns", column, "searchResultCalculation", "expression"]
+							: ["columns", column, "expression"],
+					);
 		}
 	}
 	const input = (list?.searchInputs ?? []).findIndex(
