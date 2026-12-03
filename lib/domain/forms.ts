@@ -556,40 +556,6 @@ export function skippedRetypeGuardType(
 		: operation.caseType;
 }
 
-/** A consumer of a fixed deterministic create can save its original type.
- * The key guard rejects an active type change before either processor writes.
- * When the type leaf is inactive, the guard still has to keep that type. */
-export function preservesAuthoredCreateType(
-	operation: CaseOperation,
-	producer: CaseOperation,
-): boolean {
-	if (
-		operation.action !== "update" ||
-		producer.action !== "create" ||
-		producer.target.kind !== "new" ||
-		producer.target.idFrom === undefined ||
-		producer.typeExpression !== undefined ||
-		producer.typeCalculation !== undefined ||
-		producer.typeChoice !== undefined ||
-		operation.target.kind !== "op" ||
-		operation.target.opUuid !== producer.uuid
-	)
-		return false;
-	const fixed = fixedRetypeGuardType(operation);
-	const skipped = skippedRetypeGuardType(operation);
-	if (
-		operation.retypeExpression === undefined &&
-		(operation.retype === undefined || operation.retype === producer.caseType)
-	)
-		return (
-			(fixed ?? producer.caseType) === producer.caseType &&
-			(skipped ?? producer.caseType) === producer.caseType
-		);
-	return (
-		caseOperationProtectsAuthoredKey(operation) && skipped === producer.caseType
-	);
-}
-
 /**
  * The indices a write walks from its operation's case to the case it saves
  * to, each step the one a `prop` read's `ancestor` arm takes. Absent: the

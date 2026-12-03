@@ -104,7 +104,10 @@ import {
 	isWorkerRecordUpdate,
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
-import { possibleCaseOperationWriteTypes } from "@/lib/domain/caseTypeFormula";
+import {
+	possibleCaseOperationWriteTypes,
+	preservesAuthoredCreateType,
+} from "@/lib/domain/caseTypeFormula";
 import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	activeRowScope,
@@ -128,7 +131,6 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { keepsHiddenClock } from "@/lib/domain/fieldValueType";
-import { preservesAuthoredCreateType } from "@/lib/domain/forms";
 import {
 	caseOperationIdNameProblem,
 	caseOperationLinkNameProblem,
@@ -909,7 +911,7 @@ function validateOperation(
 					ctx,
 					operation,
 					"CASE_OPERATION_RETYPE_UNSAFE",
-					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". Authored-key identities are type-stable so retrying their create can never become an implicit create-over-existing retype.`,
+					`Case operation "${operation.id}" cannot retype the deterministic-key case created by "${producer.id}". CommCare can apply those blocks in a different order after a restore, so the final case type can change.`,
 				),
 			);
 		}

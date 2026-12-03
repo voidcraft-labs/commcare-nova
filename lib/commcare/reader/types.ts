@@ -116,6 +116,11 @@ export interface ReaderInput {
 		Uuid,
 		ReadonlyMap<Uuid, string>
 	>;
+	/** A shared Preview key remains shared after HQ removes one of its blocks. */
+	readonly knownSharedCaseKeys?: ReadonlyMap<
+		string,
+		readonly import("@/lib/domain/placements").KeyedCaseScope[]
+	>;
 	/** The opening assignments Nova already holds and the baseline's raw loads
 	 *  they came from, so a load an earlier read folded into a field default
 	 *  keeps that representation while its source and stages are unchanged

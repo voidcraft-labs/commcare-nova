@@ -374,6 +374,19 @@ export function* makeHqChangeReadingsSteps(
 	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
+		knownSharedCaseKeys: new Map(
+			Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
+				(caseOperations ?? []).flatMap(({ placement }) => {
+					const origin =
+						placement?.kind === "save-to-case"
+							? placement.keyedCaseOrigin
+							: undefined;
+					return origin?.legacyScopes
+						? [[origin.prefix, origin.legacyScopes] as const]
+						: [];
+				}),
+			),
+		),
 		appId,
 		target: input.target,
 		resolver,
