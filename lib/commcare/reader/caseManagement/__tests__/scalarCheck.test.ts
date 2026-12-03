@@ -10,9 +10,11 @@
  * question's own validation. Dropping it would change the worker's answers.
  */
 import type { Element } from "domhandler";
+import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
+import { expandDoc } from "../../../expander";
 import { serializeXml } from "../../../serializeXml";
 import { questionScalarCheck } from "../../../xform/builder";
 import { parseXml } from "../../../xmlParse";
@@ -143,7 +145,7 @@ describe("Nova's scalar check on a question that names a case", () => {
 		});
 	});
 
-	it("keeps a saved length check while the case name still requires a value", async () => {
+	it("preserves a saved case-name rule without adding another check", async () => {
 		const allow = serializeWire(questionScalarCheck("allow"), {
 			target: "xform",
 			constraint: true,
@@ -158,6 +160,15 @@ describe("Nova's scalar check on a question that names a case", () => {
 			(field) => field.id === "name",
 		);
 		expect(name).toMatchObject({ validate: { kind: "lte" } });
+		if (!reading.doc) throw new Error("The registration did not read.");
+		const application = expandDoc(reading.doc);
+		const form = application.modules[0].forms[0];
+		const source = application._attachments[`${form.unique_id}.xml`];
+		const nameBind = findOne(
+			(node) => node.name === "bind" && node.attribs.nodeset === "/data/name",
+			parseXml(source).children,
+		);
+		expect(nameBind?.attribs.constraint).toBe(allow);
 	});
 
 	it("never records a check on a Hidden Value that names the case", async () => {

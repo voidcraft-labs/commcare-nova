@@ -17,6 +17,8 @@ import {
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
+import { and } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { NO_ENTRIES, ownRecordValue } from "@/lib/domain/records";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
@@ -71,10 +73,8 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { heldWorkerSlugs, holdsWorkerRecordWrite } from "../worldEntities";
 import type { DraftField, ReadXForm } from "../xform";
-import { X } from "../xform/claims";
 import {
 	ADVANCED_CLAIMS,
-	advancedCaseReading,
 	advancedKindBlockClaim,
 	claimParentIndicesAgainstSelections,
 	listFormRulesPlace,
@@ -120,7 +120,6 @@ import {
 	SAVE_TO_CASE_CLAIMS,
 	saveToCaseBlockPlace,
 	saveToCaseReading,
-	scalarFieldsOfRefusedBlocks,
 	settleSaveToCase,
 	writeSaveToCaseOperations,
 } from "./saveToCase";
@@ -576,17 +575,42 @@ function readFields(xform: ReadXForm): DraftField[] {
 	return order;
 }
 
-/** Fold an automatic guard out only while an action still supplies that same
- * guard. A builder can leave the old validation on a question after moving
- * the case write, or keep the stronger nonblank check on an external ID. In
- * either case, bind the saved constraint as ordinary question validation. */
+/** Bind the whole saved constraint. A Save to Case name can still be
+ * unresolved in the provisional operations, so automatic ownership is
+ * determined only after those expressions and placements have settled. */
 export function registerScalarConstraints(ctx: ReadContext): void {
-	const doc = provisionalDocument(ctx);
-	for (const menu of ctx.draft.modules) {
+	for (const menu of ctx.draft.modules)
 		for (const form of menu.forms) {
-			const xform = form.xform;
-			if (xform === null || doc.forms[form.uuid] === undefined) continue;
-			const fields = readFields(xform).filter(
+			if (form.xform === null) continue;
+			for (const field of readFields(form.xform)) {
+				const held = field.scalarConstraint;
+				const uuid = field.uuid;
+				if (!held || uuid === undefined) continue;
+				ctx.pending.register(
+					{
+						ref: { entity: "field", uuid, slot: "validate" },
+						text: held.original,
+						mode: { target: "xform", constraint: true },
+						place: field.place,
+						key: "xform:model/bind@constraint",
+					},
+					{ element: held.element, attribute: "constraint" },
+				);
+			}
+		}
+}
+
+/** Fold the exact automatic suffix back into the case write once its final
+ * bound operation is known. Otherwise the saved validation belongs to the
+ * question, including after an HQ edit moves the write somewhere else. */
+export function settleScalarConstraints(ctx: ReadContext): void {
+	const doc = ctx.doc;
+	if (!doc) return;
+	const changes = new Map<Uuid, Expression | undefined>();
+	for (const menu of ctx.draft.modules)
+		for (const form of menu.forms) {
+			if (form.xform === null || doc.forms[form.uuid] === undefined) continue;
+			const fields = readFields(form.xform).filter(
 				(field) => field.scalarConstraint,
 			);
 			if (fields.length === 0) continue;
@@ -594,68 +618,48 @@ export function registerScalarConstraints(ctx: ReadContext): void {
 				placedBasic: placedBasic(doc, form.uuid),
 			});
 			for (const field of fields) {
-				const held = field.scalarConstraint;
 				const uuid = field.uuid;
-				if (!held || uuid === undefined) continue;
-				const derived =
-					guards.get(uuid) === field.scalarCheck &&
-					caseScalarTextGuardIsChecked(field.kind);
-				const text = derived ? held.authored : held.original;
-				const site = { element: held.element, attribute: "constraint" };
-				if (derived) held.foldedIntoWrite = true;
-				if (text === undefined) xform.cursor.take(site, X.scalarCheck).value;
-				else
-					ctx.pending.register(
-						{
-							ref: { entity: "field", uuid, slot: "validate" },
-							text,
-							mode: { target: "xform", constraint: true },
-							place: field.place,
-							key: "xform:model/bind@constraint",
-						},
-						site,
+				const held = field.scalarConstraint;
+				if (
+					uuid === undefined ||
+					!held ||
+					!caseScalarTextGuardIsChecked(field.kind)
+				)
+					continue;
+				const guard = guards.get(uuid);
+				const built = doc.fields[uuid];
+				if (
+					!guard ||
+					guard !== field.scalarCheck ||
+					built === undefined ||
+					!("validate" in built) ||
+					!built.validate
+				)
+					continue;
+				if (held.authored === undefined) changes.set(uuid, undefined);
+				else if (built.validate.kind === "and") {
+					const generated = guard === "reject" ? 2 : 1;
+					const [first, second, ...rest] = built.validate.clauses.slice(
+						0,
+						-generated,
 					);
+					if (first !== undefined)
+						changes.set(
+							uuid,
+							second === undefined ? first : and(first, second, ...rest),
+						);
+				}
 			}
 		}
-	}
-}
-
-/** The scalar check part of each question's constraint, written back only
- *  where Nova's emitter writes the same check there. */
-function settleScalarChecks(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	form: DraftForm,
-): void {
-	const xform = form.xform;
-	if (xform === null || doc.forms[form.uuid] === undefined) return;
-	// The emitter's own question: a name or an external id a Save to Case
-	// block writes is checked by that block, never on its question.
-	const guards = caseScalarTextGuards(doc, form.uuid, {
-		placedBasic: placedBasic(doc, form.uuid),
+	if (changes.size === 0) return;
+	ctx.doc = withCandidate(doc, (draft) => {
+		for (const [uuid, validate] of changes) {
+			const field = draft.fields[uuid];
+			if (!field || !("validate" in field)) continue;
+			if (validate === undefined) delete field.validate;
+			else field.validate = validate;
+		}
 	});
-	// A block the reading refuses, or an advanced form's actions it refuses
-	// part of, whose check its question carries, is that finding: the
-	// document leaves the change and its check out together.
-	const advanced = advancedCaseReading(form);
-	const refused = new Set([
-		...scalarFieldsOfRefusedBlocks(form),
-		...(advanced?.refused === true ? advanced.createNames : []),
-		...(advanced?.refusedScalarFields ?? []),
-		...(basicCaseReading(form)?.refusedScalarFields ?? []),
-	]);
-	for (const field of readFields(xform)) {
-		if (!field.scalarConstraint?.foldedIntoWrite || field.uuid === undefined)
-			continue;
-		if (refused.has(field) && !guards.has(field.uuid)) continue;
-		if (
-			guards.get(field.uuid) !== field.scalarCheck ||
-			!caseScalarTextGuardIsChecked(field.kind)
-		)
-			ctx.accounting.circumstance("unrecognized", field.place, {
-				name: "xform:model/bind@constraint",
-			});
-	}
 }
 
 /** One basic form's actions planned again and compared with the stored ones. */
@@ -1109,7 +1113,6 @@ function* settleCaseManagementForms(
 			if (form.docType === "AdvancedForm")
 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
 			settleSaveToCase(ctx, form);
-			settleScalarChecks(ctx, ctx.doc ?? doc, form);
 			settlePreloads(ctx, form);
 			settleCaseChanges(ctx, ctx.doc ?? doc, form);
 		}

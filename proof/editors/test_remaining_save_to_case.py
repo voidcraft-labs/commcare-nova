@@ -152,6 +152,17 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             assert not build.errors, build.errors
             with admitted(core_runner, arrange(build.files, tmp_path / stage)) as opened:
                 assert opened["admitted"], opened["problems"]
+                if external_name:
+                    refused = _survey_run(core_runner, opened["app"], forms[0], {
+                        "/data/patient_name": "Skip",
+                        "/data/episode_name": "  ",
+                        "/data/contact_name": "Kept contact",
+                    })
+                    [episode_name] = [event for event in form_step(refused)["events"]
+                                      if event.get("dataPath") == "/data/episode_name"]
+                    write_evidence(f"legacy-extension-{stage}-retained-question-validation", episode_name)
+                    assert not episode_name["required"], episode_name
+                    assert episode_name["attempts"][0]["result"] == "constraint", episode_name
                 for form, answer_paths in zip(forms, (
                     ["patient_name", "episode_name", "contact_name"], ["enrolled_name", "enrolled_episode"],
                 ), strict=True):
