@@ -156,6 +156,13 @@ export function caseDatabaseRequirements(
 			expressionReadsCaseDatabase(action.showWhen.condition, doc)
 		);
 	});
+	const lookupReference = Object.values(doc.modules).some((module) =>
+		expressionSlotValues(doc, { entity: "module", uuid: module.uuid }).some(
+			({ ref, expression }) =>
+				ref.slot === "device_lookup_extra_value" &&
+				expressionReadsCaseDatabase(expression, doc),
+		),
+	);
 	/* After-submit routing can carry an existing case, select an unchanged
 	 * related case, or walk an unchanged ancestor even when none of its authored
 	 * XPath mentions `instance('casedb')`. The transaction patch contains only
@@ -196,6 +203,7 @@ export function caseDatabaseRequirements(
 		navigationReference ||
 		listActionReference ||
 		searchReference ||
+		lookupReference ||
 		(hasAfterSubmitTask && hasCaseBearingModule);
 	const caseTypes = required
 		? [

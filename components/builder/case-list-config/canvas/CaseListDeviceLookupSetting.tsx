@@ -46,6 +46,7 @@ function row(
 		formula: undefined as Expression | undefined,
 		savedSpelling: undefined as string | undefined,
 		shadowedText: undefined as string | undefined,
+		legacyText: undefined as string | undefined,
 	};
 }
 
@@ -74,6 +75,8 @@ function edit(value?: CaseListDeviceLookup) {
 		extras: value?.extras.map((extra) => {
 			if ("shadowedText" in extra)
 				return { ...row(extra.name), shadowedText: extra.shadowedText };
+			if ("legacyText" in extra)
+				return { ...row(extra.name), legacyText: extra.legacyText };
 			const initial =
 				"formula" in extra
 					? { ...row(extra.name), id: extra.uuid, formula: extra.formula }
@@ -247,8 +250,10 @@ export function CaseListDeviceLookupSetting({
 									formula,
 									savedSpelling,
 									shadowedText,
+									legacyText,
 								}) => {
 									if (shadowedText !== undefined) return { name, shadowedText };
+									if (legacyText !== undefined) return { name, legacyText };
 									const spelling =
 										savedSpelling === undefined ? {} : { savedSpelling };
 									if (formula !== undefined)
@@ -538,114 +543,141 @@ function LookupRows({
 			<legend className="text-sm font-medium text-nova-text">
 				{sending ? "Values to send" : "Response names, in order"}
 			</legend>
-			{rows.map(({ id, name, value, field, sum, formula, shadowedText }) => (
-				<div className="flex flex-wrap items-end gap-2" key={id}>
-					<LookupInput
-						label="Name"
-						value={name}
-						onChange={(name) => update(id, { name })}
-					/>
-					{sending && (
-						<Select
-							value={
-								shadowedText !== undefined
-									? "replaced"
-									: formula !== undefined
-										? "formula"
-										: sum
-											? "sum"
-											: (field ?? "text")
-							}
-							onValueChange={(source) =>
-								update(id, {
-									field:
-										source === "username" || source === "userid"
-											? source
-											: undefined,
-									sum: source === "sum" ? ["0", "0"] : undefined,
-									formula:
-										source === "formula" ? term(literal(value)) : undefined,
-									compactSum: undefined,
-									savedSpelling: undefined,
-									shadowedText: undefined,
-								})
-							}
-						>
-							<SelectTrigger aria-label="Value source">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{shadowedText !== undefined && (
-									<SelectItem value="replaced">
-										Replaced by a later row
-									</SelectItem>
-								)}
-								<SelectItem value="text">Fixed text</SelectItem>
-								<SelectItem value="sum">Sum of two whole numbers</SelectItem>
-								<SelectItem value="formula">Calculation</SelectItem>
-								<SelectItem value="username">Worker username</SelectItem>
-								<SelectItem value="userid">Worker ID</SelectItem>
-							</SelectContent>
-						</Select>
-					)}
-					{sending && shadowedText !== undefined && (
-						<LookupInput label="Saved value" value={shadowedText} readOnly />
-					)}
-					{sending && sum !== undefined && (
-						<>
-							<LookupInput
-								label="First whole number"
-								value={sum[0]}
-								onChange={(value) => update(id, { sum: [value, sum[1]] })}
-							/>
-							<LookupInput
-								label="Second whole number"
-								value={sum[1]}
-								onChange={(value) => update(id, { sum: [sum[0], value] })}
-							/>
-						</>
-					)}
-					{moduleUuid !== undefined && formula !== undefined && (
-						<div className="w-full">
-							<ExpressionSlotEditor
-								slot={{
-									entity: "module",
-									uuid: moduleUuid,
-									slot: "device_lookup_extra_value",
-									member: { extraUuid: id },
-								}}
-								value={formula}
-								onChange={(formula) =>
-									update(id, { formula, savedSpelling: undefined })
+			{rows.map(
+				({
+					id,
+					name,
+					value,
+					field,
+					sum,
+					formula,
+					shadowedText,
+					legacyText,
+				}) => (
+					<div className="flex flex-wrap items-end gap-2" key={id}>
+						<LookupInput
+							label="Name"
+							value={name}
+							onChange={(name) => update(id, { name })}
+						/>
+						{sending && (
+							<Select
+								value={
+									shadowedText !== undefined
+										? "replaced"
+										: legacyText !== undefined
+											? "legacy"
+											: formula !== undefined
+												? "formula"
+												: sum
+													? "sum"
+													: (field ?? "text")
 								}
-								caseTypes={[]}
-								currentCaseType=""
-							/>
-						</div>
-					)}
-					{sending &&
-						field === undefined &&
-						sum === undefined &&
-						formula === undefined &&
-						shadowedText === undefined && (
-							<LookupInput
-								label="Text"
-								value={value}
-								onChange={(value) =>
-									update(id, { value, savedSpelling: undefined })
+								onValueChange={(source) =>
+									update(id, {
+										field:
+											source === "username" || source === "userid"
+												? source
+												: undefined,
+										sum: source === "sum" ? ["0", "0"] : undefined,
+										formula:
+											source === "formula" ? term(literal(value)) : undefined,
+										compactSum: undefined,
+										savedSpelling: undefined,
+										shadowedText: undefined,
+										legacyText: undefined,
+									})
 								}
+							>
+								<SelectTrigger aria-label="Value source">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{shadowedText !== undefined && (
+										<SelectItem value="replaced">
+											Replaced by a later row
+										</SelectItem>
+									)}
+									{legacyText !== undefined && (
+										<SelectItem value="legacy">Saved legacy text</SelectItem>
+									)}
+
+									<SelectItem value="text">Fixed text</SelectItem>
+									<SelectItem value="sum">Sum of two whole numbers</SelectItem>
+									<SelectItem value="formula">Calculation</SelectItem>
+									<SelectItem value="username">Worker username</SelectItem>
+									<SelectItem value="userid">Worker ID</SelectItem>
+								</SelectContent>
+							</Select>
+						)}
+						{sending && shadowedText !== undefined && (
+							<LookupInput label="Saved value" value={shadowedText} readOnly />
+						)}
+						{sending && legacyText !== undefined && (
+							<LookupInput
+								label="Saved legacy text"
+								value={legacyText}
+								readOnly
 							/>
 						)}
-					<Button
-						type="button"
-						variant="ghost"
-						disabled={rows.length === 1}
-						onClick={() => onChange(rows.filter((one) => one.id !== id))}
-					>
-						Remove {noun}
-					</Button>
-				</div>
-			))}
+
+						{sending && sum !== undefined && (
+							<>
+								<LookupInput
+									label="First whole number"
+									value={sum[0]}
+									onChange={(value) => update(id, { sum: [value, sum[1]] })}
+								/>
+								<LookupInput
+									label="Second whole number"
+									value={sum[1]}
+									onChange={(value) => update(id, { sum: [sum[0], value] })}
+								/>
+							</>
+						)}
+						{moduleUuid !== undefined && formula !== undefined && (
+							<div className="w-full">
+								<ExpressionSlotEditor
+									slot={{
+										entity: "module",
+										uuid: moduleUuid,
+										slot: "device_lookup_extra_value",
+										member: { extraUuid: id },
+									}}
+									value={formula}
+									onChange={(formula) =>
+										update(id, { formula, savedSpelling: undefined })
+									}
+									caseTypes={[]}
+									currentCaseType=""
+								/>
+							</div>
+						)}
+						{sending &&
+							field === undefined &&
+							sum === undefined &&
+							formula === undefined &&
+							shadowedText === undefined &&
+							legacyText === undefined && (
+								<LookupInput
+									label="Text"
+									value={value}
+									onChange={(value) =>
+										update(id, { value, savedSpelling: undefined })
+									}
+								/>
+							)}
+						<Button
+							type="button"
+							variant="ghost"
+							disabled={rows.length === 1}
+							onClick={() => onChange(rows.filter((one) => one.id !== id))}
+						>
+							Remove {noun}
+						</Button>
+					</div>
+				),
+			)}
 			<Button
 				type="button"
 				variant="ghost"

@@ -17,6 +17,7 @@ export const ANDROID_DEVICE_LOOKUP = {
 } as const;
 
 const lookupCountUuid = testUuid("android-device-lookup-count");
+const restoredVisitsUuid = testUuid("android-device-lookup-restored-visits");
 
 export function buildAndroidDeviceLookupBlueprint(
 	appId: string,
@@ -68,6 +69,18 @@ export function buildAndroidDeviceLookupBlueprint(
 							{ name: "purpose", value: "Visit" },
 							...(automatic
 								? [
+										{
+											name: "restored_visits",
+											uuid: restoredVisitsUuid,
+											formula: {
+												kind: "count" as const,
+												via: {
+													kind: "cases" as const,
+													source: "casedb" as const,
+													where: [],
+												},
+											},
+										},
 										{
 											name: "worker",
 											expression: {

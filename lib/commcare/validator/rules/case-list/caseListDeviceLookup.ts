@@ -6,6 +6,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { checkExpression, slotContext } from "@/lib/domain/expression";
+import { sharedFormSyntax } from "../../../reader/syntaxRead";
 import { type ValidationError, validationError } from "../../errors";
 import type { LookupTypeIndex } from "../../lookupTypeContext";
 import { propertyExists } from "./shared";
@@ -40,6 +41,10 @@ export function caseListDeviceLookup(
 			lookupTables ?? new Map(),
 		);
 	const invalidExtra = config.deviceLookup.extras.some((extra) => {
+		if ("legacyText" in extra) {
+			const parsed = sharedFormSyntax(extra.legacyText);
+			return parsed.ok && parsed.node !== undefined;
+		}
 		if (!("formula" in extra)) return false;
 		const context = slotContext(
 			doc,

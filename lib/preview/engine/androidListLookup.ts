@@ -24,6 +24,9 @@ import type { PreviewLookupData } from "./lookupEvaluation";
 import type { SearchScreenXPath } from "./searchExpressionEvaluation";
 import {
 	type CaseDatabaseSnapshot,
+	caseDatabaseXPathInstance,
+	type SearchResultsSnapshot,
+	searchResultsXPathInstance,
 	secondaryXPathInstances,
 } from "./xpathInstances";
 
@@ -115,6 +118,26 @@ export function androidCalloutRecordKey(
 	};
 }
 
+/** The pinned Android client recognizes this project through its account
+ * domain in the installed profile. Use the same resolved HQ project as the
+ * rest of the worker session. A later force-evaluate row still wins. */
+export function androidCalloutLegacyProject(
+	session: PreviewSearchSessionValues,
+): boolean {
+	return session.user.commcare_project === "icds-cas";
+}
+
+export function androidLookupEvaluatesArguments(
+	lookup: CaseListDeviceLookup,
+	legacyPlainText: boolean,
+): boolean {
+	if (!legacyPlainText) return true;
+	const control = lookup.evaluationControls?.at(-1);
+	return control === undefined
+		? lookup.evaluateExtras === true
+		: control.value === lookupEvaluateExtrasControl.value;
+}
+
 /** The physical argument rows are the same ones the suite and HQ JSON
  * carry. Core keeps the final row for each key and consumes the force-evaluate
  * control itself. The legacy installer sends the saved spelling instead. */
@@ -140,17 +163,16 @@ export async function androidListLookupExtraValues(args: {
 		args.lookupData?.naming,
 	);
 	const rows = new Map(physical.map((row) => [row.key, row]));
-	const control = rows.get(lookupEvaluateExtrasControl.key);
-	const force =
-		control !== undefined &&
-		"protocolText" in control &&
-		control.protocolText === lookupEvaluateExtrasControl.value;
 	rows.delete(lookupEvaluateExtrasControl.key);
-	const literal = args.legacyPlainText && !force;
+	const literal = !androidLookupEvaluatesArguments(
+		args.lookup,
+		args.legacyPlainText,
+	);
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
 		caseDatabase: args.caseDatabase,
+		organization: args.doc,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
 	});
@@ -185,30 +207,34 @@ export function rankAndroidCalloutFormulaRows(args: {
 	readonly rows: readonly CaseRowWithCalculated[];
 	readonly values: ReadonlyMap<string, string>;
 	readonly caseDatabase: CaseDatabaseSnapshot;
+	readonly searchResults?: SearchResultsSnapshot;
 	readonly lookupData?: PreviewLookupData;
 	readonly session: PreviewSearchSessionValues;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly timeZone?: string;
 }): CaseRowWithCalculated[] {
-	const candidateRows = new Map(
-		args.caseDatabase.rows.map((row) => [row.case_id, row]),
-	);
-	for (const row of args.rows) {
-		if (!candidateRows.has(row.case_id)) candidateRows.set(row.case_id, row);
-	}
+	// The result row supplies the relative context. A remote Search result
+	// lives in the query instance and never enters the worker's casedb.
 	const instances = secondaryXPathInstances({
 		session: args.session,
 		sessionData: args.sessionData,
-		caseDatabase: { ...args.caseDatabase, rows: [...candidateRows.values()] },
+		caseDatabase: args.caseDatabase,
 		caseTypes: args.doc.caseTypes ?? undefined,
+		organization: args.doc,
 		lookupData: args.lookupData ?? null,
 		includeFixtureAliases: true,
 	});
+	const caseTypes = args.doc.caseTypes ?? [];
+	const rowContext = args.searchResults
+		? searchResultsXPathInstance(args.searchResults.rows, caseTypes)
+		: caseDatabaseXPathInstance(
+				{ ...args.caseDatabase, rows: args.rows },
+				caseTypes,
+			);
 	const nodes = new Map(
-		instances
-			.get("casedb")
-			?.root()
-			.children("casedb")[0]
+		rowContext
+			.root()
+			.children(args.searchResults ? "results" : "casedb")[0]
 			?.children("case")
 			.map((node) => [String(node.attributes("case_id")[0]?.value()), node]),
 	);
