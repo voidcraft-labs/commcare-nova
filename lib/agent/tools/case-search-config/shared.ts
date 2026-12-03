@@ -279,7 +279,7 @@ export const SEARCH_WORKFLOW_DESCRIPTION = `What the menu opens on. searchFirst 
 export const formsReadSearchInputSchema = z.literal(true).nullable();
 
 export const FORMS_READ_SEARCH_DESCRIPTION =
-	"true runs the search as each form in the menu opens, so the forms can read #search/<name> and what the search found, and a case the worker found is claimed when a form is chosen. Only with searchFirst or skipToResults, in a menu whose forms all work on an existing case, or a case list with no forms; it refuses a Search button display condition and previous after submit, and runs only in Web Apps. null turns it off.";
+	"true runs Search in entries that select records from this menu. A follow-up can read #search/<name> and the results. Ordinary registration and survey forms can stay in the menu and open directly when their entries select no records. Use it with searchFirst or skipToResults in Web Apps. Search button display conditions and previous after submit are unavailable with this setting. null turns it off.";
 
 /** The stored `workflow` for what the SA chose: search first is absent. */
 export function storedSearchWorkflow(

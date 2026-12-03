@@ -615,7 +615,8 @@ def test_hq_and_web_apps_keep_repeated_headings_with_the_same_key(
     "wording-from-hint", "wording-from-required-message", "wording-from-check-message", "shared-saved-caption",
     "group-key-with-equals", "group-key-with-trailing-space",
     "wording-from-check-original-context", "wording-from-check-self-path",
-    "wording-from-other-heading-hint", "wording-from-hidden-hint", "wording-from-app-translation-only",
+    "wording-from-other-heading-hint", "wording-from-hidden-hint", "wording-from-hidden-matching-hint",
+    "wording-from-app-translation-only", "wording-from-blank-hint",
     "ungrouped-first", "ungrouped-middle", "ungrouped-last",
 ])
 def test_hq_build_uses_the_saved_search_group_keys(
@@ -680,17 +681,19 @@ def test_hq_build_uses_the_saved_search_group_keys(
             rows[1]["group_key"] = "ward"
             rows[2].update(name="caption", group_key="ward.hint")
             rows[3]["group_key"] = "ward.hint"
-        elif layout in ("wording-from-hidden-hint", "wording-from-app-translation-only"):
-            key = "district.hint" if layout == "wording-from-hidden-hint" else f"{rows[1]['name']}.hint"
+        elif layout in ("wording-from-hidden-hint", "wording-from-hidden-matching-hint",
+                        "wording-from-app-translation-only", "wording-from-blank-hint"):
+            hidden_caption = layout in ("wording-from-hidden-hint", "wording-from-hidden-matching-hint")
+            key = "district.hint" if hidden_caption else f"{rows[1]['name']}.hint"
             rows[0].update(name="caption", group_key=key)
             rows[1]["group_key"] = key
-            if layout == "wording-from-hidden-hint":
+            if hidden_caption:
                 rows.append({
                     "doc_type": "CaseSearchProperty", "name": "district", "group_key": rows[2]["group_key"],
                     "label": {"en": "District"}, "hint": {"en": "District details"},
-                    "hidden": True, "exclude": True,
+                    "hidden": True, "exclude": layout == "wording-from-hidden-hint",
                 })
-            else:
+            elif layout == "wording-from-app-translation-only":
                 translations = {code: dict(entries) for code, entries in app.translations.items()}
                 translations.setdefault("en", {})[f"search_property.m0.{key}"] = "Translated details"
                 ops.set_json(author, app_id, "/translations", translations)
@@ -787,6 +790,9 @@ def test_hq_build_uses_the_saved_search_group_keys(
             "wording-from-other-heading-hint": {"headings": [rows[0]["label"]["en"], "Details from the first heading"],
                                                  "prompts": ["Name", "Record name"]},
             "wording-from-hidden-hint": {"headings": ["District details", "Case details"], "prompts": ["Name", "Record name"]},
+            "wording-from-hidden-matching-hint": {"headings": ["District details", "Case details"],
+                                                  "prompts": ["Name", "Record name"]},
+            "wording-from-blank-hint": {"headings": ["Case details"], "prompts": ["Name", "Record name"]},
             "wording-from-app-translation-only": {"headings": ["Translated details", "Case details"],
                                                    "prompts": ["Name", "Record name"]},
             "wording-from-required-message": {"headings": ["Heading from the field message", "Case details"], "prompts": ["Name", "Record name"]},
@@ -848,6 +854,10 @@ def test_hq_build_uses_the_saved_search_group_keys(
                     assert [field["group"] for field in config["searchInputs"]] == [second["uuid"]] * 2
                 elif layout in ("different-name-with-wording", "different-name-with-custom-wording"):
                     assert first["savedLabelKey"] == rows[0]["name"] and first["savedGroupKey"] == rows[0]["group_key"]
+                if layout == "wording-from-hidden-matching-hint":
+                    district, = [field for field in fields if field["name"] == "district"]
+                    assert district["kind"] == "simple" and district["hidden"]
+                    assert district["hint"] == "District details"
                 _, edited = read("edit", emitApplication={
                     "appId": app_id, "domain": unit.domain,
                     "mutations": mutations,

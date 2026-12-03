@@ -19,7 +19,7 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { AUTHORED_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
@@ -1046,7 +1046,7 @@ export function classifyField(field: string): FieldClass {
 	// `case_id`, which no case holds (Core holds the id as the attribute alone,
 	// `CaseChildElement`): the column is blank for every case.
 	if (renamed === "case_id") return { kind: "finding", claim: C.caseIdElement };
-	if (!AUTHORED_CASE_PROPERTY_NAME_PATTERN.test(renamed))
+	if (!BASIC_CASE_PROPERTY_NAME_PATTERN.test(renamed))
 		return { kind: "finding", claim: C.hashProperty };
 	return { kind: "property", name: renamed };
 }
@@ -1444,6 +1444,7 @@ export interface ColumnOptions {
 	 *  (`helpers/validators.py::ModuleBaseValidator.validate_detail_columns`). */
 	readonly searchInstancesRead: boolean;
 	readonly standaloneResultDetailText?: boolean;
+	readonly calculatedSearchInputInstance?: string;
 	readonly standaloneAndroidTextAnswers?: ReadonlySet<string>;
 	readonly inlineResultProperty?: boolean;
 	/** The walk a column's indices name from the menu's case type, each step typed as Nova types
@@ -2039,8 +2040,10 @@ function readColumn(
 	}
 	if (
 		field.xpath &&
-		options.standaloneResultDetailText &&
-		format === "plain" &&
+		options.calculatedSearchInputInstance !== undefined &&
+		(format === "plain" ||
+			format === "markdown" ||
+			format === "translatable-enum") &&
 		!options.inTile &&
 		!options.dataRows &&
 		!options.fixtureRow &&
@@ -2048,12 +2051,32 @@ function readColumn(
 	) {
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
-			inputInstance: "search-input:results",
+			inputInstance: options.calculatedSearchInputInstance,
 			searchOnly: screen === "short",
 		});
 		if (result) {
-			column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
-			column.take("format", C.plain, String).value;
+			const mapped =
+				format === "translatable-enum"
+					? readGeneralCalculation(
+							ctx,
+							column,
+							field.text,
+							header ?? NO_ENTRIES,
+							base,
+							others,
+							C.translatableEnumOther,
+							true,
+						)
+					: undefined;
+			if (format === "translatable-enum" && mapped === undefined) return;
+			if (mapped === undefined) {
+				column.take("useXpathExpression", C.fieldCalculated, Boolean).value;
+				column.take(
+					"format",
+					format === "markdown" ? C.markdownOther : C.plain,
+					String,
+				).value;
+			}
 			const expressionSource = (text: string): ColumnExpressionSource => ({
 				text,
 				at: { json: column, key: "field" },
@@ -2062,26 +2085,29 @@ function readColumn(
 				key: "schema:DetailColumn.field",
 				readerClaimed: true,
 			});
-			return proposal(
-				{
-					kind: "calculated",
-					...base,
-					expression:
-						result.local === undefined
-							? term(literal(""))
-							: pendingPlaceholder("value"),
-					searchResultCalculation: {
-						expression: pendingPlaceholder("value"),
-						...(result.local === undefined && { searchOnly: true }),
-					},
+			const body = {
+				kind: "calculated" as const,
+				...(format === "markdown" && { showAs: "formatted-text" as const }),
+				...base,
+				expression:
+					result.local === undefined
+						? term(literal(""))
+						: pendingPlaceholder("value"),
+				searchResultCalculation: {
+					expression: pendingPlaceholder("value"),
+					...(result.local === undefined && { searchOnly: true as const }),
 				},
-				{
-					resultFormula: expressionSource(result.result),
-					...(result.local !== undefined && {
-						expression: expressionSource(result.local),
-					}),
-				},
-			);
+			};
+			const expressions = {
+				resultFormula: expressionSource(result.result),
+				expression:
+					result.local === undefined
+						? undefined
+						: expressionSource(result.local),
+			};
+			return mapped === undefined
+				? proposal(body, expressions)
+				: { ...mapped, column: body, ...expressions };
 		}
 	}
 	if (field.xpath) {

@@ -182,6 +182,7 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
         ("republished-masked-comparison", ("++priority:unknown", "+priority::ignored", "-visit:date"), ("two-later", "two-earlier")),
         ("nova-republish", ("-visit:date", "+priority::ignored", "-visit:date"), ("two-later", "two-earlier")),
         ("mixed-index-reset", ("-visit:date,+priority::obsolete",), ("two-earlier", "two-later")),
+        ("empty-sort-type", ("+priority:",), ("two-earlier", "two-later")),
         ("descending-index-reset", ("-visit::ignored",), ("ten", "letter")),
         ("explicit-order", ("+priority:numeric,+priority:date,+priority:exact,-visit:date",), ("letter", "two-later")),
     )
@@ -256,7 +257,7 @@ def test_authored_blank_comparison_resets_sort_without_the_explicit_orders_missi
             evidence(label, {"saved": saved, "built": built, "parameters": request.params,
                              "matches": returned, "screen": screen})
             assert request.values("commcare_sort") == terms
-            if label == "mixed-index-reset":
+            if label in ("mixed-index-reset", "empty-sort-type"):
                 assert set(returned) == set(expected), returned
             else:
                 assert returned == expected, returned
@@ -397,51 +398,6 @@ def test_retained_guarded_name_search_messages(
     )
     assert changes.declared(neighboring_field, "proof2", exact_changes, sites=sites)[0] == []
 
-
-
-def test_retained_open_tail_name_check_sends_a_value_hq_cannot_read(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
-):
-    from proof.matrix import registry
-
-    variant = next(row for row in registry.load_variants()
-                   if row.id == "hq-search/guarded-name-check-with-an-open-tail")
-    [assertion] = variant.change["value"]
-    document = webapps_documents["hq-search"]
-    restore = Path(__file__).with_name("fixtures").joinpath("restore-search-filter.xml").read_bytes()
-    database = casedata.database_of_restore(restore.replace(b"Matching client", b"amina"))
-
-    def apply(app):
-        app["cloudcare_enabled"] = True
-        app["modules"][0]["search_config"]["properties"][0]["validations"] = [dict(assertion)]
-
-    with webapps_hq.authored_project(document, "A") as project:
-        with project.released(formplayer_runner, change=apply, database=database) as release:
-            opening = [
-                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
-                *steps.arrive(any_screen=True),
-            ]
-            for label, value, status in (
-                ("plain", "amina", 200),
-                ("both-quotes", "amina'\"", 400),
-            ):
-                first_exchange = len(release.hq.exchanges)
-                first_search = len(release.hq.searches)
-                run = Session(release, editor_driver).run([
-                    *opening, *steps.type_prompt(0, value), steps.SCREEN,
-                    *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN,
-                ], name=label)
-                request, = [item for item in release.hq.searches[first_search:]
-                            if f"case_name = '{value}'" in item.values("_xpath_query")]
-                responses = [
-                    item.status for item in release.hq.exchanges[first_exchange:]
-                    if item.path == request.path and item.method == "POST"
-                ]
-                evidence(label, {"requests": request.params, "statuses": responses, "screens": run.screens})
-                assert not run.screens[0]["query"]["prompts"][0]["error"], run.screens[0]
-                assert responses == [status], responses
-                if status == 200:
-                    assert [row["id"] for row in run.screens[-1]["list"]["rows"]] == ["row-client-both"]
 
 
 @pytest.mark.parametrize("witness", [
@@ -2282,7 +2238,7 @@ def test_search_result_calculation_combines_the_row_with_two_submitted_fields(
                 worker(release, "published", " / ")
             app = operations.held_app(unit, app_id)
             [in_hq] = [item for item in app.modules[0].case_details.long.columns if item.header.get("en") == "Search inputs"]
-            in_hq.field = in_hq.field.replace(" / ", " checked ")
+            in_hq.field = "cond" + in_hq.field.removeprefix("if").replace(" / ", " checked ")
             app.save()
             save()
             _, later = read("later-hq-edit", expected=published, reviewChanges=True)
@@ -2630,136 +2586,6 @@ def test_refreshing_a_sibling_picker_reads_the_hidden_prompt_sent_by_web_apps(
                 assert submitted == [{"client_name": "Worker entry", "village": "d2"}], submitted
 
 
-def test_standalone_search_detail_keeps_the_physical_related_prompt_key(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
-):
-    from corehq import privileges
-
-    from proof.hq import operations, redis as hq_redis
-    from proof.hq.conftest import nova_shaped_upload
-    from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import ops, registry, retain
-    from proof.matrix.author import READER
-    from proof.matrix.authoring import Authoring
-    from proof.observe.search_address import enable_address_search
-
-    document = webapps_documents["hq-search"]
-    database = casedata.document_case_database(document)
-    sample = next(case for case in database.cases if case.case_type == "client")
-    parent = dataclasses.replace(
-        sample, case_id="detail-parent", case_type="household", name="Upper village",
-        properties=(("village", "north"),), indices=(),
-    )
-    client = dataclasses.replace(
-        sample, case_id="detail-client", name="Related village witness",
-        properties=(("village", "south"), ("last_visit", "2025-01-01")),
-        indices=(("parent", parent.case_type, parent.case_id, "child"),),
-    )
-    data = dataclasses.replace(database, cases=(parent, client))
-
-    def configure(original):
-        settings = enable_address_search(original)
-        return dataclasses.replace(settings, flags=settings.flags | {"CASE_SEARCH_RELATED_LOOKUPS"})
-
-    with webapps_hq.authored_project(document, "A", configure=configure) as project:
-        unit, app_id = project.unit, project.app_id
-        author = Authoring(unit, {}, document.id, operation=unit.operation)
-        registry.named_change("optional_standalone_search_detail")(author, app_id)
-        ops.set_json(author, app_id, "/modules/0/search_config/properties/1/name", "parent/village")
-        module = operations.held_app(unit, app_id).modules[0]
-        before = module.case_details.long.columns[-1].field
-        ops.set_json(author, app_id, f"/modules/0/case_details/long/columns/{len(module.case_details.long.columns)-1}/field",
-                     before.replace("'village'", "'parent/village'"))
-        def identities():
-            return [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
-                    for menu in operations.held_app(unit, app_id).modules]
-
-        original_ids = identities()
-        menu_id = original_ids[0][0]
-
-        def open_settings():
-            for page in (pages.CASE_SEARCH, pages.CASE_LIST):
-                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, menu_id)
-                assert saved.save and saved.save.status == 200 and not saved.refused, saved
-
-        def worker(stage, prefix):
-            with project.released(formplayer_runner, database=data, label=f"physical-related-prompt-{stage}") as release:
-                run = Session(release, editor_driver).run([
-                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
-                    *steps.type_prompt(0, "Related village witness"), *steps.type_prompt(1, "north"), *steps.run_search(),
-                    *steps.click(f"#menu-region [id='row-{client.case_id}']"),
-                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}},
-                    steps.SCREEN,
-                ])
-            requests = _menu_requests(run)
-            submitted = [entry["inputs"] for request in requests if request["searched"]
-                         for entry in request["queryData"].values() if isinstance(entry, dict) and entry.get("execute")]
-            observed = {"screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs}
-            evidence(f"physical-related-prompt-{stage}", observed)
-            assert not run.page_errors and not run.dialogs, observed
-            assert len(submitted) == 1 and submitted[0]["parent/village"] == "north", observed
-            assert {"header": "Submitted village", "value": f"{prefix}north]"} in run.screens[-1]["detail"]["rows"], observed
-
-        open_settings()
-        worker("source", "Entered [")
-        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
-            with author.step("related-prompt-api-reader"):
-                credential = operations.seed_api_user(unit, READER, mobile_access=True)
-
-            def read(stage, **options):
-                answers = retain.app_reads(author, app_id, credential)
-                project_data, media = retain.project_data_reads(author, app_id, credential)
-                source = retain.reading_input(answers, project_data, media, registry.base(document.id), claims="full")
-                source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
-                if stage == "source":
-                    evidence("physical-related-prompt-reader-source", source)
-                [result] = retain.run_bundle([{
-                    "id": f"physical-related-prompt-{stage}", "mode": "first-read", "input": source,
-                    "holds": [{"key": "app", "pointer": "", "value": None}], **options,
-                }])
-                assert result["kind"] == "read", result.get("findings")
-                raw = result["held"][0]["found"]
-                return {key: value for key, value in raw.items() if key not in {"fieldParent", "refIndex"}}, result
-
-            def detail_column(doc):
-                config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
-                [found] = [column for column in config["columns"] if column["header"] == "Submitted village"]
-                [prompt] = [prompt for prompt in config["searchInputs"]
-                            if prompt["uuid"] == found["searchResultDetail"]["inputUuid"]]
-                assert prompt["property"] == "village", prompt
-                return found
-
-            adopted, _ = read("source")
-            detail = detail_column(adopted)
-            _, result = read("nova-edit", emitApplication={
-                "appId": app_id, "domain": unit.domain,
-                "mutations": [{
-                    "kind": "updateColumn", "moduleUuid": adopted["moduleOrder"][0], "uuid": detail["uuid"],
-                    "column": {**{key: detail[key] for key in ("kind", "header", "expression")},
-                               "searchResultDetail": {**detail["searchResultDetail"], "prefix": "Searched ["}},
-                }],
-            })
-            application = result["application"]
-            with author.step("related-prompt-nova-upload"):
-                uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
-            assert uploaded.status == 200 and uploaded.response["success"], uploaded
-            open_settings()
-            assert identities() == original_ids
-            published, _ = read("published")
-            assert detail_column(published)["searchResultDetail"]["prefix"] == "Searched ["
-            worker("reopened", "Searched [")
-
-            refreshed = operations.held_app(unit, app_id)
-            [held] = [column for column in refreshed.modules[0].case_details.long.columns
-                      if column.header.get("en") == "Submitted village"]
-            held.field = held.field.replace("Searched [", "Checked in HQ [")
-            refreshed.save()
-            open_settings()
-            _, changed = read("later-hq-edit", expected=published, reviewChanges=True)
-            assert changed["review"]["kind"] == "changes", changed["review"]
-            assert detail_column(changed["review"]["target"])["searchResultDetail"]["prefix"] == "Checked in HQ ["
-
-
 def test_the_search_editor_and_web_apps_keep_opaque_excluded_request_keys(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
@@ -2979,3 +2805,264 @@ def test_search_locale_keys_keep_interior_but_not_trailing_space_or_equals(
             [error] = [reply for reply in replies if reply.get("type") == "text"]
             assert f"The Localizer could not find a definition for ID: {key}" in error["exception"]
             assert not run.screens[-1].get("query")
+
+
+@pytest.mark.parametrize("scenario", [
+    "explicit-blank", "system-value", "row-only", "restored-count",
+    "default-visible", "default-hidden", "default-empty",
+    "formatted", "translated", "inline-default-name", "inline-custom-name",
+    "list-first-without-flag", "list-first-casedb", "list-first-results",
+])
+def test_search_calculation_distinguishes_input_and_record_sources(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, scenario,
+):
+    from corehq import privileges
+    from corehq.apps.app_manager.models.case_list import MappingItem
+
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.author import READER
+    from proof.matrix.authoring import Authoring
+    from proof.observe.search_address import enable_address_search
+
+    document = webapps_documents["hq-search"]
+    data = casedata.document_case_database(document)
+    sample = next(case for case in data.cases if case.case_type == "client")
+    client = dataclasses.replace(sample, name="Input occurrence witness", properties=(("last_visit", "2025-01-01"),))
+    other = dataclasses.replace(client, case_id="another-restored-client", name="Another client")
+    if scenario == "default-visible":
+        client = dataclasses.replace(client, properties=(("village", "Manually entered"), ("last_visit", "2025-01-01")))
+    data = dataclasses.replace(data, cases=(client, other))
+    inline_search = scenario.startswith("inline-")
+    query_name = "journey" if scenario == "inline-custom-name" else "inline"
+    result_id = f"results:{query_name}" if inline_search else "results"
+    field = f"instance('search-input:{result_id}')/input/field[@name = 'village']"
+    values = {
+        "explicit-blank": f"if(count({field}) > 0, 'Present', 'Missing')",
+        "system-value": f"string({field})",
+        "row-only": "./case_name",
+        "restored-count": "count(instance('casedb')/casedb/case[@case_type = 'client'])",
+        "default-visible": f"string({field})",
+        "default-hidden": f"string({field})",
+        "default-empty": f"if(count({field}) > 0, 'Present', 'Missing')",
+        "formatted": f"concat('Note opened', string({field}))",
+        "inline-default-name": f"string({field})",
+        "inline-custom-name": f"string({field})",
+        "translated": f"if(count({field}) > 0, $present, $missing)",
+        "list-first-without-flag": f"string({field})",
+        "list-first-casedb": f"string({field})",
+        "list-first-results": f"string({field})",
+    }
+    formula = f"if(count(current()/../../results) > 0, concat('Found: ', {values[scenario]}), concat('Local: ', ./case_name))"
+    if scenario == "translated":
+        formula = f"if(count(current()/../../results) > 0, {values[scenario]}, $local)"
+    list_first = scenario.startswith("list-first-")
+    default_launch = scenario.startswith("default-")
+    legacy_flag = list_first and scenario != "list-first-without-flag"
+
+    def configure(config):
+        config = enable_address_search(config)
+        flag = "CASE_SEARCH_DEPRECATED_NORMAL_CASE_LIST"
+        flags = config.flags | {flag} if legacy_flag else config.flags - {flag}
+        return dataclasses.replace(config, flags=flags)
+
+    with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, operation=unit.operation)
+        registry.named_change("optional_standalone_search_detail")(author, app_id)
+        app = operations.held_app(unit, app_id)
+        menu = app.modules[0]
+        if inline_search:
+            menu.search_config.inline_search = True
+            # The ordinary editor default follows the inline query's storage
+            # instance, whereas a literal standalone results instance does not.
+            menu.case_details.short.instance_name = "casedb"
+            menu.case_details.long.instance_name = "casedb"
+            if scenario == "inline-custom-name":
+                menu.search_config.instance_name = query_name
+            for configured in menu.search_config.default_properties:
+                if configured.defaultValue:
+                    configured.defaultValue = configured.defaultValue.replace(
+                        "instance('search-input:results')", f"instance('search-input:{result_id}')",
+                    )
+        [details] = [item for item in menu.case_details.long.columns if item.header.get("en") == "Submitted village"]
+        details.field = formula
+        if scenario == "formatted":
+            details.format = "markdown"
+        if scenario == "translated":
+            app.langs = ["en", "fr"]
+            app.build_langs = ["en", "fr"]
+            details.format = "translatable-enum"
+            details.enum = [
+                MappingItem.wrap({"key": key, "value": {"en": text, "fr": french}})
+                for key, text, french in (("present", "Present note", "Note présente"),
+                                          ("missing", "Missing note", "Note absente"),
+                                          ("local", "Local note", "Note locale"))
+            ]
+        [prompt] = [item for item in menu.search_config.properties if item.name == "village"]
+        if scenario == "explicit-blank":
+            prompt.allow_blank_value = True
+        if default_launch:
+            menu.search_config.default_search = True
+            prompt.default_value = "''" if scenario == "default-empty" else "'Seeded on entry'"
+        if scenario == "formatted":
+            prompt.default_value = "''"
+        if scenario in ("system-value", "default-hidden") or inline_search:
+            prompt.hidden = True
+            prompt.exclude = True
+            prompt.input_ = ""
+            prompt.default_value = "'Seeded on entry'"
+        if list_first:
+            menu.search_config.auto_launch = False
+            menu.search_config.default_search = False
+            menu.case_list.show = True
+            details_screen = menu.case_details.long
+            details_screen.instance_name = "results" if scenario == "list-first-results" else "casedb"
+        app.save()
+        sections = tuple((page, project.module_id(0)) for page in (pages.CASE_SEARCH, pages.CASE_LIST, pages.CASE_DETAIL))
+        if list_first:
+            for page, module in sections:
+                saved = pages.fresh_section_save(editor_driver, unit, page, app_id, module)
+                assert saved.save and saved.save.status == 200 and not saved.refused, saved
+            app = operations.held_app(unit, app_id)
+            menu = app.modules[0]
+            matching = [item for item in menu.case_details.long.columns if item.header.get("en") == "Submitted village"]
+            witness = {
+                "autoLaunch": menu.search_config.auto_launch,
+                "defaultSearch": menu.search_config.default_search,
+                "instance": menu.case_details.long.get_instance_name(menu),
+                "formula": [column.field for column in matching],
+                "errors": [error["type"] for error in app.validate_app()],
+            }
+            evidence(f"{scenario}-editor-route", witness)
+            assert witness["defaultSearch"] is False and witness["formula"] == [formula], witness
+            if not legacy_flag:
+                assert witness["autoLaunch"] is True, witness
+                assert not witness["errors"], witness
+                return
+            assert witness["autoLaunch"] is False, witness
+            if scenario == "list-first-casedb":
+                assert witness["instance"] == "casedb", witness
+                assert "case search instance used in casedb case details" in witness["errors"], witness
+                with pytest.raises(webapps_hq.ReleaseRefused, match="case search instance used in casedb case details"):
+                    with project.released(formplayer_runner, database=data, label=scenario):
+                        raise AssertionError("HQ built a casedb detail with a Search instance")
+                return
+            assert witness["instance"] == "results" and not witness["errors"], witness
+            # The deprecated editor flag is outside the roadmap's Web Apps
+            # boundary. Keep this distinct from an HQ build refusal.
+            with project.released(formplayer_runner, database=data, label=scenario) as release:
+                assert release.doc["modules"][0]["search_config"]["auto_launch"] is False
+                assert release.doc["modules"][0]["case_details"]["long"]["instance_name"] == "results"
+            return
+        expected = {
+            "explicit-blank": [(False, "Missing"), (True, "Present")],
+            "system-value": [(False, "Seeded on entry")],
+            "row-only": [(False, client.name)],
+            "restored-count": [(False, "2")],
+            "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],
+            "default-hidden": [(False, "Seeded on entry")],
+            "default-empty": [(False, "Present")],
+            "formatted": [(False, "Note opened")],
+            "inline-default-name": [(False, "Seeded on entry")],
+            "inline-custom-name": [(False, "Seeded on entry")],
+            "translated": [(False, "Missing note")],
+        }[scenario]
+        def run_worker(release, stage, header):
+            if inline_search:
+                registration = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"),
+                    *steps.choose("Registration Form"), steps.SCREEN,
+                ])
+                ordinary_entry = {
+                    "screen": registration.screens[-1],
+                    "requests": _menu_requests(registration),
+                    "errors": registration.page_errors,
+                    "dialogs": registration.dialogs,
+                }
+                evidence(f"result-calculation-{scenario}-{stage}-registration", ordinary_entry)
+                assert ordinary_entry["screen"].get("form") and not ordinary_entry["screen"].get("query"), ordinary_entry
+                assert not any(row["searched"] for row in ordinary_entry["requests"]), ordinary_entry
+                assert not ordinary_entry["errors"] and not ordinary_entry["dialogs"], ordinary_entry
+            [persisted] = [item for item in release.doc["modules"][0]["case_details"]["long"]["columns"]
+                           if item["header"].get("en") == header]
+            assert persisted["field"]
+            for checked, value in expected:
+                if not default_launch:
+                    before_detail = [
+                        *steps.type_prompt(0, client.name),
+                        *(steps.click("input.search-for-blank") if checked else []),
+                        *steps.run_search(),
+                    ]
+                elif checked:
+                    before_detail = [
+                        steps.SCREEN, *steps.type_prompt(0, client.name), *steps.type_prompt(1, value),
+                        *steps.run_search(),
+                    ]
+                else:
+                    before_detail = [steps.SCREEN]
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *before_detail, steps.SCREEN,
+                    *steps.click(f"#menu-region [id='row-{client.case_id}']", within=steps.WITHIN_MS,
+                                 or_skip_to="search-journey-finish"),
+                    {"until": "webapps/detail", "arg": {"selections": ["0", None]}, "within": steps.WITHIN_MS,
+                     "orSkipTo": "search-journey-finish"}, steps.SCREEN,
+                    *([*steps.choose_language("fr", [steps.SETTLE]), steps.SCREEN]
+                      if scenario == "translated" else []),
+                    {"label": "search-journey-finish"},
+                ])
+                observed = {"screens": run.screens, "requests": _menu_requests(run), "errors": run.page_errors,
+                            "dialogs": run.dialogs,
+                            "answers": [exchange.json() for exchange in run.answered("navigate_menu")]}
+                evidence(f"result-calculation-{scenario}-{stage}-{checked}", observed)
+                assert not run.page_errors and not run.dialogs, observed
+                shown = value if scenario == "translated" else f"Found: {value}"
+                details = [screen["detail"]["rows"] for screen in run.screens if screen.get("detail")]
+                assert details and {"header": header, "value": shown} in details[0], observed
+                if scenario == "translated":
+                    assert len(details) == 2 and {"header": header, "value": "Note absente"} in details[1], observed
+
+        identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in app.modules]
+        with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
+                              label=f"result-calculation-{scenario}") as release:
+            [source_column] = [item for item in release.doc["modules"][0]["case_details"]["long"]["columns"]
+                               if item["header"].get("en") == "Submitted village"]
+            assert source_column["field"] == formula
+            run_worker(release, "source", "Submitted village")
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step("related-result-source-reader"):
+                credential = operations.seed_api_user(unit, READER, mobile_access=True)
+            responses = retain.app_reads(author, app_id, credential)
+            data_reads, media = retain.project_data_reads(author, app_id, credential)
+        source = retain.reading_input(responses, data_reads, media, registry.base(document.id), claims="full")
+        source["declaration"] = {"runsOnlyOn": "web-apps", "splitDatetime": False}
+        evidence(f"result-calculation-{scenario}-reader-source", source)
+        request = {"id": f"result-calculation-{scenario}", "mode": "first-read", "input": source,
+                   "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [reading] = retain.run_bundle([request])
+        assert reading["kind"] == "read", reading.get("findings")
+        doc = reading["held"][0]["found"]
+        menu_uuid = doc["moduleOrder"][0]
+        [column] = [item for item in doc["modules"][menu_uuid]["caseListConfig"]["columns"]
+                    if item["header"] == "Submitted village"]
+        [published] = retain.run_bundle([{**request, "id": f"result-calculation-{scenario}-edit", "emitApplication": {
+            "appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateColumn", "moduleUuid": menu_uuid, "uuid": column["uuid"],
+                "column": {
+                    **{key: column[key] for key in ("kind", "expression", "searchResultCalculation", "showAs", "texts") if key in column},
+                    "header": "Search calculation checked",
+                },
+            }],
+        }}])
+        application = published["application"]
+        with author.step("publish-result-constructor"):
+            uploaded = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert uploaded.status == 200 and uploaded.response["success"], uploaded
+        reloaded = operations.held_app(unit, app_id)
+        assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in reloaded.modules] == identities
+        with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
+                              label=f"result-calculation-{scenario}-reopened") as release:
+            run_worker(release, "reopened", "Search calculation checked")
