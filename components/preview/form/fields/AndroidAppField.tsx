@@ -6,6 +6,9 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/shadcn/dialog";
 import { Input } from "@/components/shadcn/input";
 import { LabeledSelect } from "@/components/shadcn/labeled-select";
 import { BUILT_IN_ANDROID_APP_ACTIONS } from "@/lib/domain/fields/androidApp";
+import { uuidSchema } from "@/lib/domain/uuid";
+import { androidCompanionFormResult } from "@/lib/preview/androidCompanion";
+import { ANDROID_COMPANION_VERSION } from "@/lib/preview/engine/androidCompanionProtocol";
 import {
 	type AndroidAppMatch,
 	type AndroidAppResultValue,
@@ -13,11 +16,14 @@ import {
 	IDENTITY_TEMPLATE_NAMES,
 	SIMPRINTS_TEMPLATE_NAMES,
 } from "@/lib/preview/engine/androidAppReturn";
+import { useAndroidCompanion } from "@/lib/preview/hooks/useAndroidCompanion";
 import { useEngineController } from "@/lib/preview/hooks/useEngineController";
 import {
 	useAccessPhase,
 	useCanEdit,
+	usePreviewPersonaUuid,
 	usePreviewPlatform,
+	usePreviewSessionId,
 } from "@/lib/session/hooks";
 import { applyAndroidAppResult } from "./attachment/androidAppResult";
 
@@ -46,6 +52,17 @@ export function AndroidAppField({
 	const platform = usePreviewPlatform();
 	const editing = useCanEdit();
 	const access = useAccessPhase();
+	const persona = usePreviewPersonaUuid();
+	const previewRun = uuidSchema.safeParse(usePreviewSessionId()).data;
+	const handoff = useAndroidCompanion(
+		access === "authorized" && platform === "android" && previewRun
+			? {
+					appId,
+					previewRun,
+					frame: JSON.stringify([persona ?? null, entryKey, path]),
+				}
+			: undefined,
+	);
 	const maySetCapture = editing && access === "authorized";
 	const [launch, setLaunch] =
 		useState<Awaited<ReturnType<typeof controller.openAndroidApp>>>();
@@ -183,13 +200,108 @@ export function AndroidAppField({
 			}
 		}
 	};
+	const openOnDevice = async () => {
+		if (operation.current || handoff.pending) return;
+		const op = new AbortController();
+		operation.current = op;
+		setBusy(true);
+		setError("");
+		try {
+			const opened = await controller.openAndroidApp(entryKey, path, op.signal);
+			if (op.signal.aborted) return;
+			if (!opened)
+				throw new Error("This question changed. Open the Android app again.");
+			setBusy(false);
+			await handoff.start(
+				opened.ownerUuid,
+				{
+					kind: "form",
+					protocol: ANDROID_COMPANION_VERSION,
+					action: opened.action.action,
+					extras: [...opened.parameters],
+					responseKeys: [
+						...new Set(opened.destinations.map(({ name }) => name)),
+					],
+					captureKeys: [
+						...new Set(
+							opened.destinations
+								.filter(({ capture }) => capture)
+								.map(({ name }) => name),
+						),
+					],
+				},
+				async (result, signal) => {
+					if (result.kind === "unavailable") {
+						if (result.reason === "cancelled") return;
+						throw new Error(
+							result.reason === "not-installed"
+								? "This Android app is not installed on the device."
+								: "The Android app did not return an answer Preview could read.",
+						);
+					}
+					if (result.kind !== "form")
+						throw new Error(
+							"This Android response belongs to a different action.",
+						);
+					const applied = await applyAndroidAppResult(
+						controller,
+						appId,
+						entryKey,
+						path,
+						opened.signature,
+						androidCompanionFormResult(result),
+						platform,
+						signal,
+					);
+					if (!applied && !signal.aborted)
+						throw new Error(
+							"This question changed. Open the Android app again.",
+						);
+				},
+			);
+		} catch (problem) {
+			if (!op.signal.aborted)
+				setError(
+					problem instanceof Error
+						? problem.message
+						: "The Android app could not be opened.",
+				);
+		} finally {
+			if (operation.current === op) {
+				operation.current = null;
+				if (!op.signal.aborted) setBusy(false);
+			}
+		}
+	};
 	const keys = [...new Set(launch?.destinations.map((item) => item.name))];
 	return (
 		<div className="space-y-2">
 			{value && <p>{value}</p>}
-			<Button type="button" variant="outline" disabled={busy} onClick={open}>
-				Open Android app
-			</Button>
+			{handoff.link ? (
+				<div className="flex flex-wrap gap-2">
+					<a
+						href={handoff.link}
+						target="_blank"
+						rel="noreferrer"
+						className="text-nova-violet underline"
+					>
+						Open Android app
+					</a>
+					<Button type="button" variant="outline" onClick={handoff.cancel}>
+						Cancel
+					</Button>
+				</div>
+			) : (
+				<Button
+					type="button"
+					variant="outline"
+					disabled={busy || handoff.pending}
+					onClick={handoff.available ? openOnDevice : open}
+				>
+					{handoff.available ? "Prepare Android app" : "Open Android app"}
+				</Button>
+			)}
+			{handoff.error && <p role="alert">{handoff.error}</p>}
 			{error && !launch && <p role="alert">{error}</p>}
 			<Dialog
 				open={launch !== undefined}
