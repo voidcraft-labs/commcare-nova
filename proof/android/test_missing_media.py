@@ -486,7 +486,8 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         assert publication["kind"] == "read", publication.get("findings")
         output = publication["application"]
         assert output["name"] == "Former language media reviewed in Nova"
-        assert output["translations"]["en"][key] == path
+        if "translations" in output:
+            assert output["translations"]["en"][key] == path
         form_media = output["modules"][0]["forms"][0][field]
         assert set(form_media) == {"en", "fr"} and form_media["fr"] == path, form_media
         with author.step("publish-former-language-media-to-original-app"):
@@ -495,6 +496,7 @@ def test_full_installation_can_keep_generated_media_carried_only_by_a_removed_la
         _apply_adopted_media(unit, app_id, publication)
         uploaded = operations.held_app(unit, app_id)
         assert identities(uploaded) == identities(held)
+        assert uploaded.translations["en"][key] == path
         reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, form.unique_id)
         assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
         assert getattr(operations.held_app(unit, app_id).get_form(form.unique_id), field) == form_media
@@ -645,12 +647,12 @@ def test_an_all_language_carrier_packages_a_generated_menu_icon(hq, editor_drive
             assert publication["kind"] == "read", publication.get("findings")
             output = publication["application"]
             assert output["name"] == "Translated menu reviewed in Nova"
-            assert output["translations"]["en"][key] == path and output["translations"]["fr"][key] == path
             with author.step("menu-header-nova-upload"):
                 reply = operations.apply_upload(unit, nova_shaped_upload(output, output["name"], app_id=app_id))
             assert reply.status == 200 and reply.response["success"], reply
             _apply_adopted_media(unit, app_id, publication)
             uploaded = operations.held_app(unit, app_id)
+            assert uploaded.translations["en"][key] == path and uploaded.translations["fr"][key] == path
             assert uploaded.logo_refs[carrier]["path"] == path and uploaded.logo_refs[carrier]["m_id"]
             assert [(m.unique_id, [(f.unique_id, f.xmlns) for f in m.forms]) for m in uploaded.modules] == identities
             reopened = ops.builder_save(author, app_id, 0, 0)
