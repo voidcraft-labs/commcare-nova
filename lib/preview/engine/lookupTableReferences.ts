@@ -67,6 +67,11 @@ export function collectConfigLookupTableIds(
 		for (const column of caseListConfig.columns) {
 			if (column.kind === "calculated") {
 				walkExpressionNodes(column.expression, collect);
+				if (column.searchResultCalculation)
+					walkExpressionNodes(
+						column.searchResultCalculation.expression,
+						collect,
+					);
 			}
 		}
 		for (const rule of caseListConfig.calculatedSorts ?? [])

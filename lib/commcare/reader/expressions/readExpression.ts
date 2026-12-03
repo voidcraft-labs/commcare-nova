@@ -86,6 +86,7 @@ import {
 	hqCalculatedSortExpression,
 	hqExpressionField,
 } from "../../suite/case-list/orderPlanOptions";
+import { resultCalculationExpressionWire } from "../../suite/case-list/resultDetailText";
 import { emitSearchFilterValue } from "../../suite/case-search/nativeFilters";
 import { projectSearchValue } from "../../suite/case-search/projectSearch";
 import { searchPromptWire } from "../../suite/case-search/searchPrompts";
@@ -1326,8 +1327,23 @@ function printSlotWith(
 					throw new Error(
 						`The column ${ref.member.columnUuid} is no calculated column of its menu.`,
 					);
+				if (ref.member.branch === "search-result")
+					return text(
+						resultCalculationExpressionWire(expression, {
+							columnUuid: column.uuid,
+							menu: mod,
+							expressions,
+							bindings: {
+								...detailBindings(doc, mod),
+								lookup: { naming, instanceScope: "suite" },
+							},
+							target: "hq-json",
+							branch: "search-result",
+							rewrites,
+						}),
+					);
 				const wire = hqExpressionField(
-					{ ...column, expression },
+					{ ...column, expression, searchResultCalculation: undefined },
 					mod,
 					doc,
 					"details",
