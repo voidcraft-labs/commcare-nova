@@ -1962,19 +1962,36 @@ export async function executeSubmissionEnvelope(
 			opening?.cases.rows ?? [],
 			opening?.submittedCaseIds ?? [],
 		);
-		const knownReceived = opening?.cases.rows.flatMap((row) =>
-			row.deviceReceivedCaseId !== undefined &&
-			receivedIds.get(row.case_id) === row.deviceReceivedCaseId
-				? [row.deviceReceivedCaseId]
-				: [],
+		const openedTypes = new Map(
+			opening?.cases.rows.map((row) => [row.case_id, row.case_type]),
 		);
-		const receivedRows = await loadTargetRows(
+		const previouslySubmitted = new Set(opening?.submittedCaseIds);
+		const knownReceived = new Set(
+			opening?.cases.rows.flatMap(({ case_id, deviceReceivedCaseId }) =>
+				deviceReceivedCaseId !== undefined && previouslySubmitted.has(case_id)
+					? [deviceReceivedCaseId]
+					: [],
+			),
+		);
+		const visibleReceivedRows = await loadTargetRows(
 			trx,
 			host,
 			args.appId,
-			{ unheldIds: [], anyIds: [...receivedIds.values()] },
+			{ unheldIds: [...receivedIds.values()], anyIds: [] },
 			currentAccess,
-			knownReceived,
+			[...knownReceived],
+		);
+		// Normalize the identity without changing the exact-create authority:
+		// a merge can reach only an unheld row this device has seen or submitted.
+		const receivedRows = new Map(
+			[...visibleReceivedRows].filter(([id, row]) => {
+				const observedType = openedTypes.get(id);
+				return (
+					knownReceived.has(id) ||
+					(observedType !== undefined &&
+						matchesRestoredType(row.caseType, observedType))
+				);
+			}),
 		);
 		await applyOperationEffects(
 			trx,
@@ -2104,6 +2121,18 @@ function projectReceivedCaseIdentities(
 	const sawOnDevice = new Set(cases.keys());
 	const projectsIndependently = (id: string) =>
 		usedIds.has(id) || identities.has(id);
+	const linkSources = new Set(
+		resolved.flatMap((entry) =>
+			entry.executed &&
+			(projectsIndependently(entry.caseId) ||
+				entry.links.some(
+					({ targetCaseId }) =>
+						targetCaseId !== null && projectsIndependently(targetCaseId),
+				))
+				? [entry.caseId]
+				: [],
+		),
+	);
 	const indices = new Map<string, ReceivedCaseDevicePatch["indices"][number]>();
 	const save = (row: CaseRow) => {
 		cases.set(row.case_id, row);
@@ -2199,12 +2228,7 @@ function projectReceivedCaseIdentities(
 		for (const link of entry.links) {
 			const target = link.targetCaseId;
 			const key = JSON.stringify([caseId, link.identifier]);
-			if (
-				!projectsIndependently(caseId) &&
-				(target === null || !projectsIndependently(target)) &&
-				!indices.has(key)
-			)
-				continue;
+			if (!linkSources.has(caseId)) continue;
 			const edge: CaseIndexRow | null =
 				target === null
 					? null
@@ -2232,11 +2256,18 @@ function projectReceivedCaseIdentities(
 		return [
 			{
 				...row,
-				...(owner !== undefined && { owner_id: owner.value }),
-				...(owner !== undefined &&
-					Object.hasOwn(props, "userid") && {
-						properties: { ...props, userid: owner.value ?? "" },
+				...(owner !== undefined && {
+					owner_id: owner.value,
+					...(!owner.value && { modified_by: null }),
+					...((owner.value === "" ||
+						owner.storedUser !== undefined ||
+						Object.hasOwn(props, "userid")) && {
+						properties: {
+							...props,
+							userid: owner.storedUser ?? owner.value ?? "",
+						},
 					}),
+				}),
 				...(row.external_id === "" && { deviceEmptyExternalId: true as const }),
 				...(row.location_id === "" && { deviceEmptyLocationId: true as const }),
 			},
@@ -2923,6 +2954,15 @@ async function resolveOperationProgram(
 		opening &&
 		new Map(opening.cases.rows.map((row) => [row.case_id, row.case_type]));
 	const resolvedInstances: ResolvedInstance[] = [];
+	const hiddenReceivedIds = new Set(opening?.cases.unsyncedReceivedCaseIds);
+	const heldIds = new Set(opening?.submittedCaseIds);
+	const receivedFromThisDevice = new Set(
+		opening?.cases.rows.flatMap(({ case_id, deviceReceivedCaseId }) =>
+			deviceReceivedCaseId !== undefined && heldIds.has(case_id)
+				? [deviceReceivedCaseId]
+				: [],
+		),
+	);
 	const caseTypesAfterEffects = new Map<string, string>();
 	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
@@ -3078,6 +3118,11 @@ async function resolveOperationProgram(
 					if (
 						allocation.identity === "exact" &&
 						existing &&
+						!(
+							openedType === undefined &&
+							hiddenReceivedIds.has(allocation.caseId) &&
+							receivedFromThisDevice.has(allocation.caseId)
+						) &&
 						(openedType === undefined ||
 							!matchesRestoredType(existing.caseType, openedType))
 					)
@@ -3176,9 +3221,12 @@ async function resolveOperationProgram(
 							mergesExisting: false,
 						};
 					}
+					const missingOnDevice =
+						hiddenReceivedIds.has(evaluated) &&
+						!caseTypesAfterEffects.has(evaluated);
 					const verdict = validateCaseOperationTargetDescriptor(
 						{ caseId: evaluated },
-						row === undefined
+						row === undefined || missingOnDevice
 							? undefined
 							: {
 									caseId: row.caseId,
@@ -3658,10 +3706,7 @@ async function resolveOperationProgram(
 			) === preparedRename
 		)
 			preparedRename = undefined;
-		const linkedTargets = new Map<
-			string,
-			{ caseId: string; caseType: string }
-		>();
+		const linkedTargets = new Map<string, SessionAnchor>();
 		const linkedBlocks = new Map<string, string>();
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const skipped = skippedWrites.get(index)?.has(writeIndex);
@@ -3721,7 +3766,7 @@ async function resolveOperationProgram(
 				linkedWrite = {
 					appId,
 					caseType: actualType,
-					caseId: destinationCaseId,
+					caseId: linked.receivedCaseId ?? destinationCaseId,
 					property: write.property,
 					answerType,
 					catalog: program.caseTypeSchemas.get(actualType),

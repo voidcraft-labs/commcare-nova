@@ -20,7 +20,7 @@
 
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
@@ -77,6 +77,24 @@ import {
 } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { viewerPositionStore } from "@/lib/session/viewerPosition";
+
+const subscribeToNoJournal = () => () => undefined;
+const noJournal = () => undefined;
+
+function useDeviceJournal() {
+	const session = useOptionalBuilderSessionApi();
+	return useSyncExternalStore(
+		session?.subscribe ?? subscribeToNoJournal,
+		() => {
+			const state = session?.getState();
+			return state?.previewing &&
+				state.previewUnsyncedEntries?.run === state.previewSessionId
+				? state.previewUnsyncedEntries
+				: undefined;
+		},
+		noJournal,
+	);
+}
 
 function parentCaseSelectionKey(
 	parentCase: ParentCaseSelection | undefined,
@@ -269,6 +287,7 @@ export function useCases(args: {
 		chosenCaseIds,
 		sortChoice,
 	} = args;
+	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
 	const pageOffset = page?.offset;
 	const pageLimit = page?.limit;
@@ -314,6 +333,7 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
@@ -330,6 +350,7 @@ export function useCases(args: {
 			parentCase,
 			caseTypes,
 			caseDataRevision,
+			journal,
 			positionKey,
 			csqlRuntime,
 			chosenCaseIds,
@@ -386,6 +407,9 @@ export function useCases(args: {
 										searchSubmission,
 										...(previewRun !== undefined && { previewRun }),
 									}),
+								...(journal !== undefined && {
+									deviceJournal: { run: journal.run, entries: journal.keys },
+								}),
 								...(csqlRuntime !== undefined && { csqlRuntime }),
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&

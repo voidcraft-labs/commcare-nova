@@ -435,6 +435,9 @@ async function readOpening(
 					webActivityRestoreStartedAt,
 				}),
 				cases: openingCaseData(cases),
+				...(args.afterSubmission?.length && {
+					submittedEntryKeys: args.afterSubmission,
+				}),
 				lookup: lookup.data,
 				choices: [],
 				primaryCaseIds: [],
@@ -502,6 +505,9 @@ async function readOpening(
 				caseType: list.caseType,
 				moduleUuid: module,
 				caseIds: toChoose,
+				...(prior.submittedEntryKeys?.length && {
+					deviceJournal: { run: args.run, entries: prior.submittedEntryKeys },
+				}),
 				blueprint: listed,
 				caseListConfig: list.caseListConfig,
 				excludedOwnerIdsExpression: list.caseSearchConfig?.excludedOwnerIds,

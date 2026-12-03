@@ -78,6 +78,7 @@ import type {
 	CaseRow,
 	CaseStore,
 	SortKey as CaseStoreSortKey,
+	DeviceCaseDatabase,
 	EnvelopeCaseOperation,
 	LookupTableSchemas,
 	OpeningReadSet,
@@ -416,6 +417,7 @@ function caseReadCore(
 		readonly bindings?: TermBindings;
 		readonly lookupTableSchemas?: LookupTableSchemas;
 		readonly restoreScope?: RestoreScope;
+		readonly deviceCasePatch?: DeviceCaseDatabase;
 		readonly searchPopulation?: SearchPopulation;
 		readonly caseListConfig?: CaseListConfig;
 	},
@@ -440,6 +442,7 @@ function caseReadCore(
 				data_type: searchInputRuntimeValueType(input),
 			})),
 		restoreScope: args.restoreScope,
+		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
 	};
 }
@@ -607,6 +610,7 @@ export async function readCases(
 		 * the tenant, because neither is standing at a device.
 		 */
 		restoreScope?: RestoreScope;
+		deviceCasePatch?: DeviceCaseDatabase;
 		/**
 		 * Read as a search does: the Project's open cases, each row saying
 		 * whether the searching worker's restore holds it. Never with
@@ -868,10 +872,11 @@ async function casesOutsideRestore(
 	// note's whole job is to say how much the restore left out, which only a
 	// tenant-wide count of the same query can answer. Destructured rather
 	// than omitted so the deviation is a statement instead of a gap.
-	const { restoreScope: _wholeTenant, ...tenantWide } = caseReadCore(
-		args,
-		composedQuery.predicate,
-	);
+	const {
+		restoreScope: _wholeTenant,
+		deviceCasePatch: _localChanges,
+		...tenantWide
+	} = caseReadCore(args, composedQuery.predicate);
 	const everything = await store.count(tenantWide);
 	const outside = everything - restricted;
 	return outside > 0 ? outside : undefined;
