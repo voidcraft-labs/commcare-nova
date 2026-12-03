@@ -2588,6 +2588,8 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	audioLabel: "media",
 	mediaByLanguage: "media",
 	mediaByFormerCode: "media",
+	"sharedMediaInAllLanguages.icon": "config",
+	"sharedMediaInAllLanguages.audioLabel": "config",
 	// A badge's kind selects text or a calculation; its text is display text
 	// with its own translation unit. The calculation is the `form_badge` slot.
 	"badge.kind": "discriminator",
@@ -2620,6 +2622,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	audioLabel: "media",
 	mediaByLanguage: "media",
 	mediaByFormerCode: "media",
+	"sharedMediaInAllLanguages.icon": "config",
+	"sharedMediaInAllLanguages.audioLabel": "config",
 	// A badge's kind selects text or a calculation; its text is display text
 	// with its own translation unit. The calculation is the `module_badge` slot.
 	"badge.kind": "discriminator",
@@ -2631,6 +2635,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListMenuItem.audioLabel": "media",
 	"caseListMenuItem.mediaByLanguage": "media",
 	"caseListMenuItem.mediaByFormerCode": "media",
+	"caseListMenuItem.sharedMediaInAllLanguages.icon": "config",
+	"caseListMenuItem.sharedMediaInAllLanguages.audioLabel": "config",
 	// The case list registration form: `kind` selects when the list offers
 	// it, `label` is the Register action's text, its icon and spoken label
 	// are media, `afterSubmit` is where a worker goes after registering, and
@@ -2643,6 +2649,8 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	"caseListRegistrationForm.audioLabel": "media",
 	"caseListRegistrationForm.mediaByLanguage": "media",
 	"caseListRegistrationForm.mediaByFormerCode": "media",
+	"caseListRegistrationForm.sharedMediaInAllLanguages.icon": "config",
+	"caseListRegistrationForm.sharedMediaInAllLanguages.audioLabel": "config",
 	"caseListRegistrationForm.afterSubmit": "config",
 	// The two Results/Details sequences are lists of column uuids — identity,
 	// not a reference a rename or a case-type retirement would follow.

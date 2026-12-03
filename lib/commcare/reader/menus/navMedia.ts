@@ -858,6 +858,7 @@ function readMap(
 	overrides?: Map<string, ReadNavigationMediaOverride>;
 	former?: ReadonlyMap<string, string>;
 	ordinaryAudioAddresses?: ReadonlyMap<string, string>;
+	formerAudioAddresses?: ReadonlyMap<string, string>;
 } {
 	if (!node.used(key)) return {};
 	const languages = applicationReading(ctx)?.languages;
@@ -869,6 +870,14 @@ function readMap(
 	const shown = shownBlockMedia((one) => node.peek(one), key, codes);
 	if (!shown || !isJsonObject(stored)) return {}; // The cursor retains the unreadable map for its close.
 	const all = node.peek(FOR_ALL[key]) === true;
+	const physical = all
+		? recordFromEntries(
+				codes.flatMap((code) => {
+					const path = stored[code];
+					return typeof path === "string" ? [[code, path] as const] : [];
+				}),
+			)
+		: shown;
 	const locale = navigationLocale(node, place);
 	const resolved = new Map<string, string>();
 	const missing = new Set<string>();
@@ -883,6 +892,7 @@ function readMap(
 			formerCarriers.set(code, path);
 	}
 	for (const path of new Set([
+		...Object.values(physical),
 		...Object.values(shown),
 		...formerCarriers.values(),
 	])) {
@@ -931,7 +941,9 @@ function readMap(
 			(override) => "audioAddress" in override,
 		);
 	const keepsOrdinaryAudioAddresses =
-		retainsAudioAddress && [...missing].every(isUnmappedNavigationRecording);
+		mediaKind === "audio" &&
+		missing.size > 0 &&
+		[...missing].every(isUnmappedNavigationRecording);
 	if (missing.size && !keepsOrdinaryAudioAddresses) {
 		/* The files go to the media plan; the map itself is read here, by the
 		 * paths it shows, as the map of one file or of a file a language. */
@@ -940,8 +952,10 @@ function readMap(
 		return {};
 	}
 	const asset =
-		resolved.get(shown[languages.source] ?? "") ??
-		(retainsAudioAddress ? resolved.values().next().value : undefined);
+		resolved.get(physical[languages.source] ?? "") ??
+		(all || retainsAudioAddress || keepsOrdinaryAudioAddresses
+			? resolved.values().next().value
+			: undefined);
 	const translations = new Map<string, string | null>();
 	const ordinaryAudioAddresses = new Map<string, string>();
 	const printed = recordFromEntries<string>([]);
@@ -949,9 +963,9 @@ function readMap(
 		const tag = languages.tagOf.get(code);
 		if (!tag || (!asset && !keepsOrdinaryAudioAddresses)) continue;
 		const original = stored[code];
-		const path = shown[code] ?? "";
+		const path = physical[code] ?? "";
 		const own = resolved.get(path);
-		if (!all && !original) {
+		if (!original) {
 			if (asset)
 				translations.set(tag, Object.hasOwn(stored, code) ? "blank" : null);
 			if (Object.hasOwn(stored, code)) printed[code] = "";
@@ -965,6 +979,7 @@ function readMap(
 		}
 	}
 	const former = new Map<string, string>();
+	const formerAudioAddresses = new Map<string, string>();
 	const least = Object.keys(stored).sort(compareCodePoints)[0];
 	if (!all && least !== undefined && !codes.includes(least)) {
 		const current = recordFromEntries(
@@ -979,6 +994,13 @@ function readMap(
 			if (file) {
 				former.set(least, file);
 				printed[least] = typeof raw === "string" ? raw : "";
+			} else if (
+				keepsOrdinaryAudioAddresses &&
+				typeof raw === "string" &&
+				missing.has(raw)
+			) {
+				formerAudioAddresses.set(least, raw);
+				printed[least] = raw;
 			}
 		}
 	}
@@ -997,7 +1019,14 @@ function readMap(
 			: new Set(resolved.values()).size) > 1
 			? differs
 			: same,
-		() => ({ asset, translations, overrides, former, ordinaryAudioAddresses }),
+		() => ({
+			asset,
+			translations,
+			overrides,
+			former,
+			ordinaryAudioAddresses,
+			formerAudioAddresses,
+		}),
 	).value;
 }
 
@@ -1011,6 +1040,10 @@ export function readNavMedia(
 ): {
 	readonly icon?: string;
 	readonly audioLabel?: string;
+	readonly sharedMediaInAllLanguages?: {
+		readonly icon?: true;
+		readonly audioLabel?: true;
+	};
 	readonly mediaByLanguage?: Record<
 		string,
 		{
@@ -1024,7 +1057,7 @@ export function readNavMedia(
 	>;
 	readonly mediaByFormerCode?: Record<
 		string,
-		{ icon?: string; audioLabel?: string }
+		{ icon?: string; audioLabel?: string; ordinaryAudioAddress?: string }
 	>;
 } {
 	if (!isMediaClass(node.cls))
@@ -1052,7 +1085,15 @@ export function readNavMedia(
 		claims.audio,
 		claims.audioDiffers,
 	);
-	// Both switches are represented by the files each language reads.
+	// The switch affects display. CommCare still packages the saved files.
+	const sharedMediaInAllLanguages = {
+		...(node.peek("use_default_image_for_all") === true && {
+			icon: true as const,
+		}),
+		...(node.peek("use_default_audio_for_all") === true && {
+			audioLabel: true as const,
+		}),
+	};
 	node.derived("use_default_image_for_all", claims.imageForAll);
 	node.derived("use_default_audio_for_all", claims.audioForAll);
 	const byLanguage = recordFromEntries<{
@@ -1088,14 +1129,25 @@ export function readNavMedia(
 				? { audioAddressOverride: file.audioAddress }
 				: { audioLabelOverride: file.asset }),
 		};
-	const former = recordFromEntries<{ icon?: string; audioLabel?: string }>([]);
+	const former = recordFromEntries<{
+		icon?: string;
+		audioLabel?: string;
+		ordinaryAudioAddress?: string;
+	}>([]);
 	for (const [code, file] of icon.former ?? []) {
 		former[code] = { icon: file };
 	}
 	for (const [code, file] of audioLabel.former ?? []) {
 		former[code] = { ...former[code], audioLabel: file };
 	}
+	for (const [code, ordinaryAudioAddress] of audioLabel.formerAudioAddresses ??
+		[]) {
+		former[code] = { ...former[code], ordinaryAudioAddress };
+	}
 	return {
+		...(Object.keys(sharedMediaInAllLanguages).length && {
+			sharedMediaInAllLanguages,
+		}),
 		...(Object.keys(former).length && { mediaByFormerCode: former }),
 		...(icon.asset && { icon: icon.asset }),
 		...(audioLabel.asset && { audioLabel: audioLabel.asset }),

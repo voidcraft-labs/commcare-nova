@@ -28,6 +28,7 @@ import { mediaAssetIdSchema } from "./multimedia";
 import {
 	formerNavigationMediaSchema,
 	navigationMediaSchema,
+	sharedNavigationMediaSchema,
 } from "./navigationMedia";
 import {
 	advancedTagSchema,
@@ -1252,6 +1253,7 @@ export const formSchema = z.strictObject({
 	 * affordance within a module's menu.
 	 */
 	icon: formIconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
 	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
 	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
 	/** Audio version of the form's menu label, for audio-prompt playback. */

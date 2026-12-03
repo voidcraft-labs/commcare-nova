@@ -78,6 +78,7 @@ import { type MediaAssetId, mediaAssetIdSchema } from "./multimedia";
 import {
 	formerNavigationMediaSchema,
 	navigationMediaSchema,
+	sharedNavigationMediaSchema,
 } from "./navigationMedia";
 import { isPortableName } from "./portableName";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
@@ -5121,6 +5122,7 @@ export const caseListMenuItemSchema = z.strictObject({
 	label: z.string().min(1).optional(),
 	/** The entry's image in the menu. */
 	icon: moduleIconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
 	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
 	mediaByFormerCode:
 		formerNavigationMediaSchema(moduleIconRefSchema).optional(),
@@ -5174,6 +5176,7 @@ const alwaysOfferedRegistrationSchema = z.strictObject({
 	label: z.string().min(1).optional(),
 	/** The action's image. Web Apps shows the label alone. */
 	icon: formIconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
 	mediaByLanguage: navigationMediaSchema(formIconRefSchema).optional(),
 	mediaByFormerCode: formerNavigationMediaSchema(formIconRefSchema).optional(),
 	/** The action's spoken label, played in audio-prompt mode. */
@@ -5298,6 +5301,7 @@ export const moduleSchema = z.strictObject({
 	caseSearchConfig: caseSearchConfigSchema.optional(),
 	/** Image shown on the module's home-screen tile. */
 	icon: moduleIconRefSchema.optional(),
+	sharedMediaInAllLanguages: sharedNavigationMediaSchema.optional(),
 	mediaByLanguage: navigationMediaSchema(moduleIconRefSchema).optional(),
 	mediaByFormerCode:
 		formerNavigationMediaSchema(moduleIconRefSchema).optional(),

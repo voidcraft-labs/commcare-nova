@@ -1936,6 +1936,8 @@ const JR_FILE_PREFIX = "jr://file/";
 export interface SuiteMediaContext {
 	readonly appStringValues: ReadonlyMap<string, string>;
 	readonly manifest: ReadonlySet<string>;
+	/** Exact saved navigation audio paths whose source had no file to bundle. */
+	readonly retainedUnavailableAudio?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -1998,7 +2000,14 @@ function checkMediaResolution(
 			if (!stringValue.startsWith(JR_FILE_PREFIX)) continue;
 
 			const wirePath = stringValue.slice(JR_FILE_PREFIX.length);
-			if (manifest.has(wirePath)) continue;
+			if (
+				manifest.has(wirePath) ||
+				(form === "audio" &&
+					mediaContext.retainedUnavailableAudio
+						?.get(localeId)
+						?.has(stringValue))
+			)
+				continue;
 
 			errors.push(
 				validationError(

@@ -43,6 +43,8 @@ import { type AssetManifest, requireAssetRef } from "./assetWirePath";
 export interface NavMediaDicts {
 	readonly media_image: Record<string, string>;
 	readonly media_audio: Record<string, string>;
+	readonly use_default_image_for_all?: true;
+	readonly use_default_audio_for_all?: true;
 }
 
 /**
@@ -81,14 +83,25 @@ export function localizedNavMediaDicts(
 	where: string,
 	localization: import("../localization").CommCareLocalization,
 ): NavMediaDicts {
+	const switches = {
+		...(carrier?.sharedMediaInAllLanguages?.icon && {
+			use_default_image_for_all: true as const,
+		}),
+		...(carrier?.sharedMediaInAllLanguages?.audioLabel && {
+			use_default_audio_for_all: true as const,
+		}),
+	};
 	if (!carrier?.mediaByLanguage && !carrier?.mediaByFormerCode)
-		return buildNavMediaDicts(
-			carrier?.icon,
-			carrier?.audioLabel,
-			manifest,
-			where,
-			localization.languages,
-		);
+		return {
+			...switches,
+			...buildNavMediaDicts(
+				carrier?.icon,
+				carrier?.audioLabel,
+				manifest,
+				where,
+				localization.languages,
+			),
+		};
 	const media_image: Record<string, string> = {};
 	const media_audio: Record<string, string> = {};
 	if (manifest)
@@ -129,7 +142,7 @@ export function localizedNavMediaDicts(
 						asset === "blank" ? "" : requireAssetRef(asset, manifest, where);
 			}
 		}
-	return { media_image, media_audio };
+	return { ...switches, media_image, media_audio };
 }
 
 /** A localized recording can use a saved reference outside the asset manifest. */
