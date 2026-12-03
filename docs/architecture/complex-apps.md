@@ -3848,6 +3848,12 @@ pins the session endpoint collection transport built on this datum foundation.
 
 ### Related-case Search results and derived project-space compatibility
 
+Default Search filters use the exact names in HQ’s request configuration.
+An ordinary property such as `x_commcare_service_region` remains a case
+criterion. Pinned HQ keeps the key on the Search editor’s save, indexes its
+value and returns the matching rows to Formplayer. Nova retains the filter’s
+identity and publishes its edited value in place.
+
 Search-result display has one shared supporting-case inventory. When an emitted
 Results, Details, or Default-order calculation is exactly one parent-property
 read, Nova asks the Search response to carry the related cases automatically.

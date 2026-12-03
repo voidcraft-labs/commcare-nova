@@ -481,6 +481,17 @@ A host connection keeps its relationship in Preview, downloaded apps, and apps
 uploaded to CommCare HQ, including when ordinary question answers create the
 related case.
 
+An Advanced form that opens a related case can choose the connection from a
+question or Hidden Value outside repeats. The value is `child` for a
+parent-and-child connection or `extension` for a host connection. A Multiple
+choice question supplies one selected choice. If the form opens one case per
+repeat entry, that value applies to each one. CommCare HQ clears a relationship
+question inside a repeat when you save Case Management.
+
+The answer also sets the new case’s initial owner. A child case goes to the
+worker. A host-connected case starts without an owner. If the same action
+saves an explicit owner, that assignment takes effect after creation.
+
 Set the connection's target to **Remove this connection** to break an existing
 one instead of making it. That is what you reach for when a temporary grouping
 has done its job and the cases in it need to survive on their own.

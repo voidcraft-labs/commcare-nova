@@ -1021,6 +1021,8 @@ describe("engine → builder → executor acceptance", () => {
 		["repeated-open", "extension"],
 		["explicit-owner", "extension"],
 		["case-sharing", "child"],
+		["calculated-hidden", "extension"],
+		["single-checked-choice", "child"],
 	] as const)(
 		"submits the signed HQ relationship journey (%s, %s) with matching ownership",
 		async (scenario, relationship) => {
@@ -1155,7 +1157,9 @@ describe("engine → builder → executor acceptance", () => {
 			expect(String(engine.getState("/data/age_seen").value)).toBe("35");
 			engine.setValue("/data/visited_on", "2026-01-30");
 			engine.setValue("/data/notes", "New note");
-			engine.setValue("/data/connection", relationship);
+			if (scenario === "calculated-hidden")
+				expect(engine.getState("/data/connection").value).toBe(relationship);
+			else engine.setValue("/data/connection", relationship);
 			if (scenario === "explicit-owner")
 				engine.setValue("/data/assigned_owner", "assigned-worker");
 			if (scenario === "repeated-open") {
@@ -1233,7 +1237,8 @@ describe("engine → builder → executor acceptance", () => {
 						relationship,
 						ancestor_id: household,
 					},
-					...(scenario === "case-sharing"
+					...(scenario === "case-sharing" ||
+					scenario === "single-checked-choice"
 						? []
 						: [
 								{
