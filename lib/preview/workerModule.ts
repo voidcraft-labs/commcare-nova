@@ -1,4 +1,8 @@
-import { searchRowsWire, workerWording } from "@/lib/doc/localizationWorkspace";
+import {
+	generatedSearchChecks,
+	searchRowsWire,
+	workerWording,
+} from "@/lib/doc/localizationWorkspace";
 import type { Column } from "@/lib/domain";
 import {
 	type BlueprintDoc,
@@ -129,12 +133,13 @@ export function projectWorkerModule(
 				: search.searchScreenTitle;
 		if (typeof title === "string")
 			search.searchScreenTitle = word(uuid, "searchTitle", title);
-		if (search.searchScreenSubtitle !== undefined)
-			search.searchScreenSubtitle = word(
-				uuid,
-				"searchDescription",
-				search.searchScreenSubtitle,
-			);
+		const subtitle = word(
+			uuid,
+			"searchDescription",
+			search.searchScreenSubtitle ?? "",
+		);
+		if (subtitle !== "" || search.searchScreenSubtitle !== undefined)
+			search.searchScreenSubtitle = subtitle;
 		mod.caseSearchConfig = search;
 	}
 	return mod;
@@ -251,7 +256,12 @@ function projectSearchWordingKeys(
 						},
 			);
 	}
-	for (const key of searchHeadingWordingKeys(list).keys())
+	const checks = [...readKeys].some((key) => key.endsWith(".validation.0.text"))
+		? new Set(generatedSearchChecks(doc, moduleUuid).keys())
+		: undefined;
+	for (const key of searchHeadingWordingKeys(list, {
+		activeValidationCaptions: checks,
+	}).keys())
 		readOverride(
 			key,
 			generatedWordingId(moduleUuid, "searchGroupLookupWording", key),
