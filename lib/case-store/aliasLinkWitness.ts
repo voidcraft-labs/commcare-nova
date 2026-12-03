@@ -21,7 +21,7 @@ export function aliasLinkDigest(link: LinkTarget): string {
  * HQ combined two case IDs. Remember the physical edge independently so a
  * later unrelated relink can still invalidate a stale opening. */
 export async function readAliasLinkWitnesses(
-	store: Pick<CaseStore, "readCaseDatabasePatch">,
+	store: Pick<CaseStore, "readPhysicalCaseLinks">,
 	appId: string,
 	device: DeviceCaseDatabase,
 ): Promise<AliasLinkWitnesses | undefined> {
@@ -35,12 +35,23 @@ export async function readAliasLinkWitnesses(
 		),
 	];
 	if (ids.length === 0) return undefined;
-	const live = await store.readCaseDatabasePatch({ appId, caseIds: ids });
+	const live = await store.readPhysicalCaseLinks({ appId, caseIds: ids });
 	const byCase = new Map<string, Map<string, string>>();
-	for (const row of live.rows) byCase.set(row.case_id, new Map());
-	for (const edge of live.indices)
-		if (edge.depth === 1)
-			byCase.get(edge.case_id)?.set(edge.identifier, aliasLinkDigest(edge));
+	for (const edge of live) {
+		const links = byCase.get(edge.case_id) ?? new Map<string, string>();
+		const { identifier, ancestor_id, relationship, target_case_type } = edge;
+		if (
+			identifier !== null &&
+			ancestor_id !== null &&
+			relationship !== null &&
+			target_case_type !== null
+		)
+			links.set(
+				identifier,
+				aliasLinkDigest({ ancestor_id, relationship, target_case_type }),
+			);
+		byCase.set(edge.case_id, links);
+	}
 	return Object.fromEntries(
 		[...byCase].map(([id, links]) => [id, Object.fromEntries(links)]),
 	);

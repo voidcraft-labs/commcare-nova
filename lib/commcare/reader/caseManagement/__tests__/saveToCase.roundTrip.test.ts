@@ -320,6 +320,39 @@ describe("every Save to Case shape Nova's emitter writes", () => {
 		},
 	);
 
+	it("reads a bare relative earlier case ID inside its own repeat row", async () => {
+		const doc = caseOperationFixture("repeat");
+		let changed = 0;
+		const body = exportedBody(doc, {
+			xml: (source) =>
+				source.replace(
+					/calculate="current\(\)\/((?:\.\.\/)+create_visit\/case\/@case_id)"/g,
+					(_, path) => {
+						changed++;
+						return `calculate="${path}"`;
+					},
+				),
+		});
+		expect(changed).toBeGreaterThan(0);
+		const outcome = readHqApp(
+			await inputFor(body, {
+				resolver: matchingResolver(
+					"app-1",
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				knownCaseTypes: knownCaseTypesOf(doc),
+			}),
+		);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error("The repeated write did not read.");
+		const want = READER_CANONICAL_CHOICES.reduce(
+			(current, choice) => choice.apply(current),
+			doc,
+		);
+		expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+	});
+
 	it("registers each value inside the emitter's trim, and reads an owner of the acting user as absent first", async () => {
 		const doc = saveToCaseShapesApp();
 		const reading = await readCases(doc);

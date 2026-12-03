@@ -145,6 +145,7 @@ import {
 	CASE_TRANSACTION_NS,
 	type DataNode,
 	pathSteps,
+	relativeContextPathSteps,
 	resolveContextPath,
 } from "../xform/model";
 import type { StandingRefusal } from "../xform/refusals";
@@ -5375,44 +5376,52 @@ function earlierSpelling(
 	const proposed = new Set(
 		reading.proposals.map((one) => one.block.path[one.block.path.length - 1]),
 	);
-	const singletonCreateIds = new Set(
-		reading.proposals
-			.filter(
-				(one) => one.target.kind === "new" && !standsInRepeat(xform, one.block),
-			)
-			.map((one) => [...one.block.path, "case", "@case_id"].join("/")),
+	const createIds = new Map(
+		reading.proposals.flatMap((one) =>
+			one.target.kind === "new"
+				? [
+						[
+							[...one.block.path, "case", "@case_id"].join("/"),
+							standsInRepeat(xform, one.block),
+						] as const,
+					]
+				: [],
+		),
 	);
 	for (const bind of xform.parsed.binds) {
 		const earlier = EARLIER_ROWS.get(bind);
 		if (earlier !== undefined && proposed.has(earlier.blockName))
 			blockNames.add(earlier.blockName);
 	}
-	if (blockNames.size === 0 && singletonCreateIds.size === 0) return undefined;
+	if (blockNames.size === 0 && createIds.size === 0) return undefined;
 	return {
 		calculate: (stored, emitted, emittedForm, path) => {
-			// A root-relative reference and one from current() select the same
-			// attribute on a singleton create. Inside a repeat they can pick
-			// different rows, even when their paths name the same template node.
-			if (singletonCreateIds.size > 0) {
+			if (createIds.size > 0) {
 				const root = xform.parsed.dataRoot.name;
 				const source = parse(stored.attribs.calculate);
 				const output = parse(emitted);
-				const sourcePath =
-					source &&
-					resolveContextPath(source, path, root, {
+				const resolve = (node: FormSyntax) =>
+					resolveContextPath(node, path, root, {
 						leadingParentsOnly: true,
 						allowRelative: true,
 					})?.join("/");
-				if (
-					sourcePath !== undefined &&
-					singletonCreateIds.has(sourcePath) &&
-					output !== undefined &&
-					resolveContextPath(output, path, root, {
-						leadingParentsOnly: true,
-						allowRelative: true,
-					})?.join("/") === sourcePath
-				)
-					return true;
+				if (source && output) {
+					const sourcePath = resolve(source);
+					const repeated =
+						sourcePath === undefined ? undefined : createIds.get(sourcePath);
+					if (repeated !== undefined && resolve(output) === sourcePath) {
+						// Absolute and relative reads can agree on the template yet
+						// select different live rows. For repeated creates only the
+						// same relative steps name the same case in each row.
+						const fromSource = relativeContextPathSteps(source);
+						const fromOutput = relativeContextPathSteps(output);
+						if (
+							!repeated ||
+							(fromSource && fromOutput && sameJson(fromSource, fromOutput))
+						)
+							return true;
+					}
+				}
 			}
 			const earlier = EARLIER_ROWS.get(stored);
 			if (earlier === undefined) return false;

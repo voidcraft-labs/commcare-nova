@@ -1041,6 +1041,7 @@ def test_vellum_keeps_the_name_condition_and_unconditional_second_owner(
         pytest.param("family", True, "absolute", id="family-canonical-first"),
         pytest.param("member", True, "absolute", id="member-canonical-first"),
         pytest.param("family", False, "relative", id="leading-relative-link"),
+        pytest.param("family", False, "explicit-axis", id="relative-link-with-explicit-axes"),
         pytest.param("family", False, "detour", id="unsupported-parent-detour"),
     ],
 )
@@ -1065,10 +1066,13 @@ def test_datetime_shaped_case_ids_stay_distinct_before_hq_receives_them(
     local_ids = ((received_id, "2013-03-09T06:30:09.007+03") if canonical_first
                  else ("2013-03-09T06:30:09.007+03", "2013-03-09T03:30:09.007Z"))
     witness = f"{utc_type}-canonical-first" if canonical_first else utc_type
+    if link_path != "absolute":
+        witness = f"{witness}-{link_path}"
     config = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
     parent_path = {
         "absolute": "/data/utc_time/case/@case_id",
         "relative": "../../../../utc_time/case/@case_id",
+        "explicit-axis": "parent::node()/../../../child::utc_time/case/attribute::case_id",
         "detour": "/data/full_name/../utc_time/case/@case_id",
     }[link_path]
     with hq_check(config) as (state, record):

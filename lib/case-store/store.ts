@@ -1228,6 +1228,21 @@ export interface CaseStore extends SchemaCaseStore {
 		readonly caseIds: readonly string[];
 	}): Promise<DeviceCaseDatabase>;
 
+	/** Physical rows and direct links used to detect a concurrent re-link,
+	 * including a row whose edge was absent at opening. */
+	readPhysicalCaseLinks(args: {
+		readonly appId: string;
+		readonly caseIds: readonly string[];
+	}): Promise<
+		readonly {
+			readonly case_id: string;
+			readonly ancestor_id: string | null;
+			readonly identifier: string | null;
+			readonly relationship: CaseIndexRow["relationship"] | null;
+			readonly target_case_type: string | null;
+		}[]
+	>;
+
 	/** A completed search's primary rows, in server order, with the direct
 	 * indices those rows held in the same authorized database snapshot. */
 	querySearchResults(
