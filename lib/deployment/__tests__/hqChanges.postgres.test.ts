@@ -60,15 +60,15 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
-import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
-import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
-import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
 import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
 import {
 	findDataElement,
 	findModelElement,
 	parseXForm,
 } from "@/lib/commcare/xform/domSplice";
+import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
 import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
@@ -80,6 +80,7 @@ import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 } from "@/lib/domain";
+import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import {
 	eq,
 	gt,
@@ -7267,6 +7268,66 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				operationUuid: after.operation.uuid,
 			}),
 		]);
+	});
+
+	it("keeps the old Preview case ID out of a different key space joined in HQ", async () => {
+		const source = keyedCreateApp();
+		const sourceForm = Object.values(source.forms)[0];
+		const [first] = sourceForm.caseOperations ?? [];
+		if (first?.action !== "create") throw new Error("Expected a keyed create.");
+		const other = {
+			...first,
+			uuid: testUuid("joined-sample"),
+			id: "other_sample",
+		};
+		source.forms[sourceForm.uuid] = {
+			...sourceForm,
+			caseOperations: [first, other],
+		};
+		const otherPrefix = authoredCaseIdPrefix({
+			appId: source.appId,
+			formUuid: sourceForm.uuid,
+			operationUuid: other.uuid,
+			caseType: other.caseType,
+		});
+		const appId = await broughtIn(source, servedHqApp(source, 2));
+		const origins = (doc: BlueprintDoc) =>
+			Object.values(doc.forms).flatMap(({ caseOperations }) =>
+				(caseOperations ?? []).flatMap((operation) =>
+					operation.placement?.kind === "save-to-case" &&
+					operation.placement.keyedCaseOrigin
+						? [{ operation, origin: operation.placement.keyedCaseOrigin }]
+						: [],
+				),
+			);
+		const initial = origins(await headDocOf(appId));
+		expect(initial.map(({ origin }) => origin.prefix)).toEqual([
+			EMITTED_KEYED_PREFIX,
+			otherPrefix,
+		]);
+		const destination = initial[1].operation.uuid;
+		const moved = (version: number) =>
+			servedHqApp(source, version, (xml) =>
+				xml
+					.replaceAll(EMITTED_KEYED_PREFIX, otherPrefix)
+					.replace(
+						"Sample code",
+						version === 3 ? "Checked code" : "Reviewed code",
+					),
+			);
+		for (const version of [3, 4]) {
+			const { outcome } = await reviewAndBringIn(appId, source, moved(version));
+			expect(outcome.kind).toBe("brought-in");
+			const joined = origins(await headDocOf(appId));
+			expect(joined).toHaveLength(2);
+			for (const { origin } of joined) {
+				expect(origin.prefix).toBe(otherPrefix);
+				expect(origin.legacyAnchor?.operationUuid).toBe(destination);
+				expect(
+					origin.legacyScopes?.map(({ operationUuid }) => operationUuid),
+				).toEqual([destination]);
+			}
+		}
 	});
 
 	/* A person typed `case_name` for the patients' name column in CommCare HQ's
