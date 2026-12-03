@@ -1533,3 +1533,66 @@ def test_android_companion_argument_reads_explicit_case_instance_before_selectio
                                 operations.held_app(state, app_id).get_module_by_unique_id(menu_id).forms]
             observe_result("lookup-explicit-case-instance-nova-republished", "3")
     write_evidence("companion-argument-casedb-before-case", evidence)
+
+
+@pytest.mark.parametrize("column_declares_fixture", [False, True], ids=["argument-alone", "ordinary-column"])
+def test_android_companion_argument_needs_a_fixture_declared_by_its_list(
+    hq, editor_driver, column_declares_fixture,
+):
+    """Lookup settings are kept by HQ, but do not themselves declare a fixture."""
+    from proof.editors import pages
+    from proof.hq import operations
+    from proof.matrix import ops
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import lookups
+
+    config = replace(CONFIGURATION, privileges=CONFIGURATION.privileges | {"LOOKUP_TABLES"})
+    instance = "item-list:villages"
+    expression = f"count(instance('{instance}')/villages_list/villages)"
+    database = casedata.CaseDatabase(
+        casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-fixture-cedar", "Cedar"),),
+    )
+    tag = "companion-fixture-from-column" if column_declares_fixture else "companion-fixture-alone"
+    with hq_check(config) as (state, _):
+        app_id, menu_id = _lookup_case_list(
+            state, editor_driver, extras=[{"key": "villages", "value": expression}],
+        )
+        author = Authoring(state, {}, tag, operation=state.operation, driver=editor_driver)
+        lookups.make_tables(author, [lookups.TABLES[1]])
+        if column_declares_fixture:
+            ops.set_json(author, app_id, "/modules/0/case_details/short/columns/-", {
+                "doc_type": "DetailColumn", "model": "case", "format": "plain",
+                "header": {"en": "All villages"}, "field": expression, "useXpathExpression": True,
+            })
+        saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        detail = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+        assert detail.lookup_extras == [{"key": "villages", "value": expression}]
+
+        with formplayer.serve(state, None, app_id, database=database, label=tag) as served:
+            archive = observe.release_archive(served)
+            with ZipFile(BytesIO(archive)) as files:
+                suite = etree.fromstring(files.read("suite.xml"))
+            [detail_id] = suite.xpath("./detail[lookup]/@id")
+            [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail_id]", detail_id=detail_id)
+            [command] = entry.xpath("./command/@id")
+            declarations = entry.xpath("./instance[@id=$fixture]/@src", fixture=instance)
+            assert declarations == ([f"jr://fixture/{instance}"] if column_declares_fixture else []), declarations
+            assert suite.xpath("./detail/lookup/extra[@key='villages']/@value") == [expression]
+            blobs = Blobs()
+            record = observe.app(
+                served, blobs, archive=archive, label=tag, commands=[command],
+                case_lookup_returns=[{"primary": "Cedar"}],
+            )
+            installed = blobs.get_json(record["answer"])
+        write_evidence(tag, {"declarations": declarations, "installed": installed})
+        assert installed["install"] == "Installed", installed
+        assert installed["signIn"].startswith("Success("), installed
+        walk = installed["walks"][command]
+        if column_declares_fixture:
+            assert "raised" not in walk, walk
+            [reply] = [reply for step in walk["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+            assert reply["sent"] == {"villages": "3"} and reply["after"] == ["Cedar"], reply
+        else:
+            assert "EntitySelectCalloutSetup.buildCalloutIntent" in walk["raised"]["stack"], walk
+            assert instance in walk["raised"]["stack"], walk
