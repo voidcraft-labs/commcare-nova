@@ -57,7 +57,7 @@ import type { FormParseIssueCode } from "@/lib/commcare/xpath/formParseIssues";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	authoredCaseIdPrefix,
-	sharedCaseIdOriginPrefix,
+	caseIdScopeWithOrigin,
 } from "@/lib/domain/caseOperationIdentity";
 import type { CheckErrorCode } from "@/lib/domain/expression/typeChecker";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
@@ -108,18 +108,21 @@ function keyedCaseOriginsForTarget(doc: BlueprintDoc, target: TargetIdentity) {
 			)
 				continue;
 			const origin = operation.placement.keyedCaseOrigin;
-			const retained = sharedCaseIdOriginPrefix(origin, operation.caseType);
-			if (retained === undefined) continue;
+			if (origin?.caseType !== operation.caseType) continue;
 			const targetPrefix =
 				overrides.get(operation.uuid) ??
-				authoredCaseIdPrefix({
-					appId: doc.appId,
-					formUuid: form.uuid,
-					operationUuid: operation.uuid,
-					caseType: operation.caseType,
-					retainedPrefix: retained,
-				});
-			origins.set(targetPrefix, retained);
+				authoredCaseIdPrefix(
+					caseIdScopeWithOrigin(
+						{
+							appId: doc.appId,
+							formUuid: form.uuid,
+							operationUuid: operation.uuid,
+							caseType: operation.caseType,
+						},
+						origin,
+					),
+				);
+			origins.set(targetPrefix, origin.prefix);
 		}
 	}
 	return origins;
@@ -410,20 +413,35 @@ export function* makeHqChangeReadingsSteps(
 		publishedBindings,
 		target.installationProfiles,
 	);
+	const retainedOrigins = Object.values(reference.doc.forms).flatMap(
+		({ caseOperations }) =>
+			(caseOperations ?? []).flatMap(({ placement }) =>
+				placement?.kind === "save-to-case" &&
+				placement.keyedCaseOrigin !== undefined
+					? [placement.keyedCaseOrigin]
+					: [],
+			),
+	);
 	const shared = {
 		knownOpenings: knownFormOpenings(reference.doc, baseSource),
 		knownKeyedCaseOrigins: keyedCaseOriginsForTarget(reference.doc, target),
+		knownNewCaseNamespaces: new Set(
+			retainedOrigins.flatMap((origin) =>
+				origin.newNamespace ? [origin.prefix] : [],
+			),
+		),
+		knownKeyedCaseAnchors: new Map(
+			retainedOrigins.flatMap((origin) =>
+				origin.legacyAnchor
+					? [[origin.prefix, origin.legacyAnchor] as const]
+					: [],
+			),
+		),
 		knownSharedCaseKeys: new Map(
-			Object.values(reference.doc.forms).flatMap(({ caseOperations }) =>
-				(caseOperations ?? []).flatMap(({ placement }) => {
-					const origin =
-						placement?.kind === "save-to-case"
-							? placement.keyedCaseOrigin
-							: undefined;
-					return origin?.legacyScopes
-						? [[origin.prefix, origin.legacyScopes] as const]
-						: [];
-				}),
+			retainedOrigins.flatMap((origin) =>
+				origin.legacyScopes
+					? [[origin.prefix, origin.legacyScopes] as const]
+					: [],
 			),
 		),
 		appId,
@@ -540,15 +558,30 @@ export function* makeHqChangeReadingsSteps(
 	const knownSharedCaseKeys = new Map<string, readonly KeyedCaseScope[]>(
 		shared.knownSharedCaseKeys,
 	);
+	const knownKeyedCaseMembership = new Map<
+		Uuid,
+		{ prefix: string; caseType: string }
+	>();
 	for (const { prefix, formUuid, operationUuid, caseType } of base.draft
 		.identities.keyedCreates) {
 		const origin = shared.knownKeyedCaseOrigins.get(prefix) ?? prefix;
+		knownKeyedCaseMembership.set(operationUuid, { prefix: origin, caseType });
 		knownSharedCaseKeys.set(origin, [
 			...(knownSharedCaseKeys.get(origin) ?? []),
 			{ formUuid, operationUuid, caseType },
 		]);
 	}
-	const nowInput: ReaderInput = { ...nextSourceInput, knownSharedCaseKeys };
+	const knownKeyedCaseAnchors = new Map(shared.knownKeyedCaseAnchors);
+	for (const [prefix, scopes] of knownSharedCaseKeys) {
+		if (scopes.length === 1 && !shared.knownNewCaseNamespaces.has(prefix))
+			knownKeyedCaseAnchors.set(prefix, scopes[0]);
+	}
+	const nowInput: ReaderInput = {
+		...nextSourceInput,
+		knownSharedCaseKeys,
+		knownKeyedCaseMembership,
+		knownKeyedCaseAnchors,
+	};
 	const now = yield* readHqAppSteps(nowInput, options);
 	yield;
 	const runsOn = declaredBy(reference.doc.appSettings.runsOnlyOn);

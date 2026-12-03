@@ -2526,6 +2526,12 @@ export const NON_REFERENCE_FORM_PATHS: Readonly<
 	"caseOperations[].placement.retypeIndex": "config",
 	"caseOperations[].placement.keyedCaseOrigin.caseType": "wire-token",
 	"caseOperations[].placement.keyedCaseOrigin.prefix": "wire-token",
+	"caseOperations[].placement.keyedCaseOrigin.newNamespace": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.formUuid": "config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.operationUuid":
+		"config",
+	"caseOperations[].placement.keyedCaseOrigin.legacyAnchor.caseType":
+		"wire-token",
 	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].formUuid":
 		"config",
 	"caseOperations[].placement.keyedCaseOrigin.legacyScopes[].operationUuid":
