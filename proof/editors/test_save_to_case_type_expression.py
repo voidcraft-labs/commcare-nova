@@ -85,17 +85,37 @@ def _built_archive(state, app_id, record, directory):
 
 def _observe(
     state, core_runner, app, form, answer, *,
-    guard=False, retype=False, inline_retype=False, writes_total=False, closes=False, links=False,
+    guard=False, retype=False, inline_retype=False, writes_total=False, writes_status=False,
+    closes=False, links=False, expected_id=None, existing_id=False, links_answer=False,
 ):
+    from proof.hq.test_case_processing import _case, _submission
+
     table = load_answer_table()
     table["novaKinds"]["type-selection"] = [answer]
     questions = {"/data/selection": "type-selection"}
     if writes_total:
         table["novaKinds"]["visit-total"] = ["21"]
         questions["/data/total"] = "visit-total"
+    if writes_status:
+        table["novaKinds"]["visit-status"] = ["1"]
+        questions["/data/status_choice"] = "visit-status"
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    seed_blocks = []
+    if existing_id:
+        existing = _case(expected_id, "<create><case_type>household</case_type><case_name>Previous visit</case_name>"
+                         "<owner_id>test_uuid</owner_id></create><update><older_value>007</older_value></update>",
+                         date_modified="2014-08-04T21:09:07.000000Z")
+        restore.append(etree.fromstring(existing.encode()))
+        seed_blocks.append(existing)
+    if links_answer:
+        table["novaKinds"]["existing-link-answer"] = ["case_one" if answer == "house" else "  case_one  "]
+        questions["/data/existing_link"] = "existing-link-answer"
+        linked_case = restore.find(f"{{{CASE}}}case")
+        linked_case.find(f"{{{CASE}}}create/{{{CASE}}}case_type").text = "test_case" if answer == "house" else "outreach"
+        seed_blocks.append(etree.tostring(linked_case, encoding="unicode"))
     trace = core_runner.session(
         app,
-        restore=TEMPLATE_RESTORE.read_bytes(),
+        restore=etree.tostring(restore),
         answer_table=table,
         question_kinds=questions,
     )
@@ -130,9 +150,19 @@ def _observe(
     case_id = case.attrib["case_id"]
     device, = etree.fromstring(step["caseDb"].encode()).xpath(f"/*/case[@case_id='{case_id}']")
     submission, generated = unmarked_submission(run)
-    result = operations.process_case_blocks(state, submission)
+    existing_cases = []
+    if seed_blocks:
+        seed = operations.process_case_blocks(state, _submission(*seed_blocks))
+        assert seed.refusal is None
+        existing_cases = [entry.case for entry in seed.touched.values()]
+    result = operations.process_case_blocks(state, submission, cases=existing_cases)
     assert result.refusal is None
     server = result.touched[generated.get(case_id, case_id)].case
+    if expected_id is not None:
+        assert case_id == device.get("case_id") == server.case_id == expected_id
+    if existing_id:
+        assert server.case_json["older_value"] == "007"
+        assert device.findtext("older_value") == "007"
     if closes:
         assert case.find(f"{{{CASE}}}close") is not None
         assert device.get("status") == "closed"
@@ -141,6 +171,12 @@ def _observe(
             ("linked_parent", "household", generated.get(linked_parent, linked_parent)),
         }
         assert result.touched[generated.get(linked_parent, linked_parent)].case.name == "Earlier household"
+    if links_answer:
+        index, = case.findall(f"{{{CASE}}}index/{{{CASE}}}chosen_record")
+        assert index.text.strip() == "case_one"
+        assert {(link.identifier, link.referenced_type, link.referenced_id) for link in server.indices} == {
+            ("chosen_record", "test_case", "case_one"),
+        }
     return (
         written_type,
         device.get("case_type"),
@@ -475,7 +511,11 @@ def test_worker_case_type_text_boundaries(hq, core_runner, editor_driver, tmp_pa
                 )
 
 
-@pytest.mark.parametrize("mode", ["create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked"])
+@pytest.mark.parametrize("mode", [
+    "create", "retype", "conditional", "same-block", "typed-branches", "typed-closed", "typed-linked",
+    "typed-authored-id", "typed-choice-write", "fixed-after-calculated", "outside-catalog-constant", "grouped-constant",
+    "typed-owner-condition", "typed-answer-link",
+])
 def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -494,11 +534,17 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Outreach visits")
         _pages.new_survey_module(author, app_id, name="Visits")
-        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked"}
+        fixed_retype = mode == "fixed-after-calculated"
+        later_owner = mode == "typed-owner-condition"
+        links_answer = mode == "typed-answer-link"
+        typed_branches = mode in {"typed-branches", "typed-closed", "typed-linked", "typed-authored-id", "typed-choice-write"} or fixed_retype or later_owner or links_answer
         closes = mode == "typed-closed"
         links = mode == "typed-linked"
+        authored_id = mode == "typed-authored-id"
+        writes_status = mode == "typed-choice-write"
         named_types = {"house": "household", "field": "outreach"}
-        if not (closes or links):
+        two_types = closes or links or authored_id or writes_status or later_owner or links_answer
+        if not two_types:
             named_types["other"] = "facility"
         if typed_branches:
             from corehq.apps.app_manager.xform_builder import XFormBuilder
@@ -509,6 +555,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 registration = XFormBuilder(name)
                 registration.new_question("case_name", "Case name", "string")
                 registration.new_question("total", "Visit total", "int")
+                if writes_status:
+                    registration.new_question("status_choice", "Visit status", "select1", choices={"active": "Active", "ended": "Ended"})
                 return registration.tostring(xml_declaration=True).decode("utf-8")
 
             for menu, name in enumerate(named_types.values(), start=1):
@@ -516,7 +564,9 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 _pages.delete_form(author, app_id, menu, 1)
                 ops.upload_form_source(author, app_id, menu, 0, registration_source, f"{name}-registration")
                 _pages.save_case_actions(
-                    author, app_id, menu, 0, name_path="/data/case_name", updates={"visit_total": "/data/total"},
+                    author, app_id, menu, 0, name_path="/data/case_name", updates={
+                        "visit_total": "/data/total", **({"status_choice": "/data/status_choice"} if writes_status else {}),
+                    },
                 )
 
         def identities():
@@ -527,14 +577,18 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         form_id, xmlns = original[0][1][0]
         form = operations.held_app(state, app_id).get_form(form_id)
         retype = mode in {"retype", "conditional"}
-        inline_retype = mode == "same-block"
+        inline_retype = mode == "same-block" or fixed_retype
         conditional = mode == "conditional"
         initial_type = "'visit'" if retype else "concat('initial_', /data/selection)" if inline_retype else "/data/selection"
-        if typed_branches:
+        if typed_branches and not fixed_retype:
             initial_type = (
-                "if(/data/selection = 'house', 'household', 'outreach')" if closes or links else
+                "if(/data/selection = 'house', 'household', 'outreach')" if two_types else
                 "if(/data/selection = 'house', 'household', if(/data/selection = 'field', 'outreach', 'facility'))"
             )
+        constant = {"outside-catalog-constant": ("concat('east', ' region')", "east region"),
+                    "grouped-constant": ("('household')", "household")}.get(mode)
+        if constant:
+            initial_type = constant[0]
         source = etree.fromstring(_source(
             xmlns, initial_type, guard=retype,
         ).encode())
@@ -542,6 +596,11 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
         update = etree.SubElement(case, f"{{{CASE}}}update")
         etree.SubElement(update, f"{{{CASE}}}source_category")
         model, = source.xpath("//*[local-name()='model']")
+        explicit_id = "visit-assigned-code"
+        id_calculation = "concat('visit-', 'assigned-code')"
+        if authored_id:
+            action, = model.xpath("*[@ref='/data/make_case/case/@case_id']")
+            action.set("value", id_calculation)
         etree.SubElement(model, f"{{{XFORMS}}}bind",
                          nodeset="/data/make_case/case/update/source_category",
                          calculate="concat('Category: ', /data/selection)")
@@ -557,7 +616,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/scalar_guard/case/update/retype_note", calculate="'Still saved'")
         if inline_retype:
             update.insert(0, etree.Element(f"{{{CASE}}}case_type"))
-            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/case_type", calculate="/data/selection")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/case_type",
+                             calculate="'facility'" if fixed_retype else "/data/selection")
         if typed_branches:
             root, = source.xpath("//*[local-name()='instance']/*[local-name()='data']")
             data_namespace = etree.QName(root).namespace
@@ -568,6 +628,16 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             etree.SubElement(total_question, f"{{{XFORMS}}}label").text = "Visit total"
             etree.SubElement(update, f"{{{CASE}}}visit_total")
             etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/visit_total", calculate="/data/total")
+            if writes_status:
+                root.insert(2, etree.Element(f"{{{data_namespace}}}status_choice"))
+                status = etree.SubElement(body, f"{{{XFORMS}}}select1", ref="/data/status_choice")
+                etree.SubElement(status, f"{{{XFORMS}}}label").text = "Visit status"
+                for value in ("active", "ended"):
+                    item = etree.SubElement(status, f"{{{XFORMS}}}item")
+                    etree.SubElement(item, f"{{{XFORMS}}}label").text = value.capitalize()
+                    etree.SubElement(item, f"{{{XFORMS}}}value").text = value
+                etree.SubElement(update, f"{{{CASE}}}status_choice")
+                etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/status_choice", calculate="/data/status_choice")
         if links:
             root = case.getparent().getparent()
             parent = etree.Element(f"{{{etree.QName(root).namespace}}}parent_case")
@@ -592,6 +662,20 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                              calculate="current()/../../../../parent_case/case/@case_id")
         if closes:
             etree.SubElement(case, f"{{{CASE}}}close")
+        if later_owner:
+            update.insert(0, etree.Element(f"{{{CASE}}}owner_id"))
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/update/owner_id",
+                             relevant="/data/selection = 'field'", calculate="'outreach-peer'")
+        if links_answer:
+            root = case.getparent().getparent()
+            root.insert(1, etree.Element(f"{{{etree.QName(root).namespace}}}existing_link"))
+            body, = source.xpath("//*[local-name()='body']")
+            field = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/existing_link")
+            etree.SubElement(field, f"{{{XFORMS}}}label").text = "Case to link"
+            index = etree.SubElement(case, f"{{{CASE}}}index")
+            etree.SubElement(index, f"{{{CASE}}}chosen_record", case_type="test_case", relationship="child")
+            etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/make_case/case/index/chosen_record",
+                             calculate="/data/existing_link")
         _patched(state, app_id, form_id, etree.tostring(source, encoding="unicode"), "open type from answer")
 
         def reopen():
@@ -602,13 +686,15 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
             (block,) = source.xpath("//*[local-name()=$name]", name=block_name)
             assert block.get(f"{{{VELLUM}}}case_type") == ("visit" if retype else "")
             path = f"/data/{block_name}/case/{'update' if retype or inline_retype else 'create'}/case_type"
-            expected_type = initial_type if typed_branches else "/data/selection"
+            expected_type = "'facility'" if fixed_retype else "/data/selection" if retype or inline_retype else initial_type
             assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@calculate", path=path) == [expected_type]
             if conditional:
                 assert source.xpath("//*[local-name()='bind' and @nodeset=$path]/@relevant", path=path) == ["/data/selection != 'same'"]
             if links:
                 assert source.xpath("//*[local-name()='parent_case']/*[local-name()='case']/*[local-name()='create']")
                 assert source.xpath("//*[local-name()='linked_parent']/@relationship") == ["child"]
+            if authored_id:
+                assert source.xpath("//*[local-name()='setvalue' and @ref='/data/make_case/case/@case_id']/@value") == [id_calculation]
             return saved.stored_source
 
         def worker(stage):
@@ -619,11 +705,21 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                 for answer in named_types if typed_branches else answers:
                     emitted, device, stored, name, owner_id, closed, properties = _observe(
                         state, core_runner, admission["app"], form, answer,
-                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, closes=closes, links=links,
+                        retype=retype, inline_retype=inline_retype, writes_total=typed_branches, writes_status=writes_status,
+                        closes=closes, links=links,
+                        expected_id=explicit_id if authored_id else None,
+                        existing_id=authored_id and answer == "field", links_answer=links_answer,
                     )
-                    if typed_branches:
+                    if fixed_retype:
+                        assert (emitted, device, stored) == ("facility",) * 3
+                        assert properties["visit_total"] == "21"
+                    elif constant:
+                        assert (emitted, device, stored) == (constant[1],) * 3
+                    elif typed_branches:
                         assert (emitted, device, stored) == (named_types[answer],) * 3
                         assert properties["visit_total"] == "21"
+                        if writes_status:
+                            assert properties["status_choice"] == "active"
                     elif conditional and answer == "same":
                         assert (emitted, device, stored) == (None, "visit", "visit")
                     else:
@@ -631,6 +727,8 @@ def test_editor_round_trip_keeps_the_workers_open_ended_case_type(
                     if conditional:
                         assert properties["retype_note"] == "Still saved"
                     assert name == "Case from calculation" and owner_id and closed == closes
+                    if later_owner:
+                        assert owner_id == ("outreach-peer" if answer == "field" else "test_uuid")
                     assert properties["source_category"] == f"Category: {answer}"
                     rows.append({"answer": answer, "deviceType": device, "storedType": stored,
                                  "savedCategory": properties["source_category"]})

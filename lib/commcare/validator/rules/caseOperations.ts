@@ -1388,6 +1388,20 @@ function validateLinks(
 		}
 		linkIds.add(link.identifier);
 		validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.keepTargetId &&
+			(operation.placement?.kind !== "save-to-case" ||
+				link.target?.kind !== "expression")
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"A directly saved case ID needs a Save to Case expression.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (link.target !== null) {
 			if (link.target.kind === "new" || link.target.kind === "worker-record") {
 				errors.push(
