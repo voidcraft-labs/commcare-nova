@@ -85,6 +85,10 @@ import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
 import { independentChoicesBlueprint } from "../../proof/targeted/documents/independentFormChoices";
 import { sharedVisitsBlueprint } from "../../proof/targeted/documents/sharedVisitEntries";
+import {
+	ANDROID_DEVICE_LOOKUP,
+	buildAndroidDeviceLookupBlueprint,
+} from "./androidDeviceLookupSeed";
 import { APP_NOTICES_SEED, appNoticesEntries } from "./appNoticesSeed";
 import { seedBringIn } from "./bringInSeed";
 import {
@@ -1718,6 +1722,33 @@ export async function createSmokeBuilders(
 					},
 				});
 			return { sortBy: { appId, route: sortByRoute(appId) } };
+		},
+		"android-device-lookup": async () => {
+			const seed = ANDROID_DEVICE_LOOKUP;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildAndroidDeviceLookupBlueprint,
+			);
+			for (let i = 0; i < 50; i += 1)
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: `Visit ${String(i + 1).padStart(2, "0")}`,
+						status: "open",
+						properties: {},
+					},
+				});
+			const { caseId } = await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.caseType,
+					case_name: seed.reachedName,
+					status: "open",
+					properties: {},
+				},
+			});
+			return { androidDeviceLookup: { appId, caseId } };
 		},
 		"preview-android-media": async () => {
 			/* One ready AMR row in the seed's Project, written by the production

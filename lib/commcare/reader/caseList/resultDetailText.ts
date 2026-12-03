@@ -90,7 +90,7 @@ export function readSearchResultFormula(
 			},
 		).text,
 	);
-	const outer = call(parsed.node, "if", 3);
+	const outer = call(parsed.node, "if", 3) ?? call(parsed.node, "cond", 3);
 	const readsAnswer = (root: FormSyntax): boolean => {
 		let found = false;
 		visitSyntax(root, (node) => {
@@ -116,7 +116,7 @@ export function readSearchResultFormula(
 }
 
 function readDetail(node: FormSyntax): ResultDetailTextWire | undefined {
-	const outer = call(node, "if", 3);
+	const outer = call(node, "if", 3) ?? call(node, "cond", 3);
 	const localText = literalText(ungroup(outer?.[2]));
 	if (localText === undefined) return;
 	const text = literalText(ungroup(outer?.[1]));

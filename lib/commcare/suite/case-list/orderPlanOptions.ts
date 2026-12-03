@@ -184,9 +184,18 @@ export function hqExpressionField(
 				...options,
 				branch: "search-result",
 			});
-			if (searchOnly) return result;
-			const local = resultCalculationExpressionWire(column.expression, options);
-			return resultCalculationChoice(result, local);
+			const branch = searchOnly
+				? result
+				: resultCalculationChoice(
+						result,
+						resultCalculationExpressionWire(column.expression, options),
+					);
+			return column.texts
+				? bindCaseTextVariables(
+						branch,
+						caseTextKeyVariants(branch, column.texts),
+					)
+				: branch;
 		}
 		if (effectiveCaseSearchConfig(mod) !== undefined) {
 			const related = classifyRelatedCaseSearchExpression(

@@ -11,7 +11,6 @@ import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.util.Map;
@@ -43,14 +42,14 @@ public class CalloutCodecTest {
                 .put("responseKeys", new JSONArray().put("first").put("second"));
         Intent data = new Intent().putExtra("odk_intent_data", (String) null)
                 .putExtra("second", "  as sent  ").putExtra("first", (String) null);
-        JSONObject result = CalloutCodec.result(RuntimeEnvironment.getApplication(), request, data);
+        JSONObject result = CalloutCodec.result(request, data, (targets, source) -> new JSONArray());
         assertTrue(result.has("primary"));
         assertTrue(result.isNull("primary"));
         assertEquals("first", result.getJSONArray("extras").getJSONArray(0).getString(0));
         assertEquals("  as sent  ", result.getJSONArray("extras").getJSONArray(1).getString(1));
 
         data.removeExtra("odk_intent_data");
-        assertEquals("unreadable", CalloutCodec.result(RuntimeEnvironment.getApplication(), request, data)
+        assertEquals("unreadable", CalloutCodec.result(request, data, (targets, source) -> new JSONArray())
                 .getString("reason"));
     }
 
@@ -68,7 +67,7 @@ public class CalloutCodecTest {
         bundle.putString("private", "not requested");
         Intent returned = new Intent().putExtra("accepted", "top-level value")
                 .putExtra("odk_intent_bundle", bundle).putExtra("odk_intent_data", "filled");
-        JSONObject result = CalloutCodec.result(RuntimeEnvironment.getApplication(), request, returned);
+        JSONObject result = CalloutCodec.result(request, returned, (targets, source) -> new JSONArray());
         assertEquals("filled", result.getString("primary"));
         assertFalse(result.has("extras"));
         assertEquals(1, result.getJSONArray("bundle").length());
@@ -83,7 +82,7 @@ public class CalloutCodecTest {
         Intent returned = IdentityResponseBuilder.registrationResponse("unmapped-guid", Map.of(
                 BiometricIdentifier.RIGHT_THUMB, new byte[] {1},
                 BiometricIdentifier.LEFT_THUMB, new byte[] {2})).build();
-        JSONObject result = CalloutCodec.result(RuntimeEnvironment.getApplication(), request, returned);
+        JSONObject result = CalloutCodec.result(request, returned, (targets, source) -> new JSONArray());
         JSONObject identity = result.getJSONObject("identity");
         assertTrue(identity.getBoolean("success"));
         JSONArray writes = identity.getJSONArray("writes");
