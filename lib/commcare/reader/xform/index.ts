@@ -213,6 +213,13 @@ export interface DraftField {
 	readonly field: Record<string, unknown>;
 	/** Which scalar check its constraint carried. */
 	scalarCheck?: "allow" | "reject";
+	/** The whole constraint and its authored part, settled after the case writes read. */
+	scalarConstraint?: {
+		readonly element: Element;
+		readonly original: string;
+		readonly authored: string | undefined;
+		foldedIntoWrite?: true;
+	};
 	/** A Hidden Value holding both a calculate and a default outside every repeat, whose node,
 	 *  and its bind's type where `typeDeferred`, `afterBinding.ts::settleBothSources` claims. */
 	bothSources?: { readonly typeDeferred: boolean };

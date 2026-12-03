@@ -59,13 +59,16 @@ def _inactive_subcase_export_paths(form):
     return [item.path for item in group.items if item.label.startswith(prefix)]
 
 
-@pytest.mark.parametrize(("index_name", "same_type", "shared_id"), [
-    ("parent", False, False), ("household_ref", False, False), ("household.ref", False, False),
-    ("café", False, False), ("parent", True, False), ("child_ref", True, True),
+@pytest.mark.parametrize(("index_name", "same_type", "shared_id", "external_name"), [
+    ("parent", False, False, False), ("household_ref", False, False, False),
+    ("household.ref", False, False, False), ("café", False, False, False),
+    ("parent", True, False, False), ("child_ref", True, True, False),
+    ("parent", False, False, True),
 ], ids=["original", "named-child-link", "dotted-child-link", "unicode-child-link",
-        "second-allocation-of-same-type", "two-creates-sharing-an-allocation"])
+        "second-allocation-of-same-type", "two-creates-sharing-an-allocation",
+        "keep-required-on-an-external-id-question"])
 def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id(
-    hq, core_runner, editor_driver, tmp_path, index_name, same_type, shared_id,
+    hq, core_runner, editor_driver, tmp_path, index_name, same_type, shared_id, external_name,
 ):
     import json
     from pathlib import Path
@@ -98,6 +101,17 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             allocation = 1 if shared_id else 2
             target.set("value", f"instance('commcaresession')/session/data/case_id_new_episode_{allocation}")
             source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
+    required = "/data/patient_name != 'Skip'"
+    if external_name:
+        registration = source["modules"][0]["forms"][0]
+        registration["actions"]["subcases"][0]["name_update"]["question_path"] = "/data/nova_trimmed_contact_name"
+        registration["actions"]["open_case"]["external_id"] = "/data/nova_trimmed_episode_name"
+        attachment = f"{registration['unique_id']}.xml"
+        xml = etree.fromstring(source["_attachments"][attachment].encode())
+        [name_bind] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/episode_name']")
+        name_bind.set("required", required)
+        name_bind.set(f"{VELLUM}requiredCondition", required)
+        source["_attachments"][attachment] = etree.tostring(xml, encoding="unicode")
     with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})) as (state, record):
         with state.operation("adopt-old-extension-source", b"retained-extension"):
             result = operations.apply_upload(state, nova_shaped_upload(source, source["name"]))
@@ -127,6 +141,9 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             builder = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
             assert builder.loaded and builder.saved and not builder.page_errors, builder
             xml = etree.fromstring(builder.stored_source.encode())
+            if external_name and current.unique_id == forms[0].unique_id:
+                [seen] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/episode_name']/@required")
+                assert seen == required
             assert xml.xpath("//*[local-name()='nova_subcase_0']/*[local-name()='case']/*[local-name()='index']/*/@relationship") == ["extension"]
         current = operations.held_app(state, app_id)
         assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in current.modules] == original
@@ -159,6 +176,8 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
                     assert extension.find(f"{CASE}index/{CASE}parent").get("relationship") == "extension"
                     result = operations.process_case_blocks(state, raw)
                     assert result.refusal is None, result.refusal
+                    if external_name and "contact_name" in answer_paths:
+                        assert result.touched[parent_id].case.external_id == "Kept episode_name"
                     child = result.touched[case_id].case
                     assert child.type == "episode"
                     assert child.name == ("Kept contact_name" if overlaps else f"Kept {answer_paths[1]}")
@@ -199,6 +218,9 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
         assert reading["kind"] == "read", reading.get("findings")
         [question] = [field for field in reading["held"][0]["found"]["fields"].values()
                       if field["id"] == "episode_name"]
+        if external_name:
+            assert question["required"]["kind"] == "neq", question
+            assert [clause["kind"] for clause in question["validate"]["clauses"]] == ["gt", "lte"], question
         [publication] = retain.run_bundle([{**request, "emitApplication": {
             "appId": app_id, "domain": state.domain, "mutations": [{
                 "kind": "updateField", "uuid": question["uuid"], "targetKind": "text",
@@ -215,7 +237,14 @@ def test_hq_retains_the_inactive_case_action_that_supplies_an_older_extension_id
             reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
             assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
         edited = operations.held_app(state, app_id)
-        assert "Episode name reviewed in Nova" in edited.get_form(forms[0].unique_id).source
+        edited_source = edited.get_form(forms[0].unique_id).source
+        assert "Episode name reviewed in Nova" in edited_source
+        if external_name:
+            [bind] = etree.fromstring(edited_source.encode()).xpath(
+                "//*[local-name()='bind' and @nodeset='/data/episode_name']",
+            )
+            assert bind.get("required") == required
+            assert " > 0" in bind.get("constraint")
         assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in edited.modules] == original
         verify_worker("republished")
 
