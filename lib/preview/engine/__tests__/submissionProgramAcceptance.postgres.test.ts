@@ -69,7 +69,10 @@ import {
 	tableLookup,
 	term,
 } from "@/lib/domain/expression";
-import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
@@ -3824,6 +3827,36 @@ describe("engine → builder → executor acceptance", () => {
 		expect(read(synced, utcId)).toBeUndefined();
 		const beforeFollowUp = overlayCaseDatabasePatch(synced, registered);
 		expect(read(beforeFollowUp, receivedId)).toBeUndefined();
+		const list = {
+			appId: APP_ID,
+			caseType: "patient",
+			restoreScope: { ownerIds: [ACTOR] },
+			deviceCasePatch: registered,
+		};
+		expect(
+			(
+				await store.query({
+					...list,
+					reading: CASEDB_READING,
+				})
+			).map((row) => row.case_id),
+		).toEqual(expect.arrayContaining([localId, utcId, visitId, SESSION_CASE]));
+		expect(
+			await store.count({
+				...list,
+				reading: CASEDB_READING,
+			}),
+		).toBe(4);
+		expect(
+			(
+				await store.query({
+					...list,
+					reading: CASEDB_READING,
+					parentCases: { caseType: "patient", caseIds: [utcId] },
+				})
+			).map((row) => row.case_id),
+		).toEqual([visitId]);
+
 		const followed = await apply(
 			"follow up",
 			beforeFollowUp,
