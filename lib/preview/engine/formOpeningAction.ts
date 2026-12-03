@@ -81,6 +81,7 @@ import {
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import type { PreviewDevice } from "./previewDevice";
 import {
+	openingCarryScope,
 	signFormOpening,
 	signReceiptRunTransition,
 	verifyFormOpening,

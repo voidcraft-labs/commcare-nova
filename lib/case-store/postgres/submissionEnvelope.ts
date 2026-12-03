@@ -3145,7 +3145,7 @@ async function resolveOperationProgram(
 						);
 					}
 					const existing = knownRows.get(allocation.caseId);
-					const openedType = openingCaseTypes?.get(allocation.caseId);
+					const openedType = openingRows?.get(allocation.caseId)?.case_type;
 					if (
 						allocation.identity === "exact" &&
 						existing &&

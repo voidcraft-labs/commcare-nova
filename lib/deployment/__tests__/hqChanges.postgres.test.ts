@@ -60,12 +60,6 @@ import { decrypt } from "@/lib/commcare/encryption";
 import { wireBuildProfiles } from "@/lib/commcare/installationProfiles";
 import { locationOwnerFixture } from "@/lib/commcare/locations/__tests__/locationOwnerFixture";
 import { derivedFormXmlns, derivedUniqueId } from "@/lib/commcare/wireIdentity";
-import { caseSaveReferencesOf } from "@/lib/commcare/xform/caseSaveReferences";
-import {
-	findDataElement,
-	findModelElement,
-	parseXForm,
-} from "@/lib/commcare/xform/domSplice";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";

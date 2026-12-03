@@ -356,7 +356,13 @@ export function compileExpression(
 		case "selected-cases":
 		case "case-list-search-text":
 		case "case-list-lookup-count":
-		case "case-list-lookup-counts": {
+		case "case-list-lookup-counts":
+		case "call": {
+			if (expr.kind === "call" && expr.fn === "string") {
+				const answer = submittedAnswerOperand(expr);
+				if (answer !== undefined)
+					return eb.fn.coalesce(compileTerm(answer, ctx), eb.val(""));
+			}
 			const repeat = formPositionField(expr)?.uuid;
 			const position =
 				repeat === undefined
