@@ -65,6 +65,7 @@ import {
 	literal,
 	matchNone,
 	or,
+	prop,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -3667,6 +3668,32 @@ describe("engine → builder → executor acceptance", () => {
 			),
 		).toMatchObject(shape(input));
 		expect(await loadCase(store, SESSION_CASE)).toMatchObject(shape(server));
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				(row) => row.case_id === SESSION_CASE,
+			),
+		).toMatchObject({ deviceDiffersFromRestore: true });
+		const scope = { ownerIds: [ACTOR] };
+		const query = {
+			reading: { filter: "casedb", columns: "casedb" } as const,
+			appId: APP_ID,
+			caseType: "patient",
+			restoreScope: scope,
+			predicate: eq(prop("patient", "case_name"), literal(input)),
+		};
+		const journal = result.caseDatabasePatch;
+		if (!journal)
+			throw new Error("The case write did not produce a device patch.");
+		expect(await store.query(query)).toEqual([]);
+		expect(
+			await store.query({ ...query, deviceCasePatch: journal }),
+		).toMatchObject([
+			{
+				case_id: SESSION_CASE,
+				case_name: input,
+				deviceLocalModifiedOn: true,
+			},
+		]);
 		const restored = await store.readDeviceCaseDatabase({
 			appId: APP_ID,
 			restoreScope: { ownerIds: [ACTOR] },

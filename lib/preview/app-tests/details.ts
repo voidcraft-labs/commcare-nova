@@ -28,7 +28,7 @@ import {
 	resolveCalculatedTemporalType,
 } from "../columnDisplay";
 import { readCaseData } from "../engine/caseDataBindingHelpers";
-import { deviceCaseIdentityPatch } from "../engine/caseDatabasePatch";
+import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { previewCaseListOrderLocale } from "../engine/caseListOrder";
 import { previewSessionValues } from "../engine/identity";
 import {
@@ -213,7 +213,7 @@ async function readDisplayRow(
 				? { searchPopulation: { heldBy: context.restoreScope } }
 				: {
 						restoreScope: context.restoreScope,
-						deviceCasePatch: deviceCaseIdentityPatch(deviceCases),
+						deviceCasePatch: localDeviceCasePatch(deviceCases),
 					}),
 		}),
 	);

@@ -163,12 +163,12 @@ export function useSetPreviewLocationFix() {
 	return useBuilderSession((state) => state.setPreviewLocationFix);
 }
 
-/** A receipt in the current run can leave local IDs not present on the server. */
-export function usePreviewHasCaseAliases(): boolean {
+/** A receipt in the current run can leave case values or IDs the server restores differently. */
+export function usePreviewHasLocalCases(): boolean {
 	return useBuilderSession(
 		(state) =>
 			state.previewUnsyncedEntries?.run === state.previewSessionId &&
-			state.previewUnsyncedEntries.hasCaseAliases === true,
+			state.previewUnsyncedEntries.hasLocalCases === true,
 	);
 }
 

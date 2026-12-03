@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
 import { type Kysely, sql } from "kysely";
 
 // Freeze the canonical property declarations consumed by this migration.
@@ -250,6 +253,69 @@ async function retainedRuntimeClocks<DB>(db: Kysely<DB>): Promise<number> {
 	return found.rows[0].count;
 }
 
+/** The preceding writer validates every present property the case type
+ * declares, including values a native type change retained. Use its JSON
+ * Schema formats and bounds so rollback can't strand an otherwise editable case. */
+async function oldWriterIncompatibleRows<DB>(
+	db: Kysely<DB>,
+	tables: CaseTables,
+): Promise<number> {
+	const ajv = new Ajv2020({ strict: false, strictNumbers: true });
+	addFormats(ajv);
+	const validators = new Map<
+		string,
+		{
+			readonly keys: readonly string[];
+			readonly accepts: ReturnType<typeof ajv.compile>;
+		}
+	>();
+	let after: string | null = null;
+	let incompatible = 0;
+	for (;;) {
+		const page = await sql<{
+			case_id: string;
+			properties: Record<string, unknown>;
+			declared: Record<string, object>;
+		}>`
+			select c.case_id, c.properties, s.schema->'properties' as declared
+			from ${sql.table(tables.records)} c
+			join ${sql.table(tables.declarations)} s using (app_id, case_type)
+			where (${after}::text is null or c.case_id > ${after}::text)
+				and c.properties <> '{}'::jsonb and jsonb_typeof(s.schema->'properties') = 'object'
+			order by c.case_id
+			limit 256`.execute(db);
+		for (const row of page.rows) {
+			const signature = JSON.stringify(row.declared);
+			let validator = validators.get(signature);
+			if (validator === undefined) {
+				const keys = Object.keys(row.declared);
+				const properties = Object.fromEntries(
+					Object.entries(row.declared).map(([key, schema]) => [
+						key,
+						conversions.find(({ after }) => isDeepStrictEqual(after, schema))
+							?.before ?? schema,
+					]),
+				);
+				validator = {
+					keys,
+					accepts: ajv.compile({ type: "object", properties }),
+				};
+				validators.set(signature, validator);
+			}
+			const present = Object.fromEntries(
+				validator.keys.flatMap((key) =>
+					Object.hasOwn(row.properties, key)
+						? [[key, row.properties[key]]]
+						: [],
+				),
+			);
+			if (!validator.accepts(present)) incompatible += 1;
+		}
+		if (page.rows.length < 256) return incompatible;
+		after = page.rows.at(-1)?.case_id ?? null;
+	}
+}
+
 export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 	const tables = await caseTables(db);
 	const totals = {
@@ -265,9 +331,16 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 			totals[key] += count[key];
 	}
 	const retainedDeviceStates = await retainedRuntimeClocks(db);
+	let oldWriterIncompatible = 0;
+	for (const tablesInSchema of tables)
+		oldWriterIncompatible += await oldWriterIncompatibleRows(
+			db,
+			tablesInSchema,
+		);
 	return {
 		...totals,
 		retained_device_states: retainedDeviceStates,
+		old_writer_incompatible_rows: oldWriterIncompatible,
 		requires_new_reader: totals.requires_new_reader + retainedDeviceStates,
 		test_namespaces: tables.length - 1,
 	};
@@ -275,7 +348,8 @@ export async function submittedPropertyInventory<DB>(db: Kysely<DB>) {
 
 export async function down<DB>(db: Kysely<DB>) {
 	await lockTestCopies(db);
-	if ((await submittedPropertyInventory(db)).requires_new_reader)
+	const result = await submittedPropertyInventory(db);
+	if (result.requires_new_reader || result.old_writer_incompatible_rows)
 		throw new Error(
 			"Saved case values require forward recovery or restoration of the cutover checkpoint.",
 		);

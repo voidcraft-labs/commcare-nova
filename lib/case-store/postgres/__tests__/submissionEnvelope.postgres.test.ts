@@ -422,21 +422,19 @@ describe("authored create identity", () => {
 				operationUuid,
 				caseType: "patient",
 			}));
-			const canonical =
-				authoredCaseIdPrefix({
-					appId: APP_ID,
-					formUuid: FORM_UUID,
-					operationUuid: OP_A,
-					caseType: "patient",
-					retainedPrefix: prefix,
-				}) + "one";
-			const earlier =
-				authoredCaseIdPrefix({
-					appId: APP_ID,
-					formUuid: FORM_UUID,
-					operationUuid: OP_B,
-					caseType: "patient",
-				}) + "one";
+			const canonical = `${authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid: FORM_UUID,
+				operationUuid: OP_A,
+				caseType: "patient",
+				retainedPrefix: prefix,
+			})}one`;
+			const earlier = `${authoredCaseIdPrefix({
+				appId: APP_ID,
+				formUuid: FORM_UUID,
+				operationUuid: OP_B,
+				caseType: "patient",
+			})}one`;
 			const expected = legacy ? earlier : canonical;
 			if (existingType) {
 				for (const id of conflict ? [expected, earlier] : [expected]) {

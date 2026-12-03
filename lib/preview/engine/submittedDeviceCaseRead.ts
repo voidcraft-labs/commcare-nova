@@ -13,7 +13,7 @@ export async function readDeviceJournalPatches(
 	appId: string,
 	context: ReadyContext,
 	journal: unknown,
-	forIdentityProjection?: true,
+	forLocalProjection?: true,
 ): Promise<readonly DeviceCaseDatabase[] | undefined> {
 	const parsed = deviceJournalSchema.safeParse(journal);
 	if (!parsed.success || !context.sessionId)
@@ -40,7 +40,7 @@ export async function readDeviceJournalPatches(
 			first,
 			last,
 			openingCarryScope: carryScope,
-			forIdentityProjection,
+			forLocalProjection,
 		});
 		return patches.length > 0 ? patches : undefined;
 	}
@@ -70,7 +70,11 @@ export async function submittedDeviceCaseRead(
 		!patches.some(
 			(patch) =>
 				patch.unsyncedReceivedCaseIds?.length ||
-				patch.rows.some((row) => row.deviceReceivedCaseId !== undefined),
+				patch.rows.some(
+					(row) =>
+						row.deviceReceivedCaseId !== undefined ||
+						row.deviceDiffersFromRestore,
+				),
 		)
 	)
 		return;

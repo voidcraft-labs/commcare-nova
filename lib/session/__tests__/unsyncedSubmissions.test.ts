@@ -17,18 +17,18 @@ describe("a Preview run's unsynced submissions", () => {
 		} = getState();
 		notePreviewSubmission(run, generation, "later", {
 			order: "2",
-			hasCaseAliases: true,
+			hasLocalCases: true,
 		});
 		notePreviewSubmission(run, generation, "earlier", {
 			order: "1",
-			hasCaseAliases: true,
+			hasLocalCases: true,
 		});
 		expect(getState().previewUnsyncedEntries).toEqual({
 			run,
 			generation,
 			last: "later",
 			order: "2",
-			hasCaseAliases: true,
+			hasLocalCases: true,
 		});
 	});
 
@@ -45,7 +45,7 @@ describe("a Preview run's unsynced submissions", () => {
 		expect(fresh).not.toBe(generation);
 		notePreviewSubmission(run, generation, "late-reply", {
 			order: "32",
-			hasCaseAliases: true,
+			hasLocalCases: true,
 		});
 		expect(getState().previewUnsyncedEntries).toBeUndefined();
 		notePreviewSubmission(run, fresh, "after-sync", { order: "1" });

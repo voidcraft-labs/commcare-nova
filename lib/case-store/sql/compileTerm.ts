@@ -73,6 +73,7 @@ import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type { RelationPath, Term } from "@/lib/domain/expression/types";
 import { datumRefKey } from "@/lib/domain/expression/types";
 import { AbsentWorkerFieldError } from "../errors";
+import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import { compileLiteral } from "./compileLiteral";
 import {
 	compileLookupColumnTerm,
@@ -95,6 +96,7 @@ import {
 	STORED_INSTANT_TEXT_PATTERN,
 } from "./dataTypeTokens";
 import { caseTypeAt, legacyWallClockText } from "./restoredCaseText";
+import { resolveViewerTimeZone } from "./viewerTimeZone";
 
 // ---------------------------------------------------------------
 // Public types
@@ -1355,7 +1357,7 @@ function reservedColumnRead(
 	property: string,
 	read: PropertyRead,
 	reading: CaseReading,
-	types: DeviceTextTypes,
+	types: DeviceTextTypes & Pick<TermCompileContext, "db" | "bindings">,
 ): AliasableExpression<unknown> {
 	if (read === "stored-text" && !reserved.blankable)
 		throw new Error(
@@ -1367,6 +1369,22 @@ function reservedColumnRead(
 			}),
 		);
 	const value = scalarColumnRef(alias, reserved.column);
+	if (reading === "casedb" && readsSubmittedDeviceCases(types.db)) {
+		const metadata = sql.ref(`${alias}.__nova_device_case_metadata`);
+		const localDay =
+			property === "date_opened"
+				? "deviceLocalOpenedOn"
+				: property === "last_modified"
+					? "deviceLocalModifiedOn"
+					: undefined;
+		if (localDay !== undefined) {
+			const zone = resolveViewerTimeZone(types.bindings.viewerTimeZone);
+			// The outer date read drops the time in UTC. For an un-synced
+			// case, first project the local clock in that same timestamp type.
+			return sql`case when (${metadata} ->> ${localDay})::boolean
+				then timezone('UTC', timezone(${zone}, ${value})) else ${value} end`;
+		}
+	}
 	return reserved.blankable &&
 		["case_name", "external_id", "owner_id", "location_id"].includes(property)
 		? casePropertyText(alias, property, reading, value, types)

@@ -345,7 +345,7 @@ describe("a bind's requiredCondition", () => {
 
 	it("drops Vellum's unread validation message shadow", async () => {
 		const reading = await readForm(
-			required("vellum:jr__constraintMsg=\"#form/a\""),
+			required('vellum:jr__constraintMsg="#form/a"'),
 		);
 		expect(
 			unrecognizedAt(reading, "b").filter((name) => name.includes("vellum")),

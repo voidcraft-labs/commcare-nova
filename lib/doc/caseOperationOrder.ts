@@ -486,7 +486,6 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.target.kind === "new" &&
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
-		create.target.shareKeyAcrossRows === undefined &&
 		create.placement?.kind === "save-to-case" &&
 		create.caseType === close.caseType &&
 		create.typeChoice === undefined &&
@@ -495,7 +494,7 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.ownerCondition === undefined &&
 		create.ownerAfterCreate === undefined &&
 		create.closeAfter !== true &&
-		!create.writes?.length &&
+		!create.writes?.some((write) => write.via !== undefined) &&
 		!create.links?.length
 	);
 }
