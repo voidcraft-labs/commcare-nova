@@ -1621,6 +1621,7 @@ export async function loadCaseDataAction(
 	language?: string,
 	selectionMenuUuid?: string,
 	resultDetail?: import("./caseDataBindingTypes").SearchResultDetailOpening,
+	deviceJournal?: RunningCaseReadArgs["deviceJournal"],
 ): Promise<LoadCaseDataResult> {
 	try {
 		const context = await resolveAuthorizedPreviewContext({
@@ -1731,7 +1732,17 @@ export async function loadCaseDataAction(
 						caseListConfig.searchInputs,
 						new Map(Object.entries(searchAnswers ?? {})),
 					);
+		const searchRecord = readsSearchPopulation(
+			environment?.doc ?? context.blueprint,
+			selectionOwner ?? moduleUuid,
+			search === true || resultProjection !== undefined,
+		);
+		const deviceCasePatch =
+			deviceScoped === true && !searchRecord
+				? await submittedDeviceCaseRead(appId, context, deviceJournal)
+				: undefined;
 		const result = await readCaseData(store, {
+			...(deviceCasePatch && { deviceCasePatch }),
 			...(environment !== undefined && {
 				locale: previewCaseListOrderLocale(
 					environment.doc,
@@ -1766,14 +1777,7 @@ export async function loadCaseDataAction(
 					: buildCaseTypeMap(environment.doc),
 			...(deviceScoped !== true
 				? { reading: environmentReading(environment) }
-				: runningRead(
-						readsSearchPopulation(
-							environment?.doc ?? context.blueprint,
-							selectionOwner ?? moduleUuid,
-							search === true || resultProjection !== undefined,
-						),
-						context.restoreScope,
-					)),
+				: runningRead(searchRecord, context.restoreScope)),
 		});
 		return result.kind === "row" && resultProjection !== undefined
 			? {

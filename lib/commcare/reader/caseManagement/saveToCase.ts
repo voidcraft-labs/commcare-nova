@@ -5367,14 +5367,38 @@ function earlierSpelling(
 	const proposed = new Set(
 		reading.proposals.map((one) => one.block.path[one.block.path.length - 1]),
 	);
+	const singletonCreateIds = new Set(
+		reading.proposals
+			.filter(
+				(one) => one.target.kind === "new" && !standsInRepeat(xform, one.block),
+			)
+			.map((one) => [...one.block.path, "case", "@case_id"].join("/")),
+	);
 	for (const bind of xform.parsed.binds) {
 		const earlier = EARLIER_ROWS.get(bind);
 		if (earlier !== undefined && proposed.has(earlier.blockName))
 			blockNames.add(earlier.blockName);
 	}
-	if (blockNames.size === 0) return undefined;
+	if (blockNames.size === 0 && singletonCreateIds.size === 0) return undefined;
 	return {
-		calculate: (stored, emitted, emittedForm) => {
+		calculate: (stored, emitted, emittedForm, path) => {
+			// A root-relative reference and one from current() select the same
+			// attribute on a singleton create. Inside a repeat they can pick
+			// different rows, even when their paths name the same template node.
+			if (singletonCreateIds.size > 0) {
+				const root = xform.parsed.dataRoot.name;
+				const source = parse(stored.attribs.calculate);
+				const output = parse(emitted);
+				const sourcePath =
+					source && resolveContextPath(source, path, root)?.join("/");
+				if (
+					sourcePath !== undefined &&
+					singletonCreateIds.has(sourcePath) &&
+					output !== undefined &&
+					resolveContextPath(output, path, root)?.join("/") === sourcePath
+				)
+					return true;
+			}
 			const earlier = EARLIER_ROWS.get(stored);
 			if (earlier === undefined) return false;
 			const value = leafValues(

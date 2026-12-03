@@ -371,6 +371,9 @@ export function caseOperationWireOrderViolationDetails(
 	);
 	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
 	const rootFields = fieldsOutsideRepeats(doc, formUuid);
+	const rootTextFields = [...rootFields].filter(
+		(uuid) => doc.fields[uuid]?.kind === "text",
+	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
 	const earlierNonCreates: TargetedCaseOperation[] = [];
@@ -412,6 +415,7 @@ export function caseOperationWireOrderViolationDetails(
 						earlier,
 						createsByUuid,
 						rootFields,
+						rootTextFields,
 					),
 				)
 			) {
@@ -432,7 +436,13 @@ export function caseOperationWireOrderViolationDetails(
 					producer.forEach?.repeat,
 					operation.forEach?.repeat,
 				) ||
-				!keyedCreateOrderMatters(producer, operation, createsByUuid, rootFields)
+				!keyedCreateOrderMatters(
+					producer,
+					operation,
+					createsByUuid,
+					rootFields,
+					rootTextFields,
+				)
 			) {
 				continue;
 			}
@@ -500,8 +510,17 @@ function keyedCreateOrderMatters(
 	operation: TargetedCaseOperation,
 	creates: ReadonlyMap<Uuid, CaseOperation>,
 	rootFields: ReadonlySet<Uuid>,
+	rootTextFields: readonly Uuid[],
 ): boolean {
 	if (operation.target.kind === "new") return false;
+	if (
+		disjointCaseOperationConditions(
+			create.condition,
+			operation.condition,
+			rootTextFields,
+		)
+	)
+		return false;
 	// HQ provisions the managed worker's case with a fresh hex UUID. A
 	// repeat's namespaced key cannot name it. A free-form authored case ID
 	// does not provide that separation, so keep its original order rule.
@@ -585,6 +604,63 @@ function fieldsOutsideRepeats(
 	};
 	visit(formUuid);
 	return fields;
+}
+
+/** Restrict the values that can enable an operation, using one scalar answer
+ * shared across all repeat iterations. An unrecognized expression supplies no
+ * restriction. Both comparisons must be textual to avoid XPath coercion. */
+function conditionTextValues(
+	condition: Expression | undefined,
+	field: Uuid,
+): ReadonlySet<string> | undefined {
+	if (condition?.kind === "match-none") return new Set();
+	if (condition?.kind === "and" || condition?.kind === "or") {
+		const union = condition.kind === "or";
+		let values: ReadonlySet<string> | undefined;
+		for (const clause of condition.clauses) {
+			const next = conditionTextValues(clause, field);
+			if (next === undefined) {
+				if (union) return undefined;
+				continue;
+			}
+			values =
+				values === undefined
+					? next
+					: union
+						? values.union(next)
+						: values.intersection(next);
+		}
+		return values;
+	}
+	if (condition?.kind !== "eq") return undefined;
+	const { left, right } = condition;
+	if (left.kind !== "term" || right.kind !== "term") return undefined;
+	const [answer, literal] =
+		left.term.kind === "field"
+			? [left.term, right.term]
+			: [right.term, left.term];
+	return answer.kind === "field" &&
+		answer.uuid === field &&
+		answer.filters === undefined &&
+		answer.role === undefined &&
+		literal.kind === "literal" &&
+		typeof literal.value === "string"
+		? new Set([literal.value])
+		: undefined;
+}
+
+function disjointCaseOperationConditions(
+	left: Expression | undefined,
+	right: Expression | undefined,
+	rootTextFields: readonly Uuid[],
+): boolean {
+	if (left?.kind === "match-none" || right?.kind === "match-none") return true;
+	if (left === undefined || right === undefined) return false;
+	return rootTextFields.some((field) => {
+		const a = conditionTextValues(left, field);
+		const b = conditionTextValues(right, field);
+		return a !== undefined && b !== undefined && a.isDisjointFrom(b);
+	});
 }
 
 /** One submitted answer outside all repeats is shared by every row. Pure
@@ -1129,6 +1205,15 @@ export function analyzeCaseOperationTargetOrder(
 	);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
+	const conditions = new Map(
+		targetedOperations(operations).map((operation) => [
+			operation.uuid,
+			operation.condition,
+		]),
+	);
+	const rootTextFields = [...fieldsOutsideRepeats(doc, formUuid)].filter(
+		(uuid) => doc.fields[uuid]?.kind === "text",
+	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const moduleCaseType = moduleCaseTypeForForm(doc, formUuid);
 	const formType = doc.forms[formUuid]?.type;
@@ -1231,13 +1316,18 @@ export function analyzeCaseOperationTargetOrder(
 			typeChangingTargets
 				.filter(
 					(change) =>
+						change.caseType !== expectedType &&
 						!sameCaseOperationTargetIdentity(change.target, target) &&
 						!caseOperationTargetsProvablyDistinct(
 							change.target,
 							target,
 							createsByUuid,
 						) &&
-						change.caseType !== expectedType,
+						!disjointCaseOperationConditions(
+							conditions.get(change.operationUuid),
+							conditions.get(operationUuid),
+							rootTextFields,
+						),
 				)
 				.map((change) => change.caseType),
 		);
