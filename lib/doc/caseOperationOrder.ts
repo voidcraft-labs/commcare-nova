@@ -8,6 +8,7 @@ import type {
 import {
 	AUTHORED_CASE_ID_VERSION,
 	CASE_LOADING_FORM_TYPES,
+	closesCaseById,
 	orderedCaseOperations,
 } from "@/lib/domain";
 import { possibleCaseTypeFormulaOutputs } from "@/lib/domain/caseTypeFormula";
@@ -977,7 +978,11 @@ function analyzeCaseOperationTargetOrder(
 			}
 		}
 
-		if (operation.action !== "create" && operation.target.kind !== "new") {
+		if (
+			operation.action !== "create" &&
+			operation.target.kind !== "new" &&
+			!closesCaseById(operation)
+		) {
 			const known = assertType(
 				operation.uuid,
 				"target",
@@ -991,7 +996,13 @@ function analyzeCaseOperationTargetOrder(
 		}
 
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
-			if (link.target === null || link.target.kind === "new" || link.keepTargetId) continue;
+			if (
+				link.target === null ||
+				link.target.kind === "new" ||
+				link.target.kind === "op" ||
+				link.keepTargetId
+			)
+				continue;
 			const known = assertType(
 				operation.uuid,
 				`link:${link.identifier}`,

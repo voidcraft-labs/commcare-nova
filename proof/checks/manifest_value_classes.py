@@ -13003,6 +13003,55 @@ def save_to_case_write_with_old_editor_type(use):
     return False
 
 
+def a_direct_write_to_an_earlier_create_keeps_its_saved_type_label(use):
+    """Resolve the filed case-ID path and the type set by its preceding literal writers."""
+    form, block = _form_element(use)
+    if form is None or block not in form.paths or block.get(f"{{{VELLUM}}}role") != "SaveToCase":
+        return False
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or case.find(f"{{{CASE}}}create") is not None:
+        return False
+
+    def target_at(path):
+        site = f"{path}/case/@case_id"
+        bind = form.bind(site)
+        tree = expression_tree(bind.get("calculate") or "") if bind is not None else None
+        if tree is None or tree[0] != "path" or tree[3]:
+            return None
+        if tree[1] == "absolute":
+            return _resolved("/", tree[4])
+        if tree[1] in ("call:current", "relative"):
+            return _resolved(site, tree[4])
+        return None
+
+    target = target_at(form.paths[block])
+    if target is None:
+        return False
+    actual = None
+    created = False
+    for preceding in form.data_root.iter():
+        if preceding is block:
+            break
+        path = form.paths.get(preceding)
+        if path is None or preceding.get(f"{{{VELLUM}}}role") != "SaveToCase":
+            continue
+        case_path = f"{path}/case"
+        if f"{case_path}/@case_id" == target:
+            create = form.bind(f"{case_path}/create/case_type")
+            if create is not None:
+                actual = _quoted(create.get("calculate") or "")
+                created = True
+        if created and (f"{case_path}/@case_id" == target or target_at(path) == target):
+            update = form.bind(f"{case_path}/update/case_type")
+            if update is not None:
+                placement_guards = [form.bind(key) for key in (path, case_path)]
+                unconditional = not update.get("relevant") and not any(
+                    guard is not None and guard.get("relevant") for guard in placement_guards
+                )
+                actual = _quoted(update.get("calculate") or "") if unconditional else None
+    return created and actual is not None and actual != block.get(f"{{{VELLUM}}}case_type")
+
+
 # Binds -------------------------------------------------------------------------------
 
 

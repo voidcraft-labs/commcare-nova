@@ -63,6 +63,7 @@ import {
 	caseOperationRunsPerSelectedCase,
 	casePropertyDataTypes,
 	caseWriteValueField,
+	closesCaseById,
 	deriveAuthoredCaseId,
 	isFacetWriteThroughIndex,
 	isParentUserWritePath,
@@ -3043,7 +3044,9 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...(link.keepTargetId && { keepTargetId: true }),
+				...((link.keepTargetId || link.target.kind === "op") && {
+					keepTargetId: true,
+				}),
 				...(resolvedLink.snapshotCaseType === undefined
 					? {}
 					: { snapshotCaseType: resolvedLink.snapshotCaseType }),
@@ -3661,6 +3664,7 @@ async function resolveOperationProgram(
 					: { snapshotCaseType: entry.snapshotCaseType }),
 			},
 			expectedCaseType: operation.caseType,
+			...(closesCaseById(operation) && { closesById: true }),
 			...(entry.exactCreateId && { createsWithExplicitId: true }),
 			...(caseOperationProtectsAuthoredKey(operation) && {
 				protectsAuthoredKey: true,
