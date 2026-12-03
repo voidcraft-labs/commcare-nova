@@ -54,9 +54,10 @@ export function androidPreviewSessionCookie(
 ): string | undefined {
 	const target = cookiesForHost(host);
 	const secret = process.env.BETTER_AUTH_SECRET;
-	if (!target || !secret) return;
+	const appId = uuidSchema.safeParse(app);
+	if (!target || !secret || !appId.success) return;
 	const scope: Scope = {
-		app,
+		app: appId.data,
 		session,
 		expires: Math.floor(Date.now() / 1000) + LIFETIME_SECONDS,
 	};
@@ -116,8 +117,8 @@ export async function getAndroidPreviewSession(
 }
 
 export async function getPreviewSession(
-	app?: string,
-): Promise<(PreviewSession & { readonly appId: string }) | null> {
+	app: string,
+): Promise<PreviewSession | null> {
 	return (await getSession()) ?? getAndroidPreviewSession(app);
 }
 
