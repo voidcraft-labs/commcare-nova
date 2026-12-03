@@ -916,6 +916,16 @@ export function isOwnCaseOperation(
 	return operation.action === "own";
 }
 
+/** A pure close on an already selected or created ID has no typed property
+ * writes. Its editor type contributes no condition to Core or HQ. */
+export function closesCaseById(operation: CaseOperation): boolean {
+	return (
+		operation.action === "close" &&
+		(operation.target.kind === "op" || operation.target.kind === "session") &&
+		!operation.writes?.length
+	);
+}
+
 /**
  * The case type `operation` works on: the module's case type for the own
  * arm (`undefined` when the form's module has none or the form is in no
