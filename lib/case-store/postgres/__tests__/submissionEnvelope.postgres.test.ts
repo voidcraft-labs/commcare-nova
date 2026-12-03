@@ -3784,6 +3784,62 @@ describe("resolved sequence proof", () => {
 		);
 	});
 
+	it("rejects a guarded retype of a keyed case after a native type change", async () => {
+		const store = makeStore();
+		const caseId = `${PINNED_VECTOR_PREFIX}selected`;
+		await seedPatient(store, caseId, "Earlier patient");
+		const condition = eq(formField(FLAG_FIELD), literal("yes"));
+		const target = { kind: "session" } as const;
+		const result = await rejection(
+			submit(store, {
+				appId: APP_ID,
+				ordinary: { kind: "none" },
+				operations: rootProgram(
+					[
+						envOp(
+							operation({
+								uuid: OP_A,
+								action: "update",
+								caseType: "patient",
+								target,
+								retype: "patient_v2",
+								retypeCondition: condition,
+								placement: {
+									kind: "save-to-case",
+									path: ["native_type"],
+									noRetypeKeyGuard: true,
+								},
+							}),
+						),
+						envOp(
+							operation({
+								uuid: OP_B,
+								action: "update",
+								caseType: "patient",
+								target,
+								retype: "patient_v2",
+								retypeCondition: condition,
+								writes: [
+									{ property: "notes", value: term(literal("After both")) },
+								],
+							}),
+							{ directTargetTypes: new Set(["patient", "patient_v2"]) },
+						),
+					],
+					{ sessionCaseId: caseId, formFields: [[FLAG_FIELD, "yes"]] },
+				),
+			}),
+		);
+		expect(result.rejection).toMatchObject({
+			kind: "sequence",
+			reason: "authored-key-identity-is-type-stable",
+			operationUuid: OP_B,
+		});
+		expect(await patientRow(store, caseId)).toMatchObject({
+			case_type: "patient",
+		});
+	});
+
 	it("rejects a retype of a merged duplicate-repeat authored identity", async () => {
 		const store = makeStore();
 
