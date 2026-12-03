@@ -1,0 +1,176 @@
+package app.commcare.nova.androidpreview;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.util.Base64;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.TextView;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+
+/** Runs the signed Preview page where the device can dispatch an automatic callout. */
+public final class PreviewHostActivity extends Activity {
+    private static final Uri ORIGIN = Uri.parse(BuildConfig.NOVA_ORIGIN);
+    private static final String START = "/android-preview/start";
+    private static final String FINISH = "/android-preview/finish";
+    private static final String AUTHORIZE = "/android-preview/authorize";
+    private static final String SESSION = "/api/android-preview/host";
+    private static final String APP_PATTERN =
+            "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
+    private static final String GRANT_PATTERN =
+            APP_PATTERN + "\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}";
+    private static final int URL_ENCODING = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
+    private WebView browser;
+    private String verifier;
+    private String app;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        if (saved != null) {
+            verifier = saved.getString("verifier");
+            app = saved.getString("app");
+            Uri incoming = getIntent().getData();
+            Bundle savedPage = saved.getBundle("preview-page");
+            if (incoming == null && savedPage != null) {
+                prepareBrowser();
+                if (browser.restoreState(savedPage) != null) return;
+            }
+        }
+        open(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        open(intent);
+    }
+
+    private void open(Intent intent) {
+        Uri location = intent.getData();
+        if (!ownOrigin(location) || location.getEncodedPath() == null) {
+            status("Open an app in Nova to start Android Preview.");
+            return;
+        }
+        switch (location.getEncodedPath()) {
+            case START -> authorize(location.getQueryParameter("app"));
+            case FINISH -> complete(location.getEncodedFragment());
+            default -> status("Open an app in Nova to start Android Preview.");
+        }
+        intent.setData(null);
+    }
+
+    private void authorize(String requestedApp) {
+        if (requestedApp == null || !requestedApp.matches(APP_PATTERN)) {
+            status("Open an app in Nova to start Android Preview.");
+            return;
+        }
+        app = requestedApp;
+        byte[] entropy = new byte[32];
+        new SecureRandom().nextBytes(entropy);
+        verifier = Base64.encodeToString(entropy, URL_ENCODING);
+        Uri link = ORIGIN.buildUpon().encodedPath(AUTHORIZE)
+                .appendQueryParameter("app", app)
+                .appendQueryParameter("challenge", challenge(verifier))
+                .build();
+        if (browser != null) {
+            browser.destroy();
+            browser = null;
+        }
+        status("Finish connecting this device in your browser.");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, link));
+        } catch (ActivityNotFoundException missing) {
+            status("Open Nova in a web browser to connect this device.");
+        }
+    }
+
+    private void complete(String grant) {
+        if (app == null || verifier == null || grant == null || !grant.matches(GRANT_PATTERN)
+                || !grant.startsWith(app + ".")) {
+            status("Start Android Preview again in Nova to connect this device.");
+            return;
+        }
+        String body = "token=" + grant + "&verifier=" + verifier;
+        verifier = null;
+        prepareBrowser();
+        browser.postUrl(BuildConfig.NOVA_ORIGIN + SESSION, body.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private void prepareBrowser() {
+        if (browser != null) browser.destroy();
+        browser = new WebView(this);
+        browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setAllowFileAccess(false);
+        browser.getSettings().setAllowContentAccess(false);
+        browser.getSettings().setUserAgentString(
+                browser.getSettings().getUserAgentString() + " NovaAndroidPreviewHost/1");
+        browser.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest navigation) {
+                if (!navigation.isForMainFrame()) return false;
+                Uri destination = navigation.getUrl();
+                if (!ownOrigin(destination) || !ownOrigin(Uri.parse(
+                        webView.getUrl() == null ? BuildConfig.NOVA_ORIGIN : webView.getUrl()))) {
+                    return true;
+                }
+                if (PreviewCalloutActivity.capability(destination) == null) return false;
+                startActivity(new Intent(PreviewHostActivity.this, PreviewCalloutActivity.class)
+                        .setData(destination));
+                return true;
+            }
+        });
+        setContentView(browser);
+    }
+
+    private static String challenge(String key) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.US_ASCII));
+            return Base64.encodeToString(digest, URL_ENCODING);
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private static boolean ownOrigin(Uri url) {
+        return url != null && url.isHierarchical() && url.getUserInfo() == null
+                && ORIGIN.getScheme().equals(url.getScheme())
+                && ORIGIN.getHost().equals(url.getHost())
+                && ORIGIN.getPort() == url.getPort();
+    }
+
+    private void status(String message) {
+        TextView status = new TextView(this);
+        status.setPadding(32, 32, 32, 32);
+        status.setText(message);
+        setContentView(status);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("app", app);
+        out.putString("verifier", verifier);
+        if (browser != null) {
+            Bundle savedPage = new Bundle();
+            browser.saveState(savedPage);
+            out.putBundle("preview-page", savedPage);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (browser != null) browser.destroy();
+        super.onDestroy();
+    }
+}

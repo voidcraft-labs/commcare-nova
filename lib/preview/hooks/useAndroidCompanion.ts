@@ -5,6 +5,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 import {
 	canOpenAndroidCompanion,
 	openAndroidCompanion,
+	runsInAndroidPreviewHost,
 } from "../androidCompanion";
 import type {
 	AndroidCompanionFrame,
@@ -44,15 +45,17 @@ async function retire(attempt: Attempt) {
 
 export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 	const [available, setAvailable] = useState(false);
+	const [hosted, setHosted] = useState(false);
 	const [link, setLink] = useState<string>();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
 	const current = useRef<Attempt | undefined>(undefined);
 	const frameKey = frame && JSON.stringify(frame);
-	useEffect(
-		() => setAvailable(canOpenAndroidCompanion(navigator.userAgent)),
-		[],
-	);
+	useEffect(() => {
+		setAvailable(canOpenAndroidCompanion(navigator.userAgent));
+		setHosted(runsInAndroidPreviewHost(navigator.userAgent));
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Moving to a new signed frame retires the prior claim.
 	useEffect(() => {
 		setLink(undefined);
 		setPending(false);
@@ -71,7 +74,7 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 			result: AndroidCompanionResult,
 			signal: AbortSignal,
 			id: Uuid,
-		) => Promise<boolean | void>,
+		) => Promise<boolean | undefined>,
 	): Promise<void> {
 		if (!frame || !available || current.current) return;
 		const attempt: Attempt = { controller: new AbortController() };
@@ -84,7 +87,8 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 			const opened = await openAndroidCompanion(frame, owner, request, signal);
 			attempt.opened = opened;
 			if (signal.aborted) return;
-			setLink(opened.link);
+			if (hosted) window.location.assign(opened.link);
+			else setLink(opened.link);
 			while (!signal.aborted) {
 				await waitForPoll(signal);
 				if (signal.aborted) break;
@@ -125,5 +129,5 @@ export function useAndroidCompanion(frame: AndroidCompanionFrame | undefined) {
 		if (attempt) void retire(attempt);
 	}
 
-	return { available, start, cancel, link, pending, error };
+	return { available, hosted, start, cancel, link, pending, error };
 }

@@ -1,4 +1,5 @@
 import { execFile as execChild } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 import { request } from "@playwright/test";
 import { ANDROID_DEVICE_LOOKUP } from "../../lib/androidDeviceLookupSeed";
@@ -131,5 +132,80 @@ test("an Android lookup matches a barcode beyond page one, ranks keyed results a
 		).toHaveCount(0);
 	} finally {
 		await device.dispose();
+	}
+});
+
+test("Android Preview connects only the device holding the one-use verifier", {
+	tag: "@seed:android-device-lookup",
+}, async ({ page, scenario, baseURL }) => {
+	const {
+		androidDeviceLookup: { appId },
+	} = seedFor(scenario, "android-device-lookup");
+	if (!baseURL)
+		throw new Error("The signed smoke test needs Nova's nonproduction origin.");
+	const origin = new URL(baseURL).origin;
+	const host = "/api/android-preview/host";
+	const verifier = randomBytes(32).toString("base64url");
+	const challenge = createHash("sha256").update(verifier).digest("base64url");
+	const anonymous = await request.newContext({ baseURL });
+	const connected = await request.newContext({ baseURL });
+	try {
+		const wrongOrigin = await page.request.post(host, {
+			headers: { Origin: "https://example.invalid" },
+			data: { app: appId, challenge },
+		});
+		expect(wrongOrigin.status()).toBe(403);
+		const unsigned = await anonymous.post(host, {
+			headers: { Origin: origin },
+			data: { app: appId, challenge },
+		});
+		expect(unsigned.status()).toBe(401);
+		const missingApp = await page.request.post(host, {
+			headers: { Origin: origin },
+			data: { app: "b1933e98-c7ac-418d-9ae2-830b2eb922d5", challenge },
+		});
+		expect(missingApp.status()).toBe(404);
+		const authorized = await page.request.post(host, {
+			headers: { Origin: origin },
+			data: { app: appId, challenge },
+		});
+		expect(authorized.status()).toBe(200);
+		const { token }: { token: string } = await authorized.json();
+		expect(authorized.headers()["cache-control"]).toBe("no-store");
+
+		const stolen = await anonymous.post(host, {
+			form: { token, verifier: randomBytes(32).toString("base64url") },
+			maxRedirects: 0,
+		});
+		expect(stolen.status()).toBe(401);
+		expect(stolen.headers()["set-cookie"]).toBeUndefined();
+		const unscoped = await anonymous.post("/api/auth/one-time-token/verify", {
+			data: { token },
+			maxRedirects: 0,
+		});
+		expect(unscoped.status()).toBe(404);
+
+		const complete = await connected.post(host, {
+			form: { token, verifier },
+			maxRedirects: 0,
+		});
+		expect(complete.status()).toBe(303);
+		expect(complete.headers().location).toBe(`/build/${appId}`);
+		expect(await complete.text()).toBe("");
+		const signed = await connected.get("/api/auth/get-session");
+		const original = await page.request.get("/api/auth/get-session");
+		const {
+			user: { id },
+		}: { user: { id: string } } = await original.json();
+		expect(await signed.json()).toMatchObject({ user: { id } });
+
+		const replay = await anonymous.post(host, {
+			form: { token, verifier },
+			maxRedirects: 0,
+		});
+		expect(replay.status()).toBe(401);
+		expect(replay.headers()["set-cookie"]).toBeUndefined();
+	} finally {
+		await Promise.all([anonymous.dispose(), connected.dispose()]);
 	}
 });
