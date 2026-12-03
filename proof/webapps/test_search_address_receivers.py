@@ -136,6 +136,64 @@ def test_editor_keeps_malformed_receiver_and_only_the_matching_topic_fails(
         assert run.page_errors == []
 
 
+@pytest.mark.parametrize("active", [True, False], ids=["published-topic", "unused-topic"])
+@pytest.mark.parametrize("widget", ["date", "daterange", "checkbox", "barcode_scan", "address"])
+def test_address_receivers_follow_the_native_widget(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, active, widget,
+):
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty
+
+    document = webapps_documents["hq-search"]
+    database = casedata.document_case_database(document)
+    selector = "home-region" if active else "absent-region"
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        app = operations.held_app(project.unit, project.app_id)
+        source = app.to_json()
+        _geocoder_fields(source, "text")
+        fields = source["modules"][0]["search_config"]["properties"]
+        name = "district" if widget == "checkbox" else "village"
+        field = next(field for field in fields if field["name"] == name)
+        field["receiver_expression"] = selector
+        if widget in {"address", "barcode_scan"}:
+            field["appearance"] = widget
+        else:
+            field["input_"] = widget
+        menu = app.modules[0]
+        menu.search_config.properties = [CaseSearchProperty.wrap(field) for field in fields]
+        app.cloudcare_enabled = source["cloudcare_enabled"]
+        app.save()
+        result = pages.fresh_section_save(editor_driver, project.unit, pages.CASE_LIST, project.app_id, menu.unique_id)
+        assert result.save and result.save.status == 200 and not result.refused, result
+        held = operations.held_app(project.unit, project.app_id).get_module(0).search_config.properties
+        assert next(field for field in held if field.name == name).receiver_expression == selector
+
+        with project.released(formplayer_runner, database=database) as release:
+            run = Session(release, editor_driver).run([
+                {"geocoderFixture": {"query": "Visit Road", "feature": PLACE}},
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"), steps.SCREEN,
+                TYPE_ADDRESS,
+                {"until": "webapps/choose_address", "arg": {"name": PLACE["place_name"], "scope": "#home_mapbox"},
+                 "within": 8000},
+                steps.SETTLE,
+                {"eval": """() => Object.fromEntries([...document.querySelectorAll('input.query-field[data-receive]')]
+                    .filter(input => input.dataset.receive).map(input => [input.dataset.receive, input.value]))"""},
+                steps.SCREEN,
+            ])
+    values = run.value(-2)
+    evidence("native-address-receiver-widget", {
+        "widget": widget, "active": active, "values": values,
+        "pageErrors": run.page_errors, "screens": run.screens,
+    })
+    if widget == "barcode_scan":
+        assert not run.page_errors
+        assert values[selector] == ("Upper valley" if active else "")
+    elif active:
+        assert len(run.page_errors) == 1 and "split" in str(run.page_errors[0]), run.page_errors
+    else:
+        assert not run.page_errors
+        assert selector not in values
+
+
 @pytest.mark.parametrize(("matched", "excluded"), [
     (True, True), (False, True), (True, False),
 ], ids=["matched-excluded", "unmatched-excluded", "matched-direct-filter"])

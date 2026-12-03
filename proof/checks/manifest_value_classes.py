@@ -7822,7 +7822,7 @@ def standalone_result_detail_without_prompt(use, manifest):
     source = _standalone_result_detail_prompt(use)
     if source is None:
         return False
-    name, _ = source
+    name, search = source
     return not any(isinstance(prompt, dict) and prompt.get("name") == name for prompt in search.get("properties", ()))
 
 

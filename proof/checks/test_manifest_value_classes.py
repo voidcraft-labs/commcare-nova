@@ -9898,12 +9898,13 @@ def _standalone_result_detail_shapes():
             accepted("app", list_app(False, "string(village)"), key, short),
         ),
         "menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt": (
-            accepted("app", _standalone_result_detail_app("checked"), key, field),
-            accepted("app", _standalone_result_detail_app("places"), key, field),
-            accepted("app", _standalone_detail_hiding_choice(), key, field),
-            accepted("app", _standalone_result_detail_app("not_offered"), key, field, standing=manifest_usage.HELD),
-            accepted("app", _standalone_result_detail_app("village"), key, field),
-            accepted("app", _standalone_result_detail_app("village", guarded=False), key, field),
+            accepted("app", _standalone_result_detail_app("checked"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_result_detail_app("places"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_detail_hiding_choice(), key, field, standing=manifest_usage.HELD),
+            refused("app", _standalone_result_detail_app("not_offered"), key, field),
+            accepted("app", _standalone_result_detail_app("village"), key, field, standing=manifest_usage.HELD),
+            accepted("app", _standalone_result_detail_app("village", guarded=False), key, field,
+                     standing=manifest_usage.HELD),
         ),
     }
 

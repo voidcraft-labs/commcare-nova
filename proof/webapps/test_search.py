@@ -1659,7 +1659,9 @@ def test_standalone_search_detail_displays_a_hidden_text_value_when_present(
                     "holds": [{"key": "app", "pointer": "", "value": None}], **options,
                 }])
                 assert observed["kind"] == "read", observed.get("findings")
-                return observed["held"][0]["found"], observed
+                durable = {key: item for key, item in observed["held"][0]["found"].items()
+                           if key not in {"fieldParent", "refIndex"}}
+                return durable, observed
 
             initial, _ = read("original")
             menu = initial["moduleOrder"][0]
