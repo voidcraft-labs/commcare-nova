@@ -201,18 +201,35 @@ def test_separate_owner_expression_can_route_the_created_case_to_no_live_owner(
                     assert assigned == case.owner_id == "Unmapped personx"
                     assert get_wrapped_owner(case.owner_id) is None
 
-def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
-    hq, core_runner, editor_driver, tmp_path,
+@pytest.mark.parametrize(("key_question", "answers"), [
+    ("age", ("0", "7")),
+    ("colour", ("red", "blue")),
+], ids=["whole-number", "single-choice"])
+def test_answer_outside_the_repeat_uses_the_same_native_key_for_each_create(
+    hq, core_runner, editor_driver, tmp_path, key_question, answers,
 ):
+    from proof.editors import vellum
     with hq_check(BASE.configuration) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_by_number_from_outside_its_row")
+        if key_question != "age":
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def edit(root, _form):
+                [key] = root.xpath("//*[local-name()='bind' and contains(@nodeset, 'kid/case/@case_id')]")
+                key.set("calculate", key.get("calculate").replace("/data/age", "/data/colour"))
+
+            ops.set_form_source(author, app_id, 0, 0, edit, what="use a shared choice as the repeat key")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
+        if key_question != "age":
+            assert "/data/colour" in saved.stored_source
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
             assert application["admitted"], application["problems"]
-            for age in ("0", "7"):
+            for key in answers:
                 run = _survey_run(core_runner, application["app"], form, {
-                    "/data/age": age, "/data/full_name": "Outside the repeat",
+                    f"/data/{key_question}": key, "/data/full_name": "Outside the repeat",
                     "/data/household_size": "2", "/data/members/member_name": "One member",
                 })
                 assert run["end"] == "submitted", run.get("refusal")
@@ -222,7 +239,7 @@ def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_cre
                     if block.find(f"{CASE}create") is not None
                 ]
                 assert len(creates) == 2
-                expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{age}"
+                expected_id = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{key}"
                 assert [block.get("case_id") for block in creates] == [expected_id, expected_id]
                 applied = operations.process_case_blocks(state, submitted)
                 assert applied.refusal is None
@@ -230,9 +247,11 @@ def test_numeric_answer_outside_the_repeat_uses_the_same_native_key_for_each_cre
                 assert applied.touched[expected_id].case.type == "visit"
 
 
+@pytest.mark.parametrize("write_note", [False, True], ids=["name-only", "with-property"])
 def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, write_note,
 ):
+    from proof.editors import vellum
     member_name = "New name"
     keyed = f"nova-case-v1:6a2a4ff6-d872-5db2-ad07-aa04dcf38390:{member_name}"
     stored = _case(keyed, _create("visit", "Earlier name"))
@@ -240,6 +259,21 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
     restore.append(etree.fromstring(stored.encode()))
     with hq_check(BASE.configuration) as (state, record):
         app_id, form = _survey_with_case_change(state, editor_driver, "save_to_case_keyed_beside_root_close")
+        if write_note:
+            author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+
+            def edit(root, _form):
+                [case] = root.xpath("//*[local-name()='kid']/*[local-name()='case']")
+                etree.SubElement(etree.SubElement(case, f"{CASE}update"), f"{CASE}note")
+                [model] = root.xpath("//*[local-name()='model']")
+                etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                    "nodeset": "/data/members/nova_operations/kid/case/update/note",
+                    "calculate": "'Unrelated note from the create'",
+                })
+
+            ops.set_form_source(author, app_id, 0, 0, edit, what="save a property while creating the case")
+        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
+        assert saved.loaded and saved.saved and not saved.page_errors
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as application:
@@ -256,7 +290,10 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
                 if block.get("case_id") == keyed
                 for child in block
             ]
-            assert effects == ["close", "create", "update"]
+            expected_effects = ["close", "create", "update"]
+            if write_note:
+                expected_effects.append("update")
+            assert effects == expected_effects
             initial = operations.process_case_blocks(state, _submission(stored))
             assert initial.refusal is None
             applied = operations.process_case_blocks(
@@ -269,6 +306,8 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
             (device_case,) = casedb.xpath("case[@case_id=$key]", key=keyed)
             assert device_case.get("status") == "closed"
             assert device_case.findtext("case_name") == member_name
+            if write_note:
+                assert result.case_json["note"] == device_case.findtext("note") == "Unrelated note from the create"
 
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [

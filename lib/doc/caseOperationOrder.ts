@@ -21,6 +21,7 @@ import {
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
 import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
+import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
 import { isConditionArm } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
@@ -371,6 +372,7 @@ export function caseOperationWireOrderViolationDetails(
 	);
 	const repeatedAncestors = repeatedOperationScopeAncestors(doc, formUuid);
 	const rootFields = fieldsOutsideRepeats(doc, formUuid);
+	const rootTextFields = scalarTextFields(doc, rootFields);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const repeatedAuthoredCreates: TargetedCaseOperation[] = [];
 	const earlierNonCreates: TargetedCaseOperation[] = [];
@@ -412,6 +414,7 @@ export function caseOperationWireOrderViolationDetails(
 						earlier,
 						createsByUuid,
 						rootFields,
+						rootTextFields,
 					),
 				)
 			) {
@@ -432,7 +435,13 @@ export function caseOperationWireOrderViolationDetails(
 					producer.forEach?.repeat,
 					operation.forEach?.repeat,
 				) ||
-				!keyedCreateOrderMatters(producer, operation, createsByUuid, rootFields)
+				!keyedCreateOrderMatters(
+					producer,
+					operation,
+					createsByUuid,
+					rootFields,
+					rootTextFields,
+				)
 			) {
 				continue;
 			}
@@ -477,7 +486,6 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.target.kind === "new" &&
 		create.target.idFrom !== undefined &&
 		create.target.expr === undefined &&
-		create.target.shareKeyAcrossRows === undefined &&
 		create.placement?.kind === "save-to-case" &&
 		create.caseType === close.caseType &&
 		create.typeChoice === undefined &&
@@ -486,7 +494,7 @@ export function rootCloseCommutesWithKeyedRepeat(
 		create.ownerCondition === undefined &&
 		create.ownerAfterCreate === undefined &&
 		create.closeAfter !== true &&
-		!create.writes?.length &&
+		!create.writes?.some((write) => write.via !== undefined) &&
 		!create.links?.length
 	);
 }
@@ -500,8 +508,17 @@ function keyedCreateOrderMatters(
 	operation: TargetedCaseOperation,
 	creates: ReadonlyMap<Uuid, CaseOperation>,
 	rootFields: ReadonlySet<Uuid>,
+	rootTextFields: readonly ScalarTextField[],
 ): boolean {
 	if (operation.target.kind === "new") return false;
+	if (
+		disjointCaseOperationConditions(
+			create.condition,
+			operation.condition,
+			rootTextFields,
+		)
+	)
+		return false;
 	// HQ provisions the managed worker's case with a fresh hex UUID. A
 	// repeat's namespaced key cannot name it. A free-form authored case ID
 	// does not provide that separation, so keep its original order rule.
@@ -585,6 +602,155 @@ function fieldsOutsideRepeats(
 	};
 	visit(formUuid);
 	return fields;
+}
+
+type ScalarTextField = Extract<
+	BlueprintDoc["fields"][Uuid],
+	{ kind: "text" | "single_select" }
+>;
+
+function scalarTextFields(
+	doc: BlueprintDoc,
+	fields: ReadonlySet<Uuid>,
+): ScalarTextField[] {
+	return [...fields].flatMap((uuid) => {
+		const field = doc.fields[uuid];
+		return field?.kind === "text" || field?.kind === "single_select"
+			? [field]
+			: [];
+	});
+}
+
+interface TextPossibilities {
+	readonly values: ReadonlySet<string>;
+	readonly excluded: boolean;
+	/** Unknown clauses can narrow a bound, but that bound cannot then be negated. */
+	readonly exact: boolean;
+}
+
+function complement(values: TextPossibilities): TextPossibilities {
+	return { ...values, excluded: !values.excluded };
+}
+
+function intersectText(
+	a: TextPossibilities,
+	b: TextPossibilities,
+): TextPossibilities {
+	const exact = a.exact && b.exact;
+	if (a.excluded === b.excluded) {
+		return {
+			values: a.excluded
+				? a.values.union(b.values)
+				: a.values.intersection(b.values),
+			excluded: a.excluded,
+			exact,
+		};
+	}
+	const [outside, inside] = a.excluded ? [a, b] : [b, a];
+	return {
+		values: inside.values.difference(outside.values),
+		excluded: false,
+		exact,
+	};
+}
+
+function isScalarAnswer(value: Expression, field: ScalarTextField): boolean {
+	return (
+		value.kind === "term" &&
+		value.term.kind === "field" &&
+		value.term.uuid === field.uuid &&
+		value.term.filters === undefined &&
+		value.term.role === undefined
+	);
+}
+
+function fixedComparisonText(
+	value: Expression,
+	field: ScalarTextField,
+): string | undefined {
+	const fixed = fixedChoiceText(value);
+	if (fixed !== undefined) return fixed;
+	if (
+		value.kind !== "term" ||
+		value.term.kind !== "choice" ||
+		value.term.field !== field.uuid ||
+		value.term.options.length !== 1 ||
+		field.kind !== "single_select" ||
+		field.optionsSource.kind !== "inline"
+	)
+		return undefined;
+	const [option] = value.term.options;
+	return field.optionsSource.options.find((one) => one.uuid === option)?.value;
+}
+
+/** One scalar Text or Single choice answer is shared across every repeat row.
+ * Compute an upper bound on the codes that can make a condition true. */
+function conditionTextValues(
+	condition: Expression | undefined,
+	field: ScalarTextField,
+): TextPossibilities {
+	const all = (exact: boolean): TextPossibilities => ({
+		values: new Set(),
+		excluded: true,
+		exact,
+	});
+	if (condition === undefined || condition.kind === "match-all")
+		return all(true);
+	if (condition.kind === "match-none") return complement(all(true));
+	if (condition.kind === "not") {
+		const inner = conditionTextValues(condition.clause, field);
+		return inner.exact ? complement(inner) : all(false);
+	}
+	if (condition.kind === "and" || condition.kind === "or") {
+		const union = condition.kind === "or";
+		return condition.clauses.reduce(
+			(bound, clause) => {
+				const next = conditionTextValues(clause, field);
+				return union
+					? complement(intersectText(complement(bound), complement(next)))
+					: intersectText(bound, next);
+			},
+			union ? complement(all(true)) : all(true),
+		);
+	}
+	if (condition.kind === "eq" || condition.kind === "neq") {
+		const { left, right } = condition;
+		const text = isScalarAnswer(left, field)
+			? fixedComparisonText(right, field)
+			: isScalarAnswer(right, field)
+				? fixedComparisonText(left, field)
+				: undefined;
+		if (text !== undefined)
+			return {
+				values: new Set([text]),
+				excluded: condition.kind === "neq",
+				exact: true,
+			};
+	}
+	if (condition.kind === "in" && isScalarAnswer(condition.left, field)) {
+		const values = condition.values.map((term) =>
+			fixedComparisonText({ kind: "term", term }, field),
+		);
+		if (values.every((value) => value !== undefined))
+			return { values: new Set(values), excluded: false, exact: true };
+	}
+	return all(false);
+}
+
+function disjointCaseOperationConditions(
+	left: Expression | undefined,
+	right: Expression | undefined,
+	rootTextFields: readonly ScalarTextField[],
+): boolean {
+	if (left?.kind === "match-none" || right?.kind === "match-none") return true;
+	if (left === undefined || right === undefined) return false;
+	return rootTextFields.some((field) => {
+		const shared = intersectText(
+			conditionTextValues(left, field),
+			conditionTextValues(right, field),
+		);
+		return !shared.excluded && shared.values.size === 0;
+	});
 }
 
 /** One submitted answer outside all repeats is shared by every row. Pure
@@ -1129,6 +1295,16 @@ export function analyzeCaseOperationTargetOrder(
 	);
 	const state: TargetTypeState[] = [];
 	const typeChangingTargets: TypeChangingTargetState[] = [];
+	const conditions = new Map(
+		targetedOperations(operations).map((operation) => [
+			operation.uuid,
+			operation.condition,
+		]),
+	);
+	const rootTextFields = scalarTextFields(
+		doc,
+		fieldsOutsideRepeats(doc, formUuid),
+	);
 	const createsByUuid = registrationOwnCreates(doc, formUuid, operations);
 	const moduleCaseType = moduleCaseTypeForForm(doc, formUuid);
 	const formType = doc.forms[formUuid]?.type;
@@ -1231,13 +1407,18 @@ export function analyzeCaseOperationTargetOrder(
 			typeChangingTargets
 				.filter(
 					(change) =>
+						change.caseType !== expectedType &&
 						!sameCaseOperationTargetIdentity(change.target, target) &&
 						!caseOperationTargetsProvablyDistinct(
 							change.target,
 							target,
 							createsByUuid,
 						) &&
-						change.caseType !== expectedType,
+						!disjointCaseOperationConditions(
+							conditions.get(change.operationUuid),
+							conditions.get(operationUuid),
+							rootTextFields,
+						),
 				)
 				.map((change) => change.caseType),
 		);
