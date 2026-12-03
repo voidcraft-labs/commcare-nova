@@ -60,6 +60,13 @@ final class CalloutCodec {
         return outgoing;
     }
 
+    static JSONObject responseSpec(JSONObject request) throws JSONException {
+        JSONObject spec = new JSONObject().put("kind", request.getString("kind"))
+                .put("responseKeys", request.getJSONArray("responseKeys"));
+        if (request.has("captureKeys")) spec.put("captureKeys", request.getJSONArray("captureKeys"));
+        return spec;
+    }
+
     static JSONObject unavailable(String reason) throws JSONException {
         return new JSONObject().put("kind", "unavailable").put("reason", reason);
     }
@@ -117,45 +124,58 @@ final class CalloutCodec {
 
     private static JSONObject form(Context context, JSONObject request, Intent data) throws JSONException {
         JSONObject result = new JSONObject().put("kind", "form");
+        Set<String> responseKeys = keys(request.getJSONArray("responseKeys"));
+        IdentityResult identity = new IdentityResult(responseKeys);
         if (data.hasExtra(IdentityResponseBuilder.REGISTRATION)) {
             RegistrationResult registration = data.getParcelableExtra(IdentityResponseBuilder.REGISTRATION);
             if (registration == null) return unavailable("unreadable");
-            JSONArray templates = new JSONArray();
+            String guid = registration.getGuid();
+            identity.named("guid", guid);
+            int stored = 0;
             for (var template : registration.getTemplates().entrySet()) {
-                templates.put(template(template.getKey().getCalloutResponseKey(), template.getValue()));
+                if (identity.template(template.getKey().getCalloutResponseKey(), template.getValue())) stored++;
             }
-            return result.put("registration", registration(registration.getGuid(), templates));
+            int total = registration.getNumberOfTemplates();
+            String outcome = stored == total ? "success" : stored == 0 ? "failed" : "partial";
+            identity.answer("registration", "outcome", outcome);
+            identity.named("match_guid", "");
+            identity.named("match_confidence", "");
+            identity.named("match_strength", "");
+            return identity.result(hasText(guid));
         }
         if (data.hasExtra(IdentityResponseBuilder.VERIFICATION)) {
             VerificationMatch match = data.getParcelableExtra(IdentityResponseBuilder.VERIFICATION);
-            return match == null ? unavailable("unreadable")
-                    : result.put("verification", formMatch(match.getGuid(), match.getMatchResult()));
+            if (match == null) return unavailable("unreadable");
+            identity.match(match.getGuid(), match.getMatchResult());
+            identity.answer("verification", "stars", strengthText(strengthName(match.getMatchResult())));
+            return identity.result(hasText(match.getGuid()));
         }
         if (data.hasExtra(IdentityResponseBuilder.IDENTIFICATION)) {
-            JSONArray matches = new JSONArray();
-            for (IdentificationMatch match : identityMatches(data)) {
-                matches.put(formMatch(match.getGuid(), match.getMatchResult()));
-            }
-            return result.put("identification", matches);
+            ArrayList<IdentificationMatch> matches = identityMatches(data);
+            if (matches.isEmpty()) return identity.result(false);
+            IdentificationMatch best = matches.get(0);
+            identity.match(best.getGuid(), best.getMatchResult());
+            identity.named("guid", "");
+            return identity.result(true);
         }
         if (data.hasExtra(Constants.SIMPRINTS_REGISTRATION)) {
             Registration registration = data.getParcelableExtra(Constants.SIMPRINTS_REGISTRATION);
             if (registration == null) return unavailable("unreadable");
-            JSONArray templates = new JSONArray();
+            int scanned = 0;
             for (FingerIdentifier finger : FingerIdentifier.values()) {
-                templates.put(template(finger.toString(), registration.getTemplate(finger)));
+                byte[] template = registration.getTemplate(finger);
+                if (identity.template(finger.toString(), template)
+                        && template != null && template.length > 0) scanned++;
             }
-            return result.put("simprintsRegistration", registration(registration.getGuid(), templates));
+            identity.named("guid", registration.getGuid());
+            identity.answer("scanned", "count", scanned);
+            return identity.result(registration.getGuid() != null || scanned > 0);
         }
         if (data.hasExtra(PRIMARY)) result.put("primary", nullable(data.getStringExtra(PRIMARY)));
         Bundle grouped = data.getBundleExtra(BUNDLE);
         Bundle extras = grouped == null ? data.getExtras() : grouped;
         if (extras == null) return result;
-        Set<String> captureKeys = new HashSet<>();
-        JSONArray captures = request.getJSONArray("captureKeys");
-        for (int index = 0; index < captures.length(); index++) {
-            captureKeys.add(captures.getString(index));
-        }
+        Set<String> captureKeys = keys(request.getJSONArray("captureKeys"));
         JSONArray named = new JSONArray();
         JSONArray keys = request.getJSONArray("responseKeys");
         for (int index = 0; index < keys.length(); index++) {
@@ -183,10 +203,57 @@ final class CalloutCodec {
         return new JSONObject().put("key", guid).put("strength", strength);
     }
 
-    private static JSONObject formMatch(String guid, MatchResult match) throws JSONException {
-        return new JSONObject().put("guid", guid)
-                .put("confidence", match.getConfidence())
-                .put("strength", match.getStrength().name().toLowerCase(Locale.ROOT));
+    private static Set<String> keys(JSONArray names) throws JSONException {
+        Set<String> result = new HashSet<>();
+        for (int index = 0; index < names.length(); index++) result.add(names.getString(index));
+        return result;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isEmpty();
+    }
+
+    private static String strengthName(MatchResult result) {
+        return result.getStrength().name().toLowerCase(Locale.ROOT);
+    }
+
+    /** Emit only the form's mapped data, in native write order. The form's
+     * localized result message needs the outcome, never a discarded
+     * template or the GUID of a lower-ranked identification. */
+    private static final class IdentityResult {
+        private final Set<String> responseKeys;
+        private final JSONArray writes = new JSONArray();
+
+        IdentityResult(Set<String> responseKeys) {
+            this.responseKeys = responseKeys;
+        }
+
+        void named(String key, String value) throws JSONException {
+            if (responseKeys.contains(key) && value != null) {
+                writes.put(new JSONObject().put("kind", "named").put("name", key).put("value", value));
+            }
+        }
+
+        boolean template(String key, byte[] value) throws JSONException {
+            if (!responseKeys.contains(key)) return false;
+            named(key, value == null ? "" : Base64.encodeToString(value, Base64.DEFAULT));
+            return true;
+        }
+
+        void match(String guid, MatchResult match) throws JSONException {
+            named("match_guid", guid);
+            named("match_confidence", Integer.toString(match.getConfidence()));
+            named("match_strength", strengthName(match));
+        }
+
+        void answer(String kind, String key, Object value) throws JSONException {
+            writes.put(new JSONObject().put("kind", kind).put(key, value));
+        }
+
+        JSONObject result(boolean success) throws JSONException {
+            return new JSONObject().put("kind", "form")
+                    .put("identity", new JSONObject().put("success", success).put("writes", writes));
+        }
     }
 
     private static String strengthText(String strength) {
@@ -198,15 +265,6 @@ final class CalloutCodec {
             case "one_star" -> STARS[0];
             default -> "?";
         };
-    }
-
-    private static JSONObject registration(String guid, JSONArray templates) throws JSONException {
-        return new JSONObject().put("guid", nullable(guid)).put("templates", templates);
-    }
-
-    private static JSONObject template(String name, byte[] bytes) throws JSONException {
-        return new JSONObject().put("name", name)
-                .put("base64", bytes == null ? "" : Base64.encodeToString(bytes, Base64.NO_WRAP));
     }
 
     private static JSONObject capture(Context context, String value) throws JSONException {
