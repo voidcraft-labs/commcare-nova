@@ -1719,6 +1719,7 @@ function readBlock(
 	const typeBind = bindAt("case/create/case_type");
 	if (
 		declaredType === "" &&
+		!parts.has("close") &&
 		typeBind !== undefined &&
 		createTypeText !== undefined &&
 		caseCondition !== undefined &&
