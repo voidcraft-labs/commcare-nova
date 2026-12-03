@@ -1115,6 +1115,38 @@ describe("an override of a generated media key in `translations`", () => {
 		},
 	);
 
+	it.each([
+		"not-an-installation-file",
+		"http://example.invalid/lookup.mp3",
+		"https://example.invalid/lookup.mp3",
+	])(
+		"keeps a generated navigation audio selection that plays no recording (%s)",
+		async (path) => {
+			const outcome = await readWithMedia(app(), (json) => {
+				json.modules[0].media_audio = { en: FORM_AUDIO, es: FORM_AUDIO };
+				json.translations = { en: { "modules.m0.audio": path } };
+			});
+			expect(findings(outcome)).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The menu did not read.");
+			const doc = outcome.draft.doc;
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const languages = effectiveAppLocalization(doc.localization);
+			expect(menu.mediaByLanguage?.eng?.silentAudioOverride).toBe(path);
+			expect(
+				navigationFilesInLanguage(menu, "eng", languages).audioLabel,
+			).toBeUndefined();
+			expect(navigationFilesInLanguage(menu, "spa", languages).audioLabel).toBe(
+				menu.audioLabel,
+			);
+			const emitted = expandDoc(doc, { assets: new Map(manifestFor(doc)) });
+			expect(emitted.translations?.en?.["modules.m0.audio"]).toBe(path);
+			expect(emitted.modules[0].media_audio.en).toBe(FORM_AUDIO);
+			expect(outcome.claims.handOffs.map((ref) => ref.subject)).not.toContain(
+				path,
+			);
+		},
+	);
+
 	it("hands an ordinary referenced path with a missing asset to the media plan", async () => {
 		const path = "jr://file/commcare/image/unmapped.png";
 		const outcome = await readWithMedia(app(), (json) => {

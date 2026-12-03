@@ -312,16 +312,24 @@ def test_other_language_carrier_only_packages_a_generated_icon_when_the_profile_
                 assert visit["image"]["held"] == carries_file, visit
 
 
-def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_documents, android_walk_evidence):
+def test_generated_menu_audio_needs_a_resolvable_android_file(hq, editor_driver, android_documents, android_walk_evidence):
     """The released locale can name text that yields no installed audio, regardless of the ordinary recording."""
     from io import BytesIO
     from zipfile import ZipFile
 
+    from corehq import privileges
+
     from proof.android import observe
     from proof.android.navigation import nav
     from proof.checks.compare.app_strings import parse_app_strings
-    from proof.matrix import ops, registry
+    from proof.editors import vellum
+    from proof.hq import operations, redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, registry, retain
+    from proof.matrix.author import READER
     from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.hq_media import LOOSE_IMAGE
     from proof.observe.record import Blobs
     from proof.webapps import hq as webapps_hq
 
@@ -339,6 +347,13 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_docume
             author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
             registry.named_change("menu_audio_override_with_a_nonfile_value")(author, project.app_id)
             ops.set_json(author, project.app_id, "/translations", {"en": {key: value}})
+            def remove_unrelated_broken_file(source, _form):
+                for node in source.xpath("//*[local-name()='value' and @form='image']"):
+                    if node.text == LOOSE_IMAGE:
+                        node.getparent().remove(node)
+
+            ops.set_form_source(author, project.app_id, 0, 0, remove_unrelated_broken_file,
+                                what="remove the unrelated loose picture")
             with project.released(None, label=label) as release:
                 archive = observe.release_archive(release)
                 with ZipFile(BytesIO(archive)) as files:
@@ -359,6 +374,58 @@ def test_generated_menu_audio_needs_a_resolvable_android_file(hq, android_docume
                 }[label]
                 assert audio["held"] == expected, audio
                 evidence[label] = audio
+
+            if label != "https-address":
+                continue
+            unit, app_id = project.unit, project.app_id
+            app = operations.held_app(unit, app_id)
+            original = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                        for menu in app.modules]
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                with author.step("silent-navigation-audio-api"):
+                    credential = operations.seed_api_user(unit, READER, mobile_access=True)
+                app_reads = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(app_reads, data, media, registry.base(document.id), claims="full")
+            source["declaration"] = {"runsOnlyOn": "android", "splitDatetime": False}
+            [publication] = retain.run_bundle([{
+                "id": "silent-navigation-audio",
+                "mode": "first-read",
+                "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+                "emitApplication": {
+                    "appId": app_id, "domain": unit.domain,
+                    "mutations": [{"kind": "setAppName", "name": "Visits with patient recordings"}],
+                },
+            }])
+            assert publication["kind"] == "read", publication.get("findings")
+            payload = publication["application"]
+            assert payload["translations"]["en"][key] == value
+            assert payload["modules"][0]["media_audio"]["en"] == ordinary
+            with author.step("publish-silent-audio-to-original-app"):
+                response = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id=app_id))
+            assert response.status == 200 and response.response["success"], response
+            _apply_adopted_media(unit, app_id, publication)
+            current = operations.held_app(unit, app_id)
+            assert current.name == "Visits with patient recordings"
+            assert [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms])
+                    for menu in current.modules] == original
+            reopened = vellum.fresh_open_and_save(editor_driver, unit, app_id, current.modules[0].forms[0].unique_id)
+            assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+            with project.released(None, label="silent-navigation-audio-republished") as release:
+                archive = observe.release_archive(release)
+                with ZipFile(BytesIO(archive)) as files:
+                    assert parse_app_strings(files.read("en/app_strings.txt").decode())[key] == value
+                    assert any(name.endswith("/data/animal_name.mp3") for name in files.namelist())
+                blobs = Blobs()
+                record = nav(release, blobs, label="silent-navigation-audio-republished", archive=archive, paths=[[]])
+                observed = blobs.get_json(record["answer"])
+            assert observed["install"] == "Installed" and observed["signIn"].startswith("Success("), observed
+            menu = observed["navs"][FIRST_MENU]["steps"][-1]["menu"]
+            [reopened_audio] = [item["audio"] for item in menu["items"]
+                                if (item.get("audio") or {}).get("uri") == value]
+            assert reopened_audio == evidence[label]
+            evidence["republished"] = reopened_audio
     android_walk_evidence(evidence)
 
 

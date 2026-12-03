@@ -1674,6 +1674,16 @@ export function compileCczParts(
 		for (const [localeId, source] of Object.entries(appStrings)) {
 			const menuFile = menuMediaLocales.get(localeId);
 			if (menuFile && assets) {
+				if (menuFile.role === "audioLabel") {
+					const configured =
+						dir === "default"
+							? localization.navigationMedia(language, menuFile.carrier)
+							: localization.menuMediaOverride(language, menuFile.carrier);
+					if (configured.silentAudio !== undefined) {
+						table.set(localeId, configured.silentAudio);
+						continue;
+					}
+				}
 				const value =
 					dir === "default"
 						? localization.navigationMedia(language, menuFile.carrier)[
