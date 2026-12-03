@@ -634,6 +634,7 @@ def test_selected_case_keeps_a_later_rename_after_its_type_changes(
     "stored-guard-fallback", "vellum-drops-case-relevance", "same-form-key", "same-form-key-no-sibling",
     "same-form-key-shared-prefix", "same-form-key-existing-same-type", "same-form-key-existing-other-type",
     "same-form-key-equal-overlap", "same-form-key-fixed-type-formula",
+    "same-form-key-equal-root-answer", "same-form-key-fixed-consumer-type",
 ])
 def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, tmp_path, guard_shape):
     from dataclasses import replace
@@ -654,8 +655,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
     same_form_key = guard_shape.startswith("same-form-key")
     siblings = guard_shape != "same-form-key-no-sibling"
     shared_prefix = guard_shape == "same-form-key-shared-prefix"
-    equal_overlap = guard_shape == "same-form-key-equal-overlap"
+    shared_answer = guard_shape == "same-form-key-equal-root-answer"
+    equal_overlap = guard_shape == "same-form-key-equal-overlap" or shared_answer
     fixed_type_formula = guard_shape == "same-form-key-fixed-type-formula"
+    fixed_consumer_type = guard_shape == "same-form-key-fixed-consumer-type"
     existing_type = {"same-form-key-existing-same-type": "case",
                      "same-form-key-existing-other-type": "visit"}.get(guard_shape)
     configuration = replace(CASE_LIST.configuration, privileges={"VELLUM_SAVE_TO_CASE", "CLOUDCARE"})
@@ -700,13 +703,15 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                 ])
                 update_target = "current()/../../../first_change/case/@case_id"
             leaves = "<case_type/>" + ("<source_note/>" if siblings else "")
-            updates = [("update/case_type", f"calculate=\"'visit'\" relevant=\"{decision}\"")]
+            updates = [("update/case_type", "calculate=\"concat('ca', 'se')\"" if fixed_consumer_type
+                        else f"calculate=\"'visit'\" relevant=\"{decision}\"")]
+            sibling_value = "/data/decision" if shared_answer else "'Kept sibling'"
             if siblings:
-                updates.append(("update/source_note", "calculate=\"'Kept sibling'\""))
+                updates.append(("update/source_note", f'calculate="{sibling_value}"'))
             if equal_overlap:
                 name, case_type, create, identifier, writes = first
                 first = (name, case_type, create + "<update><source_note/></update>", identifier,
-                         [*writes, ("update/source_note", "calculate=\"'Kept sibling'\"")])
+                         [*writes, ("update/source_note", f'calculate="{sibling_value}"')])
             producers = [first]
             if shared_prefix:
                 name, case_type, create, identifier, writes = first
@@ -721,6 +726,8 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                  f"if(not(starts-with({target}, 'nova-case-v1:')) or not({decision}), {target}, '')",
                  [("update/case_type", f'calculate="{guard_type}"')]),
             ]:
+                if fixed_consumer_type and name == guard:
+                    continue
                 content, binds = _block(name, case_type, inner, identifier, writes, group=group)
                 container.extend(etree.fromstring(f'<nodes xmlns="{etree.QName(data).namespace}" xmlns:vellum="{VELLUM[1:-1]}">{content}</nodes>'.encode())[:])
                 model.extend(etree.fromstring(f'<nodes xmlns="{xf}">{binds}</nodes>'.encode())[:])
@@ -774,7 +781,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                     keyed = case_id.startswith("nova-case-v1:")
                     identity = "keyed" if keyed else "unkeyed"
                     write_evidence(f"guard-{stage}-{guard_shape}-{identity}-{decision}", run)
-                    if decision == "yes" and keyed:
+                    if decision == "yes" and keyed and not fixed_consumer_type:
                         assert run["end"] == "submission-refused", run
                         continue
                     assert run["end"] == "submitted", run
@@ -799,10 +806,10 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                         assert observed.name == "Same case from the next block"
                     if existing:
                         assert observed.case_json["retained_text"] == "Kept from the previous type"
-                    expected_type = "visit" if omit_inactive or decision == "yes" else "case"
+                    expected_type = "visit" if omit_inactive or (decision == "yes" and not fixed_consumer_type) else "case"
                     assert observed.type == expected_type
                     if siblings:
-                        assert observed.case_json["source_note"] == "Kept sibling"
+                        assert observed.case_json["source_note"] == (decision if shared_answer else "Kept sibling")
                     else:
                         assert "source_note" not in observed.case_json
                     device = etree.fromstring(form_step(run)["caseDb"].encode())
@@ -828,7 +835,7 @@ def test_guarded_retype_after_an_earlier_change(hq, core_runner, editor_driver, 
                      if effect["id"] == "try_again"]
         if same_form_key:
             assert guarded["target"]["kind"] == "op"
-            assert "noRetypeKeyGuard" not in guarded["placement"]
+            assert ("noRetypeKeyGuard" in guarded["placement"]) is fixed_consumer_type
         else:
             assert guarded["placement"]["keepRetypeKeyGuard"] is True
         if omit_inactive:

@@ -121,6 +121,8 @@ export interface ReaderInput {
 		string,
 		readonly import("@/lib/domain/placements").KeyedCaseScope[]
 	>;
+	/** The saved target may have an emitted prefix for a known Nova key group. */
+	readonly knownKeyedCaseOrigins?: ReadonlyMap<string, string>;
 	/** The opening assignments Nova already holds and the baseline's raw loads
 	 *  they came from, so a load an earlier read folded into a field default
 	 *  keeps that representation while its source and stages are unchanged
