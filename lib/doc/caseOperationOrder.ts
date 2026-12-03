@@ -991,7 +991,13 @@ function analyzeCaseOperationTargetOrder(
 		}
 
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
-			if (link.target === null || link.target.kind === "new" || link.keepTargetId) continue;
+			if (
+				link.target === null ||
+				link.target.kind === "new" ||
+				link.target.kind === "op" ||
+				link.keepTargetId
+			)
+				continue;
 			const known = assertType(
 				operation.uuid,
 				`link:${link.identifier}`,

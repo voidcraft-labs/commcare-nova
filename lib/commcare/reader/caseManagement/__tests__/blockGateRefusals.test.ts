@@ -573,6 +573,87 @@ describe("Save to Case blocks the gate refuses on their own", () => {
 		});
 	});
 
+	it("retains an empty editor label for a repeated update of a root create", async () => {
+		const requested = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: VISIT },
+			forEach: KIDS,
+			placement: {
+				kind: "save-to-case",
+				repeat: KIDS,
+				path: ["again"],
+				editorCaseType: "",
+			},
+			writes: [{ property: "outcome", value: term(formField(KID)) }],
+		});
+		const doc = app("followup", [own, visitCreate(), requested]);
+		expect(gateCodes(doc)).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		const found = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(one) => one.id === requested.id,
+		);
+		expect(found).toMatchObject({
+			caseType: "visit",
+			placement: { kind: "save-to-case", editorCaseType: "", repeat: KIDS },
+			target: { kind: "op", opUuid: VISIT },
+		});
+	});
+
+	it("keeps conditional write, rename and close effects on the selected case with a saved editor label", async () => {
+		const requested = update({
+			placement: {
+				kind: "save-to-case",
+				path: ["again"],
+				editorCaseType: "visit",
+			},
+			condition: onYes,
+			rename: answer,
+			writes: [{ property: "outcome", value: answer }],
+			closeAfter: true,
+		});
+		const doc = app("followup", [own, requested]);
+		expect(gateCodes(doc)).not.toContain("CASE_OPERATION_TARGET_TYPE_MISMATCH");
+		const outcome = await readBack(doc);
+		if (outcome.kind !== "read") throw Error(JSON.stringify(outcome.findings));
+		expect(
+			outcome.draft.doc.forms[FORM].caseOperations?.find(
+				(one) => one.id === requested.id,
+			),
+		).toMatchObject({
+			caseType: "patient",
+			placement: { kind: "save-to-case", editorCaseType: "visit" },
+			target: { kind: "session" },
+			condition: onYes,
+			rename: answer,
+			closeAfter: true,
+		});
+	});
+
+	it("keeps a saved direct index label after the earlier create changes type", async () => {
+		const link = {
+			identifier: "linked_visit",
+			relationship: "child" as const,
+			targetType: "visit",
+			target: { kind: "op" as const, opUuid: VISIT },
+		};
+		const requested = update({ links: [link] });
+		for (const caseType of ["visit", "patient"]) {
+			const doc = app("followup", [own, visitCreate({ caseType }), requested]);
+			expect(gateCodes(doc)).not.toContain(
+				"CASE_OPERATION_TARGET_TYPE_MISMATCH",
+			);
+			const outcome = await readBack(doc);
+			if (outcome.kind !== "read")
+				throw Error(JSON.stringify(outcome.findings));
+			expect(
+				outcome.draft.doc.forms[FORM].caseOperations?.find(
+					(one) => one.id === requested.id,
+				),
+			).toMatchObject({ links: [link] });
+		}
+	});
+
 	it("reads an unlink of a type no other change names into a document that declares it", async () => {
 		const doc = app("followup", [
 			own,

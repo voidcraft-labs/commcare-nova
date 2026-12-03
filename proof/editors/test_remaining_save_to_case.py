@@ -223,8 +223,9 @@ def test_root_close_beside_a_repeat_create_can_reach_the_same_existing_case(
 
 @pytest.mark.parametrize(("variant", "block_name", "saved_type", "actual_type"), [
     ("save_to_case_writes_a_fresh_case_as_another_type", "again", "visit", "household"),
+    ("save_to_case_writes_a_fresh_case_as_another_type", "again", "", "household"),
     ("save_to_case_conditionally_updates_under_earlier_type", "later", "patient", "visit"),
-], ids=["label-from-another-type", "conditional-write-after-retype"])
+], ids=["label-from-another-type", "blank-label-on-write", "conditional-write-after-retype"])
 def test_case_type_label_keeps_the_same_target_after_publish(
     hq, core_runner, editor_driver, tmp_path, variant, block_name, saved_type, actual_type,
 ):
@@ -246,6 +247,18 @@ def test_case_type_label_keeps_the_same_target_after_publish(
         app_id, form = _survey_with_case_change(state, editor_driver, variant)
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         form_id, xmlns = form.unique_id, form.xmlns
+        if saved_type == "" or block_name == "later":
+            def distinguish_writes(source, _form):
+                if saved_type == "":
+                    [block] = source.xpath("//*[local-name()=$name]", name=block_name)
+                    block.set(f"{VELLUM}case_type", "")
+                else:
+                    [write] = source.xpath(
+                        "//*[local-name()='bind' and @nodeset='/data/nova_operations/mk/case/update/kept']"
+                    )
+                    write.set("calculate", "'Original value'")
+
+            ops.set_form_source(author, app_id, 0, 0, distinguish_writes, what="saved case label and distinct write values")
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form_id)
         assert saved.loaded and saved.saved and not saved.page_errors
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
@@ -310,7 +323,8 @@ def test_case_type_label_keeps_the_same_target_after_publish(
                     wanted = "yes" if block_name == "again" else "Kept earlier"
                     incoming = landed.findtext(f"{CASE}case/{CASE}update/{CASE}{key}")
                     assert incoming == (None if block_name == "later" and age == "17" else wanted)
-                    assert updated.case_json.get(key) == device.findtext(key) == wanted
+                    expected_saved = "Original value" if incoming is None else wanted
+                    assert updated.case_json.get(key) == device.findtext(key) == expected_saved
                     rows.append({"age": age, "type": actual_type, "property": key, "submitted": incoming, "value": wanted})
             write_evidence(f"{variant}-{stage}-effects", rows)
 

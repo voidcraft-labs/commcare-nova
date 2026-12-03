@@ -695,18 +695,12 @@ function validateOperation(
 		operation.placement?.kind === "save-to-case"
 			? operation.placement.editorCaseType
 			: undefined;
-	const directEffect =
-		(operation.action === "update" &&
-			operation.closeAfter !== true &&
-			operation.writes?.length &&
-			operation.writes.every((write) => write.via === undefined)) ||
-		(operation.action === "close" && !operation.writes?.length);
 	const directlySelected =
-		editorCaseType !== undefined &&
-		ctx.form.type === "followup" &&
+		(operation.action === "update" || operation.action === "close") &&
+		(ctx.form.type === "followup" || ctx.form.type === "close") &&
 		caseSelectionCardinality(ctx.module) === "single" &&
 		!menuEmittedAdvanced(ctx.doc, ctx.moduleUuid) &&
-		operation.target?.kind === "session" &&
+		operation.target.kind === "session" &&
 		operation.caseType === ctx.module.caseType;
 	const directlyCreated =
 		(operation.action === "update" || operation.action === "close") &&
@@ -714,7 +708,7 @@ function validateOperation(
 		priorCreates.has(operation.target.opUuid);
 	if (
 		editorCaseType !== undefined &&
-		(!(directlyCreated || (directlySelected && directEffect)) ||
+		(!(directlyCreated || directlySelected) ||
 			RESERVED_CASE_OPERATION_TYPES.has(editorCaseType) ||
 			RESERVED_CASE_OPERATION_TYPES.has(operation.caseType))
 	)
@@ -2510,8 +2504,12 @@ function validateCreateTypeChoice(
 			(to.options?.length ?? 0) === 0
 		);
 	});
+	// A direct index points to the one allocated case ID in either branch.
 	const consumers = (ctx.form.caseOperations ?? []).some((other) =>
-		caseOperationDependencyUuids(other).has(operation.uuid),
+		caseOperationDependencyUuids({
+			...other,
+			links: other.links?.filter((link) => link.target?.kind !== "op"),
+		}).has(operation.uuid),
 	);
 	const suppliesCaseList = Object.values(ctx.doc.modules).some((menu) => {
 		const action = menu.caseListRegistrationForm;

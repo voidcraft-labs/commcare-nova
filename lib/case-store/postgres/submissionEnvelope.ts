@@ -3043,7 +3043,9 @@ async function resolveOperationProgram(
 				relationship,
 				targetType: link.targetType,
 				targetCaseId: resolvedLink.caseId,
-				...(link.keepTargetId && { keepTargetId: true }),
+				...((link.keepTargetId || link.target.kind === "op") && {
+					keepTargetId: true,
+				}),
 				...(resolvedLink.snapshotCaseType === undefined
 					? {}
 					: { snapshotCaseType: resolvedLink.snapshotCaseType }),
