@@ -325,10 +325,10 @@ def source_validation_test_change(difference):
     )
 
 
-def lowercase_search_answer(original):
-    """The answer path and field read by the anchored plain lowercase check, from a parsed XPath tree."""
+def regex_search_answer(original):
+    """The answer path and field read by a saved regex check, from a parsed XPath tree."""
     match original:
-        case ("call", "regex", (answer, ("str", "^[a-z]+$"))):
+        case ("call", "regex", (answer, ("str", str()))):
             pass
         case _:
             return None

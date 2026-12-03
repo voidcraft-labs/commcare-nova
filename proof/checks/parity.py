@@ -1132,9 +1132,17 @@ def _empty_search_check_messages(found, held):
         ):
             continue
         test = tree(use.at.value)
-        answer = changes.lowercase_search_answer(test)
-        name = answer[1] if answer is not None else changes.quote_guard_answer(test)
-        if name is not None and name == prompt.get("name"):
+        regex_answer = changes.regex_search_answer(test)
+        search = use.at.nearest("CaseSearch")
+        declared_fields = {
+            field.get("name") for field in (search.get("properties") or [])
+            if isinstance(field, dict) and not field.get("is_group")
+        } if search is not None else {prompt.get("name")}
+        guarded_answer = changes.quote_guard_answer(test)
+        checks_known_answer = (
+            regex_answer is not None and regex_answer[1] in declared_fields
+        ) or (guarded_answer is not None and guarded_answer == prompt.get("name"))
+        if checks_known_answer:
             yield Decided(
                 manifest_usage.Use("schema:Assertion.text", use.artifact, use.where.removesuffix("/test") + "/text"),
                 manifest_usage.HELD,
