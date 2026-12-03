@@ -347,6 +347,7 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"window-width",
 	"android-app-question",
 	"search-result-detail-text",
+	"web-tile-connection-name",
 	"search-unmatched-heading",
 	"search-missing-heading-wording",
 	"search-original-validation-context",

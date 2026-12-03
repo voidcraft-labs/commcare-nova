@@ -288,6 +288,8 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/standalone-search-result-calculation",
 		"menus-and-case-lists/standalone-search-result-list-text",
 		"menus-and-case-lists/standalone-search-result-detail-fixed-text",
+		"menus-and-case-lists/standalone-search-result-detail-without-its-offered-prompt",
+		"expressions-and-data/scoped-search-input-results-read",
 	],
 	"raw-custom-tile-field": [
 		"menus-and-case-lists/invisible-or-address-column-in-a-custom-tile",
@@ -349,6 +351,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 	"search-address-picker": [
 		"case-search/address-picker-on-a-search-screen",
 		"case-search/legacy-address-input-kept-as-address-appearance",
+		"case-search/address-picker-redundant-input",
 		"case-search/address-picker-with-a-saved-text-default",
 		"case-search/address-picker-receiver-on-a-search-screen",
 		"case-search/address-receiver-single-choice-lookup-position",
