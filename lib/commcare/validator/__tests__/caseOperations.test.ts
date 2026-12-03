@@ -1537,20 +1537,19 @@ describe("case-operation target and dependency safety", () => {
 	});
 
 	it("validates repeated writes against a type set by the same block", () => {
+		const updateCreated = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			forEach: { repeat: REPEAT_A },
+			retype: "client",
+			writes: [{ property: "enrolled", value: term(literal("yes")) }],
+		});
 		expect(
-			codesFor([
-				create({ forEach: { repeat: REPEAT_A } }),
-				update({
-					caseType: "visit",
-					target: { kind: "op", opUuid: CREATE },
-					forEach: { repeat: REPEAT_A },
-					retype: "client",
-					writes: [{ property: "enrolled", value: term(literal("yes")) }],
-				}),
-			]),
+			codesFor([create({ forEach: { repeat: REPEAT_A } }), updateCreated]),
 		).toEqual([]);
+		expect(codesFor([create(), updateCreated])).toEqual([]);
 
-		expectCode("CASE_OPERATION_TARGET_TYPE_MISMATCH", [
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
 			create({
 				forEach: { repeat: REPEAT_A },
 				target: { kind: "new", idFrom: REPEAT_A_TEXT },
@@ -1571,11 +1570,43 @@ describe("case-operation target and dependency safety", () => {
 			],
 		});
 		expect(codesFor([repeatedRetype])).toEqual([]);
-		expectCode("CASE_OPERATION_TARGET_TYPE_MISMATCH", [
+		const conditional = {
+			...repeatedRetype,
+			retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+		};
+		expect(codesFor([conditional])).toEqual([]);
+
+		const { doc, formUuid } = fixture();
+		const visitType = doc.caseTypes?.find((type) => type.name === "visit");
+		if (!visitType) throw new Error("The fixture needs a visit case type.");
+		visitType.properties.push({
+			name: "score",
+			label: proseText("Score"),
+			data_type: "text",
+		});
+		doc.forms[formUuid].caseOperations = [
+			...ownArms(doc.forms[formUuid]),
 			{
-				...repeatedRetype,
-				retypeCondition: eq(formField(REPEAT_A_TEXT), literal("retype")),
+				...conditional,
+				writes: [{ property: "score", value: term(formField(REPEAT_A_TEXT)) }],
 			},
+		];
+		expect(validateCandidate(doc).map((finding) => finding.code)).toContain(
+			"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+		);
+	});
+
+	it("checks the original case type of a deterministic ID even when an update relabels it", () => {
+		const keyed = create({ target: { kind: "new", idFrom: TEXT } });
+		const sameType = update({
+			caseType: "visit",
+			target: { kind: "op", opUuid: CREATE },
+			retype: "visit",
+		});
+		expect(codesFor([keyed, sameType])).toEqual([]);
+		expectCode("CASE_OPERATION_RETYPE_UNSAFE", [
+			keyed,
+			{ ...sameType, caseType: "client", retype: "client" },
 		]);
 	});
 
